@@ -62,8 +62,8 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   data?: DataSeed;
   /** What /__mock/update offers: a newer version, and where the check or the download fails. */
   update?: { version?: string; date?: string; notes?: string; fail?: string; size?: number };
-  /** The v0.2 prototype's side channel answers (/__mock/stage2/*, dev-mock/stage2.ts): sheets, attachments, web. */
-  stage2?: boolean;
+  /** Her replies are picked from the words of your line and bring sheets (drafting.ts). */
+  drafting?: boolean;
   erasureStuck?: boolean;
 };
 type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {

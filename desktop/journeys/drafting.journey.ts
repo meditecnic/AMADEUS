@@ -3,9 +3,9 @@ import type { Page } from '@playwright/test';
 import { expect, test } from './support/fixtures';
 
 /*
- * [511] The v0.2 prototype in the `drafting` scenario: the composer's console (C2) and the drafting sheets (S3).
+ * [511] The composer's console (C2) and the drafting sheets (S3), in the `drafting` scenario.
  * Casual lines leave the log bare; code or a table grows on a sheet under her line as she writes it, which pops out into
- * a window of its own and goes back again. Attachments and look-ups travel on the dev-mock's side channel.
+ * a window of its own and goes back again.
  */
 
 const PNG_1PX = Buffer.from(
@@ -168,7 +168,7 @@ test.describe('drafting', () => {
     await expect(app.line(/查一下最近关于时间晶体的报道/).getByRole('list', { name: '随这句发出' })).toHaveCount(0);
   });
 
-  test('the search services are tried in the order you set; a look-up spends one from the service that ran it', async ({ page, app }) => {
+  test('the search services are tried in the order you set; a look-up spends from the service that ran it', async ({ page, app }) => {
     await app.enter('drafting');
     await app.openSystemPage(/^连接/);
     const pool = page.getByRole('list', { name: '搜索服务（按顺序使用）' });
@@ -192,14 +192,14 @@ test.describe('drafting', () => {
     const firecrawl = pool.getByRole('meter', { name: 'Firecrawl 本月剩余免费次数' });
     const left = Number((await firecrawl.getAttribute('aria-valuenow')) ?? 'NaN');
 
-    // The next look-up goes to the service now first, and uses one of its look-ups.
+    // The next look-up goes to the service now first; Firecrawl charges two credits for one.
     await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
     await app.session('图纸样张').click();
     await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
     await app.send('查一下最近关于时间晶体的报道。');
     await expect(page.getByRole('button', { name: /^查了 \d+ 个来源.*经 Firecrawl/ }).last()).toBeVisible();
     await app.openSystemPage(/^连接/);
-    await expect(firecrawl).toHaveAttribute('aria-valuenow', String(left - 1));
+    await expect(firecrawl).toHaveAttribute('aria-valuenow', String(left - 2));
   });
 
   test('02 连接 lays out what the model in use can do in one row, and follows a model switch; the composer carries no marks', async ({ page, app }) => {
@@ -210,7 +210,7 @@ test.describe('drafting', () => {
     await app.openSystemPage(/^连接/);
     await expect(region).toHaveAccessibleName(/Mock Chat/);
     await expect(ability('看图')).toContainText('这个模型只读文字');
-    await expect(ability('联网搜索')).toContainText('能用 · 发往 Tavily');
+    await expect(ability('联网搜索')).toContainText('能用 · 发往 TinyFish、Exa、Firecrawl');
     const tops = await region.getByRole('listitem').evaluateAll((items) => items.map((item) => Math.round(item.getBoundingClientRect().top)));
     expect(tops).toHaveLength(6);
     expect(new Set(tops).size).toBe(1);

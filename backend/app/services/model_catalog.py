@@ -542,7 +542,7 @@ class ModelCatalog:
             compatibility_of=model.compatibility_of,
             compatibility_scope=model.compatibility_scope,
             preferred=model.preferred,
-        ), pricing=deepcopy(model.pricing))
+        ), pricing=deepcopy(model.pricing), **self._accepts(model.provider_id, model.id))
 
     def _public_unknown(
         self,
@@ -572,9 +572,18 @@ class ModelCatalog:
             live=live,
             thinking_control=control.public() if control is not None else None,
         )
+        row.update(self._accepts(provider_id, model_id, base_url))
         if control is not None and base_url is not None:
             row["thinking_base_url"] = base_url
         return row
+
+    def _accepts(self, provider_id: str, model_id: str, base_url: str | None = None) -> dict[str, bool]:
+        """What the model picker marks; an unlisted model gets the benefit of the doubt."""
+        metadata = self.metadata_for(provider_id, model_id, base_url)
+        return {
+            "takes_images": metadata is None or metadata.image_input is not False,
+            "takes_tools": self.supports_tools(provider_id, model_id, base_url),
+        }
 
     def public_model(
         self, provider_id: str, model_id: str, *, base_url: str | None = None

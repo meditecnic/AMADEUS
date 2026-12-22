@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import contract from '../../../contracts/protocol.v1.json';
 import { SEND_REJECTION_CODES } from '../hooks/amadeusWS/session';
-import { setStage2Source } from '../workstation/stage2/source';
 import { Workstation } from './Workstation';
 
 vi.mock('../hooks/useAudioPlayer', () => ({
@@ -202,7 +201,6 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_enable_tts', 'false');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
-  setStage2Source(null);
 
   FakeWebSocket.instances = [];
   uploadCount = 0;
@@ -294,7 +292,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  setStage2Source(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

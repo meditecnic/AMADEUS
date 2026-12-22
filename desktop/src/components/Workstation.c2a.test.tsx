@@ -4,7 +4,6 @@ import { Workstation } from './Workstation';
 import { chooseConnection } from '../test/modelDeck';
 import { setTranscriber, socketTranscriber } from '../workstation/composer/voice';
 import { audioPlayer } from '../hooks/useAudioPlayer';
-import { setStage2Source } from '../workstation/stage2/source';
 
 // Keep the real Workstation, ProviderControls, ModelPicker, SendKey, HistorySidebar and useAmadeusWS.
 const playback = vi.hoisted(() => ({ playing: false }));
@@ -2123,12 +2122,10 @@ function installMicrophone() {
 describe('[622] voice input: the spoken line is a preview until it is sent', () => {
   beforeEach(() => {
     setTranscriber(socketTranscriber);
-    setStage2Source(null);
     installMicrophone();
   });
   afterEach(() => {
     setTranscriber(undefined);
-    setStage2Source(undefined);
     Reflect.deleteProperty(navigator, 'mediaDevices');
   });
 
@@ -2245,11 +2242,6 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
   });
 
   it('speaking with attachments on the tray leaves them there', async () => {
-    setStage2Source({
-      state: async () => ({ enabled: true, abilities: {} }),
-      compose: async () => true,
-      turns: async () => ({}),
-    });
     await mountReady();
     await flush(20);
     const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;

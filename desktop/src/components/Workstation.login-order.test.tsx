@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from './Workstation';
 import { resetCapabilities } from '../workstation/capabilities';
-import { setStage2Source } from '../workstation/stage2/source';
 
 vi.mock('../hooks/useAudioPlayer', () => ({
   useAudioPlayer: () => ({ currentVolume: 0, isPlaying: false }),
@@ -273,7 +272,6 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_model', 'deepseek-flash');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   resetCapabilities();
-  setStage2Source(null);
   FakeWebSocket.instances = [];
   rows = [
     {
@@ -305,7 +303,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetCapabilities();
-  setStage2Source(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

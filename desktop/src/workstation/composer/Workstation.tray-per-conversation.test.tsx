@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from '../../components/Workstation';
-import { setStage2Source } from '../stage2/source';
 import { setTranscriber, socketTranscriber } from './voice';
 
 let latestSettingsSave: ((patch: Record<string, unknown>) => Promise<void>) | null = null;
@@ -297,7 +296,6 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_enable_tts', 'false');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
-  setStage2Source(null);
 
   latestSettingsSave = null;
   FakeWebSocket.instances = [];
@@ -390,7 +388,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  setStage2Source(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -647,16 +644,12 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     expect(trayNames().join('')).toContain('notes.txt');
   });
 
-  it('5b: changing identity mode while a blank-page send waits in compose stops it from going out', async () => {
-    const composed = deferred<boolean>();
-    setStage2Source({
-      state: async () => ({ enabled: true, abilities: {} }),
-      compose: () => composed.promise,
-      turns: async () => ({}),
-    });
+  it('5b: changing identity mode while a blank-page send waits on an upload stops it from going out', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：改身份测试' } });
+    await attachFile('notes.txt');
     await pressSend();
+    expect(uploads).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: /系统/ }));
     await flush(50);
@@ -666,8 +659,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     });
     await flush(50);
 
-    await act(async () => { composed.resolve(true); });
-    await flush(50);
+    await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
     expect(allSends()).toEqual([]);
     expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');

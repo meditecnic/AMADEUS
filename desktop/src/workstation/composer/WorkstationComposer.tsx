@@ -12,15 +12,10 @@ import {
 import { ProviderControls } from '../../components/ProviderControls';
 import { normalizeIdentityMode, type IdentityMode } from '../../components/SettingsModal';
 import type { UseAmadeusWSReturn } from '../../hooks/useAmadeusWS';
-import {
-  capabilityHint,
-  useCapabilities,
-  type CapabilityManifest,
-} from '../capabilities';
+import { useCapabilities } from '../capabilities';
 import { TextFieldMenu } from '../menus';
 import { SendKey } from '../SendKey';
-import type { Stage2 } from '../stage2/source';
-import type { ModelAbilities, SentAttachment, TurnExtras } from '../stage2/types';
+import type { SentAttachment, TurnExtras } from '../stage2/types';
 import { Tip } from '../Tip';
 import type { ConversationCreateResult, ConversationEntryOptions } from '../useConversationManager';
 import type { ProviderRuntimeController } from '../useProviderRuntime';
@@ -28,7 +23,6 @@ import { hearKeystroke } from '../voiceEnvelope';
 import {
   AttachmentUploadError,
   deleteAttachment,
-  fetchCapabilities,
   isOcrItem,
   isRejectedAttachmentErrorCode,
   resolveUploadMime,
@@ -36,7 +30,7 @@ import {
 } from './attachmentApi';
 import { Composer, type ComposerPreview } from './Composer';
 import { keepPreviews } from './sentPreviews';
-import { attachmentsLine, toSentAttachment, useComposerTray, type TrayItem } from './tray';
+import { toSentAttachment, useComposerTray, type TrayItem } from './tray';
 import { useDraftStore } from './useDraftStore';
 import { joinSpoken } from './voice';
 import type { VoiceScope } from './VoiceCapture';
@@ -67,7 +61,6 @@ export interface WorkstationComposerHandle {
   markDeleted: (deletedScope: string, wasActive: boolean) => void;
   requestFocusWindow: (ms: number) => void;
   lockHandoff: () => void;
-  clearAltCapabilities: () => void;
 }
 
 export interface WorkstationComposerProps {
@@ -85,8 +78,8 @@ export interface WorkstationComposerProps {
   conversationBusy: boolean;
   defaultIdentityMode: IdentityMode;
   providerRuntime: ProviderRuntimeController;
-  stage2: Stage2;
-  searchConfigured: boolean;
+  /** Some search service would take a look-up now. */
+  searchReady: boolean;
   typingBlocked: boolean;
   submitBlocked: boolean;
   replyRunning: boolean;
@@ -128,8 +121,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       conversationBusy,
       defaultIdentityMode,
       providerRuntime,
-      stage2,
-      searchConfigured,
+      searchReady,
       typingBlocked,
       submitBlocked,
       replyRunning,
@@ -167,24 +159,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     useEffect(() => {
       onTooLongChange(draft.messageTooLong);
     }, [draft.messageTooLong, onTooLongChange]);
-
-    const [altCapabilityCache, setAltCapabilityCache] = useState<Record<string, CapabilityManifest>>({});
-    const altCapabilityRequestedRef = useRef<Set<string>>(new Set());
-
-    const capabilitiesOf = useCallback((modelId: string): ModelAbilities => {
-      const stage2Ability = stage2.enabled ? stage2.abilitiesOf(modelId) : null;
-      if (stage2Ability) return stage2Ability;
-      const manifest = altCapabilityCache[`${providerRuntime.activeProviderId}\u0000${modelId}`];
-      if (manifest?.capabilities?.vision) {
-        const vision = capabilityHint('vision', manifest.capabilities.vision).usable;
-        const webHint = capabilityHint('web_search', manifest.capabilities.web_search);
-        const web = webHint.usable
-          ? (manifest.capabilities.web_search.state === 'via' ? 'via' : 'ready')
-          : 'unsupported';
-        return { vision, web };
-      }
-      return { vision: false, web: 'unsupported' };
-    }, [providerRuntime.activeProviderId, altCapabilityCache, stage2]);
 
     const uploadTrayItem = useCallback(async (item: TrayItem, convId: string, wl: string) => {
       if (item.kind === 'paste') {
@@ -252,52 +226,23 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       capabilitiesEnabled ? providerRuntime.activeProviderId : null,
       providerRuntime.activeModelId,
     );
-    const activeStage2 = stage2.enabled ? stage2.abilitiesOf(providerRuntime.activeModelId) : null;
-    const abilities: ModelAbilities = activeStage2 ?? {
-      vision: capabilities.usable('vision'),
-      web: capabilities.usable('web_search')
-        ? (capabilities.manifest?.capabilities.web_search.state === 'via' ? 'via' : 'ready')
-        : 'unsupported',
-    };
+    const seesImages = capabilities.usable('vision');
 
     const trayItems = tray.items;
-    const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
+    const trayBlind = !seesImages && trayItems.some((item) => item.kind === 'image');
     const visionHint = capabilities.hint('vision');
     const ocrEntry = capabilities.manifest?.capabilities.ocr;
     const ocrHint = capabilities.hint('ocr');
     const trayOcrIds = trayItems.filter((item) => isOcrItem(item)).map((item) => item.id).join(',');
     const trayHasOcr = trayOcrIds.length > 0;
-    const ocrUsable = stage2.enabled ? true : capabilities.usable('ocr');
-    const ocrVia = !stage2.enabled && ocrEntry?.state === 'via';
-    const trayOcrBlocked = !stage2.enabled && trayHasOcr && !ocrUsable;
-    const trayOcrUnconfirmed = !stage2.enabled && trayHasOcr && ocrUsable && ocrVia && !ocrCrossVendorConfirmed;
+    const ocrUsable = capabilities.usable('ocr');
+    const ocrVia = ocrEntry?.state === 'via';
+    const trayOcrBlocked = trayHasOcr && !ocrUsable;
+    const trayOcrUnconfirmed = trayHasOcr && ocrUsable && ocrVia && !ocrCrossVendorConfirmed;
 
     useEffect(() => {
       setOcrCrossVendorConfirmed(false);
     }, [providerRuntime.activeProviderId, providerRuntime.activeModelId, activeConversationId, worldline, trayOcrIds]);
-
-    useEffect(() => {
-      if (!capabilitiesEnabled || !providerRuntime.activeProviderId || !trayBlind || stage2.enabled) return undefined;
-      const missing = providerRuntime.availableModels
-        .filter((row) => row.callable && row.id !== providerRuntime.activeModelId)
-        .slice(0, 8)
-        .map((row) => row.id)
-        .filter((modelId) => !altCapabilityRequestedRef.current.has(`${providerRuntime.activeProviderId}\u0000${modelId}`));
-      if (!missing.length) return undefined;
-      const controller = new AbortController();
-      for (const modelId of missing) {
-        const key = `${providerRuntime.activeProviderId}\u0000${modelId}`;
-        altCapabilityRequestedRef.current.add(key);
-        void fetchCapabilities(providerRuntime.activeProviderId, modelId, controller.signal).then((manifest) => {
-          if (controller.signal.aborted) {
-            altCapabilityRequestedRef.current.delete(key);
-            return;
-          }
-          if (manifest) setAltCapabilityCache((current) => ({ ...current, [key]: manifest }));
-        });
-      }
-      return () => controller.abort();
-    }, [capabilitiesEnabled, providerRuntime.activeProviderId, providerRuntime.activeModelId, providerRuntime.availableModels, trayBlind, stage2.enabled]);
 
     const uploadingCurrentScope = (uploadingByScope[draft.draftScopeKey] ?? 0) > 0;
     const trayHeld = trayBlind || trayOcrBlocked || trayOcrUnconfirmed || tray.reading || uploadingCurrentScope;
@@ -343,7 +288,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       },
       requestFocusWindow: draft.requestFocusWindow,
       lockHandoff: draft.lockHandoff,
-      clearAltCapabilities: () => { altCapabilityRequestedRef.current.clear(); },
     }), [
       draft.composerRef,
       draft.lockHandoff,
@@ -615,10 +559,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         }
       }
 
-      const trimmedInput = typed.trim();
-      const textToSend = stage2.enabled && !trimmedInput && attachmentIds.length === 0
-        ? attachmentsLine(attached)
-        : trimmedInput;
+      const textToSend = typed.trim();
       if (!textToSend && attachmentIds.length === 0) return;
       if (canSendChat && !(attachmentIds.length ? canSendChat(textToSend, attachmentIds) : canSendChat(textToSend))) {
         giveBack(conversationBusyRef.current ? 'scope' : undefined);
@@ -637,11 +578,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
           x: box.left + (parseFloat(cs.paddingLeft) || 0),
           y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
         });
-      }
-      const canLook = stage2.pool ? true : searchConfigured;
-      if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) {
-        if (!stillThere()) giveBack();
-        return;
       }
       if (!stillThere()) {
         giveBack();
@@ -680,10 +616,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       deleteMatchingPreview(pressedScope);
       deleteMatchingPreview(sendScope);
       if (going.length) {
-        onSentNow({ content: textToSend, extras: { attachments: going, web: false } });
-        keepPreviews(tray.releaseScope(sendScope, sentIds));
-      } else if (stage2.enabled) {
-        onSentNow(null);
+        onSentNow({ content: textToSend, extras: { attachments: going } });
         keepPreviews(tray.releaseScope(sendScope, sentIds));
       }
       draft.clearScope(sendScope);
@@ -700,16 +633,16 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     };
 
     const visionModel = providerRuntime.availableModels.find(
-      (row) => row.callable && row.id !== providerRuntime.activeModelId && capabilitiesOf(row.id).vision,
+      (row) => row.callable && row.id !== providerRuntime.activeModelId && row.takes_images,
     ) ?? null;
 
     const composerPreview: ComposerPreview = {
       tray,
-      abilities,
+      seesImages,
       modelName: providerRuntime.availableModels.find((row) => row.id === providerRuntime.activeModelId)?.display_name ?? providerRuntime.activeModelId,
       visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
-      visionHint: stage2.enabled ? undefined : visionHint,
-      ocr: stage2.enabled ? undefined : {
+      visionHint,
+      ocr: {
         usable: ocrUsable,
         via: ocrVia,
         reasonText: ocrHint.text,
@@ -854,7 +787,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
               onThinkingChange={handleThinkingChange}
               onRefreshModels={() => { void providerRuntime.loadProviderModels(providerRuntime.activeProviderId, true); }}
               onConfigureCredential={onConfigureCredential}
-              abilitiesOf={stage2.enabled ? stage2.abilitiesOf : undefined}
+              searchReady={searchReady}
               compact={compact}
             />
           </div>

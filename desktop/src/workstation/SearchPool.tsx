@@ -6,11 +6,10 @@ import type { SearchPool, SearchPoolChange, SearchService, SearchServiceId } fro
 import './searchPool.css';
 
 /*
- * 02 连接 · 联网搜索, as the Stage 2 prototype: the services she looks things up with, in the order
+ * 02 连接 · 联网搜索: the services she looks things up with, in the order
  * she tries them. Read top to bottom it is the whole route of a lookup — each service while its free allowance lasts,
  * then the model's own search if you let it charge, then none — and the row that will take the next lookup is marked
- * as the connection in use is above it. Drag a row by its grip (or arrow keys on the grip) to change the order. A build
- * feeds it from GET /api/search/settings (searchSettings.ts); the dev-mock drafting scenario from its side channel.
+ * as the connection in use is above it. Drag a row by its grip (or arrow keys on the grip) to change the order.
  */
 
 export interface SearchPoolPreview {

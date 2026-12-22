@@ -102,11 +102,6 @@ export function formatSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** Legacy prototype helper: names attachments when a side-channel line has no words. */
-export function attachmentsLine(items: Array<{ kind: SentAttachment['kind']; name: string }>): string {
-  return items.map((item) => (item.kind === 'paste' ? '（一段粘贴的文字）' : `「${item.name}」`)).join('');
-}
-
 export function formatChars(chars: number): string {
   return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`;
 }
