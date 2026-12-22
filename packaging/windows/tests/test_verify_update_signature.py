@@ -14,7 +14,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from verify_update_signature import main, verify_update
+from verify_update_signature import main, verify_update, version_order
 
 VERSION = "1.2.3-rc.1+build.01"
 
@@ -107,6 +107,10 @@ class UpdateSignatureTests(unittest.TestCase):
                 self.edit_manifest("version", invalid)
                 with self.assertRaisesRegex(ValueError, "latest.json version: expected a semantic version"):
                     self.verify()
+
+    def test_versions_sort_the_way_the_updater_compares_them(self):
+        released = ["0.1.3", "0.2.0-beta.1", "0.2.0-beta.2", "0.2.0-beta.10", "0.2.0-rc.1", "0.2.0", "0.10.0"]
+        self.assertEqual(sorted(reversed(released), key=version_order), released)
 
     def test_one_byte_installer_change(self):
         self.installer.write_bytes(b"Fake installer\x00\xff")

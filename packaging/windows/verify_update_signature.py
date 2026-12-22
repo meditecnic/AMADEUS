@@ -21,6 +21,15 @@ SEMVER = re.compile(
 )
 
 
+def version_order(version: str) -> tuple:
+    """Sort key in SemVer order, the order the updater uses: a beta comes before its final release."""
+    match = SEMVER.fullmatch(version)
+    if match is None:
+        raise ValueError(f"not a semantic version: {version!r}")
+    prerelease = tuple((0, int(part), "") if part.isdigit() else (1, 0, part) for part in match[4].split(".")) if match[4] else ()
+    return tuple(int(part) for part in match.groups()[:3]), not prerelease, prerelease
+
+
 def verify_signed_version(trusted_comment: str, announced: object) -> None:
     signed = next((field.removeprefix("version:") for field in trusted_comment.split("\t")
                    if field.startswith("version:")), None)

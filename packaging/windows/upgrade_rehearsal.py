@@ -51,7 +51,7 @@ from install_smoke import (
     webview2_debug_policy,
 )
 from smoke_frozen import process_snapshot, update_children
-from verify_update_signature import verify_update
+from verify_update_signature import verify_update, version_order
 
 SESSION = "upgrade-rehearsal"
 WORLDLINE = "steins_gate"
@@ -74,10 +74,6 @@ def installer_version(installer):
     return re.fullmatch(r"Amadeus_(.+)_x64-setup\.exe", installer.name).group(1)
 
 
-def release_number(version):
-    return tuple(int(part) for part in version.split("."))
-
-
 def previous_release(directory):
     installer, = directory.glob("*_x64-setup.exe")
     sums = dict(line.split("  ", 1)[::-1] for line in
@@ -95,7 +91,7 @@ def prepare_feed(target, old_version):
     manifest = json.loads(latest.read_text(encoding="utf-8"))
     version = manifest["version"]
     require(installer_version(installer) == version, "Candidate installer name and latest.json version differ")
-    require(release_number(version) > release_number(old_version),
+    require(version_order(version) > version_order(old_version),
             f"Candidate {version} is not newer than previous release {old_version}; the updater would not offer it")
     require(manifest["notes"].strip(), "Candidate latest.json has no update notes")
     endpoint = urlsplit(json.loads(CONFIG.read_text(encoding="utf-8"))["plugins"]["updater"]["endpoints"][0])
