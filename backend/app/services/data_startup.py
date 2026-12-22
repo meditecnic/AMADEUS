@@ -44,13 +44,15 @@ async def initialize() -> tuple[bool, bool]:
     _root_key, _available = str(db.get_data_root()), False
     _state = {"status": "ok", "detail": None}
     await asyncio.to_thread(backups.cleanup_staging)
-    await asyncio.to_thread(backups.apply_pending_restore)
+    failure = await asyncio.to_thread(backups.apply_pending_restore)
     result_path = db.get_data_root() / "restore-result.json"
     if result_path.exists():
         try:
             _state = json.loads(result_path.read_text(encoding="utf-8"))
         except (ValueError, OSError):
             _state = {"status": "restore_failed", "detail": "Cannot read restore result"}
+    elif failure:
+        _state = {"status": "restore_failed", "detail": failure}
     # An incomplete rollback retains its journal; never open databases over it.
     if (db.get_data_root() / "restore-request.json").exists():
         return False, True
