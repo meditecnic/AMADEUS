@@ -629,6 +629,19 @@ def _pronunciation_rules() -> tuple[re.Pattern[str], dict[str, str]]:
     return re.compile("|".join(parts)), spoken_by_key
 
 
+# GPT-SoVITS pauses at the point in 0.3, breaks the line at the comma in 1,000, and skips the units in silence.
+_THOUSANDS_COMMA_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+_DECIMAL_POINT_RE = re.compile(r"(?<=\d)[.．](?=\d)")
+_UNIT_READINGS = {"%": "パーセント", "％": "パーセント", "℃": "度", "°C": "度"}
+
+
+def _speak_numbers(text: str) -> str:
+    text = _DECIMAL_POINT_RE.sub("点", _THOUSANDS_COMMA_RE.sub("", text))
+    for unit, spoken in _UNIT_READINGS.items():
+        text = re.sub(rf"(?<=\d)\s*{unit}", spoken, text)
+    return text
+
+
 def render_tts_pronunciation_surface(text: str) -> str:
     """Return the sidecar-bound spoken surface for canonical Japanese text.
 
@@ -644,7 +657,7 @@ def render_tts_pronunciation_surface(text: str) -> str:
         token = match.group(0)
         return spoken_by_key.get(token) or spoken_by_key.get(token.casefold(), token)
 
-    return pattern.sub(_replace, text)
+    return _speak_numbers(pattern.sub(_replace, text))
 
 
 @dataclass(frozen=True, slots=True)

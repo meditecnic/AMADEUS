@@ -4,13 +4,13 @@
   "entries": [
     {
       "surface": "牧瀬紅莉栖",
-      "spoken": "マキセクリス",
+      "spoken": "まきせクリス",
       "kind": "character",
       "evidence": "STEINS;GATE 公式キャラクター紹介の読み仮名（まきせ くりす）"
     },
     {
       "surface": "牧瀬",
-      "spoken": "マキセ",
+      "spoken": "まきせ",
       "kind": "alias",
       "evidence": "牧瀬紅莉栖の公式読みの姓部分"
     },
@@ -139,6 +139,18 @@
       "spoken": "セルン",
       "kind": "organization",
       "evidence": "作中組織名・アニメ音声での読み（セルン）"
+    },
+    {
+      "surface": "CERN",
+      "spoken": "セルン",
+      "kind": "organization",
+      "evidence": "欧州原子核研究機構の日本語での通称"
+    },
+    {
+      "surface": "LHC",
+      "spoken": "エルエイチシー",
+      "kind": "system",
+      "evidence": "大型ハドロン衝突型加速器の略称（アルファベット読み）"
     },
     {
       "surface": "@ちゃんねる",
