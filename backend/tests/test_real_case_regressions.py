@@ -560,8 +560,8 @@ def test_pr107_quoted_chinese_tts_segmentation_and_japanese_counterexamples():
         quoted_source="今天想在职场摸鱼",
     )
     assert mixed_lang == "auto"
-    assert "\u200b职场摸鱼\u200b" in mixed_text
-    assert "してる" in mixed_text and "\u200bしてる\u200b" not in mixed_text
+    assert "‖职场摸鱼‖" in mixed_text
+    assert "してる" in mixed_text and "‖してる‖" not in mixed_text
 
     # 2. Pure simplified Chinese inside quotes with Japanese outer frame -> auto + zero-width boundaries.
     quoted_text, quoted_lang = tts_speech_surface(
@@ -569,7 +569,7 @@ def test_pr107_quoted_chinese_tts_segmentation_and_japanese_counterexamples():
         quoted_source="今天好想摆烂",
     )
     assert quoted_lang == "auto"
-    assert "\u200b摆烂\u200b" in quoted_text
+    assert "‖摆烂‖" in quoted_text
 
     # 3. Mixed JP+CN compound inside quotes narrows strictly to the Chinese span ("摸鱼"), keeping "職場" Japanese.
     narrow_text, narrow_lang = tts_speech_surface(
@@ -577,8 +577,8 @@ def test_pr107_quoted_chinese_tts_segmentation_and_japanese_counterexamples():
         quoted_source="不要摸鱼",
     )
     assert narrow_lang == "auto"
-    assert "\u200b摸鱼\u200b" in narrow_text
-    assert "\u200b職場摸鱼\u200b" not in narrow_text
+    assert "‖摸鱼‖" in narrow_text
+    assert "‖職場摸鱼‖" not in narrow_text
 
     # 4. Counterexamples from PR #107 review: legitimate Japanese words must NOT be mis-tagged as Chinese ("auto").
     for jp_only in (
@@ -587,4 +587,4 @@ def test_pr107_quoted_chinese_tts_segmentation_and_japanese_counterexamples():
     ):
         surface, lang = tts_speech_surface(jp_only, quoted_source="帮我解释一下这句话")
         assert lang == "ja", f"pr-107 regression: genuine Japanese mis-classified as {lang!r}: {jp_only}"
-        assert "\u200b" not in surface, f"pr-107 regression: unexpected Chinese boundary in {surface!r}"
+        assert "‖" not in surface, f"pr-107 regression: unexpected Chinese boundary in {surface!r}"

@@ -2,6 +2,7 @@ import io
 import wave
 import struct
 import re
+import unicodedata
 import httpx
 import asyncio
 from app import config
@@ -96,6 +97,38 @@ _HAN_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 _HAN_RUN_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]+")
 
 
+# Marks where quoted Chinese starts and ends. GPT-SoVITS splits languages on it exactly as on a zero-width space, but a
+# GBK console can print it.
+_LANGUAGE_BOUNDARY = "‖"
+_CONSOLE_SUBSTITUTES = {"〜": "～", "・": "·", "−": "-", "\u2011": "-", "〟": "”"}
+_KATAKANA_DOTS_RE = re.compile("・{2,}")
+
+
+def _in_gbk(text: str) -> bool:
+    try:
+        text.encode("gbk")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def _console_safe(text: str) -> str:
+    """Keep to what GBK can encode.
+
+    GPT-SoVITS prints the text before it speaks. On a Chinese Windows its console is GBK, where one ♪, 〜 or ・ raises
+    and the whole line comes back as HTTP 400. What has no GBK form (♡, emoji) has no sound either, and is dropped.
+    """
+    if _in_gbk(text):
+        return text
+    safe = []
+    for ch in _KATAKANA_DOTS_RE.sub("…", text):
+        if not _in_gbk(ch):
+            ch = _CONSOLE_SUBSTITUTES.get(ch) or unicodedata.normalize("NFKC", ch)
+            ch = "".join(_CONSOLE_SUBSTITUTES.get(part, part) for part in ch)
+        safe.append(ch if _in_gbk(ch) else "")
+    return "".join(safe)
+
+
 def _is_gb2312_han(ch: str) -> bool:
     if not _HAN_RE.fullmatch(ch):
         return False
@@ -153,7 +186,7 @@ def _mark_mixed_chinese_runs(inner: str, quoted_source: str | None) -> str:
             span_start = idx + sub_start
             span_end = idx + sub_end
             parts.append(render_tts_pronunciation_surface(inner[cursor:span_start]))
-            parts.append(f"\u200b{inner[span_start:span_end]}\u200b")
+            parts.append(f"{_LANGUAGE_BOUNDARY}{inner[span_start:span_end]}{_LANGUAGE_BOUNDARY}")
             cursor = span_end
         idx = end
     if not parts:
@@ -210,13 +243,13 @@ def tts_speech_surface(text: str, quoted_source: str | None = None) -> tuple[str
         else:
             parts.append(render_tts_pronunciation_surface(text[cursor:match.start()]))
             # Auto detection needs a boundary to classify a short Chinese quote.
-            parts.append(f"{quote[0]}\u200b{inner}\u200b{quote[-1]}")
+            parts.append(f"{quote[0]}{_LANGUAGE_BOUNDARY}{inner}{_LANGUAGE_BOUNDARY}{quote[-1]}")
         cursor = match.end()
         mixed = True
     if not mixed:
-        return render_tts_pronunciation_surface(text), "ja"
+        return _console_safe(render_tts_pronunciation_surface(text)), "ja"
     parts.append(render_tts_pronunciation_surface(text[cursor:]))
-    return "".join(parts), "auto"
+    return _console_safe("".join(parts)), "auto"
 
 
 def _peak_limit_wav(audio_bytes: bytes, threshold: int = 32000, target_peak: int = 30000) -> bytes:

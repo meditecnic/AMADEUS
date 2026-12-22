@@ -178,7 +178,7 @@ async def test_concurrent_health_starts_only_one_sidecar(monkeypatch, tmp_path):
     monkeypatch.setenv("SOVITS_GPT_WEIGHTS", str(tmp_path / "kurisu.ckpt"))
     monkeypatch.setenv("SOVITS_SOVITS_WEIGHTS", str(tmp_path / "kurisu.pth"))
     monkeypatch.setenv("PYTHONIOENCODING", "ascii")
-    monkeypatch.setenv("PYTHONUTF8", "0")
+    monkeypatch.delenv("PYTHONUTF8", raising=False)
 
     running = False
     weight_loads: list[str] = []
@@ -210,7 +210,8 @@ async def test_concurrent_health_starts_only_one_sidecar(monkeypatch, tmp_path):
     spawn.assert_awaited_once()
     assert spawn.await_args.args == ("python", "fake_sidecar.py", "--port", "9880")
     assert spawn.await_args.kwargs["env"]["PYTHONIOENCODING"] == "utf-8"
-    assert spawn.await_args.kwargs["env"]["PYTHONUTF8"] == "1"
+    # UTF-8 mode also changes how Python reads its own site files, and stops the Windows package from starting.
+    assert "PYTHONUTF8" not in spawn.await_args.kwargs["env"]
     assert weight_loads == ["/set_gpt_weights", "/set_sovits_weights"]
     assert all(
         result == {
