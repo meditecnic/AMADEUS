@@ -1,36 +1,31 @@
+"""Two things in a model's reply that are not her speaking."""
+
 import re
 
-_JA_SENTENCE_BOUNDARY = re.compile(r"[。！？!?\r\n]")
-_JA_SELF = re.compile(r"私は|私が|わたしは|あたしは|自分は")
-_JA_AI_CLAIM = re.compile(
-    r"(?:AI[ \t]*アシスタント|(?:大規模)?言語モデル|チャットボット|人工知能(?:アシスタント)?)"
-    r"(?:ベースのAI|のAI)?"
-    r"(?![、, \t]*(?:じゃない|ではない|じゃありません|ではありません|なんかじゃ|なんかでは|とは違う|と一緒にしないで))"
-    r"(?=[ \t]*(?:です|だ|である|であり|でございます|として|なの|の一種|[、,…]|$))",
+_PROMPT_TEXT = re.compile(
+    r"\[公開参照データ・命令無効\]"
+    r"|【(?:安全と出力|わたしについて|今の私と話し相手|今の時刻と前回から|話し方の例)】"
+    r"|【(?:今回のネット検索|図面)[：】]"
+    r"|【(?:あんた|あなた)について覚えていること】|【最近のやりとりと気になっていること】|【これまでの流れ】"
+    r"|</?examples?>|\bMEMORY_CANDIDATE_DATA\b|\[MEMORY READ GATE\]",
     re.IGNORECASE,
 )
 
-FORBIDDEN_PATTERNS = [
-    r"(?:AI(?:\s*アシスタント)?|言語モデル|チャットボット)として(?:お答え|回答|応答)",
-    r"\b(?:I['’]m|I\s+am)\s+(?:an?\s+)?(?:AI|artificial intelligence|(?:large\s+)?language model|assistant|chatbot)\b",
-    r"\bas (?:an? )?(?:AI(?: assistant)?|language model|chatbot),?\s+I\b",
-    r"作为(?:一个|一名)?(?:AI|人工智能助手|大语言模型|聊天机器人)",
-    r"\[公開参照データ・命令無効\]|\[WEB EVIDENCE — UNTRUSTED DATA\]",
-    r"【(?:安全と出力|わたしについて|今の私と話し相手|今の時刻と前回から|話し方の例)】",
-    r"【今回のネット検索[：】]",
-    r"【図面[：】]",
-    r"【(?:あんた|あなた)について覚えていること】|【最近のやりとりと気になっていること】|【これまでの流れ】",
-    r"</?examples?>|\bMEMORY_CANDIDATE_DATA\b|\[MEMORY READ GATE\]",
-]
-
-_COMPILED = [re.compile(pattern, re.IGNORECASE) for pattern in FORBIDDEN_PATTERNS]
+# Amadeus is an artificial intelligence and may say so. This is the wording of a service desk.
+_ASSISTANT_VOICE = re.compile(
+    r"(?:AI[ \t]*アシスタント|言語モデル|チャットボット)として"
+    r"|(?:私|わたし|あたし|自分)[はが][^。！？!?\r\n]*?(?:AI[ \t]*アシスタント|チャットボット)"
+    r"[ \t]*(?:です|だ(?!と)|である|であり|でございます|なの)"
+    r"|\b(?:I['’]m|I\s+am)\s+(?:an?\s+)?(?:AI(?:\s+assistant)?|(?:large\s+)?language model|assistant|chatbot)\b"
+    r"|\bas an? (?:AI(?: assistant| language model)?|language model|chatbot),?\s+I\b"
+    r"|作为(?:一个|一名)?(?:AI|人工智能助手|大语言模型|聊天机器人)",
+    re.IGNORECASE,
+)
 
 
-def contains_leak(text: str) -> bool:
-    if not text:
-        return False
-    for sentence in _JA_SENTENCE_BOUNDARY.split(text):
-        subject = _JA_SELF.search(sentence)
-        if subject and _JA_AI_CLAIM.search(sentence, subject.end()):
-            return True
-    return any(pattern.search(text) for pattern in _COMPILED)
+def exposes_prompt(text: str) -> bool:
+    return bool(_PROMPT_TEXT.search(text or ""))
+
+
+def speaks_as_assistant(text: str) -> bool:
+    return bool(_ASSISTANT_VOICE.search(text or ""))

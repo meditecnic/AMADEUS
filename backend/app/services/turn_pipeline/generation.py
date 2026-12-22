@@ -1,26 +1,19 @@
-"""One reply: ask, let good sentences out as they come, and mend or retry what is not fit to show."""
+"""One reply: ask, let sentences out as they come, and ask once more when nothing came that can be shown."""
 
 import asyncio
 from contextlib import aclosing
 
-from app.domain.segments import is_ignorable_non_speech_segment
 from app.services.llm_interface import REPLAY_FIELDS
 from app.services.provider_registry import ProviderSnapshot
 from app.services.provider_runtime import deepseek_service
 from app.services.turn_events import ToolCallAssembler
-from app.services.turn_pipeline.language_gate import (
-    _LANGUAGE_FALLBACK,
-    _LEAK_FALLBACK,
-    _history_has_external_evidence,
-    _language_safe_prompt_history,
-    _render_foreign_speech_to_japanese,
-)
+from app.services.turn_pipeline.japanese_rewrite import rewrite_in_japanese
 from app.services.turn_pipeline.log import logger
 from app.services.turn_pipeline.model_request import fit_request, open_stream
 from app.services.turn_pipeline.sentence_gate import SentenceGate
 from app.services.turn_pipeline.session_state import SessionState, get_session_allowed_emotions
 
-MAX_ATTEMPTS = 3
+ATTEMPTS = 2
 
 
 async def _call(callback, *args):
@@ -56,24 +49,6 @@ async def _read(stream_gen, session, gate: SentenceGate, tools, on_tool_calls) -
     return calls, {**replay, "role": "assistant", "content": "".join(raw) or None, "tool_calls": list(calls.values())}
 
 
-async def _mend(gate: SentenceGate, session, provider, snapshot) -> str | None:
-    """Rewrite the foreign part of a reply in Japanese and let the rest out around it."""
-    foreign, rest = gate.foreign_span()
-    rendered = await _render_foreign_speech_to_japanese(
-        provider=provider, provider_snapshot=snapshot, session=session,
-        source_text=foreign, partial=bool(gate.released or rest),
-    )
-    if not rendered:
-        return None
-    await gate.flush()
-    await gate.say(rendered, gate.emotion)
-    for segment in rest:
-        await gate.say(segment.text, segment.emotion)
-    logger.debug("[LanguageRenderer] published source_len=%d rendered_len=%d prefix=%d",
-                 len(foreign), len(rendered), len(gate.released))
-    return gate.released_text + rendered + "".join(segment.text for segment in rest)
-
-
 async def get_clean_text_stream(
     active_history: list,
     memory_summary: str,
@@ -88,8 +63,9 @@ async def get_clean_text_stream(
     on_tool_calls=None,
 ):
     """
-    Get one reply with leak retries, publishing its text as it comes.
-    Returns: (final_text, final_emotion, merged_tool_calls, emo_tag_found)
+    Get one reply, publishing its text as it comes.
+    Returns: (final_text, final_emotion, merged_tool_calls, emo_tag_found). The text is empty when
+    nothing came that can be shown.
 
     When the model calls tools, `reply_message` becomes the assistant message
     to send back in front of their results.
@@ -107,24 +83,26 @@ async def get_clean_text_stream(
     async def emit(text: str, emotion: str) -> None:
         await _call(on_text_delta, text, emotion)
 
+    async def rewrite(text: str, partial: bool) -> str | None:
+        return await rewrite_in_japanese(
+            text, provider=provider, provider_snapshot=provider_snapshot, session=session, partial=partial,
+        )
+
     source_history = active_history
-    leak_retried = False
-    for attempt in range(MAX_ATTEMPTS):
+    for attempt in range(ATTEMPTS):
         if before_send is not None and (replacement := await _call(before_send, attempt)) is not None:
             source_history = replacement
-        history = _language_safe_prompt_history(source_history)
         system_prompt, messages = await fit_request(
-            session, history, source_history, memory_summary, tools, attempt,
+            session, source_history, memory_summary, tools, attempt,
             provider=provider, snapshot=provider_snapshot,
         )
         gate = SentenceGate(
             emit if on_text_delta is not None else None,
+            rewrite,
             emotion=default_emotion if default_emotion in allowed else "neutral",
             allowed=allowed,
             tools=tools,
-            # With search or attachment text in the history, a foreign body after a short Japanese
-            # opening can still be retried only while nothing of it is on screen.
-            held=_history_has_external_evidence(history),
+            picky=attempt == 0,
         )
         stream = open_stream(provider, {
             "active_history": messages,
@@ -137,42 +115,18 @@ async def get_clean_text_stream(
             "model": model,
             "reasoning_effort": effort,
         })
-        calls, message = await _read(stream, session, gate, tools, on_tool_calls)
-
-        if calls:
-            # Words before a call are part of the reply; whatever failed the gate (often a remark
-            # in another language about looking something up) is dropped, not translated or retried.
-            await gate.flush()
-            if reply_message is not None:
-                reply_message.update(message)
-            return gate.released_text, gate.emotion, calls, gate.tag_found
-        replacing = session.turn is not None and session.turn.replacement is not None
-        if replacing and not gate.released and is_ignorable_non_speech_segment(gate.text):
-            return "", "neutral", {}, False
-
-        reason = gate.verdict()
-        if reason is None:
-            await gate.flush()
-            logger.debug("Generated reply chars=%d emo_tag_found=%s", len(gate.released_text), gate.tag_found)
-            return gate.released_text, gate.emotion, calls, gate.tag_found
-        logger.debug("[Guard] attempt %d/%d rejected as %s chars=%d held=%s published=%d",
-                     attempt + 1, MAX_ATTEMPTS, reason, len(gate.text), gate.held, len(gate.released))
-
-        if reason == "language":
-            mended = await _mend(gate, session, provider, provider_snapshot)
-            if mended:
-                return mended, gate.emotion, {}, gate.tag_found
-        elif gate.shown:
-            # What she already said stands; the unsafe rest is cut off.
-            return gate.released_text, gate.released[-1][1], {}, gate.tag_found
-        elif attempt < MAX_ATTEMPTS - 1 and (reason == "collapse" or not leak_retried):
-            leak_retried = leak_retried or reason == "leak"
-            continue
-
-        if replacing and not gate.released:
-            return "", "neutral", {}, False
-        fallback, emotion = (
-            (_LEAK_FALLBACK, "neutral") if reason == "leak" else (_LANGUAGE_FALLBACK, "disappointed")
-        )
-        await gate.say(fallback, emotion)
-        return ("" if gate.held else gate.released_text) + fallback, emotion, {}, False
+        try:
+            calls, message = await _read(stream, session, gate, tools, on_tool_calls)
+            # Words before a call are part of the reply. In another language they are mostly a remark
+            # about looking something up, which nobody misses.
+            await gate.settle(keep_foreign=not calls)
+        finally:
+            gate.abandon()
+        logger.debug("Reply attempt=%d chars=%d stopped=%s calls=%d", attempt + 1, len(gate.said), gate.stopped, len(calls))
+        if calls and reply_message is not None:
+            reply_message.update(message)
+        if calls or gate.said:
+            break
+        if session.turn is not None and session.turn.replacement is not None and not gate.stopped:
+            break
+    return gate.said, gate.emotion if gate.said or calls else "disappointed", calls, gate.tag_found

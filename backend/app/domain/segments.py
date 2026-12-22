@@ -252,14 +252,6 @@ def clean_text_for_tts(text: str) -> str:
     return re.sub(r"[ \t]{2,}", " ", spoken).strip()
 
 
-def is_unspoken_formula(text: str) -> bool:
-    """A LaTeX line with no Japanese outside its asides: shown, silent, not a voice failure."""
-    rest = _without_asides(text)
-    if _KANA_RE.search(rest) or _HAN_RE.search(rest):
-        return False
-    return "$" in text or "\\" in text
-
-
 def _without_asides(text: str) -> str:
     """The pre-#204 cleanup; preflight still judges this surface so the screen stays put."""
     cleaned = re.sub(r"\(.*?\)", "", text)
@@ -393,26 +385,6 @@ def _has_dominant_unbounded_latin_prose(text: str) -> bool:
     return latin_letters >= 8 and latin_letters > japanese_letters
 
 
-def is_soft_skip_unpublishable_segment(text: str) -> bool:
-    """Fragments that must not abort the rest of a turn when unpublishable.
-
-    Examples: bare ellipsis; short product-name sentences like 「Kimi K3。」.
-    Long Chinese/English prose returns False so callers hard-reject.
-    """
-    if is_ignorable_non_speech_segment(text):
-        return True
-    stripped = (text or "").strip()
-    if not stripped:
-        return True
-    has_kana = bool(_KANA_RE.search(stripped))
-    has_han = bool(_HAN_RE.search(stripped))
-    if has_kana or has_han:
-        return False
-    # Pure Latin / digits / punctuation product fragments.
-    letters = meaningful_character_count(stripped)
-    return 0 < letters <= 32
-
-
 def is_plausible_japanese_tts_source(text: str) -> bool:
     """Reject Chinese-only, random CJK soup, and non-speech noise for default JA TTS.
 
@@ -508,44 +480,6 @@ def is_plausible_japanese_tts_source(text: str) -> bool:
     return True
 
 
-def should_hard_reject_tts_source(text: str) -> bool:
-    """True only for substantive bad sources that must stop further segment accept.
-
-    LANG-GATE-PUBLICATION-RETIRE-04: neutral data fragments and soft TTS
-    preflight failures must NOT flip source_collapse. Only high-confidence
-    foreign prose and collapse garbage hard-stop the TTS accept path.
-    """
-    if is_ignorable_non_speech_segment(text):
-        return False
-    # Local import avoids circular import at module load.
-    from app.domain.language_publication import (
-        is_high_confidence_foreign_prose,
-        is_language_collapse_garbage,
-        is_neutral_data_fragment,
-    )
-
-    if is_neutral_data_fragment(text):
-        return False
-    if is_soft_skip_unpublishable_segment(text):
-        return False
-    if is_high_confidence_foreign_prose(text) or is_language_collapse_garbage(text):
-        return True
-    prepared = prepare_tts_text(text)
-    if prepared.error is None:
-        return False
-    if prepared.error in {
-        AudioErrorCode.EMPTY_TEXT,
-        AudioErrorCode.ACTION_ONLY,
-        AudioErrorCode.TOO_SHORT,
-        AudioErrorCode.INVALID_LANGUAGE,
-    }:
-        # Non-speech, data, or soft language: skip/fail audio, do not collapse turn.
-        return False
-    if prepared.error in {AudioErrorCode.TEXT_TOO_LONG, AudioErrorCode.DISPLAY_ONLY}:
-        return False
-    return True
-
-
 def prepare_tts_text(text: str) -> PreparedTTSText:
     """Fail-closed preflight for every sidecar-bound utterance.
 
@@ -554,7 +488,7 @@ def prepare_tts_text(text: str) -> PreparedTTSText:
     """
     if not text or not text.strip():
         return PreparedTTSText("", AudioErrorCode.EMPTY_TEXT)
-    if is_ignorable_non_speech_segment(text):
+    if is_ignorable_non_speech_segment(_STAGE_DIRECTION_RE.sub(" ", text)):
         return PreparedTTSText(text.strip(), AudioErrorCode.ACTION_ONLY)
     error = _preflight_error(text)
     spoken = clean_text_for_tts(text)
@@ -565,8 +499,11 @@ def prepare_tts_text(text: str) -> PreparedTTSText:
 
 def _preflight_error(text: str) -> AudioErrorCode | None:
     cleaned = _without_asides(text)
-    if not cleaned or not is_meaningful_sentence(cleaned):
-        return AudioErrorCode.ACTION_ONLY
+    if not is_meaningful_sentence(cleaned):
+        # Nothing but an aside: a sentence of its own, unless it is as short as （笑）.
+        cleaned = text.strip()
+        if meaningful_character_count(cleaned) < 2:
+            return AudioErrorCode.ACTION_ONLY
     if meaningful_character_count(cleaned) < 2:
         return AudioErrorCode.TOO_SHORT
     if len(cleaned) > MAX_TTS_SOURCE_CODEPOINTS:

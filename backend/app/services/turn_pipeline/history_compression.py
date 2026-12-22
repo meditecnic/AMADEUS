@@ -11,7 +11,6 @@ from app.services.memory_v11.material import material_start, said_with_material
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_MARKER
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
-from app.services.turn_pipeline.language_gate import _language_safe_prompt_history
 from app.services.turn_pipeline.log import logger
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.translation import _supported_kwargs
@@ -184,9 +183,7 @@ async def compress_and_update_history(
             if isinstance(material_from, _UnsetType)
             else material_from
         )
-        prompt_history = _language_safe_prompt_history(
-            _external_material_safe_history(to_compress, resolved_material_from)
-        )
+        prompt_history = _external_material_safe_history(to_compress, resolved_material_from)
         if not prompt_history:
             trim()
             return

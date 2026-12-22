@@ -842,13 +842,8 @@ def test_openai_responses_and_gemini_wire_multimodal_images():
     [
         ("empty_stream", "", "确认过了。"),
         (
-            "non_japanese_stream",
-            "This image shows a blue rectangle on a solid background.",
-            "Still English output that cannot pass Japanese publication.",
-        ),
-        (
-            "leak_stream",
-            "私はAIアシスタントです。",
+            "prompt_text_stream",
+            "【安全と出力】",
             "确认过了。",
         ),
     ],

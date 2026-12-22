@@ -14,7 +14,7 @@ _MODULES = (
     "app.services.foreground_flows",
     "app.services.chat_turn_queue",
     "app.services.turn_pipeline.session_state",
-    "app.services.turn_pipeline.language_gate",
+    "app.services.turn_pipeline.japanese_rewrite",
     "app.services.turn_pipeline.translation",
     "app.services.turn_pipeline.routing",
     "app.services.turn_pipeline.background_tasks",

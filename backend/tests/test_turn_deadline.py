@@ -179,16 +179,17 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
 
 
 @pytest.mark.timeout(10)
-def test_provider_stall_is_not_retried_by_guard_or_renderer(
+def test_a_provider_stall_ends_the_turn_but_a_stalled_rewrite_shows_the_draft(
     app_client, fake_providers, monkeypatch,
 ):
+    draft = "This is an English draft that needs translation."
     for renderer in (False, True):
         calls = []
 
         async def stalled(**kwargs):
             calls.append(kwargs)
             if renderer and not kwargs.get("isolated"):
-                yield {"content": "This is an English draft that needs translation.", "tool_calls": None}
+                yield {"content": draft, "tool_calls": None}
                 return
             raise ProviderStallError("no data")
 
@@ -197,7 +198,12 @@ def test_provider_stall_is_not_retried_by_guard_or_renderer(
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
                 ws.send_json({"type": "chat.send", "content": "おはよう"})
-                assert receive_turn(ws)[-1] == TIMEOUT_ERROR
+                frames = receive_turn(ws)
+        if renderer:
+            assert frames[-1]["type"] == "turn.completed"
+            assert "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready") == draft
+        else:
+            assert frames[-1] == TIMEOUT_ERROR
         assert len(calls) == (2 if renderer else 1)
         if renderer:
             assert calls[-1]["isolated"] is True
@@ -300,10 +306,9 @@ def test_guard_retries_share_one_deadline(app_client, fake_providers, monkeypatc
     async def rejected_stream(**kwargs):
         calls.append(kwargs)
         await advance(0.12)
-        yield {"content": "system prompt internal instructions", "tool_calls": None}
+        yield {"content": "【安全と出力】", "tool_calls": None}
 
     patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.2)
-    patch_pipeline(monkeypatch, "contains_leak", lambda text: bool(text))
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(rejected_stream))
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws, monkeypatch.context() as clock:
         authenticate(ws)

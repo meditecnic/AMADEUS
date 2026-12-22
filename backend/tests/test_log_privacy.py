@@ -55,6 +55,6 @@ async def test_rejected_model_response_and_memory_body_are_not_logged(monkeypatc
     )
     captured = capsys.readouterr()
     output = captured.out + captured.err + caplog.text
-    assert "high-confidence foreign" in output
+    assert "[LanguageRenderer] ok" in output
     for value in (private, private[:30], memory, session.api_key, "private-user-body-216"):
         assert value not in output

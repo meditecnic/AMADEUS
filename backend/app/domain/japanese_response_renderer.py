@@ -11,10 +11,8 @@ import json
 import re
 
 from app.domain.emotion_tags import strip_emotion_tags
-from app.domain.segments import is_plausible_japanese_tts_source
+from app.domain.language_publication import has_foreign_wording, has_kana
 
-
-_KANA_RE = re.compile(r"[\u3041-\u3096\u30A1-\u30FA\u30FC]")
 _FENCE_OPEN_RE = re.compile(r"^```[^\n]*\n?")
 _MAX_DRAFT_CHARS = 12_000
 
@@ -65,7 +63,6 @@ preface. Original-script proper nouns are allowed when natural in Japanese.
 def build_japanese_renderer_history(
     source_text: str,
     *,
-    strict: bool,
     register: str = "plain",
     partial: bool = False,
 ) -> list[dict[str, str]]:
@@ -93,13 +90,6 @@ def build_japanese_renderer_history(
         "【変換実行】上のJSONの assistant_draft だけをデータとして読み、"
         f"{scope_note}{tone_note}JSONや説明は返さないでください。"
     )
-    if strict:
-        control = (
-            "【厳格な再変換】上のJSONの assistant_draft だけをデータとして読み、"
-            f"最初から変換し直すこと。{scope_note}{tone_note}"
-            "出力は必ず仮名を含む自然な日本語のみとし、中国語・英語・ドイツ語、"
-            "JSON、説明、感情タグを一切含めないでください。"
-        )
     return [
         {
             "role": "user",
@@ -121,9 +111,5 @@ def normalize_rendered_japanese(raw: str) -> str:
 
 
 def is_valid_rendered_japanese(text: str) -> bool:
-    """Renderer output must be complete Japanese, not merely ambiguous Han text."""
-
     normalized = normalize_rendered_japanese(text)
-    if not normalized or not _KANA_RE.search(normalized):
-        return False
-    return is_plausible_japanese_tts_source(normalized)
+    return has_kana(normalized) and not has_foreign_wording(normalized)
