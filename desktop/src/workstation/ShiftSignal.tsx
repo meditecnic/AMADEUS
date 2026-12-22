@@ -15,7 +15,7 @@ import './ShiftSignal.css';
 export const SIGNAL_MS = { depart: 420, settle: { steins_gate: 680, beta: 780 } } as const;
 
 type Window = { at: number; ms: number };
-/** Colour split over the whole picture, or only towards its sides. */
+/** Colour split: over the whole picture going in, only at its two sides after landing. */
 type Split = Window & { px: number };
 /** A line of the picture out of place. */
 type Slip = Window & { top: number; h: number; px: number };
@@ -161,9 +161,9 @@ export function ShiftSignal({ mode, line }: {
           </filter>
         ))}
       </svg>
-      {score.splits.map(s => (
-        <i key={s.px} className="sig sig-split" style={{ ...play(s), backdropFilter: `url("#${splitId(s.px)}")` }} />
-      ))}
+      {score.splits.flatMap(s => (mode === 'depart' ? ['all'] : ['left', 'right']).map(part => (
+        <i key={`${s.px}${part}`} className="sig sig-split" data-part={part} style={{ ...play(s), backdropFilter: `url("#${splitId(s.px)}")` }} />
+      )))}
       {score.slips.map((s, i) => (
         <i key={i} className="sig sig-slip" style={{ ...play(s), top: `${s.top}%`, height: `${s.h}%`, backdropFilter: `url("#${slipId(s.px)}")` }} />
       ))}

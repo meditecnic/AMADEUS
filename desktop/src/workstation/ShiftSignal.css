@@ -3,10 +3,10 @@
 .worldline-shift > .shift-signal { z-index: auto; }
 .shift-signal > .sig { position: absolute; display: block; opacity: 0; animation: sig-hold 1ms steps(1, end); }
 .sig-split { inset: 0; }
-/* After landing only the sides are still out of register: the reading column and the header's meter are already clear. */
-.shift-signal[data-signal='settle'] > .sig-split {
-  mask-image: linear-gradient(90deg, #000, rgba(0, 0, 0, .6) 12%, transparent 24%, transparent 85%, rgba(0, 0, 0, .8) 91%, #000);
-}
+/* After landing only the sides are still out of register: the reading column and the header's meter are already clear,
+   and only what shows is filtered. */
+.sig-split[data-part='left'] { right: 76%; mask-image: linear-gradient(90deg, #000, rgba(0, 0, 0, .6) 50%, transparent); }
+.sig-split[data-part='right'] { left: 85%; mask-image: linear-gradient(270deg, #000, rgba(0, 0, 0, .8) 60%, transparent); }
 .sig-slip { left: 0; right: 0; }
 .shift-signal > .sig-arc { width: 10px; overflow: visible; }
 .sig-arc path { fill: none; stroke: currentColor; stroke-width: 1px; vector-effect: non-scaling-stroke; }
