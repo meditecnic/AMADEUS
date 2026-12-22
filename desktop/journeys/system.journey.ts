@@ -87,9 +87,25 @@ test.describe('worldline shift', () => {
         await page.getByRole('button', { name: `跃迁至 ${to}` }).click();
         const shift = page.getByRole('status', { name: `世界线跃迁：${to}` });
         await expect(shift).toBeVisible();
-        await expect(shift).toHaveCount(0, { timeout: 40_000 });
-        // Whatever is still settling neither covers the composer nor holds it back.
-        await app.composer().click({ timeout: 1000 });
+        // Whatever is still settling neither covers the composer nor holds it back. Read in the page the moment the
+        // shift leaves: how long a click takes from out here says more about the machine than about the page.
+        const composerAtLanding = await page.evaluate(() => new Promise((resolve) => {
+          const look = () => {
+            if (document.querySelector('[role="status"][aria-label^="世界线跃迁"]')) return;
+            watch.disconnect();
+            const composer = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="输入消息"]')!;
+            const box = composer.getBoundingClientRect();
+            resolve({
+              onTop: document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2) === composer,
+              enabled: !composer.disabled,
+            });
+          };
+          const watch = new MutationObserver(look);
+          watch.observe(document.body, { childList: true, subtree: true });
+          look();
+        }));
+        expect(composerAtLanding).toEqual({ onTop: true, enabled: true });
+        await app.composer().click();
         await page.keyboard.type('到了');
         await expect(app.composer()).toHaveValue('到了');
         await expect(page.getByRole('button', { name: new RegExp(`^${target}`) })).toBeVisible();
