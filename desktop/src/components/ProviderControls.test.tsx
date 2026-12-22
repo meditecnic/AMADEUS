@@ -113,23 +113,68 @@ describe('ProviderControls', () => {
     const { rerender } = render(<ProviderControls {...props} activeModelId={m3.id} />);
     const toggle = screen.getByRole('switch', { name: '思考' });
     expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(toggle).toHaveTextContent('思考：on');
     fireEvent.click(toggle);
     expect(onThinkingChange).toHaveBeenCalledWith('disabled');
 
     rerender(<ProviderControls {...props} activeModelId={m4.id} />);
     expect(screen.queryByRole('switch', { name: '思考' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    for (const name of ['低', '中', '高', '很高', '最高']) {
+    for (const name of ['low', 'medium', 'high', 'xhigh', 'max']) {
       expect(screen.getByRole('option', { name })).toBeInTheDocument();
     }
-    expect(screen.queryByRole('option', { name: '关' })).toBeNull();
+    expect(screen.queryByRole('option', { name: 'off' })).toBeNull();
 
     fireEvent.keyDown(screen.getByRole('listbox', { name: '思考' }), { key: 'Escape' });
-    rerender(<ProviderControls {...props} models={[flashModel]} activeModelId={flashModel.id}
-      thinkingValue="disabled" lastEnabledThinking="max" />);
+    rerender(<ProviderControls {...props} models={[flashModel]} activeModelId={flashModel.id} thinkingValue="disabled" />);
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：off');
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
-    fireEvent.click(screen.getByRole('button', { name: '恢复上次档位' }));
-    expect(onThinkingChange).toHaveBeenLastCalledWith('max');
+    expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '恢复上次档位' })).toBeNull();
+  });
+
+  it('opens the level slip from the word beside the name and closes it from the word, Esc, or focus moving on', () => {
+    render(
+      <div>
+        <ProviderControls
+          providers={providers} activeProviderId="deepseek" activeModelId="deepseek-v4-flash" models={[flashModel]}
+          disabled={false} loadingModels={false} thinkingValue="high" onProviderChange={vi.fn()} onModelChange={vi.fn()}
+          onThinkingChange={vi.fn()} onRefreshModels={vi.fn()} onConfigureCredential={vi.fn()}
+        />
+        <button type="button">elsewhere</button>
+      </div>,
+    );
+    const word = screen.getByRole('button', { name: '思考' });
+    fireEvent.click(word);
+    expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
+    fireEvent.click(word);
+    expect(word).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(word);
+    fireEvent.keyDown(screen.getByRole('listbox', { name: '思考' }), { key: 'Escape' });
+    expect(word).toHaveAttribute('aria-expanded', 'false');
+    expect(word).toHaveFocus();
+
+    fireEvent.click(word);
+    fireEvent.blur(screen.getByRole('listbox', { name: '思考' }), { relatedTarget: screen.getByRole('button', { name: 'elsewhere' }) });
+    expect(word).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('shows no level for a model whose control is not native: no prompt-guided stand-in', () => {
+    const guided: ModelCatalogEntry = {
+      ...openAiModel, id: 'guided', display_name: 'Guided',
+      thinking_control: { ...openAiModel.thinking_control!, native: false },
+    };
+    render(
+      <ProviderControls
+        providers={[{ ...providers[1], configured: true, default_model: guided.id, default_model_capability: guided }]}
+        activeProviderId="openai" activeModelId={guided.id} models={[guided]} disabled={false} loadingModels={false}
+        thinkingValue="high" onProviderChange={vi.fn()} onModelChange={vi.fn()} onThinkingChange={vi.fn()}
+        onRefreshModels={vi.fn()} onConfigureCredential={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: '思考' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: '思考' })).toBeNull();
   });
 
   it('routes provider, model, refresh, and credential actions', () => {
@@ -283,16 +328,15 @@ describe('ProviderControls', () => {
       />
     );
 
-    // The levels are said in words: 思考：中, not 推理强度 · MEDIUM.
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：中');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：medium');
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
     expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
-    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['关', '低', '中', '高', '很高', '最高']);
-    fireEvent.click(screen.getByRole('option', { name: '最高' }));
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual(['off', 'low', 'medium', 'high', 'xhigh', 'max']);
+    fireEvent.click(screen.getByRole('option', { name: 'max' }));
     expect(onThinkingChange).toHaveBeenCalledWith('max');
   });
 
-  it('carries the thinking slider for the model in use only while its own connection is looked at (Sol on #178)', () => {
+  it('keeps the thinking level out of the model deck: it is set from its own key beside the name (U 12-21)', () => {
     const onThinkingChange = vi.fn();
     render(
       <ProviderControls
@@ -311,14 +355,9 @@ describe('ProviderControls', () => {
       />
     );
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    const rail = screen.getByRole('group', { name: '连接' });
-    expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
-    // Looking at another connection's models: no slider that would still set the model in use.
-    fireEvent.click(within(rail).getByRole('button', { name: 'OpenAI-compatible' }));
+    expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
     expect(screen.queryByRole('listbox', { name: '思考' })).toBeNull();
-    // Back on the connection in use, it is there again.
-    fireEvent.click(within(rail).getByRole('button', { name: /DeepSeek/ }));
-    expect(screen.getByRole('listbox', { name: '思考' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：high');
     expect(onThinkingChange).not.toHaveBeenCalled();
   });
 
@@ -358,7 +397,7 @@ describe('ProviderControls', () => {
       />
     );
 
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：high');
     // The note is a workstation tip on hover/focus and stays available to assistive tech as a description.
     expect(screen.getByRole('button', { name: '思考' })).toHaveAttribute('aria-description', '回答前想多久：档位越高越仔细，也越慢。');
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
@@ -494,7 +533,7 @@ describe('ProviderControls', () => {
     const thinkingBtn = screen.getByRole('button', { name: '思考' });
     expect(thinkingBtn).toBeEnabled();
     fireEvent.click(thinkingBtn);
-    fireEvent.click(screen.getByRole('option', { name: '低' }));
+    fireEvent.click(screen.getByRole('option', { name: 'low' }));
     expect(onThinkingChange).toHaveBeenCalledWith('low');
 
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
@@ -599,10 +638,9 @@ describe('ProviderControls', () => {
     // A healthy refresh says nothing.
     expect(screen.queryByText('已刷新')).toBeNull();
     const trigger = screen.getByRole('button', { name: '模型' });
-    // The provider's mark, the name and ▾, and nothing else.
     expect(trigger.querySelector('.ws2-pmark')).toHaveAttribute('aria-hidden', 'true');
     expect(trigger.querySelector('.name')).toHaveTextContent(/^DeepSeek-V4\.1-Flash$/);
-    expect(trigger.querySelector('.name')?.nextElementSibling).toHaveTextContent(/^▾$/);
+    expect(trigger.querySelector('.name')?.nextElementSibling).toBeNull();
     // The request ID is a tip on the key, never part of its name.
     expect(trigger).toHaveAttribute('aria-description', 'DeepSeek-V4.1-Flash\ndeepseek-flash');
     fireEvent.click(trigger);
@@ -682,7 +720,7 @@ describe('ProviderControls', () => {
     expect(modelOptionLabel({ ...flashModel, display_name: 'deepseek-next', lifecycle: 'unverified' })).toBe('deepseek-next');
   });
 
-  it('renders a plain model without thinking placeholder and keeps model name adjacent to ▾ for both plain and thinking models', () => {
+  it('renders a plain model without a thinking placeholder, and puts the level of a thinking model right after its name', () => {
     const plainModel: ModelCatalogEntry = {
       ...openAiModel,
       id: 'plain-model',
@@ -707,9 +745,7 @@ describe('ProviderControls', () => {
     );
     expect(screen.queryByRole('button', { name: '思考' })).toBeNull();
     expect(container.querySelector('.reasoning-unavailable, .reasoning-compact')).toBeNull();
-    const plainTrigger = screen.getByRole('button', { name: '模型' });
-    expect(plainTrigger.querySelector('.name')).toHaveTextContent(/^Plain Model$/);
-    expect(plainTrigger.querySelector('.name')?.nextElementSibling).toHaveTextContent(/^▾$/);
+    expect(screen.getByRole('button', { name: '模型' }).querySelector('.name')).toHaveTextContent(/^Plain Model$/);
 
     rerender(
       <ProviderControls
@@ -727,7 +763,9 @@ describe('ProviderControls', () => {
         onConfigureCredential={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：高');
+    const level = screen.getByRole('button', { name: '思考' });
+    expect(level).toHaveTextContent('思考：high');
+    expect(screen.getByRole('button', { name: '模型' }).compareDocumentPosition(level) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     rerender(
       <ProviderControls
         providers={[{ ...providers[1], configured: true, default_model: openAiModel.id, default_model_capability: openAiModel }]}
@@ -744,6 +782,6 @@ describe('ProviderControls', () => {
         onConfigureCredential={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：很高');
+    expect(screen.getByRole('button', { name: '思考' })).toHaveTextContent('思考：xhigh');
   });
 });

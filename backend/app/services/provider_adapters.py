@@ -13,7 +13,7 @@ from weakref import WeakKeyDictionary
 import httpx
 
 from app.security.prompt import compression_system_prompt
-from app.services.model_catalog import model_catalog
+from app.services.model_catalog import is_commandcode, model_catalog
 from app.services.model_usage import usage_call
 from app.services.model_headers import model_headers
 from app.services.model_response import visible_model_stream, visible_model_text
@@ -155,7 +155,7 @@ class OpenAICompatibleAdapter(LLMInterface):
     ) -> None:
         model = payload["model"]
         meta = model_catalog.metadata_for(self.provider_id, model, self.base_url)
-        provider = meta.provider if meta else self.provider_id
+        provider = "commandcode" if is_commandcode(self.base_url) else meta.provider if meta else self.provider_id
         control = model_catalog.control_for(self.provider_id, model, self.base_url)
         if not model_catalog.supports_tools(self.provider_id, model, self.base_url):
             payload.pop("tools", None)

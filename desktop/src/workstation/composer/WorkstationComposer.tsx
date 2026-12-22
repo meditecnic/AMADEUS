@@ -17,7 +17,6 @@ import {
   useCapabilities,
   type CapabilityManifest,
 } from '../capabilities';
-import { CapabilityMarks } from '../CapabilityHints';
 import { TextFieldMenu } from '../menus';
 import { SendKey } from '../SendKey';
 import type { Stage2 } from '../stage2/source';
@@ -754,7 +753,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         onSubmit={handleSend}
         preview={composerPreview}
         voiceScope={voiceScope}
-        abilities={<CapabilityMarks capabilities={capabilities} onOpen={onOpenConnections} />}
         field={(
           <TextFieldMenu fieldRef={draft.composerRef}>
             <textarea
@@ -850,7 +848,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
               discoveryStatus={providerRuntime.modelsDiscoveryStatus}
               thinkingValue={providerRuntime.thinkingValue}
               thinkingConfirmed={Boolean(providerRuntime.liveRuntime)}
-              lastEnabledThinking={providerRuntime.lastEnabledThinking}
               alert={providerRuntime.modelAlert}
               onProviderChange={handleProviderChange}
               onModelChange={handleModelChange}

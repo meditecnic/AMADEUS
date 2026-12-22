@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from './Workstation';
 import { resetCapabilities } from '../workstation/capabilities';
@@ -678,7 +678,15 @@ describe('[673] what one login leaves behind for the next', () => {
     }));
   }
 
-  const abilities = () => screen.getByRole('button', { name: '能力' }).getAttribute('aria-description') ?? '';
+  const abilities = async () => {
+    if (!screen.queryByRole('list', { name: '能力' })) {
+      fireEvent.click(screen.getByRole('button', { name: /^系统设置/ }));
+      fireEvent.click(within(screen.getByRole('navigation', { name: '系统菜单' })).getByRole('button', { name: /^连接/ }));
+    }
+    await flush(50);
+    const list = screen.getByRole('list', { name: '能力' });
+    return within(list).getAllByRole('listitem').find((item) => item.textContent?.startsWith('读文件'))?.textContent ?? '';
+  };
 
   const unlockedWorkstation = () => (
     <Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} entrance="done" />
@@ -692,7 +700,7 @@ describe('[673] what one login leaves behind for the next', () => {
     const first = render(unlockedWorkstation());
     await flush(50);
     expect(capabilityRequests).toBe(1);
-    expect(abilities()).toContain('读文件：能用');
+    expect(await abilities()).toContain('读文件能用');
     first.unmount();
 
     ocrReady = false;
@@ -705,7 +713,7 @@ describe('[673] what one login leaves behind for the next', () => {
     await flush(50);
 
     expect(capabilityRequests).toBe(2);
-    expect(abilities()).not.toContain('读文件：能用');
+    expect(await abilities()).not.toContain('读文件能用');
   });
 
   it('does not write the model shelf from a provider list that arrives after the workstation is gone', async () => {

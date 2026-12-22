@@ -69,7 +69,6 @@ export interface ProviderRuntimeController {
   confirmedRuntimeRef: MutableRefObject<(SessionRuntime & { scope: string }) | null>;
   reasoningEffort: string | null;
   thinkingValue: string | null;
-  lastEnabledThinking: string | null;
   credentialChecked: boolean;
   setCredentialChecked: (checked: boolean) => void;
   initialSynced: boolean;
@@ -817,7 +816,6 @@ export function useProviderRuntime({
   const thinkingValue = thinkingWant && thinkingWant.providerId === activeProviderId && thinkingWant.model === activeModelId
     ? thinkingWant.value
     : reasoningEffort;
-  const lastEnabledThinking = readStoredThinking(activeProviderId, activeModelId, true);
 
   return {
     providers,
@@ -842,7 +840,6 @@ export function useProviderRuntime({
     confirmedRuntimeRef,
     reasoningEffort,
     thinkingValue,
-    lastEnabledThinking,
     credentialChecked,
     setCredentialChecked,
     initialSynced,

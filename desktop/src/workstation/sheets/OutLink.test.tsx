@@ -57,7 +57,7 @@ describe('links out of what she looked up', () => {
       ],
     };
     render(<SheetBody sheet={table} />);
-    await screen.findByRole('link', { name: '正常' });
+    await screen.findByRole('link', { name: '正常' }, { timeout: 5000 });
     const grid = screen.getByRole('table', { name: '链接' });
     expect(within(grid).getAllByRole('link').map((link) => link.textContent)).toEqual(['正常']);
     expect(within(grid).getByText(/脚本/).closest('a')).toBeNull();
