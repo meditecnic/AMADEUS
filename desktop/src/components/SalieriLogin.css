@@ -42,7 +42,7 @@
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
-.sl-root.reduced { transition: opacity .3s ease; }
+.sl-root.reduced { transition: opacity var(--dur-reduced-fade, 120ms) ease; }
 .sl-root.reduced.exiting { opacity: 0; pointer-events: none; }
 .sl-root.exiting:not(.reduced) { cursor: pointer; }
 

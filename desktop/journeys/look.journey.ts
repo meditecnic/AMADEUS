@@ -130,6 +130,39 @@ test.describe('look and motion in the real browser', () => {
     expect((await motion.take()).filter((m) => /breathe/.test(m.name))).toEqual([]);
   });
 
+  test('reduced motion: login exit fades in at most 120 ms and sent user messages do not fly in', async ({ page, app }) => {
+    const motion = await recordMotion(page);
+    await page.addInitScript(() => {
+      const transforms: Array<{ transform: string; text: string }> = [];
+      (window as unknown as { __transforms: typeof transforms }).__transforms = transforms;
+      const start = () => {
+        new MutationObserver((records) => {
+          for (const rec of records) {
+            const el = rec.target as HTMLElement;
+            const transform = el.style?.transform ?? '';
+            if (transform && transform !== 'none') {
+              transforms.push({ transform, text: (el.textContent ?? '').trim().slice(0, 40) });
+            }
+          }
+        }).observe(document.documentElement, { subtree: true, attributes: true, attributeFilter: ['style'] });
+      };
+      if (document.documentElement) start();
+      else document.addEventListener('DOMContentLoaded', start, { once: true });
+    });
+
+    await app.enter('streaming');
+    const loginTransitions = (await motion.take()).filter((m) => m.kind === 'transition' && m.name === 'opacity');
+    expect(loginTransitions.length).toBeGreaterThan(0);
+    expect(loginTransitions.filter((m) => m.duration > 120), 'login fade-out longer than 120 ms under reduced motion').toEqual([]);
+
+    await page.evaluate(() => { (window as unknown as { __transforms: unknown[] }).__transforms.length = 0; });
+    await app.send('减少动态发送测试');
+    await expect(page.getByRole('article').filter({ hasText: '减少动态发送测试' })).toBeVisible();
+    const sentTransforms = await page.evaluate(() => (window as unknown as { __transforms: Array<{ transform: string; text: string }> }).__transforms);
+    const spatial = sentTransforms.filter((entry) => entry.text.includes('减少动态发送测试'));
+    expect(spatial, 'sent user message animated in space under reduced motion').toEqual([]);
+  });
+
   test.describe('with full motion', () => {
     test.use({ reducedMotion: 'no-preference' });
 

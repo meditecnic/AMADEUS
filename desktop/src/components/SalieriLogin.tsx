@@ -355,7 +355,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
   // Reduced motion: a short opacity fade only, with a fallback in case transitionend never arrives.
   useEffect(() => {
     if (!exiting || !reduced) return;
-    const id = window.setTimeout(() => cue('gone'), 400);
+    const id = window.setTimeout(() => cue('gone'), 180);
     return () => window.clearTimeout(id);
   }, [exiting, reduced]);
 

@@ -212,10 +212,11 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
   useLayoutEffect(() => {
     const origin = sendOriginRef.current;
     if (!origin || !localSendId) return;
+    sendOriginRef.current = null;
+    if (reducedMotion) return;
     const text = viewportRef.current
       ?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(localSendId)}"] .ws2-user-text`);
     if (!text) return;
-    sendOriginRef.current = null;
     const range = document.createRange();
     range.selectNodeContents(text);
     const box = range.getClientRects()[0] ?? text.getBoundingClientRect();
@@ -224,7 +225,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     if (Math.abs(dx) + Math.abs(dy) < 2) return;
     const rise = animate(text, { x: [dx, 0], y: [dy, 0], opacity: [0.35, 1] }, wsTransition(worldline, 'panel'));
     return () => rise.complete();
-  }, [localSendId, worldline]);
+  }, [localSendId, worldline, reducedMotion]);
 
   useEffect(() => {
     if (status !== 'READY' || sessionState === 'rejected'
