@@ -7,7 +7,7 @@ import re
 from collections.abc import AsyncGenerator, Callable, Iterator
 from contextlib import aclosing
 from functools import wraps
-from typing import Any, ParamSpec
+from typing import Any, Literal, ParamSpec, overload
 
 _OPEN = "<think>"
 _CLOSE = "</think>"
@@ -31,6 +31,15 @@ class _LeadingReasoning:
         self._opened_in_prompt = opened_in_prompt
         self._plain = plain
 
+    @overload
+    def feed(self, content: str, *, final: Literal[True]) -> tuple[bool, str]: ...
+
+    @overload
+    def feed(self, content: str, *, final: Literal[False] = False) -> tuple[bool, str] | None: ...
+
+    @overload
+    def feed(self, content: str, *, final: bool = False) -> tuple[bool, str] | None: ...
+
     def feed(self, content: str, *, final: bool = False) -> tuple[bool, str] | None:
         """Return (paired block found, following text) once the prefix is resolved."""
         self._seen += content
@@ -47,6 +56,15 @@ class _LeadingReasoning:
             if not scan._backticks:
                 return result
             plain.add(scan._span)
+
+    @overload
+    def _advance(self, content: str, *, final: Literal[True]) -> tuple[bool, str]: ...
+
+    @overload
+    def _advance(self, content: str, *, final: Literal[False]) -> tuple[bool, str] | None: ...
+
+    @overload
+    def _advance(self, content: str, *, final: bool) -> tuple[bool, str] | None: ...
 
     def _advance(self, content: str, *, final: bool) -> tuple[bool, str] | None:
         text = self._tail + content
@@ -69,8 +87,8 @@ class _LeadingReasoning:
         while match := _SPECIAL.search(text, offset):
             index = match.start()
             offset = index + 1
-            if text[index] == "`":
-                end = _BACKTICKS.match(text, index).end()
+            if backticks := _BACKTICKS.match(text, index):
+                end = backticks.end()
                 if end == len(text) and not final:
                     self._tail = text[index:]
                     return None

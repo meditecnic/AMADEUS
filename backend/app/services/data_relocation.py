@@ -1,8 +1,10 @@
 """Process-local admission barrier: drain admitted work before copying data."""
 import asyncio
+from collections.abc import Awaitable, Callable
 import contextvars
 from dataclasses import dataclass
 import json
+from typing import TypeVar
 
 import anyio
 
@@ -11,13 +13,15 @@ from starlette.types import Send
 
 from app import db
 
+_T = TypeVar("_T")
+
 _root = None
 _event = None
 _tasks = {}
 _sockets = {}
 _thread_work = set()
-pause_background = None
-resume_background = None
+pause_background: Callable[[], Awaitable[None]] | None = None
+resume_background: Callable[[], Awaitable[None]] | None = None
 
 
 def reset():
@@ -41,7 +45,9 @@ def abort():
     _event.clear()
 
 
-def submit_thread_work(function, *args):
+def submit_thread_work(
+    function: Callable[..., _T], *args: object
+) -> asyncio.Future[_T]:
     """Register a filesystem job so relocation can drain its executor future."""
     work = asyncio.get_running_loop().run_in_executor(None, contextvars.copy_context().run, function, *args)
     _thread_work.add(work)
@@ -55,7 +61,7 @@ def submit_thread_work(function, *args):
     return work
 
 
-async def run_in_thread(function, *args):
+async def run_in_thread(function: Callable[..., _T], *args: object) -> _T:
     """Keep the executor future until work finishes, even if its caller cancels."""
     work = submit_thread_work(function, *args)
     # Cancelling asyncio.wait cancels only its waiter, not the actual executor work.
