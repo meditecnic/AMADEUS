@@ -4,7 +4,9 @@ import asyncio
 import copy
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Protocol
 from weakref import WeakValueDictionary
 
 from app.db import normalize_worldline
@@ -43,15 +45,19 @@ def _last_id(rows: list[dict]) -> int:
     return max((int(row["id"]) for row in rows if row.get("id")), default=0)
 
 
+class _ErasableState(Protocol):
+    erasure_pending: bool
+
+
 @dataclass(eq=False)
 class SlotEntry:
     slot: ConversationSlot
     kind: str
     connection_id: str | None
     task: asyncio.Task | None = None
-    state: object | None = None
+    state: _ErasableState | None = None
     children: set = field(default_factory=set)
-    on_seal: object | None = None
+    on_seal: Callable[[], object] | None = None
     released: bool = False
     replied: bool = False
 

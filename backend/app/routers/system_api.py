@@ -5,7 +5,14 @@ from typing import TYPE_CHECKING, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from app.db import checkpoint_erased, normalize_identity_mode, normalize_worldline, validate_schema
+from app.db import (
+    IdentityMode,
+    Worldline,
+    checkpoint_erased,
+    normalize_identity_mode,
+    normalize_worldline,
+    validate_schema,
+)
 from app.services.memory import memory_service
 from app.services.soul_engine import soul_engine
 from app.services.diagnostics import diagnostic_runtime
@@ -104,9 +111,10 @@ async def delete_search_credential(
 ):
     credential_store.delete(SEARCH_CREDENTIAL_BY_PROVIDER[provider])
     if search_service.get_active_provider() == provider:
-        replacement = next((item for item in search_service.keyed_order() if item in LEGACY_PROVIDERS), None)
-        if replacement is not None:
-            search_service.promote(replacement)
+        for item in search_service.keyed_order():
+            if item in LEGACY_PROVIDERS:
+                search_service.promote(item)
+                break
     search_service.credentials_changed()
     return await _credential_result(provider)
 
@@ -239,8 +247,8 @@ async def memory_facts_ledger(
     """v11 scoped active stable facts (S3a) with bounded offset pagination (S3F-2B)."""
     session_id = _require_session_id(session_id)
     wl, mode = _validate_memory_scope(worldline, identity_mode)
-    created_from = _parse_created_time("created_from", created_from)
-    created_to = _parse_created_time("created_to", created_to)
+    parsed_from = _parse_created_time("created_from", created_from)
+    parsed_to = _parse_created_time("created_to", created_to)
     from app.services.memory_v11.contracts import MemoryValidationError
     from app.services.memory_v11.repository import list_active_stable_facts_page
 
@@ -254,8 +262,8 @@ async def memory_facts_ledger(
             query=query,
             topic_id=topic_id,
             pinned_only=pinned_only,
-            created_from=created_from,
-            created_to=created_to,
+            created_from=parsed_from,
+            created_to=parsed_to,
             limit=lim,
             offset=off,
         )
@@ -351,7 +359,7 @@ def _memory_error_response(exc: MemoryValidationError) -> HTTPException:
 
 def _validate_memory_scope(
     worldline: str | None, identity_mode: str | None
-) -> tuple[str, str]:
+) -> tuple[Worldline, IdentityMode]:
     """Canonical 422 envelopes for scope normalization (never bare strings).
 
     The v11 lifecycle/presentation/topic routes require EXPLICIT scope:
@@ -914,8 +922,8 @@ async def list_memory_experiences(
     from app.services.memory_v11.experiences import list_experiences
 
     wl, mode = _validate_memory_scope(worldline, identity_mode)
-    created_from = _parse_created_time("created_from", created_from)
-    created_to = _parse_created_time("created_to", created_to)
+    parsed_from = _parse_created_time("created_from", created_from)
+    parsed_to = _parse_created_time("created_to", created_to)
     sid = _require_session_id(session_id)
     lim = _parse_pagination_param("limit", limit, 20, 1, 100)
     off = _parse_pagination_param("offset", offset, 0, 0, None)
@@ -926,8 +934,8 @@ async def list_memory_experiences(
             identity_mode=mode,
             query=query,
             pinned_only=pinned_only,
-            created_from=created_from,
-            created_to=created_to,
+            created_from=parsed_from,
+            created_to=parsed_to,
             limit=lim,
             offset=off,
         )

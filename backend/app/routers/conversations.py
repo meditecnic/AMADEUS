@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
@@ -29,6 +30,7 @@ from app.services.conversation_erasure import (
 from app.services.conversation_slots import commit_lock, registry
 from app.services.conversations import (
     ConversationNotFound,
+    ConversationRecord,
     IdentityModeImmutableError,
     conversation_service,
 )
@@ -47,7 +49,7 @@ def _conflict(code: str) -> HTTPException:
 
 
 async def _settle_foreground(conversation_id: str, session_id: str, worldline: str, *,
-                             deleted: dict | None, neighbor: str | None) -> None:
+                             deleted: ConversationRecord | None, neighbor: str | None) -> None:
     if deleted is None:
         epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
         registry.set_content_epoch(worldline, session_id, conversation_id, epoch)
@@ -138,7 +140,7 @@ class ErasurePhase:
         return self.request is not None and request["request_id"] == self.request["request_id"]
 
 
-async def _store_and_erase(slot, checking: str, record: dict, work, settled, *, replacement=None):
+async def _store_and_erase(slot, checking: str, record: Mapping[str, object], work, settled, *, replacement=None):
     worldline, session_id, conversation_id = slot.key
     phase = ErasurePhase()
 
@@ -183,14 +185,14 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled, *, 
                 spawn_settle(settle_conversation(worldline, session_id, conversation_id))
             raise _conflict("conversation_erasure_pending") from None
         except Exception as exc:
-            if phase.name == "checking":
+            if phase.request is None:
                 slot.seals.discard(checking)
                 raise
             logger.warning("[Erasure] outcome unknown (%s); finishing in the background", type(exc).__name__)
             finish_later(phase.request)
             raise _conflict("conversation_erasure_pending") from None
         except BaseException:
-            if phase.name == "checking":
+            if phase.request is None:
                 slot.seals.discard(checking)
             else:
                 finish_later(phase.request)
@@ -200,13 +202,13 @@ async def _store_and_erase(slot, checking: str, record: dict, work, settled, *, 
         except Exception as exc:
             logger.warning("[Erasure] could not settle after erasing (%s); retrying in the background",
                            type(exc).__name__)
-            if phase.name == "stored":
+            if phase.name == "stored" and phase.request is not None:
                 finish_later(phase.request)
             else:
                 slot.seals.discard(checking)
             return result
         slot.seals.discard(checking)
-        if phase.name == "stored":
+        if phase.name == "stored" and phase.request is not None:
             slot.seals.discard(seal_reason(phase.request))
     return result
 
@@ -616,10 +618,13 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
             raise _conflict("stale_message")
         epoch = await models.get_conversation_content_epoch(session_id, wl, conversation_id)
         session = sessions.get(session_id)
-        if not session or session.protocol_version < 2 or not session.turn_queue.channel:
+        if not session or session.protocol_version < 2:
             raise _not_open()
         queue = session.turn_queue
-        owner, outbox = queue.channel
+        channel = queue.channel
+        if not channel:
+            raise _not_open()
+        owner, outbox = channel
         binding = session.foreground.binding(owner)
         if not binding or (binding.worldline, binding.conversation_id) != (wl, conversation_id):
             raise _conflict("stale_message")

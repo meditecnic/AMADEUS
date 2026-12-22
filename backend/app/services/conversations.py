@@ -7,10 +7,13 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from itertools import chain, repeat
+from typing import NotRequired, TypedDict
 
 from app.db import (
     DEFAULT_IDENTITY_MODE,
     DEFAULT_DB_BUDGET_SECONDS,
+    IdentityMode,
+    Worldline,
     default_conversation_id,
     get_db,
     normalize_identity_mode,
@@ -33,21 +36,49 @@ class IdentityModeImmutableError(ValueError):
     """identity_mode cannot be changed after conversation creation (Q21)."""
 
 
+class ConversationRecord(TypedDict):
+    id: str
+    session_id: str
+    title: str
+    title_source: str
+    is_default: bool
+    is_pinned: bool
+    provider_id: str | None
+    model_id: str | None
+    identity_mode: IdentityMode
+    identity_acknowledged: bool
+    created_at: str
+    updated_at: str
+    last_active_at: str
+    worldline: Worldline
+    is_selected: NotRequired[bool]
+
+
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _record(row, worldline: str) -> dict[str, object]:
+def _record(row, worldline: str) -> ConversationRecord:
     result = dict(row)
-    result["is_default"] = bool(result["is_default"])
-    result["is_pinned"] = bool(result["is_pinned"])
-    result["worldline"] = normalize_worldline(worldline)
     # Pre-v4 rows should not appear after migration; default for safety.
     mode = result.get("identity_mode") or DEFAULT_IDENTITY_MODE
-    result["identity_mode"] = normalize_identity_mode(str(mode))
-    # IDENTITY-ACK-01: pre-v7 rows default to "never explained" (False).
-    result["identity_acknowledged"] = bool(result.get("identity_acknowledged") or 0)
-    return result
+    return {
+        "id": str(result["id"]),
+        "session_id": str(result["session_id"]),
+        "title": str(result["title"]),
+        "title_source": str(result["title_source"]),
+        "is_default": bool(result["is_default"]),
+        "is_pinned": bool(result["is_pinned"]),
+        "provider_id": result.get("provider_id"),
+        "model_id": result.get("model_id"),
+        "identity_mode": normalize_identity_mode(str(mode)),
+        # IDENTITY-ACK-01: pre-v7 rows default to "never explained" (False).
+        "identity_acknowledged": bool(result.get("identity_acknowledged") or 0),
+        "created_at": str(result["created_at"]),
+        "updated_at": str(result["updated_at"]),
+        "last_active_at": str(result["last_active_at"]),
+        "worldline": normalize_worldline(worldline),
+    }
 
 _REPAIR_DELAYS = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0)
 _REPAIR_MAX_DELAY = 30.0
@@ -66,7 +97,7 @@ class ConversationService:
         provider_id: str | None = None,
         model_id: str | None = None,
         identity_mode: str | None = None,
-    ) -> dict[str, object]:
+    ) -> ConversationRecord:
         wl = normalize_worldline(worldline)
         mode = normalize_identity_mode(identity_mode)
         conversation_id = str(uuid.uuid4())
@@ -94,7 +125,7 @@ class ConversationService:
             await db.close()
         return await self.require_owned(conversation_id, session_id, wl)
 
-    async def get_or_create_default(self, session_id: str, worldline: str) -> dict[str, object]:
+    async def get_or_create_default(self, session_id: str, worldline: str) -> ConversationRecord:
         wl = normalize_worldline(worldline)
         db = await get_db(wl, "history")
         try:
@@ -150,7 +181,7 @@ class ConversationService:
         worldline: str,
         *,
         budget: float = DEFAULT_DB_BUDGET_SECONDS,
-    ) -> dict[str, object]:
+    ) -> ConversationRecord:
         wl = normalize_worldline(worldline)
         db = await get_db(wl, "history", budget=budget)
         try:
@@ -197,7 +228,7 @@ class ConversationService:
         worldline: str,
         *,
         query: str | None = None,
-    ) -> list[dict[str, object]]:
+    ) -> list[ConversationRecord]:
         wl = normalize_worldline(worldline)
         await self.get_selected(session_id, wl)
         db = await get_db(wl, "history")
@@ -228,7 +259,7 @@ class ConversationService:
         session_id: str,
         worldline: str,
         changes: dict[str, object],
-    ) -> dict[str, object]:
+    ) -> ConversationRecord:
         wl = normalize_worldline(worldline)
         await self.require_owned(conversation_id, session_id, wl)
         if "identity_mode" in changes:
@@ -283,7 +314,7 @@ class ConversationService:
         title: str,
         *,
         expected_erasure: int,
-    ) -> dict[str, object]:
+    ) -> ConversationRecord:
         wl = normalize_worldline(worldline)
         clean = title.strip()
         if not clean:
@@ -313,7 +344,7 @@ class ConversationService:
         api_key: str,
         provider_snapshot,
         expected_erasure: int | None = None,
-    ) -> dict[str, object]:
+    ) -> ConversationRecord:
         record = await self.require_owned(conversation_id, session_id, worldline)
         if record["title_source"] == "manual":
             return record
@@ -506,7 +537,7 @@ class ConversationService:
         finally:
             await db.close()
 
-    async def _replacement(self, session_id: str, worldline: str) -> dict[str, object] | None:
+    async def _replacement(self, session_id: str, worldline: str) -> ConversationRecord | None:
         from app.services.conversation_slots import registry
 
         history = await get_db(worldline, "history")
@@ -525,7 +556,7 @@ class ConversationService:
                 return _record(row, worldline)
         return None
 
-    async def read_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
+    async def read_selected(self, session_id: str, worldline: str) -> ConversationRecord | None:
         wl = normalize_worldline(worldline)
         row = await self._selection(session_id, wl)
         if row is None or not row["conversation_id"]:
@@ -535,7 +566,7 @@ class ConversationService:
         except ConversationNotFound:
             return None
 
-    async def get_selected(self, session_id: str, worldline: str) -> dict[str, object] | None:
+    async def get_selected(self, session_id: str, worldline: str) -> ConversationRecord | None:
         wl = normalize_worldline(worldline)
         for _attempt in range(3):
             row = await self._selection(session_id, wl)

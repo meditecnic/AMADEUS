@@ -1,17 +1,20 @@
 import asyncio
+from collections.abc import Callable
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from starlette.background import BackgroundTask
 import sqlite3
-from typing import Literal
+from typing import Literal, TypeVar
 
 from app.services import backups, data_relocation
 
 router = APIRouter(prefix="/api/data")
 
+_T = TypeVar("_T")
 
-async def _call(function, *args):
+
+async def _call(function: Callable[..., _T], *args: object) -> _T:
     try:
         return await data_relocation.run_in_thread(function, *args)
     except backups.BackupError as exc:
