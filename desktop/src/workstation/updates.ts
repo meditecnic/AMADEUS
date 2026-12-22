@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react';
 import { inShell, shellVersion } from './shell';
 
 /*
- * Checking for a new version (amadeus-ops design/20261108-ui-inventory.md §2.12): once, quietly, after login, and on
+ * Checking for a new version: once, quietly, after login, and on
  * demand from 关于. One store for the app, so the header's mark and the page agree. In the installed app it is the
  * shell's updater (GitHub Releases' latest.json, signed); on the design mock it is the dev server's /__mock/update,
  * which plays the same states; anywhere else (a dev build in a browser, the tests) there is nothing to ask.

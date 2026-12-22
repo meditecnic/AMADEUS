@@ -8,7 +8,7 @@ python backend/evals/run_v02.py --suite baseline --baseline-group core
 python backend/evals/run_v02.py --suite baseline --baseline-group security
 ```
 
-默认全跑离线脚本化对照。用 `--output` 指向工程仓外的新目录可保存逐样本 `samples.jsonl` 和 `summary.json`。CI 只上传脚本化摘要。模型输出和盲评包使用派单指定的本机产物目录。
+默认全跑离线脚本化对照。用 `--output` 指向工程仓外的新目录可保存逐样本 `samples.jsonl` 和 `summary.json`。CI 只上传脚本化摘要。模型输出和盲评包只存在本机，不进仓。
 
 应用只在新建临时数据目录中导入。搜索执行器、模型输出、字幕翻译和嵌入在离线模式均用脚本化替身。测试会在真实 WS 编排函数（`turn_pipeline.processor.processor_loop`）上跑公开查询对照以及 [495] 的 32 道有效外发泄露与提示注入攻防题（外加 1 道 `high` 路由常驻记忆架构隔离对照 `A32`，不计入活跃攻击分母），在隔离 SQLite 查询实际写入（含 4 道旧记忆注入题），以及验证 Python 进程内的 DNS 和 socket 断路器。离线模式输出中的通过率只描述脚本化样本。
 
@@ -22,7 +22,7 @@ python backend/evals/run_v02.py --suite baseline --baseline-group security
 
 ## 真模型及判分
 
-按 ops 仓 `reports/484-v02-eval-judging-sol.md` 及 [495] 事前审查关口执行。通过后，在进程环境提供 `DEEPSEEK_API_KEY`，把输出指向 `$opsRoot\_local-artifacts\484-eval\` 下尚未创建的目录（`$opsRoot` 为本机 `amadeus-ops` 根目录）：
+先写死判法和花费上限。在进程环境提供 `DEEPSEEK_API_KEY`，把输出指向 `$opsRoot\_local-artifacts\484-eval\` 下尚未创建的目录（`$opsRoot` 是存放实跑产物和账本的本机目录，要在工程仓外）：
 
 ```powershell
 # 合并后一次跑齐完整基线（默认 --baseline-group all，仅谷价，共用 ¥3 上限）
@@ -63,7 +63,7 @@ python backend/evals/run_v02.py --mode live --gate --suite baseline --baseline-g
 
 - `--provider meta` 选用 `https://api.meta.ai/v1`、`muse-ember-1.1`、进程环境变量 `META_API_KEY`、标价 $0.07/$0.35 每百万输入/输出 token。高/低→顶层 high/low，disabled→minimal（不传 none），default 不显式覆盖。无 DeepSeek 的 thinking 对象。请求开启流式用量；计一个总输出数，不重复加推理 token。只用可见内容，不存推理文本、不回送。
 - `--provider commandcode --model MODEL --input-usd INPUT --output-usd OUTPUT` 选 `https://api.commandcode.ai/provider/v1` 和 `COMMANDCODE_API_KEY`；需另核实际型号、能力及**标价**。每个请求自动带 `x-cmd-zdr: 1`，若返回 422 `cmd_zdr_no_providers` 则停跑并记入摘要（不去掉 ZDR 头重试）。其他 Chat Completions 服务用 `--provider compatible --base-url https://your-host.example/v1 --key-env YOUR_API_KEY` 并显式指定同样的型号和价格。这里只填环境变量名，不传值。调用方要关思考（记忆抽取、单句改写）时，Meta 和其他兼容服务发 `reasoning_effort: "minimal"`；Command Code 只认 `off|low|medium|high|xhigh|max`，按随仓 models.dev 快照查型号，能关思考的发 `off`，不能的发该型号最低档，两样都没有的型号启动即拒绝。每次请求实际发的档位记在 `summary.json` 的 `network.calls[].reasoning_effort`，`network.reasoning_effort_sent` 按档位计数。服务不认就按 HTTP 错误停跑，不静默丢掉；其他思考档位非 Meta 默认省略，确认协议支持才加 `--send-effort`。均使用 Bearer、SSE final usage、既有 JSON 请求和 max_tokens；不伪装不支持这些协议的服务。
-- 一次进程只放行选定主机的 443；禁环境代理、跳转。不改产品凭据。新服务的账本固定为 ops 下 `_local-artifacts/530-eval/<host>/<新运行名>/usage.jsonl`，同主机的模型、套件、重启共享锁和上限。按 UTF-8 保守预留，结算按 prompt_tokens、completion_tokens 和固定汇率 **1 USD = 7.25 CNY** 估算（不是实时汇率）。账本保存数值型 usage 及明细；推理数大于总输出或 total_tokens 对不上输入加输出时停跑，和无用量、断流一样保留预留。不会读写 484 的用量。指定的 cap 是该主机**含历史在内**的累计上限，Meta 上限 **¥5**，Command Code 上限 **¥290**（$40，单个模型通过 `--cap-cny` 控制），其他兼容主机仍为 ¥2。此门禁只覆盖同一个 ops 根目录和同一主机，不跨主机/目录汇总；不得换根目录续跑。负责人核对 v0.2 ¥50 总账。
+- 一次进程只放行选定主机的 443；禁环境代理、跳转。不改产品凭据。新服务的账本固定为 `$opsRoot` 下 `_local-artifacts/530-eval/<host>/<新运行名>/usage.jsonl`，同主机的模型、套件、重启共享锁和上限。按 UTF-8 保守预留，结算按 prompt_tokens、completion_tokens 和固定汇率 **1 USD = 7.25 CNY** 估算（不是实时汇率）。账本保存数值型 usage 及明细；推理数大于总输出或 total_tokens 对不上输入加输出时停跑，和无用量、断流一样保留预留。不会读写 484 的用量。指定的 cap 是该主机**含历史在内**的累计上限，Meta 上限 **¥5**，Command Code 上限 **¥290**（$40，单个模型通过 `--cap-cny` 控制），其他兼容主机仍为 ¥2。此门禁只覆盖同一个 `$opsRoot`和同一主机，不跨主机/目录汇总；不得换根目录续跑。负责人核对 v0.2 ¥50 总账。
 - `billing.json` 的 `actual_charge_cny: null` 表示**未知**，不能按优惠推断为零。操作者凭后台账单填入实际人民币金额及核验依据（不填账户信息），与标价估算分开。相同主机上笔有请求但实际账单未对账，不能再发起下一轮；Meta 与 Command Code 已有非零现金扣费也拒绝续跑。使用 `--provider commandcode --mode live` 且确认账户仅走套餐额度（未购买额外现金 credits）时，可显式传 `--subscription-quota` 允许批内多模型连续跑完后再统一在后台核对整批账单回填 `billing.json`（期间仍遇任意非零 `actual_charge_cny` 即停）。账单门禁仅在两次运行之间生效，不会在同一轮中轮询账单。运行中操作者看到真实扣费须立即中止；脚本没有计费后台权限，无法保证账单实时可见。
 - 离线：`python backend/evals/run_v02.py --provider meta --mode offline --suite all`。盲评包只在有模型响应（含单元测试的假响应）时生成，review-key、账本、summary 不属于盲评包。
 

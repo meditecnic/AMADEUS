@@ -8,7 +8,7 @@ import { inShell, ISSUES_URL, openExternal, revealInFolder } from './shell';
 import { Stamp } from './Stamp';
 
 /*
- * 数据异常 (amadeus-ops design/20261108-ui-inventory.md §2.12): the database failed its check at startup, so the
+ * 数据异常: the database failed its check at startup, so the
  * backend answers nothing but its data routes. Instead of a login that cannot work, the sheet shows a fault report:
  * what happened, a backup to restore to at the next start, a bundle to ask for help with, and the detail.
  */

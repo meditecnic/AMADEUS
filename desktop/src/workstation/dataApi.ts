@@ -1,7 +1,7 @@
 import { apiFetch } from '../apiBase';
 
 /*
- * The local backend's data, passcode, usage and diagnostics routes (amadeus-ops reports 210, 211, 212, 216), typed for
+ * The local backend's data, passcode, usage and diagnostics routes, typed for
  * the system page and the recovery screen. Every failure is an ApiError carrying the backend's `detail.code`; a request
  * that never reached the backend is `unreachable`, and a route this build's backend does not have is a 404.
  */

@@ -4,8 +4,8 @@
  *
  * The four built-in providers have their own adapters in the backend; everything else speaks the OpenAI-compatible
  * protocol and is connected as a custom profile pointed at its address. Addresses follow the open models.dev catalog
- * (MIT, github.com/anomalyco/models.dev) and each service's own docs. Until the backend serves that catalog itself
- * (amadeus-ops hand-off, 2026-11-09), this list is what the page offers; "其他 OpenAI 兼容服务" covers anything not on it.
+ * (MIT, github.com/anomalyco/models.dev) and each service's own docs. Until the backend serves that catalog itself,
+ * this list is what the page offers; "其他 OpenAI 兼容服务" covers anything not on it.
  *
  * Monthly plans (U 11-10: 用户可能也会用些 token plan) are listed with what their terms say about use outside the
  * vendor's tools, read from the vendor's own pages on 2026-11-10. Plans whose terms limit them to the vendor's listed

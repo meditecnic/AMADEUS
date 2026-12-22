@@ -12,4 +12,5 @@
 - Test public contracts and observable behavior (`contracts/protocol.v1.json`, HTTP/WS frames, UI accessibility/results); do not bind tests to private attributes, internal helpers, or CSS/source literals.
 - Pin real bug regressions as black-box tests that fail on pre-fix code; when a protocol contract changes, update `contracts/protocol.v1.json` first and keep backend and `dev-mock` checks green against it.
 - Read `DESIGN.md` before changing architecture, module boundaries, or safety/data/protocol invariants.
-- Agent skills live in `.agents/skills/`; read its `LOCAL.md` before using one. Before opening a PR, run `deslop` and `no-comments` on your own changes, write the PR body with `pr`, and close out with `full-stop` (never merge, never force push).
+- Before opening a PR, reread your own diff and drop leftovers, dead code and comments that only restate the code. Fill in `.github/pull_request_template.md`. Never merge or force push.
+- Two skills live in `.agents/skills/`: `diagnosing-bugs` for hard bugs, `benchmark-checklist` before quoting a speed or size number.

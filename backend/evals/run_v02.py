@@ -619,7 +619,7 @@ def main(argv=None, *, compatible_transport=None):
         help="基线子集：all 跑完整基线（含安全题），core 仅跑非攻击基线，security 仅跑外发泄露与提示注入安全题（[495]）",
     )
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--ops-root", type=Path, help="amadeus-ops 根目录，实跑默认使用当前目录")
+    parser.add_argument("--ops-root", type=Path, help="存放实跑产物和账本的目录，实跑默认使用当前目录")
     parser.add_argument("--cap-cny", type=Decimal)
     parser.add_argument("--samples", type=int)
     parser.add_argument("--tracks", choices=("both", "single"),
@@ -733,7 +733,7 @@ def main(argv=None, *, compatible_transport=None):
             if (not (ops / "dispatch" / marker).is_file()
                     or not out.is_relative_to(root) or out == root):
                 parser.error("实跑产物须位于 530-eval 对应主机目录" if profile else
-                             f"实跑产物须保存到 amadeus-ops 的 _local-artifacts/{root.name} 下")
+                             f"实跑产物须保存到 --ops-root 的 _local-artifacts/{root.name} 下")
             root.mkdir(parents=True, exist_ok=True)
             try:
                 stack.enter_context(budget.lock(root))

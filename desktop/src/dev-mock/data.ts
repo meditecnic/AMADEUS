@@ -1,5 +1,5 @@
 /*
- * The dev mock's data routes (amadeus-ops reports 210, 211, 212, 216): backups and restore, the startup passcode,
+ * The dev mock's data routes: backups and restore, the startup passcode,
  * usage, export, where the data lives and the diagnostics bundle. Paths are synthetic; nothing is read from or written
  * to disk, and the export is a small zip made here.
  */
