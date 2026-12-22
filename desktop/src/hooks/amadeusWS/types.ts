@@ -19,6 +19,8 @@ export interface PendingConversationTarget {
   model: string;
 }
 
+export type LeftOut = 'vision_degraded' | 'history_trimmed';
+
 export interface UseAmadeusWSParams {
   /** false keeps the socket closed (a workstation drawn ahead under the login terminal); default true. */
   enabled?: boolean;
@@ -83,8 +85,8 @@ export interface UseAmadeusWSParams {
   onUnsent?: (unsent: { worldline: string; conversationId: string; content: string }) => void;
   /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
   onLocalSend?: (messageId: string) => void;
-  /** Non-vision model degraded historical images to text placeholders for this turn. */
-  onVisionDegraded?: () => void;
+  /** Something of the conversation did not go to the model this time. */
+  onLeftOut?: (what: LeftOut) => void;
   /** Backend-normalized config after config_update (e.g. reasoning_effort aliases). */
   onConfigApplied?: (details: {
     reasoningEffort?: string | null;

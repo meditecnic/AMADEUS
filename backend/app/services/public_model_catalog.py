@@ -87,6 +87,11 @@ _LEGACY_MODELS = {
 }
 
 
+def _bare_name(model_id: str) -> str:
+    """`openai/gpt-4o:free` and `GPT-4o` are the same model."""
+    return model_id.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+
+
 def catalog_endpoint(base_url: str) -> str:
     return _ENDPOINT_ALIASES.get(base_url, base_url)
 
@@ -100,6 +105,7 @@ class PublicCatalog:
         self.models: dict[tuple[str, str], PublicModel] = {}
         self.endpoints: dict[tuple[str, str], PublicModel] = {}
         self.endpoint_providers: dict[str, set[str]] = {}
+        self.smallest_windows: dict[str, int] = {}
         self.indexed_providers: set[str] = set()
         self.invalid_providers: set[str] = set()
         self.skipped_rows = 0
@@ -121,6 +127,9 @@ class PublicCatalog:
                     self.indexed_providers.add(provider)
                 for protocol, endpoint, result in projections:
                     self.models[f"{provider}/{model_id}", protocol] = result
+                    if result.context:
+                        name = _bare_name(model_id)
+                        self.smallest_windows[name] = min(result.context, self.smallest_windows.get(name, result.context))
                     if protocol == "chat-completions" and isinstance(endpoint, str):
                         key = catalog_endpoint(endpoint.rstrip("/")), model_id
                         if key not in self.endpoints or self.endpoints[key].provider.endswith("-coding-plan"):
@@ -172,6 +181,10 @@ class PublicCatalog:
                 any(item in {"pdf", "application/pdf"} for item in inputs),
             )
             yield protocol, actual.get("base_url"), result
+
+    def window_by_name(self, model_id: str) -> int | None:
+        """The smallest window any listed host gives a model of this name, for hosts that are not listed."""
+        return self.smallest_windows.get(_bare_name(model_id))
 
     def lookup(self, provider_id: str, model_id: str, base_url: str | None) -> PublicModel | None:
         if provider_id in BUILTINS:

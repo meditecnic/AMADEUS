@@ -17,6 +17,8 @@ CLOSING_RETRIES = 2
 DRAWING_INTERVAL = 0.1
 # What endpoints answer when a model or its host does not take tools.
 _TOOLS_REFUSED = {400, 404, 422}
+_TOO_LONG = {400, 413, 422}
+HISTORY_TRIMMED_NOTICE = "这段对话太长，最早的部分这次没带上。"
 
 
 def _words(content) -> str:
@@ -107,6 +109,10 @@ class TurnRequests:
         try:
             return await self.stream(emotion, closing)
         except ProviderRequestError as exc:
+            if exc.status_code in _TOO_LONG and orchestrator.remember_small_window(
+                self.provider, self.turn_record.request_tokens,
+            ):
+                return await self.stream(emotion, closing)
             if self.tools is None or self.called or exc.status_code not in _TOOLS_REFUSED:
                 raise
             self.tools = None
@@ -132,7 +138,15 @@ class TurnRequests:
         )
         if not calls:
             await self.show_sheets([])
+        await self.tell_trimming()
         return text, emotion, calls, found, message
+
+    async def tell_trimming(self) -> None:
+        """Say once per conversation that the model no longer gets all of it."""
+        told = self.turn.session.trimming_told
+        if self.turn_record.dropped_history_messages and self.turn.conversation_id not in told:
+            told.add(self.turn.conversation_id)
+            await self.send_status(notice=HISTORY_TRIMMED_NOTICE, reason="history_trimmed")
 
     async def run_calls(self, calls):
         """Answer every call, in order; lookups asked for together run together."""

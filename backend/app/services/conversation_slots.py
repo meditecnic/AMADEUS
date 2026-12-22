@@ -251,6 +251,7 @@ async def seal(worldline: str, session_id: str, conversation_id: str, reason: st
 
 async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
     from app import config, models
+    from app.services.history_window import newest
 
     epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
     slot = registry.slot(worldline, session_id, conversation_id)
@@ -262,9 +263,9 @@ async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -
         if epoch and not summary and await models.has_replaced_reply(session_id, worldline, conversation_id):
             history = await models.get_messages_after(session_id, worldline, conversation_id, 0)
         else:
-            history = await models.get_recent_messages(
-                session_id, limit=config.HISTORY_RAW_KEEP_MESSAGES, worldline=worldline,
-                conversation_id=conversation_id,
+            history = newest(
+                await models.get_messages_after(session_id, worldline, conversation_id, 0),
+                config.HISTORY_COMPRESS_TOKENS,
             )
         cache = ContentCache(epoch, history, summary)
     else:

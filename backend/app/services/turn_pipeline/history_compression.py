@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 
 from app import config, models
 from app.db import get_db
+from app.services.history_window import is_long, newest, tokens
 from app.services.llm_interface import SEARCH_EXECUTED_HEADER, content_text
 from app.services.memory_v11.material import material_start, said_with_material
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
@@ -132,16 +133,10 @@ def _record_compression_outcome(cache: "ContentCache", succeeded: bool, label: s
     )
 
 
-def _compression_trigger_messages() -> int:
-    """Count a full exchange beyond the threshold for the backoff cap."""
-    return 2 * (config.HISTORY_COMPRESS_THRESHOLD + 1)
-
-
 def _cap_history_during_compression_backoff(cache: "ContentCache", label: str) -> None:
-    keep = _compression_trigger_messages()
-    if cache.compressing or len(cache.history) <= 2 * keep:
+    if cache.compressing or tokens(cache.history) <= 2 * config.HISTORY_COMPRESS_TOKENS:
         return
-    dropped = len(cache.history) - keep
+    dropped = len(cache.history) - len(newest(cache.history, config.HISTORY_COMPRESS_TOKENS))
     del cache.history[:dropped]
     logger.warning(
         "[History Compression] Session %s: backoff active; dropped %d oldest "
@@ -162,8 +157,7 @@ async def compress_and_update_history(
 ) -> None:
     worldline, session_id, conversation_id = slot.key
     request_epoch = cache.content_epoch
-    keep_count = config.HISTORY_RAW_KEEP_MESSAGES
-    to_compress = cache.history[:-keep_count] if len(cache.history) > keep_count else []
+    to_compress = cache.history[:len(cache.history) - len(newest(cache.history, config.HISTORY_KEEP_TOKENS))]
     first_id = to_compress[0].get("id") if to_compress else None
     count = len(to_compress)
 
@@ -263,7 +257,7 @@ async def schedule_history_compression(
     cache = slot.cache
     if cache is None or cache.compressing:
         return
-    if len(cache.history) <= 2 * config.HISTORY_COMPRESS_THRESHOLD:
+    if not is_long(cache.history):
         return
     credential = hashlib.sha256(f"{provider.provider_id}\0{turn_state.api_key or ''}".encode()).hexdigest()
     if cache.compression_credential != credential:

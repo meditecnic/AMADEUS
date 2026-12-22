@@ -38,6 +38,7 @@ def _working_summary():
 async def isolated_store(tmp_path, monkeypatch):
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr("app.config.HISTORY_KEEP_TOKENS", 100)
     reset_initialization_cache()
     await init_db()
     return tmp_path
@@ -354,7 +355,8 @@ async def test_s3e3_e1_successful_empty_writes_encoded_empty(isolated_store):
 
     assert cache.memory_summary == ""
     assert cache.compressing is False
-    assert cache.history == (_HISTORY * 7)[-36:]
+    assert 0 < len(cache.history) < len(_HISTORY * 7)
+    assert cache.history == (_HISTORY * 7)[-len(cache.history):]
     rows = await _raw_summary_rows(session_id)
     assert rows[-1]["summary"] == STORAGE_PREFIX + "", "encoded-empty row written"
     assert (

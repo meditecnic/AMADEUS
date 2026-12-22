@@ -69,12 +69,12 @@ def test_snapshot_without_catalog_has_no_limits():
 
 
 @pytest.mark.parametrize(("window", "catalog_output", "expected", "source"), [
-    (None, 1024, 32000, "config"),
-    (0, None, 32000, "config"),
-    (-1, None, 32000, "config"),
-    ("8192", None, 32000, "config"),
-    (True, None, 32000, "config"),
-    (8192.0, None, 32000, "config"),
+    (None, 1024, 128000, "config"),
+    (0, None, 128000, "config"),
+    (-1, None, 128000, "config"),
+    ("8192", None, 128000, "config"),
+    (True, None, 128000, "config"),
+    (8192.0, None, 128000, "config"),
     (8192, 1024, 6144, "context_window"),
     (8192, 8192, 5120, "context_window"),
     (8192, None, 5120, "context_window"),
@@ -120,6 +120,8 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     from app.services.provider_adapters import OpenAICompatibleAdapter
 
     budget = 32000 if window is None else 6144
+    if window is None:
+        monkeypatch.setattr(config, "REQUEST_INPUT_BUDGET", budget)
     limits = None if window is None else {"context_window": window, "max_output_tokens": 1024}
     model = "deepseek-flash" if provider == "deepseek" else "local-8k"
     registry, catalog = registry_with_model(provider, model, limits)
@@ -169,7 +171,7 @@ async def test_model_budget_all_requests(isolated_store, monkeypatch, caplog, wi
     monkeypatch.setattr("datetime.datetime", FixedDatetime)
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
     patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB))
-    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 1000)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 10**6)
     patch_pipeline(monkeypatch, "translate_with_provider", AsyncMock(return_value="翻译"))
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     monkeypatch.setattr(orchestrator, "execute_recall", AsyncMock(return_value=recalled))

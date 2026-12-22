@@ -137,7 +137,7 @@ async def test_memory_enqueue_and_compression_tasks_are_held_and_failures_logged
 ):
     import app.services.memory_v11.jobs as jobs
 
-    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 0)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 0)
     _install_fake_provider(monkeypatch)
     _suppress_auto_title(monkeypatch)
 
@@ -284,7 +284,7 @@ class _ClientSocket:
 async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeypatch):
     import app.services.memory_v11.jobs as jobs
 
-    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 0)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 0)
     _suppress_auto_title(monkeypatch)
 
     block_stream = {"on": False}

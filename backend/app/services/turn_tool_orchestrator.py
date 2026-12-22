@@ -64,12 +64,15 @@ MAX_SHEET_BYTES = 32_768
 
 # Models that turned a request down because it offered tools; asked again without them, they answered.
 _WITHOUT_TOOLS: set[tuple[str, str, str]] = set()
+# Models of unknown window that turned a long request down.
+_SMALL_WINDOW: set[tuple[str, str, str]] = set()
 
 
 @dataclass(slots=True)
 class TurnExecutionRecord:
     snapshot: TurnScopeSnapshot
     dropped_history_messages: int = 0
+    request_tokens: int = 0
     # Stable facts already in this turn's prompt; recall_memory leaves them out.
     injected_fact_ids: tuple[str, ...] = ()
     recalls: list[RecallResult] = field(default_factory=list)
@@ -119,6 +122,15 @@ def refused_tools(provider_id: str, model_id: str, base_url: str | None) -> bool
 
 def remember_without_tools(provider: Any) -> None:
     _WITHOUT_TOOLS.add(_model_key(provider))
+
+
+def remember_small_window(provider: Any, sent_tokens: int) -> bool:
+    """A long request was refused by a model whose window is not known: from now on it gets shorter ones."""
+    key = _model_key(provider)
+    if _known_window(provider) or key in _SMALL_WINDOW or sent_tokens <= config.SMALL_WINDOW_INPUT_BUDGET:
+        return False
+    _SMALL_WINDOW.add(key)
+    return True
 
 
 def turn_tools(provider: Any, *, web: bool, recall: bool) -> list | None:
@@ -279,10 +291,17 @@ def split_current_turn(history: list) -> tuple[list, list]:
     return history[:current], history[current:]
 
 
-def effective_request_budget(provider_snapshot: ProviderSnapshot | None = None) -> tuple[int, str]:
+def _known_window(provider_snapshot: ProviderSnapshot | None) -> int | None:
     window = provider_snapshot.context_window if provider_snapshot is not None else None
-    if type(window) is not int or window <= 0:
-        return min(config.REQUEST_INPUT_BUDGET, config.UNKNOWN_WINDOW_INPUT_BUDGET), "config"
+    return window if type(window) is int and window > 0 else None
+
+
+def effective_request_budget(provider_snapshot: ProviderSnapshot | None = None) -> tuple[int, str]:
+    window = _known_window(provider_snapshot)
+    if window is None:
+        if provider_snapshot is not None and _model_key(provider_snapshot) in _SMALL_WINDOW:
+            return min(config.REQUEST_INPUT_BUDGET, config.SMALL_WINDOW_INPUT_BUDGET), "refused"
+        return config.REQUEST_INPUT_BUDGET, "config"
     # Many models list an output limit as large as the whole window; a reply never needs that much of it.
     reserve = min(provider_snapshot.max_output_tokens or 4096, window // 4)
     return max(2048, min(config.REQUEST_INPUT_BUDGET, window - reserve - 1024)), "context_window"

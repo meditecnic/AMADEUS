@@ -411,8 +411,7 @@ async def test_normal_request_retains_all_raw_history_and_resident_facts(isolate
     from app.services.memory import MEMORY_INGEST_WINDOW_N
 
     session = _session("okabe")
-    assert config.HISTORY_RAW_KEEP_MESSAGES == 36 and MEMORY_INGEST_WINDOW_N == 6
-    assert config.HISTORY_COMPRESS_THRESHOLD == 24
+    assert MEMORY_INGEST_WINDOW_N == 6
     session.history = [
         {
             "role": "user" if index % 2 == 0 else "assistant",

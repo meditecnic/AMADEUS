@@ -119,6 +119,8 @@ async def fit_request(
         dropped += max(0, len(stored_old) - len(old))
         record.dropped_history_messages = max(record.dropped_history_messages, dropped)
     total = request_envelope_tokens(messages, prompt, memory_summary, builder)
+    if record is not None:
+        record.request_tokens = total
     logger.info("[RequestBudget] session=%s dropped=%d tokens=%d budget=%d source=%s",
                 session.session_id, dropped, total, budget, budget_source)
     if total > budget:

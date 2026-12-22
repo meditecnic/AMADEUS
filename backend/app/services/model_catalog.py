@@ -558,6 +558,9 @@ class ModelCatalog:
         live_name = self._live_display_name(live, model_id)
         control = self.control_for(provider_id, model_id, base_url)
         metadata = self.metadata_for(provider_id, model_id, base_url)
+        window = metadata.context if metadata else None
+        if metadata is None and self._use_public_catalog:
+            window = current_catalog().window_by_name(model_id)
         row = self._public_row(
             provider_id=provider_id,
             model_id=model_id,
@@ -565,7 +568,7 @@ class ModelCatalog:
             display_source="live_name" if live_name else ("catalog" if metadata else "request_id"),
             lifecycle=lifecycle,
             source="dynamic",
-            context_window=self._live_positive_int(live, "context_window", metadata.context if metadata else None),
+            context_window=self._live_positive_int(live, "context_window", window),
             max_output_tokens=self._live_positive_int(live, "max_output_tokens", metadata.output if metadata else None),
             persona_certification="not_evaluated",
             evidence=[],

@@ -51,7 +51,7 @@ async def conversation_emotion(session: ChatSession, worldline: str, conversatio
     if cache is not None and cache.no_emo_tags and cache.fallback_emotion:
         return cache.fallback_emotion
     rows = await models.get_recent_messages(
-        session.session_id, limit=config.HISTORY_RAW_KEEP_MESSAGES, worldline=worldline,
+        session.session_id, limit=36, worldline=worldline,
         conversation_id=conversation_id,
     )
     allowed = get_session_allowed_emotions(SimpleNamespace(client_type=client_type or session.client_type))
