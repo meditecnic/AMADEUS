@@ -105,15 +105,15 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       onPaste={onPaste}
     >
       <span className="ws2-console" aria-hidden="true"><i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" /></span>
-      {(editing || (tray && (tray.items.length > 0 || tray.errorNote))) && (
+      {editing && (
+        <div className="ws2-edit-out">
+          <span className="ws2-vh" role="status">正在改<q>{editing.quote}</q></span>
+          <Tip label="取消修改（Esc）" side="top"><CloseKey label="取消修改" onClick={editing.onCancel} /></Tip>
+        </div>
+      )}
+      {tray && (tray.items.length > 0 || tray.errorNote) && (
         <div className="ws2-tray">
-          {editing && (
-            <div className="ws2-edit-strip">
-              <span role="status">正在改<q>{editing.quote}</q></span>
-              <Tip label="取消修改（Esc）" side="top"><CloseKey label="取消修改" onClick={editing.onCancel} /></Tip>
-            </div>
-          )}
-          {tray && tray.items.length > 0 && (
+          {tray.items.length > 0 && (
             <ul className="ws2-tray-list" aria-label="附件">
               {tray.items.map((item) => (
                 <TrayChip
@@ -146,13 +146,13 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
               <button type="button" onClick={() => unseen.forEach((item) => tray!.remove(item.id))}>{onlyScans ? '去掉扫描件' : '去掉图片'}</button>
             </p>
           )}
-          {tray?.items.map((item) => item.cut && !item.cutSeen && (
+          {tray.items.map((item) => item.cut && !item.cutSeen && (
             <p key={item.id} className="ws2-tray-note" role="status">
               <span>{item.name} 太长：{formatCut(item.cut)}。</span>
               <CloseKey label="关闭提示" onClick={() => tray.dismissCut(item.id)} />
             </p>
           ))}
-          {tray?.errorNote && (
+          {tray.errorNote && (
             <p className="ws2-tray-note" role="alert">
               <span>{tray.errorNote}</span>
               <CloseKey label="关闭提示" onClick={tray.clearError} />

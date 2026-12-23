@@ -160,19 +160,15 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 2px 0 2px; padding-left: 16px; position: relative;
   font-size: 12px; line-height: 1.6; color: var(--ws-ink-2);
 }
-.ws2 .ws2-c2 :is(.ws2-tray-note, .ws2-edit-strip) .ws2-chip-x {
+.ws2 .ws2-c2 :is(.ws2-tray-note, .ws2-edit-out) .ws2-chip-x {
   flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: none; box-shadow: none; cursor: pointer; color: var(--ws-ink-3);
 }
 .ws2 .ws2-c2 .ws2-tray-note > span { flex: 0 1 auto; min-width: 0; }
-.ws2 .ws2-c2 :is(.ws2-tray-note, .ws2-edit-strip) .ws2-chip-x:is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .07); outline: none; }
-/* which sent line is on the composer: its first words in pencil, and the way out */
+.ws2 .ws2-c2 :is(.ws2-tray-note, .ws2-edit-out) .ws2-chip-x:is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .07); outline: none; }
+/* a sent line is on the composer: a pencilled edge, and the way out in the corner */
 .ws2 .ws2-c2.is-editing { --c2-edge: color-mix(in srgb, var(--log-pencil) 62%, transparent); }
-.ws2 .ws2-c2 .ws2-edit-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; font-size: 12px; line-height: 22px; letter-spacing: .04em; color: var(--ws-ink-3); }
-.ws2 .ws2-c2 .ws2-edit-strip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws2 .ws2-c2 .ws2-edit-strip q {
-  margin-left: 10px; font-family: var(--ws-read); font-size: 13px; letter-spacing: 0; color: var(--ws-ink-2); quotes: none;
-  text-decoration: underline; text-decoration-color: var(--log-pencil); text-decoration-thickness: 1px; text-underline-offset: 4px;
-}
+.ws2 .ws2-c2 .ws2-edit-out { position: absolute; z-index: 1; top: 9px; right: 10px; }
+.ws2 .ws2-c2.is-editing :is(.ws2-tray, textarea.chat-input-field) { padding-right: 38px; }
 .ws2 .ws2-c2 .ws2-tray-note::before {
   content: ''; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; background: var(--ws-warn);
   clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
