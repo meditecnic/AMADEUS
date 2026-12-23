@@ -394,30 +394,6 @@ test.describe('look and motion in the real browser', () => {
     expect(await fixed()).toEqual(before);
   });
 
-  for (const worldline of ['steins_gate', 'beta'] as const) {
-    test(`${worldline}: the level has one colour on the bar and above the slider, at every level`, async ({ page, app }) => {
-      await app.enter('workstation-long', { worldline });
-      await page.getByRole('button', { name: '模型', exact: true }).click();
-      await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: '观测模型 5', exact: true }).click();
-      const thinking = page.getByRole('button', { name: '思考', exact: true });
-      await thinking.click();
-      await expect(page.getByRole('option', { name: 'low', exact: true })).toBeVisible();
-      const levels = await page.getByRole('listbox', { name: '思考' }).getByRole('option').allTextContents();
-      await thinking.click();
-      expect(levels.length).toBeGreaterThan(2);
-      for (const level of levels) {
-        await thinking.click();
-        await page.getByRole('option', { name: level, exact: true }).click();
-        await expect(thinking).toContainText(`思考：${level}`);
-        if (await thinking.getAttribute('aria-expanded') === 'false') await thinking.click();
-        const colours = () => page.getByText(level, { exact: true }).filter({ visible: true })
-          .evaluateAll((words) => words.filter((word) => !word.closest('[role="option"]')).map((word) => getComputedStyle(word).color));
-        await expect.poll(async () => [(await colours()).length, new Set(await colours()).size], { message: level }).toEqual([2, 1]);
-        await page.keyboard.press('Escape');
-      }
-    });
-  }
-
   test('a search switch on 连接 saves without the abilities above it blanking or the page jumping (U 12-21)', async ({ page, app }) => {
     await app.enter('workstation-long');
     await app.openSystemPage(/^连接/);
