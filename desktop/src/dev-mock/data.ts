@@ -24,8 +24,9 @@ export type DataSeed = {
     previousExists?: boolean;
   };
 };
-type SeedBackup = { id: string; size: number; app_version?: string | null; can_restore?: boolean; detail?: string };
-type Backup = { id: string; time: string | null; reason: string; size: number; app_version: string | null; can_restore: boolean; detail?: string };
+type BackupAttachments = { count: number; missing: number } | null;
+type SeedBackup = { id: string; size: number; app_version?: string | null; can_restore?: boolean; detail?: string; attachments?: BackupAttachments };
+type Backup = { id: string; time: string | null; reason: string; size: number; app_version: string | null; can_restore: boolean; attachments: BackupAttachments; detail?: string };
 
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -89,9 +90,12 @@ function evaluateMockTarget(rawPath: string, currentPath: string) {
   return { ok: true, errors, warnings, needed_bytes: neededBytes, free_bytes: freeBytes };
 }
 
+/** What the attachments of any one backup take: the backups share them. */
+const BACKUP_ATTACHMENTS_BYTES = 6_291_456;
+
 const DEFAULT_BACKUPS: SeedBackup[] = [
-  { id: '20261108T224512000000Z-manual', size: 18_874_368, app_version: '0.1.0' },
-  { id: '20261107T030000000000Z-weekly', size: 18_350_080, app_version: '0.1.0' },
+  { id: '20261108T224512000000Z-manual', size: 18_874_368, app_version: '0.1.0', attachments: { count: 12, missing: 0 } },
+  { id: '20261107T030000000000Z-weekly', size: 18_350_080, app_version: '0.1.0', attachments: { count: 11, missing: 2 } },
   { id: '20261031T030000000000Z-weekly', size: 17_301_504, app_version: '0.1.0' },
   { id: '20261028T091522000000Z-pre-upgrade', size: 16_252_928, app_version: '0.1.0-rc.2' },
   { id: '20261024T030000000000Z-weekly', size: 0, app_version: null, can_restore: false, detail: 'Backup validation failed: checksum mismatch: memory.sqlite3' },
@@ -106,7 +110,8 @@ const toBackup = (seed: SeedBackup): Backup => {
   const restorable = seed.can_restore !== false;
   return {
     id: seed.id, time: restorable ? timeOf(seed.id) : null, reason: seed.id.split('Z-')[1] ?? 'manual', size: seed.size,
-    app_version: seed.app_version ?? null, can_restore: restorable, ...(seed.detail ? { detail: seed.detail } : {}),
+    app_version: seed.app_version ?? null, can_restore: restorable,
+    attachments: seed.attachments ?? null, ...(seed.detail ? { detail: seed.detail } : {}),
   };
 };
 
@@ -156,7 +161,10 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
   }
 
   if (path === '/api/data/status' && method === 'GET') {
-    return ok({ status: store.status, available: store.available, detail: store.detail, backups: store.backups, restore_pending: store.pendingRestore });
+    return ok({
+      status: store.status, available: store.available, detail: store.detail, backups: store.backups, restore_pending: store.pendingRestore,
+      backup_attachments_bytes: store.backups.some((row) => row.attachments?.count) ? BACKUP_ATTACHMENTS_BYTES : 0,
+    });
   }
   if (path === '/api/data/restore' && method === 'DELETE') {
     if (!store.pendingRestore) return fail(409, 'restore_not_pending');
@@ -175,9 +183,9 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
     if (!store.available || store.status === 'corrupt') return fail(500, 'backup_failed');
     const now = new Date();
     const id = `${now.toISOString().replace(/[-:]/g, '').replace(/\.(\d{3})Z$/, '$1000Z')}-manual`;
-    const backup = toBackup({ id, size: 18_903_040, app_version: '0.1.3' });
+    const backup = toBackup({ id, size: 18_903_040, app_version: '0.1.3', attachments: { count: 12, missing: 0 } });
     store.backups.unshift(backup);
-    return { ...ok({ format: 1, id, created_at: backup.time, app_version: '0.1.3', reason: 'manual', files: [], unreadable: [] }), delayMs: 1400 };
+    return { ...ok({ format: 1, id, created_at: backup.time, app_version: '0.1.3', reason: 'manual', files: [], attachments: [], unreadable: [] }), delayMs: 1400 };
   }
   if (path === '/api/data/backups/clear-automatic' && method === 'POST') {
     const kept = store.backups

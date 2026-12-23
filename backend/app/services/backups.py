@@ -1,6 +1,8 @@
 """SQLite online snapshots and restore-before-opening startup protocol."""
 from contextlib import closing, suppress
 from datetime import datetime, timezone
+import errno
+from functools import partial
 import hashlib
 import json
 import logging
@@ -15,6 +17,7 @@ import time
 
 from app import db
 from app.security.passcode import atomic_json
+from app.services import backup_attachments
 
 REASONS = {"manual", "pre-upgrade", "weekly", "pre-restore"}
 ID_PATTERN = re.compile(r"[0-9]{8}T[0-9]{12}Z-(manual|pre-upgrade|weekly|pre-restore)")
@@ -118,8 +121,11 @@ def load_manifest(backup_id: str, *, verify: bool = True) -> dict:
                 raise ValueError("backup uses a newer database schema")
             if path.name != "diagnostics.sqlite3" and (item["schema_version"] or db.SCHEMA_VERSION) < db.FIRST_RELEASED_SCHEMA:
                 raise ValueError("backup predates v0.1.0")
-            if verify and (path.stat().st_size != item["size"] or _hash(path) != item["sha256"]):
-                raise ValueError(f"checksum mismatch: {relative}")
+        paths = [item["path"] for item in manifest.get("attachments") or []]
+        if len(set(paths)) != len(paths) or not all(map(backup_attachments.valid, manifest.get("attachments") or [])):
+            raise ValueError("unexpected or duplicate file")
+        if verify:
+            _check_copies(directory, manifest)
         if verify and manifest.get("unreadable"):
             raise ValueError("snapshot contains unreadable databases; originals retained for rollback")
         return manifest
@@ -127,24 +133,66 @@ def load_manifest(backup_id: str, *, verify: bool = True) -> dict:
         raise BackupError("invalid_backup", f"Backup validation failed: {exc}", 400) from exc
 
 
+def _check_copies(directory: Path, manifest: dict) -> None:
+    for item in manifest["files"]:
+        path = _local(directory, item["path"])
+        if path.stat().st_size != item["size"] or _hash(path) != item["sha256"]:
+            raise ValueError(f"checksum mismatch: {item['path']}")
+
+
+def _directories() -> list[Path]:
+    """Newest first."""
+    base = _root() / "backups"
+    return [path for path in (sorted(base.iterdir(), reverse=True) if base.exists() else [])
+            if ID_PATTERN.fullmatch(path.name) and path.is_dir()]
+
+
 def list_backups() -> list[dict]:
     result = []
-    base = _root() / "backups"
-    for directory in sorted(base.iterdir(), reverse=True) if base.exists() else []:
-        if not ID_PATTERN.fullmatch(directory.name) or not directory.is_dir():
-            continue
+    places = backup_attachments.kept(_root()), backup_attachments.in_use(_root())
+    for directory in _directories():
         item = {"id": directory.name, "time": None, "reason": directory.name.split("Z-", 1)[1],
-                "size": 0, "app_version": None, "can_restore": False}
+                "size": 0, "app_version": None, "can_restore": False, "attachments": None}
         try:
             manifest = load_manifest(directory.name, verify=False)
             item.update(time=manifest["created_at"], app_version=manifest["app_version"],
                         size=sum(f["size"] for f in manifest["files"]))
+            if (files := manifest.get("attachments")) is not None:
+                item["attachments"] = {"count": backup_attachments.count(files),
+                                       "missing": backup_attachments.count(backup_attachments.lost(files, *places))}
             load_manifest(directory.name)
             item["can_restore"] = True
         except (BackupError, KeyError, TypeError) as exc:
             item["detail"] = str(exc)
         result.append(item)
     return result
+
+
+def attachments_bytes() -> int:
+    """What the images and files in the backups take on the disk beyond those the conversations use anyway."""
+    return backup_attachments.bytes_of_their_own(backup_attachments.kept(_root()))
+
+
+def _listed_attachments(directory: Path) -> list[dict]:
+    return json.loads((directory / "manifest.json").read_text(encoding="utf-8")).get("attachments") or []
+
+
+def _known_attachments() -> dict[str, dict]:
+    known = {}
+    for directory in _directories():
+        with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            known.update({item["path"]: item for item in _listed_attachments(directory)
+                          if backup_attachments.valid(item) and item["sha256"]})
+    return known
+
+
+def _drop_unneeded_attachments() -> None:
+    """Files go once no backup lists them. While one cannot say what it lists, all stay."""
+    try:
+        needed = {item["path"] for directory in _directories() for item in _listed_attachments(directory)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return
+    backup_attachments.drop_all_but(_root(), needed)
 
 
 def _protected() -> dict[str, str]:
@@ -242,7 +290,9 @@ def create_backup(reason: str = "manual", *, salvage: bool = False, stop: thread
         staging = Path(tempfile.mkdtemp(prefix=".tmp-", dir=base))
         manifest = {"format": 1, "id": backup_id, "created_at": now.isoformat(),
                     "app_version": os.environ.get("AMADEUS_APP_VERSION") or "dev",
-                    "reason": reason, "files": [], "unreadable": []}
+                    "reason": reason, "files": [], "attachments": [], "unreadable": []}
+        # The app is not up yet, and what comes next leaves the attachments alone: better a backup without them than no start.
+        starting = reason in ("pre-upgrade", "pre-restore")
         try:
             for relative in files:
                 _check_stop(stop)
@@ -264,21 +314,47 @@ def create_backup(reason: str = "manual", *, salvage: bool = False, stop: thread
                                           "size": target.stat().st_size, "sha256": _hash(target, stop)})
             if reason in ("manual", "weekly"):
                 _check_reply_snapshots(staging)
+            try:
+                manifest["attachments"] = backup_attachments.keep(
+                    root, _history_snapshots(staging), _known_attachments(), partial(_hash, stop=stop), starting=starting)
+            except (OSError, sqlite3.Error) as exc:
+                if not starting:
+                    raise
+                logging.getLogger(__name__).warning("A backup without the attachments (%s)", type(exc).__name__)
+                manifest["attachments"] = None
             atomic_json(staging / "manifest.json", manifest)
+            _check_copies(staging, manifest)
             _check_stop(stop)
             os.replace(staging, base / backup_id)
         except Exception as exc:
             shutil.rmtree(staging)
+            _drop_unneeded_attachments()
             if isinstance(exc, BackupError):
                 raise
-            raise BackupError("backup_failed", f"Backup failed: {exc}") from exc
+            full = isinstance(exc, OSError) and exc.errno == errno.ENOSPC
+            raise BackupError("insufficient_space" if full else "backup_failed", f"Backup failed: {exc}") from exc
+        if (manifest["unreadable"] or manifest["attachments"] is None
+                or backup_attachments.lost(manifest["attachments"], backup_attachments.kept(root))):
+            logging.getLogger(__name__).warning("Rotation postponed: the new backup is not whole")
+            return manifest
         try:
             protected = _protected()
         except OSError:
             logging.getLogger(__name__).warning("Rotation postponed: a restore or upgrade journal could not be read")
         else:
             _prune(reason, set(protected))
+        _drop_unneeded_attachments()
         return manifest
+
+
+def _history_snapshots(directory: Path) -> dict[str, Path]:
+    """The history copies in a backup, by the attachments folder of their worldline."""
+    paths = {}
+    for folder, worldline in zip(backup_attachments.FOLDERS, ("steins_gate", "beta"), strict=True):
+        source = Path(db._resolve_path(worldline, "history"))
+        if source.is_relative_to(_root()) and (copy := directory / source.relative_to(_root())).exists():
+            paths[folder] = copy
+    return paths
 
 
 def _read_restore_request(request_path: Path) -> dict:
@@ -439,6 +515,7 @@ def delete_backup(backup_id: str) -> dict:
         if not directory.is_dir():
             raise BackupError("backup_not_found", "Backup does not exist", 404)
         shutil.rmtree(directory)
+        _drop_unneeded_attachments()
         return {"status": "success"}
 
 
@@ -462,6 +539,7 @@ def clear_automatic_backups() -> dict:
                     failed.append({"id": directory.name, "reason": "in_use"})
                     continue
                 cleared += 1
+        _drop_unneeded_attachments()
         return {"cleared": cleared, "kept": kept, "failed": failed}
 
 
@@ -500,6 +578,7 @@ def apply_pending_restore() -> str | None:
                 # Read before listing the originals: closing this connection can remove the store's -wal file.
                 spent = _search_ledger(control)
                 rollback = create_backup("pre-restore", salvage=True)
+                backup_attachments.give_back(_root(), manifest.get("attachments") or [], _hash)
                 originals = sorted(database_files() | CONFIG_FILES)
                 paths = [p for name in originals for p in (name, name + "-wal", name + "-shm")
                          if _local(_root(), p).exists()]
@@ -601,6 +680,7 @@ def cleanup_staging() -> None:
         for path in _local(_root(), "backups").glob(".tmp-*"):
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
+        backup_attachments.clear_unfinished(_root())
 
 
 def backup_before_upgrade() -> None:

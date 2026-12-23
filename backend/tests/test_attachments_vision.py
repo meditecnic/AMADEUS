@@ -16,7 +16,6 @@ from PIL import Image
 import pytest
 
 from app.main import app
-from app.services import backups
 from app.services.provider_adapters import GeminiAdapter, OpenAIResponsesAdapter
 from app.services.provider_runtime import deepseek_service
 from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_END
@@ -672,7 +671,7 @@ def test_document_text_is_user_data_and_searches_nothing_by_itself(
 
 
 @pytest.mark.parametrize("action", ["delete", "forget", "truncate"])
-def test_erasure_removes_attachments_and_thumbnails_and_backups_skip_attachments(
+def test_erasure_removes_attachments_and_thumbnails(
     isolated_provider_credentials, tmp_path, monkeypatch, action,
 ):
     session_id = f"erase-{action}"
@@ -721,10 +720,6 @@ def test_erasure_removes_attachments_and_thumbnails_and_backups_skip_attachments
         assert any(name.endswith(".thumb.webp") for name in files_before)
         assert any(name.endswith(".pdf") for name in files_before)
         assert len(files_before) == 3
-
-        backup = backups.create_backup("manual")
-        backup_dir = tmp_path / "backups" / backup["id"]
-        assert not any("attachments" in str(p) for p in backup_dir.rglob("*"))
 
         msgs = client.get(
             f"/api/conversations/{conv_id}/messages",

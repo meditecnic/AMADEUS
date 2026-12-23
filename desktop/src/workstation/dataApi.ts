@@ -67,12 +67,16 @@ export type Backup = {
   app_version: string | null;
   can_restore: boolean;
   detail?: string;
+  /** The images and files that come back with it; null for one made before backups held them. */
+  attachments: { count: number; missing: number } | null;
 };
 export type DataStatus = {
   status: 'ok' | 'corrupt' | 'restore_failed' | string;
   available?: boolean;
   detail: string | null;
   backups: Backup[];
+  /** What the images and files in the backups take, once for all of them and beyond those still in use. */
+  backup_attachments_bytes?: number;
   /** The backup a restore is scheduled to at the next start, while it can still be cancelled. */
   restore_pending?: string | null;
 };
