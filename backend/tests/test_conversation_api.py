@@ -51,6 +51,16 @@ def test_search_hides_conversations_while_clearing(app_client):
             slot.seals.discard(reason)
 
 
+def test_reuse_without_an_explicit_model_follows_the_recent_model(app_client):
+    options = {"session_id": _session("reuse-recent"), "reuse_empty": True}
+    chosen = app_client.post("/api/conversations", json={
+        **options, "provider_id": "openai", "model_id": "gpt-5.6-luna",
+    })
+    recent = app_client.post("/api/conversations", json=options)
+    assert chosen.status_code == recent.status_code == 201
+    assert recent.json()["id"] == chosen.json()["id"]
+
+
 def test_new_button_reuses_only_an_idle_empty_conversation(app_client):
     import asyncio
     from concurrent.futures import ThreadPoolExecutor
@@ -61,7 +71,10 @@ def test_new_button_reuses_only_an_idle_empty_conversation(app_client):
     sid = _session("reuse")
 
     def create(**options):
-        response = app_client.post("/api/conversations", json={"session_id": sid, "reuse_empty": True, **options})
+        response = app_client.post("/api/conversations", json={
+            "session_id": sid, "reuse_empty": True, "provider_id": "deepseek", "model_id": "deepseek-v4-flash",
+            **options,
+        })
         assert response.status_code == 201
         return response.json()["id"]
 
