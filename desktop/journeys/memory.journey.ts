@@ -120,6 +120,14 @@ test.describe('memory space', () => {
     expect(touching).toEqual([]);
   });
 
+  test('at the smallest window the app allows, the innermost record still takes a click', async ({ page, app }) => {
+    await page.setViewportSize({ width: 1080, height: 640 });
+    await app.enter('memory');
+    await openMemory(page);
+    await stars(page).first().click();
+    await expect(page.getByRole('complementary', { name: '阅读面' })).toContainText('你习惯在讨论前整理实验记录。');
+  });
+
   test('memory-huge: 2000 records still open as a collapsed plate', async ({ page, app }) => {
     await app.enter('memory-huge');
     await openMemory(page);

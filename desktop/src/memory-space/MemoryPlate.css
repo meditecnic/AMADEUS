@@ -53,7 +53,8 @@
 .p-soul .shell { fill: var(--m-paper); stroke: rgba(var(--m-ink-rgb), .62); stroke-width: 1; }
 .p-soul .cut { fill: none; stroke: rgba(var(--m-ink-rgb), .45); stroke-width: 1; }
 .p-soul .core { fill: var(--m-her); }
-.p-soul .lab { font: 9px/1 var(--font-mono); letter-spacing: .3em; fill: var(--m-ink3); }
+/* On a small plate the innermost star sits under the caption, which must not take its click. */
+.p-soul .lab { font: 9px/1 var(--font-mono); letter-spacing: .3em; fill: var(--m-ink3); pointer-events: none; }
 .p-soul:hover .shell, .p-soul:focus-visible .shell, .p-soul[aria-pressed="true"] .shell { stroke: var(--m-ink); }
 .p-soul[data-state="loading"] { opacity: .5; cursor: default; }
 .p-soul[data-state="loading"] :is(.cut, .core) { display: none; }
