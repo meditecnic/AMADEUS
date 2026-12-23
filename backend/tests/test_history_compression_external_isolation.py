@@ -61,9 +61,8 @@ def _reciting_reply(raw_request: str) -> str:
 def _careless_summary(request_json: dict) -> str:
     messages = request_json.get("messages") or []
     user_payload = str(messages[-1].get("content") or "") if messages else ""
-    marker = "【追加の会話履歴】\n"
-    body = user_payload.split(marker, 1)[1] if marker in user_payload else user_payload
-    lines = [line.strip() for line in body.splitlines() if line.strip()]
+    headers = {"【これまでの作業コンテキスト】", "【追加の会話履歴】"}
+    lines = [line.strip() for line in user_payload.splitlines() if line.strip() and line not in headers]
     return " / ".join(lines)[:380]
 
 
