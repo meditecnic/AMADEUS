@@ -959,6 +959,7 @@ def _is_current_schema_ready(
     if kind == "history":
         return (_column_exists(connection, "attachments", "delivered")
                 and _column_exists(connection, "attachments", "offered_to")
+                and _column_exists(connection, "memory_summaries", "through_message_id")
                 and _column_exists(connection, "staged_replies", "image_ids")
                 and _column_exists(connection, "staged_replies", "ending")
                 and _column_exists(connection, "messages", "ending"))

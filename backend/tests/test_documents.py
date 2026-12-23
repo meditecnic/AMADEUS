@@ -188,10 +188,10 @@ def test_a_scan_waits_for_a_model_that_sees(open_desk, requests):
     with open_desk() as desk:
         scan = desk.upload("contract.pdf", PDF_MIME, pdf_bytes(Page(scan=True), Page(scan=True)))
         assert (scan["pages"], scan["chars"]) == (2, 0)
-        refused = desk.say("写了什么", scan)
-        assert (refused["type"], refused["code"]) == ("error", "vision_not_allowed")
+        refused = desk.say("写了什么", scan, ends="turn.history_saved")
+        assert refused["type"] == "turn.history_saved"
+        assert refused["ending"] == {"reason": "no_images"}
         assert requests == []
-        desk._until("turn.history_saved")
 
         desk.switch(SEES)
         desk.say("现在呢")

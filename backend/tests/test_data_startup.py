@@ -17,6 +17,18 @@ from app.services import backups, data_startup
 from test_backups import data_root, make_database, value_at
 
 
+async def test_startup_restores_missing_summary_boundary(data_root):
+    assert await data_startup.initialize() == (True, False)
+    history = data_root / "worldlines" / "sg" / "history.sqlite3"
+    with closing(sqlite3.connect(history)) as conn:
+        conn.execute("ALTER TABLE memory_summaries DROP COLUMN through_message_id")
+        conn.commit()
+    db.reset_initialization_cache()
+    assert await data_startup.initialize() == (True, True)
+    with closing(sqlite3.connect(history)) as conn:
+        conn.execute("SELECT through_message_id FROM memory_summaries")
+
+
 async def test_good_databases(data_root):
     assert await data_startup.initialize() == (True, False)
     assert data_startup.current_status() == {'status': 'ok', 'detail': None}
