@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 export interface BilingualSegment {
   id: number;
@@ -19,6 +19,8 @@ interface BilingualMessageProps {
   speakingId?: number | null;
   /** Paragraph layout: sentences first seen live; presentation only, ignored for whole-turn repairs. */
   arriving?: { ja: ReadonlySet<number>; zh: ReadonlySet<number> };
+  /** Paragraph layout: marks that follow the last Japanese word. */
+  tail?: ReactNode;
 }
 
 export function BilingualMessage({
@@ -30,6 +32,7 @@ export function BilingualMessage({
   layout = 'pairs',
   speakingId = null,
   arriving,
+  tail,
 }: BilingualMessageProps) {
   const [hot, setHot] = useState<number | null>(null);
   const ordered = [...segments].sort((a, b) => a.id - b.id);
@@ -80,6 +83,7 @@ export function BilingualMessage({
               )}
             </span>
           ))}
+          {tail}
         </p>
         {degraded && (
           <p className="translation-degraded" role="status">

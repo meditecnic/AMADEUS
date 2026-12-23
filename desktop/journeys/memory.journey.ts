@@ -165,4 +165,50 @@ test.describe('memory space', () => {
     await alert.getByRole('button', { name: '重试' }).click();
     await expect(alert.getByRole('heading', { name: '无法读取记忆。' })).toBeVisible();
   });
+
+  test('a line of hers can be kept: it is listed under 声音, plays, outlives its conversation, and is deleted only there or at the ribbon', async ({ page, app }) => {
+    await page.addInitScript(() => localStorage.setItem('amadeus_pc_enable_tts', 'true'));
+    await app.enter('rollback');
+    await app.session('回滚忙态验证').click();
+    const ribbon = (text: string) => app.line(text).getByRole('button', { name: '存下这句语音' });
+    const kept = page.getByRole('list', { name: '存下的语音' }).getByRole('listitem');
+    const openVoices = async () => {
+      await openMemory(page);
+      await page.getByRole('tab', { name: '声音 VOICE' }).click();
+    };
+
+    await openVoices();
+    await expect(page.getByText('还没有存下的语音。')).toBeVisible();
+    await leaveMemory(page);
+
+    // The ribbon takes the line back as easily as it kept it.
+    const line = ribbon('最初的前提原样保留。');
+    await line.click();
+    await expect(line).toHaveAttribute('aria-pressed', 'true');
+    await line.click();
+    await expect(line).toHaveAttribute('aria-pressed', 'false');
+    await line.click();
+    await expect(line).toHaveAttribute('aria-pressed', 'true');
+
+    await page.getByRole('button', { name: '会话操作 回滚忙态验证' }).click();
+    await page.getByRole('menuitem', { name: '删除 回滚忙态验证' }).click();
+    await page.getByRole('alertdialog', { name: '删除这段对话？' }).getByRole('button', { name: '删除会话' }).click();
+    await expect(page.getByRole('button', { name: /回滚忙态验证/ })).toHaveCount(0);
+
+    await openVoices();
+    await expect(kept).toHaveCount(1);
+    await expect(kept).toContainText('最初的前提原样保留。');
+    await expect(kept).toContainText('回滚忙态验证');
+    await kept.getByRole('button', { name: /^听「/ }).click();
+    await expect(kept.getByRole('button', { name: '停止' })).toBeVisible();
+    await kept.getByRole('button', { name: '停止' }).click();
+    await expect(kept.getByRole('button', { name: /^听「/ })).toBeVisible();
+
+    await kept.hover();
+    await kept.getByRole('button', { name: '删掉这句语音' }).click();
+    await kept.getByRole('button', { name: '留着' }).click();
+    await kept.getByRole('button', { name: '删掉这句语音' }).click();
+    await kept.getByRole('button', { name: '删掉', exact: true }).click();
+    await expect(page.getByText('还没有存下的语音。')).toBeVisible();
+  });
 });
