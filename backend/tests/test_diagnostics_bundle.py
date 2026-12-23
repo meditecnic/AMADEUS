@@ -93,7 +93,7 @@ def test_corrupt_startup_allows_only_authenticated_bundle(data_root, monkeypatch
     monkeypatch.setattr(local_transport, "LOCAL_API_TOKEN", b"private-216-local-token")
     headers = {"authorization": "Bearer private-216-local-token", "origin": "http://localhost:1420"}
     with TestClient(app, base_url="http://localhost") as client:
-        assert client.get("/api/settings", headers=headers).status_code == 503
+        assert client.get("/api/providers", headers=headers).status_code == 503
         assert client.post("/api/diagnostics/bundle").status_code == 401
         assert client.post("/api/diagnostics/bundle", headers={**headers, "origin": "https://invalid.example"}).status_code == 403
         files = read_bundle(client.post("/api/diagnostics/bundle", headers=headers))

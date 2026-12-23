@@ -120,7 +120,7 @@ describe('[511] drafting scenario', () => {
     expect(via(chat.say('查一下最近关于时间晶体的报道。'))).toBe('TinyFish');
     expect(settings().providers.tinyfish.search.used_local).toBe(before.used_local + before.cost_per_call);
 
-    change({ order: ['firecrawl', 'tinyfish', 'exa', 'tavily', 'gemini_native'] });
+    change({ order: ['firecrawl', 'tinyfish', 'exa', 'tavily'] });
     expect(via(chat.say('再查查时间晶体的最新新闻。'))).toBe('Firecrawl');
 
     // Exa alone has a key, and its allowance is spent; then DeepSeek's own search, if you turn it on.

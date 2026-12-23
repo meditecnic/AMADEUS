@@ -27,14 +27,14 @@ describe('search settings as the pool', () => {
     expect(poolFromSettings({ provider: 'tavily', configured: false })).toBeNull();
   });
 
-  it('writes each change as the request that makes it, keeping services the page does not draw in the order', () => {
-    const order = ['tinyfish', 'exa', 'tavily', 'firecrawl', 'gemini_native'];
+  it('writes each change as the request that makes it', () => {
+    const order = ['tinyfish', 'exa', 'tavily', 'firecrawl'];
     const body = (change: Parameters<typeof settingsRequest>[0]) => {
       const { path, init } = settingsRequest(change, order);
       return [init.method, path, init.body ? JSON.parse(String(init.body)) : null];
     };
     expect(body({ order: ['firecrawl', 'tinyfish', 'exa', 'tavily'] }))
-      .toEqual(['PATCH', '/api/search/settings', { order: ['firecrawl', 'tinyfish', 'exa', 'tavily', 'gemini_native'] }]);
+      .toEqual(['PATCH', '/api/search/settings', { order: ['firecrawl', 'tinyfish', 'exa', 'tavily'] }]);
     expect(body({ deepseek_fallback: true })).toEqual(['PATCH', '/api/search/settings', { deepseek_search_fallback: true }]);
     expect(body({ keyless_fallback: true })).toEqual(['PATCH', '/api/search/settings', { keyless_fallback: true }]);
     expect(body({ enabled: false })).toEqual(['PATCH', '/api/search/settings', { enabled: false }]);

@@ -23,7 +23,6 @@ from app.services import data_startup
 
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 OGG_MAGIC = b"OggS"
-ALLOWED_EXTENSIONS = frozenset({".png", ".ogg", ".json", ".md"})
 OS_JUNK_NAMES = frozenset({".ds_store", "thumbs.db", "desktop.ini"})
 
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024

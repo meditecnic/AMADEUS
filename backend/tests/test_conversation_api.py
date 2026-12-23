@@ -392,18 +392,6 @@ def test_forgetting_a_conversation_takes_back_the_title_made_from_it(app_client)
     assert titles() == [blank["title"], "自己起的"]
 
 
-def test_removed_default_conversation_history_returns_404(app_client, monkeypatch):
-    from unittest.mock import AsyncMock
-    from app.services.conversations import ConversationNotFound
-
-    monkeypatch.setattr(
-        "app.models.get_session_messages",
-        AsyncMock(side_effect=ConversationNotFound("default conversation was removed")),
-    )
-    response = app_client.get("/api/history/removed-default")
-    assert response.status_code == 404
-
-
 def test_the_conversations_of_a_removed_connection_move_to_the_chosen_model_on_both_worldlines(app_client):
     session_id = _session("move-runtime")
 

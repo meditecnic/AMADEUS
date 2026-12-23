@@ -661,7 +661,6 @@ describe('ConnectionsPanel search service', () => {
       exa: { id: 'exa', label: 'Exa', configured: false },
       tavily: { id: 'tavily', label: 'Tavily', configured: false },
       firecrawl: { id: 'firecrawl', label: 'Firecrawl', configured: true },
-      gemini_native: { id: 'gemini_native', label: 'Gemini', configured: false },
     } as unknown as ConnectionsPanelProps['search']['providers'];
     const props = makePanelProps();
     render(<ConnectionsPanel {...props} search={{ ...props.search, providers }} />);

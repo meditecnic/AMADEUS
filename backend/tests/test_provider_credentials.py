@@ -13,11 +13,6 @@ def test_provider_credentials_crud_is_write_only_and_secret_free(
     app_client,
     monkeypatch,
 ):
-    settings = app_client.get("/api/settings")
-    assert settings.status_code == 200
-    assert "api_key" not in settings.json()
-    assert "deepseek" not in json.dumps(settings.json()).lower()
-
     store = InMemoryCredentialStore()
     monkeypatch.setattr("app.routers.providers.credential_store", store)
     secret = "sk-super-secret-provider-value"
@@ -230,21 +225,7 @@ def test_provider_models_caching_fallback_error_redaction_and_missing_credential
         assert failed.json()["models"] == ["deepseek-flash"]
         assert "upstream-timeout" not in json.dumps(failed.json())
 
-        # 3. /test endpoint normalizes upstream errors without leaking secrets.
-        providers.provider_model_cache.clear("deepseek")
-        secret = "secret-that-must-not-escape"
-        with monkeypatch.context() as m:
-            m.setattr(
-                type(deepseek_service),
-                "list_models",
-                staticmethod(AsyncMock(side_effect=RuntimeError(secret))),
-            )
-            test_resp = app_client.post("/api/providers/deepseek/test")
-        assert test_resp.status_code == 502
-        assert secret not in json.dumps(test_resp.json())
-        assert test_resp.json()["detail"]["code"] == "provider_unavailable"
-
-        # 4. Models endpoint requires local credential for builtin providers.
+        # 3. Models endpoint requires local credential for builtin providers.
         isolated_provider_credentials.delete("deepseek")
         missing_cred = app_client.get("/api/providers/deepseek/models")
         assert missing_cred.status_code == 409

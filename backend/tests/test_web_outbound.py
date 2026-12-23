@@ -616,7 +616,7 @@ def test_a_spent_service_hands_over_to_the_next_until_it_resets(app_client, web,
     internet = web([])
     _key(app_client, "tinyfish")
     _key(app_client, "exa")
-    _settings(app_client, order=["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"])
+    _settings(app_client, order=["tinyfish", "exa", "tavily", "firecrawl"])
     internet.refuse["api.search.tinyfish.ai"] = [httpx.Response(429, json={
         "error": {"code": "RATE_LIMIT_EXCEEDED", "details": {"reason": "free_allowance_exhausted"}}})]
 
@@ -771,7 +771,7 @@ def test_capabilities_say_where_search_and_link_reading_go(app_client, web):
     assert (abilities()["web_fetch"]["state"], abilities()["web_fetch"]["reason"]) == ("off", "no_search_key")
     _key(app_client, "exa")
     _key(app_client, "tinyfish")
-    _settings(app_client, order=["exa", "tinyfish", "tavily", "firecrawl", "gemini_native"])
+    _settings(app_client, order=["exa", "tinyfish", "tavily", "firecrawl"])
     now = abilities()
     assert now["web_search"]["sends_to"] == ["exa", "tinyfish"]
     assert (now["web_fetch"]["state"], now["web_fetch"]["sends_to"]) == ("ready", ["tinyfish"])

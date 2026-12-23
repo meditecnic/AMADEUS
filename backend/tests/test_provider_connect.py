@@ -171,7 +171,7 @@ def test_custom_connection_metadata_for_discovered_model(app_client, mock_upstre
     assert listed.status_code == 200, listed.text
     row, = listed.json()["catalog"]
     assert row["id"] == model_id
-    assert row["lifecycle"] == "unverified" and row["persona_certification"] == "not_evaluated"
+    assert row["lifecycle"] == "unverified" and "persona_certification" not in row
     assert row["callable"] is True
     if mode is None:
         assert row["thinking_control"] is None
@@ -550,7 +550,7 @@ def test_builtin_key_can_discover_and_use_an_uncatalogued_model_without_default_
     listed = client.get(f"/api/providers/{provider_id}/models").json()
     row = next(row for row in listed["catalog"] if row["id"] == model_id)
     assert row["display_name"] == "New Model"
-    assert row["lifecycle"] == "unverified" and row["persona_certification"] == "not_evaluated"
+    assert row["lifecycle"] == "unverified" and "persona_certification" not in row
     assert row["callable"] is True and row["thinking_control"] is None
     assert listed["preferred_model_id"] == provider["default_model"]
     check = client.post(f"/api/providers/{provider_id}/chat-check", json={"model_id": model_id})

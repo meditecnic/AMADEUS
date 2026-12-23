@@ -428,7 +428,7 @@
     },
     "search_settings_snapshot": {
       "type": "object",
-      "required": ["enabled", "order", "providers", "keyless_fallback", "deepseek_search_fallback", "model_native_paid_fallback", "configured", "active_provider", "provider", "fallback", "fallback_note"],
+      "required": ["enabled", "order", "providers", "keyless_fallback", "deepseek_search_fallback", "configured", "active_provider", "provider", "fallback", "fallback_note"],
       "properties": {
         "enabled": { "type": "boolean" },
         "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
@@ -441,13 +441,12 @@
         },
         "providers": {
           "type": "object",
-          "required": ["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"],
+          "required": ["tinyfish", "exa", "tavily", "firecrawl"],
           "properties": {
             "tinyfish": { "$ref": "#/definitions/search_provider_state" },
             "exa": { "$ref": "#/definitions/search_provider_state" },
             "tavily": { "$ref": "#/definitions/search_provider_state" },
-            "firecrawl": { "$ref": "#/definitions/search_provider_state" },
-            "gemini_native": { "$ref": "#/definitions/search_provider_state" }
+            "firecrawl": { "$ref": "#/definitions/search_provider_state" }
           },
           "additionalProperties": false
         },
@@ -471,15 +470,6 @@
             "visible": { "type": "boolean" },
             "available": { "type": "boolean" },
             "sends_to": { "type": "string", "const": "deepseek" }
-          },
-          "additionalProperties": false
-        },
-        "model_native_paid_fallback": {
-          "type": "object",
-          "required": ["enabled", "available"],
-          "properties": {
-            "enabled": { "type": "boolean" },
-            "available": { "type": "boolean" }
           },
           "additionalProperties": false
         },
@@ -632,7 +622,7 @@
       },
       "additionalProperties": false
     },
-    "search_provider_id": { "type": "string", "enum": ["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"] },
+    "search_provider_id": { "type": "string", "enum": ["tinyfish", "exa", "tavily", "firecrawl"] },
     "search_allowance": {
       "type": "object",
       "required": ["unit", "cost_per_call", "period", "quota", "used_local", "resets_at", "exhausted_until"],
@@ -2775,8 +2765,7 @@
             },
             "active_provider": { "type": "string", "enum": ["tavily", "firecrawl"] },
             "keyless_fallback": { "type": "boolean" },
-            "deepseek_search_fallback": { "type": "boolean" },
-            "model_native_paid_fallback": { "type": "boolean" }
+            "deepseek_search_fallback": { "type": "boolean" }
           },
           "additionalProperties": false
         },
@@ -2786,8 +2775,7 @@
             "schema": { "$ref": "#/definitions/search_settings_snapshot" }
           }
         },
-        "error_statuses": [422, 501],
-        "error_codes": ["not_open"]
+        "error_statuses": [422]
       },
       "PUT /api/search/credential": {
         "method": "PUT",
@@ -3799,13 +3787,7 @@
       }
     },
     "legacy_backend_endpoints": [
-      "GET /api/conversations/{conversation_id}",
-      "GET /api/history/{session_id}",
-      "POST /api/providers/{provider_id}/test",
-      "GET /api/settings",
-      "POST /api/settings",
-      "GET /api/worldline/current",
-      "POST /api/worldline/switch"
+      "GET /api/conversations/{conversation_id}"
     ]
   }
 }

@@ -7,10 +7,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.security.local_transport import HTTPOriginGuardMiddleware, LOCAL_ORIGINS, LocalAPITokenMiddleware, LOCAL_API_TOKEN
-from pydantic import BaseModel, SecretStr
-from typing import Optional
 from app import config
-from app.routers import asset_pack, asset_pack_manage, auth, capabilities, chat_ws, conversations, data, data_location, diagnostics, history, providers, system_api, voice_output, voice_ws
+from app.routers import asset_pack, asset_pack_manage, auth, capabilities, chat_ws, conversations, data, data_location, diagnostics, providers, system_api, voice_output, voice_ws
 from app.services.chat_sessions import close_chat_sessions
 from app.services.tts_queue import tts_manager
 from app.services.tts_sidecar import sidecar_supervisor
@@ -199,7 +197,6 @@ app.include_router(data.router)
 app.include_router(data_location.router)
 app.include_router(diagnostics.router)
 app.include_router(chat_ws.router)
-app.include_router(history.router)
 app.include_router(system_api.router)
 app.include_router(voice_ws.router)
 app.include_router(providers.router)
@@ -219,30 +216,6 @@ in_memory_settings = {
     'enable_bgm': True,
     'bgm_volume': 0.15
 }
-
-class SettingsUpdate(BaseModel):
-    api_key: Optional[SecretStr] = None
-    sovits_url: Optional[str] = None
-    system_prompt: Optional[str] = None
-    remember_me: Optional[bool] = None
-    enable_tts: Optional[bool] = None
-    enable_bgm: Optional[bool] = None
-    bgm_volume: Optional[float] = None
-
-@app.get("/api/settings")
-async def get_settings():
-    return in_memory_settings
-
-@app.post("/api/settings")
-async def update_settings(settings: SettingsUpdate):
-    update_data = settings.model_dump(exclude_unset=True)
-    secret = update_data.pop("api_key", None)
-    if secret is not None:
-        from app.services.credentials import credential_store
-
-        credential_store.set("deepseek", secret.get_secret_value())
-    in_memory_settings.update(update_data)
-    return {"status": "success"}
 
 @app.get("/health")
 async def health_check():

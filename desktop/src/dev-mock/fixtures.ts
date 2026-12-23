@@ -19,7 +19,7 @@ export const providers = [{
   selector_admission: 'admitted', configuration_version: null as string | null,
   catalog_id: null as string | null, visible_models: null as string[] | null,
 }];
-export type SearchPoolId = 'tinyfish' | 'exa' | 'tavily' | 'firecrawl' | 'gemini_native';
+export type SearchPoolId = 'tinyfish' | 'exa' | 'tavily' | 'firecrawl';
 export type OpenSearchId = 'tavily' | 'firecrawl';
 export const isOpen = (id: SearchPoolId): id is OpenSearchId => id === 'tavily' || id === 'firecrawl';
 export const firstOpen = (order: readonly SearchPoolId[]): OpenSearchId => order.find(isOpen) ?? 'tavily';
@@ -39,7 +39,7 @@ export const searchSettings = {
   provider: 'tavily' as SearchPoolId,
   fallback: null as string | null,
   fallback_note: '按顺序试已配好的搜索服务，一家没结果或出错就换下一家。',
-  order: ['tinyfish', 'exa', 'tavily', 'firecrawl', 'gemini_native'] as SearchPoolId[],
+  order: ['tinyfish', 'exa', 'tavily', 'firecrawl'] as SearchPoolId[],
   providers: {
     tinyfish: service('tinyfish', 'TinyFish', 'https://agent.tinyfish.ai/api-keys', '搜索每天免费 12,000 次、每分钟 30 次；读网页每天免费 1,000 个网址。每天 0 点（UTC）重置。', false,
       allowance('requests', 'day', 12000), allowance('requests', 'day', 1000)),
@@ -49,12 +49,9 @@ export const searchSettings = {
       allowance('credits', 'month', 1000), allowance('credits', 'month', 1000), true),
     firecrawl: service('firecrawl', 'Firecrawl', 'https://www.firecrawl.dev/app/api-keys', '搜索和读网页共用每月 1,000 credits：搜一次扣 2，读一页扣 1；免费额度按官方控制台为准。', false,
       allowance('credits', 'month', 1000, 2), allowance('credits', 'month', 1000), true),
-    gemini_native: service('gemini_native', 'Gemini 自带搜索', 'https://aistudio.google.com/apikey', '用 Gemini 的密钥，每月 5,000 次免费，用完就停在免费池。', false,
-      allowance('requests', 'month', 5000), null),
   },
   keyless_fallback: { enabled: false, available: true, scope: 'no_key_only' as const, sends_to: 'tavily' as const, retains_queries: true as const },
   deepseek_search_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek' as const },
-  model_native_paid_fallback: { enabled: false, available: false },
   configured: false,
 };
 
@@ -76,7 +73,7 @@ const LOOKUP_ASKED = /搜一下|查一下|搜索一下|调查一下|\bsearch\b|\
 
 export function mockLookup(content: string, search: typeof searchSettings, turnId: string) {
   if (!search.enabled || !LOOKUP_ASKED.test(content)) return null;
-  const keyed = search.order.find((id) => id !== 'gemini_native' && search.providers[id].configured);
+  const keyed = search.order.find((id) => search.providers[id].configured);
   const via = keyed ? search.providers[keyed].label
     : search.keyless_fallback.enabled ? 'Tavily' : search.deepseek_search_fallback.enabled ? 'DeepSeek' : null;
   if (!via) {
@@ -119,7 +116,7 @@ export function capabilityManifest(providerId: string, modelId: string, search: 
   const entry = (state: 'ready' | 'via' | 'off' | 'unavailable', reason: string | null, sendsTo: string[] = []) =>
     ({ state, sends_to: sendsTo, reason: reason as string | null });
   const { takes_images: vision, takes_tools: tools } = takes(modelId);
-  const keyed: string[] = search.order.filter((id) => search.providers[id].configured && id !== 'gemini_native');
+  const keyed: string[] = search.order.filter((id) => search.providers[id].configured);
   const after = [
     ...(!keyed.length && search.keyless_fallback.enabled ? ['tavily'] : []),
     ...(search.deepseek_search_fallback.visible && search.deepseek_search_fallback.enabled ? ['deepseek'] : []),

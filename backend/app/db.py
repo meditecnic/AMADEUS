@@ -56,7 +56,6 @@ SCHEMA_VERSION = 19
 FIRST_RELEASED_SCHEMA = 17  # v0.1.0
 
 DEFAULT_IDENTITY_MODE: IdentityMode = "okabe"
-IDENTITY_MODES = frozenset({"okabe", "self"})
 
 _initialized_paths: set[str] = set()
 _init_lock = asyncio.Lock()
@@ -929,15 +928,6 @@ def _ensure_vec0_tables(connection: sqlite3.Connection) -> None:
     connection.execute("CREATE VIRTUAL TABLE IF NOT EXISTS episodic_vec USING vec0(embedding float[384])")
     connection.execute("CREATE VIRTUAL TABLE IF NOT EXISTS core_vec USING vec0(embedding float[384])")
     connection.commit()
-
-
-def _initialize_vec0(path: str) -> None:
-    """Create the dimension-locked vec0 table when sqlite-vec is installed."""
-    connection = sqlite3.connect(path)
-    try:
-        _ensure_vec0_tables(connection)
-    finally:
-        connection.close()
 
 
 def _is_current_schema_ready(

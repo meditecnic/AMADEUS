@@ -123,21 +123,31 @@ def test_allowed_preflight_keeps_cors_headers(probe):
 
 def test_provider_test_blocks_outbound_request(http_client, monkeypatch):
     outbound = AsyncMock(return_value=httpx.Response(
-        200, json={'data': [{'id': 'deepseek-chat'}]},
-        request=httpx.Request('GET', 'https://provider.example/models'),
+        200,
+        content=b'data: {"choices":[{"delta":{"content":"OK"}}]}\n\ndata: [DONE]\n\n',
+        headers={'content-type': 'text/event-stream'},
+        request=httpx.Request('POST', 'https://provider.example/chat/completions'),
     ))
     monkeypatch.setattr(httpx.AsyncClient, 'send', outbound)
 
-    rejected = http_client.post('/api/providers/deepseek/test', headers={'origin': 'https://evil.example'})
+    rejected = http_client.post(
+        '/api/providers/deepseek/chat-check',
+        json={'model_id': 'deepseek-flash'},
+        headers={'origin': 'https://evil.example'},
+    )
 
     outbound.assert_not_awaited()
     assert rejected.status_code == 403
     assert rejected.json() == FORBIDDEN
 
     # Positive control exercises the real adapter path through the transport spy.
-    allowed = http_client.post('/api/providers/deepseek/test', headers={'origin': ALLOWED_ORIGINS[0]})
+    allowed = http_client.post(
+        '/api/providers/deepseek/chat-check',
+        json={'model_id': 'deepseek-flash'},
+        headers={'origin': ALLOWED_ORIGINS[0]},
+    )
     assert allowed.status_code == 200, allowed.text
-    assert allowed.json() == {'provider_id': 'deepseek', 'ok': True, 'model_count': 1}
+    assert allowed.json()['ok'] is True
     outbound.assert_awaited_once()
 
 

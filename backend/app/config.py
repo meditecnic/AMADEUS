@@ -1,4 +1,4 @@
-﻿import os
+import os
 from pathlib import Path
 import re
 from dotenv import load_dotenv
@@ -44,12 +44,10 @@ CHARACTERS_DIR = backend_dir / "characters"
 EMBEDDING_MODEL = "jinaai/jina-embeddings-v5-text-nano-retrieval"
 EMBEDDING_DIMENSION = 768
 PROMPT_INPUT_BUDGET = int(os.getenv("AMADEUS_PROMPT_INPUT_BUDGET", "18000"))
-PROMPT_OUTPUT_RESERVE = int(os.getenv("AMADEUS_PROMPT_OUTPUT_RESERVE", "2000"))
 
 # Voice endpoint defaults
 VAD_SILENCE_MS = int(os.getenv("AMADEUS_VAD_SILENCE_MS", "600"))
 VAD_MIN_SPEECH_MS = int(os.getenv("AMADEUS_VAD_MIN_SPEECH_MS", "250"))
-VAD_SPEECH_PAD_MS = int(os.getenv("AMADEUS_VAD_SPEECH_PAD_MS", "120"))
 VAD_MAX_UTTERANCE_S = int(os.getenv("AMADEUS_VAD_MAX_UTTERANCE_S", "30"))
 VAD_THRESHOLD = float(os.getenv("AMADEUS_VAD_THRESHOLD", "0.5"))
 

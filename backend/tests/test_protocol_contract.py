@@ -1197,7 +1197,7 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/search/settings", observed_http)
 
-    search_patch = {"order": ["tavily", "firecrawl", "tinyfish", "exa", "gemini_native"], "enabled": True}
+    search_patch = {"order": ["tavily", "firecrawl", "tinyfish", "exa"], "enabled": True}
     validate_http_request("PATCH", "/api/search/settings", search_patch)
     r = app_client.patch("/api/search/settings", json=search_patch)
     assert r.status_code == 200
@@ -1208,10 +1208,6 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
         r = app_client.patch("/api/search/settings", json=switch)
         assert r.status_code == 200
         _assert_http(r, "PATCH", "/api/search/settings")
-    r = app_client.patch("/api/search/settings", json={"model_native_paid_fallback": True})
-    assert r.status_code == 501
-    assert r.json()["detail"]["code"] == "not_open"
-    _assert_http(r, "PATCH", "/api/search/settings")
 
     search_cred = {"provider": "tavily", "api_key": "tvly-test-placeholder-0123456789012345"}
     validate_http_request("PUT", "/api/search/credential", search_cred)

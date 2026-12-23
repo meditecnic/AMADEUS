@@ -192,7 +192,7 @@ class Run:
             (0.30, self.chat_send), (0.40, self.switch_conversation), (0.46, self.switch_worldline),
             (0.54, self.reauth), (0.62, self.voice_commit), (0.67, self.delete), (0.70, self.forget),
             (0.73, self.truncate), (0.78, self.config_update), (0.82, self.cancel), (0.86, self.withdraw),
-            (0.90, self.http_switch), (0.94, self.fault), (0.97, self.hold), (1.01, self.leave_mid_request),
+            (0.92, self.fault), (0.96, self.hold), (1.01, self.leave_mid_request),
         ):
             if roll < threshold:
                 self.log.append(f"{step:03d} {action.__name__}")
@@ -326,13 +326,6 @@ class Run:
             task = self.rng.choice(accepted)
             self.withdrawn.add(task)
             chat.peer.send({"type": "turn.withdraw", "task_id": task})
-
-    def http_switch(self) -> None:
-        worldline = self.rng.choice((SG, BETA))
-        self.interrupt(None)
-        self.background(self.env.client.post, "/api/worldline/switch",
-                        json={"session_id": self.env.owner, "worldline": worldline})
-        self.log[-1] += f" {worldline}"
 
     def fault(self) -> None:
         if self.rng.random() < 0.5:
@@ -562,7 +555,9 @@ def check_registries(run: Run, env) -> None:
 
 def check_idle(run: Run, env) -> None:
     """A fresh connection lands on the stored foreground and every conversation takes a turn at once."""
-    current = env.client.get("/api/worldline/current", params={"session_id": env.owner}).json()
+    from test_foreground_gates import stored
+
+    current = stored(env)
     with ExitStack() as stack:
         chat = env.chat(stack)
         chat.send({"type": "auth", "client": "desktop", "enable_tts": True,

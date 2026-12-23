@@ -122,30 +122,3 @@ def test_speech_emotion_scale_and_caps_are_worldline_specific():
     assert sum(abs(v) for v in beta.values()) <= .18 + 1e-9
     assert beta["irritation"] > sg["irritation"]
     assert abs(sg["trust"]) <= .03 and abs(beta["trust"]) <= .03
-
-
-def test_http_worldline_switch_persists_its_revision_and_a_failure_changes_nothing(app_client, monkeypatch):
-    from unittest.mock import AsyncMock
-    from uuid import uuid4
-
-    from app.services import foreground
-
-    session_id = f"worldline-http-{uuid4()}"
-
-    def current():
-        response = app_client.get("/api/worldline/current", params={"session_id": session_id})
-        assert response.status_code == 200
-        return response.json()["worldline"], response.json()["revision"]
-
-    worldline, revision = current()
-    switched = app_client.post("/api/worldline/switch", json={"session_id": session_id, "worldline": "beta"})
-    assert switched.status_code == 200
-    assert (switched.json()["worldline"], switched.json()["revision"]) == ("beta", revision + 1)
-    assert current() == ("beta", revision + 1)
-
-    monkeypatch.setattr(foreground, "get_db", AsyncMock(side_effect=RuntimeError("control unavailable")))
-    failed = app_client.post("/api/worldline/switch", json={"session_id": session_id, "worldline": "steins_gate"})
-    assert failed.status_code == 409
-    assert failed.json()["detail"]["code"] == "worldline_switch_failed"
-    assert current() == ("beta", revision + 1)
-    assert worldline == "steins_gate"

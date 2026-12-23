@@ -153,5 +153,8 @@ def test_unauthenticated_worldline_switch_is_correlated_without_switching(
                 assert error["type"] == "worldline.switch_error"
                 assert error["request_id"] == "switch-before-auth"
                 assert error["code"] == "unauthenticated"
-        current = app_client.get("/api/worldline/current", params={"session_id": session_id}).json()
-        assert current["worldline"] != "beta"
+        import asyncio
+        from app.services.foreground import stored_foreground
+
+        worldline, _revision = asyncio.run(stored_foreground(session_id))
+        assert worldline != "beta"

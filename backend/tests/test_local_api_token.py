@@ -84,7 +84,7 @@ def test_duplicate_correct_tokens_rejected(token_client, local_token):
 def test_correct_http_token_and_origin_guard(token_client, local_token):
     headers = {'authorization': f'Bearer {local_token}'}
     assert token_client.get('/health', headers=headers).json() == {'status': 'ok'}
-    response = token_client.post('/api/settings', json={}, headers={
+    response = token_client.patch('/api/search/settings', json={}, headers={
         **headers, 'origin': 'https://evil.example',
     })
     assert response.status_code == 403

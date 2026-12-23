@@ -85,26 +85,39 @@ def test_the_model_list_says_what_each_model_takes(isolated_provider_credentials
 def test_search_order_keeps_every_service_once(isolated_provider_credentials, tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         assert client.get("/api/search/settings").json()["order"] == [
-            "tinyfish", "exa", "tavily", "firecrawl", "gemini_native"]
+            "tinyfish", "exa", "tavily", "firecrawl"]
         bad = client.patch("/api/search/settings", json={"order": ["tavily", "tavily"]})
         assert bad.status_code == 422
         moved = client.patch("/api/search/settings",
-                             json={"order": ["firecrawl", "tinyfish", "exa", "tavily", "gemini_native"]})
+                             json={"order": ["firecrawl", "tinyfish", "exa", "tavily"]})
         assert moved.json()["order"][0] == "firecrawl"
 
 
-def test_fallback_switches_start_off_and_the_models_own_search_stays_closed(isolated_provider_credentials, tmp_path,
-                                                                           monkeypatch):
+def test_persisted_legacy_gemini_native_search_order_is_ignored_cleanly(
+    isolated_provider_credentials, tmp_path, monkeypatch,
+):
+    from app.services.search import SEARCH_ORDER_ID
+
+    isolated_provider_credentials.set(SEARCH_ORDER_ID, "firecrawl,gemini_native,tinyfish,exa,tavily")
+    with _client(tmp_path, monkeypatch) as client:
+        response = client.get("/api/search/settings")
+        assert response.status_code == 200
+        snapshot = response.json()
+        assert snapshot["order"] == ["firecrawl", "tinyfish", "exa", "tavily"]
+        assert "gemini_native" not in snapshot["providers"]
+        assert "model_native_paid_fallback" not in snapshot
+
+
+def test_fallback_switches_start_off(isolated_provider_credentials, tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         snapshot = client.get("/api/search/settings").json()
         assert not snapshot["keyless_fallback"]["enabled"]
         assert not snapshot["deepseek_search_fallback"]["enabled"]
-        assert client.patch("/api/search/settings", json={"model_native_paid_fallback": True}).status_code == 501
+        assert "model_native_paid_fallback" not in snapshot
         for change in ({"keyless_fallback": True}, {"deepseek_search_fallback": True}):
             assert client.patch("/api/search/settings", json=change).status_code == 200
         snapshot = client.get("/api/search/settings").json()
         assert snapshot["keyless_fallback"]["enabled"] and snapshot["deepseek_search_fallback"]["enabled"]
-        assert not snapshot["model_native_paid_fallback"]["enabled"]
 
 
 def test_web_search_names_every_service_a_query_can_fall_back_to(isolated_provider_credentials, tmp_path, monkeypatch):
@@ -122,7 +135,7 @@ def test_web_search_names_every_service_a_query_can_fall_back_to(isolated_provid
     with _client(tmp_path, monkeypatch) as client:
         client.put("/api/search/credential", json={"provider": "tavily", "api_key": "tvly-placeholder"})
         client.put("/api/search/credential", json={"provider": "firecrawl", "api_key": "fc-placeholder"})
-        client.patch("/api/search/settings", json={"order": ["tavily", "firecrawl", "tinyfish", "exa", "gemini_native"]})
+        client.patch("/api/search/settings", json={"order": ["tavily", "firecrawl", "tinyfish", "exa"]})
         disclosed = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"}
                                ).json()["capabilities"]["web_search"]["sends_to"]
         assert disclosed == ["tavily", "firecrawl"]
