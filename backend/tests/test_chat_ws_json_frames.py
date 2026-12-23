@@ -274,6 +274,12 @@ def test_v2_emits_first_segment_before_model_stream_finishes(
 ):
     from app.db import init_db, reset_initialization_cache
     from app.main import app
+    from app.services.chat_sessions import close_chat_sessions, sessions
+    from app.services.conversations import conversation_service
+    from app.services.memory import memory_service
+    from app.services.provider_adapters import close_model_http_clients
+    from app.services.search import search_service
+    from app.services.tts_queue import tts_manager
 
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
@@ -392,6 +398,15 @@ def test_v2_emits_first_segment_before_model_stream_finishes(
             except (asyncio.TimeoutError, asyncio.CancelledError):
                 ws_task.cancel()
                 await asyncio.gather(ws_task, return_exceptions=True)
+            try:
+                await close_chat_sessions()
+                await conversation_service.close()
+                await memory_service.close()
+                await tts_manager.close_client()
+                await search_service.close()
+                await close_model_http_clients()
+            finally:
+                sessions.pop(session_id, None)
 
     try:
         asyncio.run(_run())
