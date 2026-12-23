@@ -57,6 +57,7 @@ const SAMPLE_STATUS: DataStatus = {
       size: 18_874_368,
       app_version: '0.1.0',
       can_restore: true,
+      attachments: { count: 4, missing: 1 },
     },
   ],
 };
@@ -73,6 +74,13 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('DataRecovery', () => {
+  it('says which images and files will not open after restoring a backup', () => {
+    render(<DataRecovery status={SAMPLE_STATUS} worldline="steins_gate" />);
+    expect(screen.getByRole('list', { name: '能用来恢复的备份' })).toHaveTextContent('缺 1 个图片或文件');
+    fireEvent.click(screen.getByRole('button', { name: '恢复' }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('有 1 个图片或文件已经找不到了，恢复后打不开。');
+  });
+
   it('explains interrupted restore clearly when status is restore_failed', () => {
     render(<DataRecovery status={SAMPLE_STATUS} worldline="steins_gate" />);
 

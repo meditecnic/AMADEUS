@@ -18,7 +18,6 @@ from pypdf import PdfWriter
 import pytest
 
 from app.main import app
-from app.services import backups
 from app.services.provider_adapters import GeminiAdapter, OpenAIResponsesAdapter
 from app.services.provider_runtime import deepseek_service
 from tests.contract_validator import validate_http_response, validate_ws_frame
@@ -691,7 +690,7 @@ def test_ocr_text_is_user_data_counted_once_and_searches_nothing_by_itself(
 
 
 @pytest.mark.parametrize("action", ["delete", "forget", "truncate"])
-def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_skip_attachments(
+def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext(
     isolated_provider_credentials, tmp_path, monkeypatch, action,
 ):
     session_id = f"erase-{action}"
@@ -746,10 +745,6 @@ def test_erasure_removes_attachments_thumbnails_and_ocr_plaintext_and_backups_sk
         assert any(name.endswith(".thumb.webp") for name in files_before)
         assert any(name.endswith(".pdf") for name in files_before)
         assert any(name.endswith(".ocr.txt") for name in files_before)
-
-        backup = backups.create_backup("manual")
-        backup_dir = tmp_path / "backups" / backup["id"]
-        assert not any("attachments" in str(p) for p in backup_dir.rglob("*"))
 
         msgs = client.get(
             f"/api/conversations/{conv_id}/messages",

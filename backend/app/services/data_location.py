@@ -7,6 +7,7 @@ import threading
 from typing import Literal
 
 from app import db
+from app.services import backup_attachments
 from app.services.backups import BackupError
 
 MARKER = "amadeus-data.json"
@@ -91,6 +92,8 @@ def disk_usage() -> dict:
     }
     for relative, size in walk_files(db.get_data_root()):
         parts = relative.parts
+        if parts[:2] == ("backups", "files") and _counted_as_attachment(relative):
+            continue
         category: UsageCategory
         if relative.name.endswith((".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".db", ".db-wal", ".db-shm")) and parts[0] != "backups":
             category = "conversations_memory"
@@ -100,6 +103,14 @@ def disk_usage() -> dict:
             category = prefixes.get(parts[0], "other")
         categories[category] += size
     return {"categories": categories, "total_bytes": sum(categories.values())}
+
+
+def _counted_as_attachment(relative: Path) -> bool:
+    """A file kept for the backups that a conversation still uses is one file on the disk."""
+    try:
+        return (db.get_data_root() / relative).stat().st_nlink > 1
+    except FileNotFoundError:
+        return True
 
 
 def _volume(path: Path) -> tuple[int | None, str | None]:
@@ -203,6 +214,20 @@ def check_target(raw: str) -> dict:
     return result
 
 
+def _linked_again(source: Path, target: Path, name: str) -> bool:
+    """A file a conversation and the backups share stays one file at the new place."""
+    other = backup_attachments.other_name(name)
+    if other is None or not (target / other).exists():
+        return False
+    try:
+        if not (source / other).samefile(source / name):
+            return False
+        os.link(target / other, target / name)
+    except OSError:
+        return False
+    return True
+
+
 def copy_and_switch(raw: str) -> dict:
     """Called only after admission closes and all application writers drain."""
     from datetime import datetime, timezone
@@ -241,7 +266,8 @@ def copy_and_switch(raw: str) -> dict:
                 os.replace(snapshot, copied)
             else:
                 expected = backups._hash(original)
-                shutil.copy2(original, copied)
+                if not _linked_again(source, staging, name):
+                    shutil.copy2(original, copied)
             if backups._hash(copied) != expected:
                 raise BackupError("move_checksum_failed", f"Checksum mismatch: {relative}")
         moved_at = datetime.now(timezone.utc).isoformat()

@@ -255,14 +255,29 @@
     },
     "backup_summary": {
       "type": "object",
-      "required": ["id", "time", "reason", "size", "app_version", "can_restore"],
+      "required": ["id", "time", "reason", "size", "app_version", "can_restore", "attachments"],
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "time": { "type": ["string", "null"] },
         "reason": { "type": "string" },
-        "size": { "type": "integer", "minimum": 0 },
+        "size": { "type": "integer", "minimum": 0, "description": "Bytes of this backup alone, without the attachments it shares with the others." },
         "app_version": { "type": ["string", "null"] },
         "can_restore": { "type": "boolean" },
+        "attachments": {
+          "description": "The images and files that come back with this backup. null: it was made before backups held them, or its manifest cannot be read.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["count", "missing"],
+              "properties": {
+                "count": { "type": "integer", "minimum": 0 },
+                "missing": { "type": "integer", "minimum": 0, "description": "Those of them that neither the backups nor the data folder still hold whole." }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
         "detail": { "type": "string" }
       },
       "additionalProperties": false
@@ -1698,7 +1713,7 @@
             "content_type": "application/json",
             "schema": {
               "type": "object",
-              "required": ["status", "detail", "available", "backups", "restore_pending"],
+              "required": ["status", "detail", "available", "backups", "backup_attachments_bytes", "restore_pending"],
               "properties": {
                 "status": { "type": "string" },
                 "detail": { "type": ["string", "null"] },
@@ -1706,6 +1721,11 @@
                 "backups": {
                   "type": "array",
                   "items": { "$ref": "#/definitions/backup_summary" }
+                },
+                "backup_attachments_bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "What the images and files in the backups take on the disk, once for all backups. One still in use in a conversation is the same file and takes nothing more."
                 },
                 "restore_pending": { "type": ["string", "null"] }
               },
@@ -1737,7 +1757,7 @@
             "content_type": "application/json",
             "schema": {
               "type": "object",
-              "required": ["format", "id", "created_at", "app_version", "reason", "files", "unreadable"],
+              "required": ["format", "id", "created_at", "app_version", "reason", "files", "attachments", "unreadable"],
               "properties": {
                 "format": { "type": "integer" },
                 "id": { "type": "string", "minLength": 1 },
@@ -1745,6 +1765,7 @@
                 "app_version": { "type": "string" },
                 "reason": { "type": "string" },
                 "files": { "type": "array", "items": { "type": "object" } },
+                "attachments": { "type": "array", "items": { "type": "object" } },
                 "unreadable": { "type": "array", "items": { "type": "string" } }
               },
               "additionalProperties": false

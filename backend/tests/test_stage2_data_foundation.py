@@ -159,7 +159,7 @@ def test_rolling_a_restore_back_finds_the_attachments_sent_after_that_backup(tmp
         assert client.post(f"/api/data/backups/{weekly}/restore").status_code == 200
 
     with _running_app(tmp_path, monkeypatch) as client:
-        assert len(_files_holding(tmp_path, marker)) == 2
+        assert len(_files_holding(tmp_path / "attachments", marker)) == 2
         rollback = next(b["id"] for b in client.get("/api/data/backups").json() if b["reason"] == "pre-restore")
         assert client.post(f"/api/data/backups/{rollback}/restore").status_code == 200
 

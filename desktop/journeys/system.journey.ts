@@ -68,6 +68,8 @@ test.describe('system pages', () => {
     await expect(page.getByRole('heading', { name: '数据', level: 2 })).toBeVisible();
     const backups = page.getByRole('list', { name: '备份' }).getByRole('listitem');
     await expect(backups).toHaveCount(5);
+    await expect(page.getByText('聊天里的图片和文件也在备份里，几份备份共用一份，占 6.00 MB。')).toBeVisible();
+    await expect(backups.nth(1)).toContainText('缺 2 个图片或文件');
     await expect(backups.last()).toContainText('不能用来恢复，可直接删除');
     await page.getByRole('button', { name: '立即备份' }).click();
     await expect(backups).toHaveCount(6);
