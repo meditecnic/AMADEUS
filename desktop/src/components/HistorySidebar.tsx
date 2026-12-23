@@ -58,6 +58,8 @@ interface HistorySidebarProps {
   isCollapsed: boolean;
   onToggle: () => void;
   conversations: ConversationSummary[];
+  /** The number a new conversation would get, written beside the button when you point at it. */
+  nextNo?: number;
   conversationTurns?: Readonly<Record<string, ConversationTurnState>>;
   activeId: string | null;
   searchQuery: string;
@@ -90,6 +92,9 @@ function shortWhen(iso: string): string {
 function modeBadgeLabel(mode: IdentityMode | undefined): string {
   return normalizeIdentityMode(mode) === 'self' ? '自己' : '冈部';
 }
+
+/** Seconds a row takes to move to another place in the list. */
+const PIN_TRAVEL = 0.32;
 
 /** The rail shows this many conversations as nodes; the rest are counted under them. */
 const RAIL_NODES = 8;
@@ -269,13 +274,25 @@ function RenameField({ conversation, onCommit, onDone }: {
 const ConversationRow = memo(function ConversationRow({
   conversation, index, no, isNew, activity, active, editing, actions, onSelect, onRename, onRenameDone,
 }: RowProps) {
+  // Pinning carries the whole row to its new place, over the ones it passes.
+  const wasPinned = useRef(conversation.is_pinned);
+  const [travelling, setTravelling] = useState(false);
+  useLayoutEffect(() => {
+    if (wasPinned.current === conversation.is_pinned) return;
+    wasPinned.current = conversation.is_pinned;
+    setTravelling(true);
+    const timer = window.setTimeout(() => setTravelling(false), PIN_TRAVEL * 1000);
+    return () => window.clearTimeout(timer);
+  }, [conversation.is_pinned]);
   return (
     <RowContextMenu conversation={conversation} actions={actions}>
       <motion.article
         layout="position"
+        transition={{ layout: { duration: PIN_TRAVEL, ease: [0.3, 0.9, 0.3, 1] } }}
         data-conversation-id={conversation.id}
+        data-reduced-fade={travelling ? 'in' : undefined}
         style={{ '--i': index } as React.CSSProperties}
-        className={`conversation-item${active ? ' active' : ''}${conversation.is_pinned ? ' pinned' : ''}${editing ? ' editing' : ''}`}
+        className={`conversation-item${active ? ' active' : ''}${conversation.is_pinned ? ' pinned' : ''}${editing ? ' editing' : ''}${travelling ? ' travelling' : ''}`}
       >
         {/* The selection plate travels between rows instead of repainting in place (see the sidebar's travel effect). */}
         {active && <span className="conversation-active-plate" aria-hidden="true" />}
@@ -333,6 +350,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   isCollapsed,
   onToggle,
   conversations,
+  nextNo,
   conversationTurns,
   activeId,
   searchQuery,
@@ -403,6 +421,20 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   }, []);
   const rename = useCallback((conversation: ConversationSummary, title: string) => latest.current.onRename(conversation, title), []);
   const renameDone = useCallback((refocus: boolean) => { refocusAfterEdit.current = refocus; setEditingId(null); }, []);
+  // React moves a row by taking it out and putting it back, which would play the rows' entrance and redraw the pencil
+  // ring every time the order changes.
+  const order = visible.map((conversation) => conversation.id).join('\n');
+  const orderWas = useRef(order);
+  useLayoutEffect(() => {
+    const known = new Set(orderWas.current.split('\n'));
+    orderWas.current = order;
+    listRef.current?.querySelectorAll<HTMLElement>('[data-conversation-id]').forEach((row) => {
+      if (!known.has(row.dataset.conversationId ?? '')) return;
+      row.getAnimations?.({ subtree: true }).forEach((animation) => {
+        if ('animationName' in animation && animation.effect?.getComputedTiming().iterations !== Infinity) animation.finish();
+      });
+    });
+  }, [order]);
   // The plate travels from the row it was on as a compositor animation, so the switch's renders cannot stall it.
   const plateWasOn = useRef(shownActiveId);
   useLayoutEffect(() => {
@@ -534,6 +566,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
           <button type="button" className="history-new-btn" onClick={onNew} disabled={busy}>
             <NewNode />
             <span className="history-new-btn-text">新建会话</span>
+            {nextNo && <span className="history-new-no" aria-hidden="true"><i className="conversation-leader" />{conversationNo(nextNo)}</span>}
           </button>
           <motion.div className="history-session-list" ref={listRef} layoutScroll>
             {refreshFailed && (

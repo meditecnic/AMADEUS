@@ -123,10 +123,12 @@ export function SessionMenuItems<T extends { title: string; is_pinned: boolean }
   onForget: (c: T) => void;
   onDelete: (c: T) => void;
 }): ReactNode {
+  // As it was when the menu opened: the choice must not turn into its opposite while the menu fades out.
+  const [pin] = useState(conversation.is_pinned ? '取消置顶' : '置顶');
   return (
     <>
-      <M.Item className="ws2-menu-item" onSelect={() => onTogglePin(conversation)} aria-label={`${conversation.is_pinned ? '取消置顶' : '置顶'} ${conversation.title}`}>
-        {conversation.is_pinned ? '取消置顶' : '置顶'}
+      <M.Item className="ws2-menu-item" onSelect={() => onTogglePin(conversation)} aria-label={`${pin} ${conversation.title}`}>
+        {pin}
       </M.Item>
       <M.Item className="ws2-menu-item" onSelect={() => onRename(conversation)} aria-label={`重命名 ${conversation.title}`}>重命名</M.Item>
       <M.Separator className="ws2-menu-sep" />
