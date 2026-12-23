@@ -263,7 +263,7 @@
 .ws2-wlc.beta .nm { font-family: 'EB Garamond Greek', var(--ws-serif); font-weight: 500; }
 /* The bundled EB Garamond is Latin only: without this the β beside "SG" comes from whatever serif the system has. */
 @font-face { font-family: 'EB Garamond Greek'; font-weight: 500; font-display: swap; src: url('@fontsource/eb-garamond/files/eb-garamond-greek-500-normal.woff2') format('woff2'); }
-.ws2-wlc .nm small { font-weight: 400; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .32em; color: var(--ws-ink-3); }
+.ws2-wlc .nm small { font-weight: 400; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .26em; color: var(--ws-ink-3); }
 .ws2-wlc:not(.cur):not(.aim) .nm { color: var(--ws-ink-2); }
 .ws2-wlc .meter { padding: 10px var(--p) 0; }
 .ws2-wlc .meter .nixie { display: block; width: 100%; }
