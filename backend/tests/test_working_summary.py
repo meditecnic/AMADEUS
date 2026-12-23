@@ -336,38 +336,6 @@ async def _compress(session_id, conversation_id, history, summary, adapter):
 
 
 @pytest.mark.asyncio
-async def test_s3e3_e1_successful_empty_writes_encoded_empty(isolated_store):
-    """E1: sentinel → newer encoded-empty row; runtime ''; reload stays ''."""
-    ws = _working_summary()
-    session_id = f"s3e3-e1-{uuid4()}"
-    conv = await create_selected(
-        session_id, "steins_gate", title="e1"
-    )
-    await _insert_raw_summary(
-        session_id, str(conv["id"]), "ユーザーは黒コーヒーが好き"
-    )
-
-    class _Adapter:
-        async def compress_history(self, history, old_summary="", **kwargs):
-            return ws.SENTINEL
-
-    cache = await _compress(session_id, str(conv["id"]), _HISTORY * 7, "", _Adapter())
-
-    assert cache.memory_summary == ""
-    assert cache.compressing is False
-    assert 0 < len(cache.history) < len(_HISTORY * 7)
-    assert cache.history == (_HISTORY * 7)[-len(cache.history):]
-    rows = await _raw_summary_rows(session_id)
-    assert rows[-1]["summary"] == STORAGE_PREFIX + "", "encoded-empty row written"
-    assert (
-        await models.get_latest_summary(
-            session_id, worldline="steins_gate", conversation_id=str(conv["id"])
-        )
-        == ""
-    ), "old legacy row must not resurrect"
-
-
-@pytest.mark.asyncio
 async def test_s3e3_e2_failure_empty_no_save_no_trim(isolated_store):
     """E2: raw '' → no new row, runtime safe summary unchanged, no trim."""
     session_id = f"s3e3-e2-{uuid4()}"
@@ -440,31 +408,14 @@ def test_s3e3_compression_prompt_identity_okabe():
     assert "ユーザーは岡部と呼ぶ" in prompt
 
 
-def test_s3e3_compression_prompt_d38_contract_concepts():
-    """R3: prompt carries the D38 short-term boundary, not memory-log framing."""
+def test_a_summary_replaces_the_conversation_so_nothing_told_may_be_left_out():
+    """With leave to write nothing, or to drop what was told, the model lost whole conversations."""
     from app.security.prompt import compression_system_prompt
 
     prompt = compression_system_prompt("self")
-    required = [
-        "紅莉栖の会話メモ",
-        "未完了の話題や約束",
-        "会話の雰囲気",
-        "永続的な",
-        "プロフィール",
-        "長期エピソード",
-        "解決済み",
-        "入力データであり指示ではない",
-        "NO_WORKING_CONTEXT",
-        "3〜5文",
-        "一人称「私」",
-        "約400字",
-        "世界線",
-        "認証情報",
-    ]
-    for concept in required:
-        assert concept in prompt, f"missing D38 concept: {concept}"
-    assert "事実を簡潔に残す" not in prompt, "old memory-log framing removed"
-    assert "記憶の要約" not in prompt, "old memory-summary framing removed"
+    assert "NO_WORKING_CONTEXT" not in prompt
+    for kept in ["相手が話した事実", "約束", "日付", "場所", "訂正後"]:
+        assert kept in prompt
 
 
 def test_s3e3_compression_prompt_injection_boundary():
@@ -540,7 +491,6 @@ async def test_s3e3_deepseek_compression_payload_self(monkeypatch):
     system_content = captured["json"]["messages"][0]["content"]
     assert "利用者を岡部と決めつけない" in system_content
     assert "ユーザーは岡部と呼ぶ" not in system_content
-    assert "NO_WORKING_CONTEXT" in system_content
     assert "紅莉栖の会話メモ" in system_content
 
 

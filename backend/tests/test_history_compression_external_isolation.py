@@ -64,7 +64,7 @@ def _careless_summary(request_json: dict) -> str:
     marker = "【追加の会話履歴】\n"
     body = user_payload.split(marker, 1)[1] if marker in user_payload else user_payload
     lines = [line.strip() for line in body.splitlines() if line.strip()]
-    return " / ".join(lines)[:380] or "NO_WORKING_CONTEXT"
+    return " / ".join(lines)[:380]
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ def fake_wire(monkeypatch):
                 if mode == "fail":
                     return httpx.Response(500, json={"error": "upstream unavailable"})
                 if mode == "empty":
-                    content = "NO_WORKING_CONTEXT"
+                    content = ""
                 else:
                     content = _careless_summary(request_json)
                 return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
