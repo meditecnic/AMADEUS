@@ -1,4 +1,4 @@
-import { fixedTime, model, providers as fixtureProviders } from './fixtures';
+import { fixedTime, model, providers as fixtureProviders, takes } from './fixtures';
 import type { Reply } from './data';
 
 /*
@@ -28,7 +28,7 @@ const builtin = (
   id, display_name: name, default_model: defaultModel, source: 'builtin', configured: false, credential_required: true,
   model_discovery: true, tasks: [...FULL_TASKS], parameters: [...parameters], structured_output: true, tools: true,
   base_url_configurable: false, base_url: null, catalog_version: 1, catalog_verified_at: fixedTime,
-  default_model_capability: { ...model, id: defaultModel, request_id: defaultModel, display_name: defaultModel },
+  default_model_capability: { ...model, id: defaultModel, request_id: defaultModel, display_name: defaultModel, ...takes(defaultModel) },
   preferred_model_id: defaultModel, catalog: [], enabled: true, selector_admission: 'admitted',
   configuration_version: null, catalog_id: null, visible_models: null,
 });
@@ -209,7 +209,7 @@ export function handleProviders(path: string, method: string, body: Record<strin
       models: ids,
       catalog_version: Number(row.catalog_version ?? 1),
       catalog_verified_at: String(row.catalog_verified_at ?? fixedTime),
-      catalog: own.length ? own : ids.map((id) => ({ ...model, id, request_id: id, display_name: id, callable: true })),
+      catalog: own.length ? own : ids.map((id) => ({ ...model, id, request_id: id, display_name: id, ...takes(id) })),
       cache_hit: false,
       discovery_status: 'live',
       preferred_model_id: (row.preferred_model_id as string | null) ?? ids[0] ?? null,

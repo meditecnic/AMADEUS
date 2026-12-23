@@ -3,7 +3,6 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
 import type { CapabilityHint } from '../capabilities';
-import type { ModelAbilities } from '../stage2/types';
 import { isOcrItem, SUPPORTED_FILE_ACCEPT } from './attachmentApi';
 import { PASTE_CHIP_CHARS, formatChars, formatSize, type Tray, type TrayItem } from './tray';
 import { useTranscriber } from './voice';
@@ -20,9 +19,6 @@ import './composer.css';
  * DOM order is field → send key → bar, so Tab goes from writing to sending in one step; the bar is a single tab stop
  * and its controls are walked with ← →. SG draws it as a cut-corner drafting frame on the slate; β as an amber
  * double-ruled terminal box on dark metal.
- *
- * Attaching comes from the Stage 2 preview (workstation/stage2): without it (every build until the Stage 2 contract)
- * ＋ is not drawn at all, and the bar carries only what works today.
  */
 
 export interface ComposerOcrGate {
@@ -37,7 +33,8 @@ export interface ComposerOcrGate {
 
 export interface ComposerPreview {
   tray: Tray;
-  abilities: ModelAbilities;
+  /** The model in use takes images. */
+  seesImages: boolean;
   modelName: string;
   /** The first model on this connection that can see images, for the one-step switch. */
   visionModel: { id: string; name: string } | null;
@@ -97,7 +94,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   };
 
   const tray = preview?.tray;
-  const blind = Boolean(preview && !preview.abilities.vision && tray?.items.some((item) => item.kind === 'image'));
+  const blind = Boolean(preview && !preview.seesImages && tray?.items.some((item) => item.kind === 'image'));
   const hasOcr = Boolean(tray?.items.some((item) => isOcrItem(item)));
   const ocrBlocked = Boolean(preview?.ocr && !preview.ocr.usable && hasOcr);
   const ocrCrossVendor = Boolean(preview?.ocr && preview.ocr.usable && preview.ocr.via && hasOcr);
@@ -120,7 +117,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
                   key={item.id}
                   item={item}
                   blind={
-                    (item.kind === 'image' && !preview!.abilities.vision)
+                    (item.kind === 'image' && !preview!.seesImages)
                     || (Boolean(preview?.ocr && !preview.ocr.usable) && isOcrItem(item))
                   }
                   again={tray.again === item.id}
@@ -235,7 +232,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
   const container = useOverlayRoot();
   const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
-  const { abilities, modelName, visionModel, tray } = preview;
+  const { seesImages, modelName, visionModel, tray } = preview;
   const take = (input: HTMLInputElement | null) => {
     if (!input?.files?.length) return;
     tray.addFiles([...input.files]);
@@ -255,11 +252,11 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
         </Tip>
         <DropdownMenu.Portal container={container}>
           <DropdownMenu.Content className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={8} onEscapeKeyDown={keepImeEscape}>
-            <DropdownMenu.Item className="ws2-menu-item" disabled={!abilities.vision} onSelect={() => imageInput.current?.click()}>
+            <DropdownMenu.Item className="ws2-menu-item" disabled={!seesImages} onSelect={() => imageInput.current?.click()}>
               <span className="main">图片…</span>
-              <small>{abilities.vision ? 'PNG · JPG · WebP' : (preview.visionHint?.text || `「${modelName}」不能看图`)}</small>
+              <small>{seesImages ? 'PNG · JPG · WebP' : (preview.visionHint?.text || `「${modelName}」不能看图`)}</small>
             </DropdownMenu.Item>
-            {!abilities.vision && visionModel && (
+            {!seesImages && visionModel && (
               <DropdownMenu.Item className="ws2-menu-item is-way" onSelect={() => preview.onSwitchModel(visionModel.id)}>
                 <span className="main">换成 {visionModel.name}</span>
                 <small>能看图</small>

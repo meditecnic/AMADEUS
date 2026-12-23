@@ -11,7 +11,6 @@ import {
 import type { UseAmadeusWSReturn } from '../hooks/useAmadeusWS';
 import { refreshCapabilities } from './capabilities';
 import type { DataRelocationState } from './DataPanel';
-import type { SearchPool, SearchPoolChange } from './stage2/types';
 import type { MenuSection } from './SystemMenu';
 import type { ProviderRuntimeController } from './useProviderRuntime';
 import type { SearchSettingsController } from './useSearchSettings';
@@ -51,9 +50,7 @@ export interface SettingsOverlayProps {
   providerRuntime: ProviderRuntimeController;
   playback: WorkstationPlaybackController;
   searchSettings: SearchSettingsController;
-  stage2Pool?: { pool: SearchPool; update: (change: SearchPoolChange) => Promise<boolean> };
   onShift: (to: 'steins_gate' | 'beta') => void;
-  onClearAltCapabilities: () => void;
   updateConfig: UseAmadeusWSReturn['updateConfig'];
   reconnect: () => void;
   onAssetPackNotice: (text: string, kind?: 'info' | 'error') => void;
@@ -91,9 +88,7 @@ export function SettingsOverlay({
   providerRuntime,
   playback,
   searchSettings,
-  stage2Pool,
   onShift,
-  onClearAltCapabilities,
   updateConfig,
   reconnect,
   onAssetPackNotice,
@@ -225,7 +220,6 @@ export function SettingsOverlay({
       }
 
       if (credentialChanged || providerConfigurationChanged) {
-        onClearAltCapabilities();
         refreshCapabilities(providerRuntime.activeProviderId === 'deepseek' ? undefined : providerRuntime.activeProviderId);
         await providerRuntime.loadProviders();
         reconnect();
@@ -280,13 +274,11 @@ export function SettingsOverlay({
         onReload: providerRuntime.loadProviders,
         onConfigChanged: (providerId) => {
           providerRuntime.bumpConfigVersion(providerId);
-          onClearAltCapabilities();
           refreshCapabilities(providerId === 'deepseek' ? undefined : providerId);
           if (providerId === providerRuntime.activeProviderIdRef.current) {
             providerRuntime.queueConfigReconnect(providerId);
           }
         },
-        pool: stage2Pool,
       }}
       sound={{
         ...playback.soundPanelProps,

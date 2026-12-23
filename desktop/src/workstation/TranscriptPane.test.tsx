@@ -6,7 +6,7 @@ import { TranscriptPane, type TranscriptPaneProps } from './TranscriptPane';
 const pane = (messages: Message[], over: Partial<TranscriptPaneProps> = {}) => (
   <TranscriptPane
     worldline="steins_gate" sessionId="s" activeConversationId="c" presentationScope="s:steins_gate:c"
-    presentationMessages={messages} visibleMessages={messages} messages={messages} stage2Turns={{}}
+    presentationMessages={messages} visibleMessages={messages} messages={messages}
     pinnedSheetId={undefined} canPinSheet={false} onPinSheet={() => {}} status="READY" sessionState="ready"
     isThinking={false} isSynthesizing={false} activeTool={null} activeQuery={null} activeNotice={null}
     reducedMotion paused={false} relocating={false} userHudLabel="冈部" lastAssistantId={messages[messages.length - 1]?.id}

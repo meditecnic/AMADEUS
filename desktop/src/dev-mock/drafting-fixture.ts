@@ -1,11 +1,11 @@
-import { model } from './fixtures';
-import type { ModelAbilities, Sheet, SourcesSheet, TextSheet, TurnExtras } from '../workstation/stage2/types';
+import { fixedTime, model, searchSettings, takes } from './fixtures';
+import type { Sheet, SourcesSheet, TextSheet } from '../workstation/stage2/types';
 
 /*
  * The `drafting` scenario: the v0.2 composer and drafting sheets to touch in the dev-mock. Three models on the
  * one mock connection, so every state of the composer's capability switches can be reached without a key: Mock Chat
- * (text, looks things up itself), Mock Vision (sees images; its lookups run through DeepSeek) and Mock Reasoner
- * (text only, no lookup). All three think, as the models people actually pick do: Mock Chat has DeepSeek's four steps
+ * (text), Mock Vision (sees images) and Mock Reasoner
+ * (text only, takes no tools). All three think, as the models people actually pick do: Mock Chat has DeepSeek's four steps
  * from off to max (the capability manifest's deepseek-flash shape), so the composer's normal state shows its level.
  * The sheets below are invented samples: the code is written here, the figures and the sites (.example, a reserved
  * domain) are made up.
@@ -20,6 +20,7 @@ const reasoner = {
   ...model,
   id: 'mock-reasoner',
   request_id: 'mock-reasoner',
+  ...takes('mock-reasoner'),
   display_name: 'Mock Reasoner',
   thinking_control: {
     kind: 'effort', label: '推理强度', native: true, default: 'medium', request_mode: 'openai_reasoning_effort',
@@ -29,7 +30,7 @@ const reasoner = {
 
 export const draftingModels = [
   { ...model, context_window: 128_000, thinking_control: steps(['disabled', 'low', 'high', 'max'], 'high', 'thinking_and_effort') },
-  { ...model, id: 'mock-vision', request_id: 'mock-vision', display_name: 'Mock Vision', context_window: 64_000, thinking_control: steps(['low', 'medium', 'high'], 'medium', 'openai_reasoning_effort') },
+  { ...model, id: 'mock-vision', request_id: 'mock-vision', ...takes('mock-vision'), display_name: 'Mock Vision', context_window: 64_000, thinking_control: steps(['low', 'medium', 'high'], 'medium', 'openai_reasoning_effort') },
   { ...reasoner, context_window: 128_000 },
 ];
 
@@ -40,17 +41,23 @@ const levels = (values: string[], fallback: string) => ({
   options: values.map((value) => ({ value, label: value.toUpperCase() })),
 });
 export const draftingGemini = [
-  { ...model, id: 'gemini-4-hydrogen', request_id: 'gemini-4-hydrogen', display_name: 'Gemini Hydrogen', context_window: 1_000_000, thinking_control: levels(['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'high') },
-  { ...model, id: 'gemini-4-neon', request_id: 'gemini-4-neon', display_name: 'Gemini Neon', context_window: 1_000_000, thinking_control: levels(['low', 'medium', 'high'], 'medium') },
+  { ...model, id: 'gemini-4-hydrogen', request_id: 'gemini-4-hydrogen', ...takes('gemini-4-hydrogen'), display_name: 'Gemini Hydrogen', context_window: 1_000_000, thinking_control: levels(['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], 'high') },
+  { ...model, id: 'gemini-4-neon', request_id: 'gemini-4-neon', ...takes('gemini-4-neon'), display_name: 'Gemini Neon', context_window: 1_000_000, thinking_control: levels(['low', 'medium', 'high'], 'medium') },
 ];
 
-export const draftingAbilities: Record<string, ModelAbilities> = {
-  [model.id]: { vision: false, web: 'ready' },
-  'mock-vision': { vision: true, web: 'via', via: 'DeepSeek' },
-  'mock-reasoner': { vision: false, web: 'unsupported' },
-  'gemini-4-hydrogen': { vision: true, web: 'ready' },
-  'gemini-4-neon': { vision: true, web: 'ready' },
-};
+/** The search settings a drafting session starts with: one service in use, one spent, one without a key. */
+export function draftingSearch(): typeof searchSettings {
+  const search = structuredClone(searchSettings);
+  const { tinyfish, exa, firecrawl } = search.providers;
+  for (const row of [tinyfish, exa, firecrawl]) row.configured = true;
+  tinyfish.search!.used_local = 3_140;
+  exa.search!.used_local = exa.search!.quota;
+  exa.search!.exhausted_until = new Date(Date.parse(fixedTime) + 86_400_000).toISOString();
+  firecrawl.search!.used_local = 120;
+  search.active_provider = search.provider = 'firecrawl';
+  search.configured = true;
+  return search;
+}
 
 const JUMPS_PY = `"""Find the moments a lab log's divergence reading jumps."""
 import re
@@ -192,18 +199,14 @@ export function sourcesSheet(no: number, query: string, via?: string, id = `shee
   };
 }
 
-/** Sheets and attachments already in the seeded histories, by conversation and turn. */
-export const draftingSeed: Record<string, Record<string, TurnExtras & { sheets: Sheet[] }>> = {
+/** Sheets already in the seeded histories, by conversation and turn. */
+export const draftingSeed: Record<string, Record<string, Sheet[]>> = {
   'drafting-sg': {
-    'drafting-sg-t2': { attachments: [], web: false, sheets: [codeSheet(1, false, 'sg-sheet-1')] },
-    'drafting-sg-t3': { attachments: [], web: false, sheets: [monitorTable(2, 'sg-sheet-2')] },
+    'drafting-sg-t2': [codeSheet(1, false, 'sg-sheet-1')],
+    'drafting-sg-t3': [monitorTable(2, 'sg-sheet-2')],
   },
   'drafting-beta': {
-    'drafting-beta-t1': { attachments: [], web: true, sheets: [sourcesSheet(1, '查一下时间晶体最近的公开报道', undefined, 'beta-sheet-1')] },
-    'drafting-beta-t2': {
-      attachments: [{ kind: 'file', name: 'readings.csv', size: 18_432 }],
-      web: false,
-      sheets: [readingsTable(1, 'readings.csv', 'beta-sheet-2')],
-    },
+    'drafting-beta-t1': [sourcesSheet(1, '查一下时间晶体最近的公开报道', undefined, 'beta-sheet-1')],
+    'drafting-beta-t2': [readingsTable(1, 'readings.csv', 'beta-sheet-2')],
   },
 };

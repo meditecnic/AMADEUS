@@ -33,8 +33,8 @@ import { StageColumn, type StagePreview } from '../workstation/StageColumn';
 import { conversationNo } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
 import { TruncateConfirmDialog } from '../workstation/MessageMenu';
-import { useStage2 } from '../workstation/stage2/source';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
+import { routeLookup } from '../workstation/stage2/searchPool';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
 import { useWorkstationPlayback } from '../workstation/useWorkstationPlayback';
 import { readStoredThinking } from '../workstation/thinkingStorage';
@@ -659,12 +659,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     credentialConfigured: providerRuntime.credentialConfigured,
     sessionState,
   });
-  // v0.2 Stage 2 preview (workstation/stage2): the lookup pool stays on the dev-mock side channel;
-  // sheets, attachments and vision capabilities run on the live backend API in all builds.
-  const stage2 = useStage2(
-    activeConversationId,
-    visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
-  );
   const conversationSheets = visibleMessages.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind !== 'sources');
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
@@ -1077,7 +1071,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
           presentationMessages={presentationMessages}
           visibleMessages={visibleMessages}
           messages={messages}
-          stage2Turns={stage2.turns}
           pinnedSheetId={desk.sheet?.id}
           canPinSheet={desk.canPin}
           onPinSheet={desk.pin}
@@ -1177,8 +1170,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           conversationBusy={conv.conversationBusy}
           defaultIdentityMode={defaultIdentityMode}
           providerRuntime={providerRuntime}
-          stage2={stage2}
-          searchConfigured={searchSettings.configured}
+          searchReady={Boolean(searchSettings.pool && routeLookup(searchSettings.pool).kind !== 'none')}
           typingBlocked={typingBlocked}
           submitBlocked={submitBlocked}
           replyRunning={replyRunning}
@@ -1309,13 +1301,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
         providerRuntime={providerRuntime}
         playback={playback}
         searchSettings={searchSettings}
-        stage2Pool={stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined}
         onShift={(to) => {
           if (relocating) return;
           if (turnActive || isSynthesizing || playback.isPlaying) setShiftConfirm(to);
           else startShift(to);
         }}
-        onClearAltCapabilities={() => composerHandleRef.current?.clearAltCapabilities()}
         updateConfig={updateConfig}
         reconnect={reconnect}
         onAssetPackNotice={(text, kind = 'info') => {

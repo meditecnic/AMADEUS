@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from './Workstation';
-import { setStage2Source } from '../workstation/stage2/source';
 import { setTranscriber, socketTranscriber } from '../workstation/composer/voice';
 
 vi.mock('../hooks/useAudioPlayer', () => ({
@@ -245,7 +244,6 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_enable_tts', 'false');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
-  setStage2Source(null);
 
   FakeWebSocket.instances = [];
   FakeWebSocket.holdSwitch = false;
@@ -324,7 +322,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  setStage2Source(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -468,28 +465,6 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     expect(allSends()).toEqual([
       { type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', attachment_ids: ['att-2'] },
     ]);
-  });
-
-  it('switching conversation while the line is being composed sends nothing there', async () => {
-    const composed = deferred<boolean>();
-    setStage2Source({
-      state: async () => ({ enabled: true, abilities: {} }),
-      compose: () => composed.promise,
-      turns: async () => ({}),
-    });
-    await mountReady();
-    await openHistory('conv-a');
-    fireEvent.change(input(), { target: { value: 'A 的原话' } });
-    await pressSend();
-    await openHistory('conv-b');
-    fireEvent.change(input(), { target: { value: 'B 私稿' } });
-    await act(async () => { composed.resolve(true); });
-    await flush(50);
-
-    expect(allSends()).toEqual([]);
-    expect(input().value).toBe('B 私稿');
-    await openHistory('conv-a');
-    expect(input().value).toBe('A 的原话');
   });
 
   it('switching world line while the new conversation is being created leaves the draft and file on the original line', async () => {

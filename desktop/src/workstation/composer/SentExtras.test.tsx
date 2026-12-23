@@ -126,11 +126,10 @@ describe('what went with your line', () => {
     expect(sent.textContent).toContain('粘贴文本 · 2.4k 字');
   });
 
-  it('treats empty text or stand-in words of an attachments-only line as not yours', () => {
+  it('shows no words for a line that is only its attachments', () => {
     const turn = extras([{ kind: 'image', name: 'bench.png', size: 68 }, { kind: 'paste', name: '粘贴文本', size: 10, chars: 10 }]);
     expect(onlyAttachments('', turn)).toBe(true);
-    expect(onlyAttachments('「bench.png」（一段粘贴的文字）', turn)).toBe(true);
     expect(onlyAttachments('看看这块板子', turn)).toBe(false);
-    expect(onlyAttachments('「bench.png」', undefined)).toBe(false);
+    expect(onlyAttachments('', undefined)).toBe(false);
   });
 });

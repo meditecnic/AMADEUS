@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from '../../components/Workstation';
-import { setStage2Source } from '../stage2/source';
 
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
@@ -192,7 +191,6 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_enable_tts', 'false');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
-  setStage2Source(null);
 
   FakeWebSocket.instances = [];
   uploadCalls = [];
@@ -309,7 +307,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  setStage2Source(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });

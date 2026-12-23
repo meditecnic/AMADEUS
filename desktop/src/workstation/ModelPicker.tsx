@@ -11,7 +11,7 @@ import './modelDeck.css';
 export const PICKER_CASCADE_CAP = 8;
 
 /** `hint` is the request ID when it differs from the name: shown on the spec line, never part of the name. `marks`
- *  are what the model can do (v0.2 Stage 2 preview): engraved beside the name and read out with it — a capability,
+ *  are what the model can do: engraved beside the name and read out with it — a capability,
  *  never a verdict on the model (the menu lists the vendor's models alike, nothing folded, nothing marked
  *  「未评估」). `context` is the context window in tokens, when the catalog knows it. */
 export interface PickerOption {

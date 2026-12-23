@@ -82,7 +82,6 @@ export interface TranscriptPaneProps {
   presentationMessages: readonly Message[];
   visibleMessages: readonly Message[];
   messages: readonly Message[];
-  stage2Turns: Readonly<Record<string, TurnExtras>>;
   pinnedSheetId: string | undefined;
   canPinSheet: boolean;
   onPinSheet: (sheet: TextSheet, from: HTMLElement) => void;
@@ -139,7 +138,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     presentationMessages,
     visibleMessages,
     messages,
-    stage2Turns,
     pinnedSheetId,
     canPinSheet,
     onPinSheet,
@@ -302,14 +300,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     null,
   );
   const extrasOf = (msg: Message): TurnExtras | undefined => {
-    const recorded = msg.turnId ? stage2Turns[msg.turnId] : undefined;
-    if (msg.attachments?.length) {
-      return {
-        attachments: msg.attachments,
-        web: recorded?.web ?? false,
-      };
-    }
-    if (recorded) return recorded;
+    if (msg.attachments?.length) return { attachments: msg.attachments };
     const now = sentNowRef.current;
     return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
   };

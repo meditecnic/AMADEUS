@@ -83,6 +83,14 @@ def test_vision_and_ocr_capabilities_report_real_state(isolated_provider_credent
         assert other_ocr["capabilities"]["ocr"]["sends_to"] == ["deepseek"]
 
 
+def test_the_model_list_says_what_each_model_takes(isolated_provider_credentials, tmp_path, monkeypatch):
+    with _client(tmp_path, monkeypatch) as client:
+        deepseek = next(row for row in client.get("/api/providers").json() if row["id"] == "deepseek")
+        rows = {row["id"]: row for row in deepseek["catalog"]}
+        assert (rows["deepseek-flash"]["takes_images"], rows["deepseek-flash"]["takes_tools"]) == (True, True)
+        assert (rows["deepseek-v4-pro"]["takes_images"], rows["deepseek-v4-pro"]["takes_tools"]) == (False, True)
+
+
 def test_search_order_keeps_every_service_once(isolated_provider_credentials, tmp_path, monkeypatch):
     with _client(tmp_path, monkeypatch) as client:
         assert client.get("/api/search/settings").json()["order"] == [

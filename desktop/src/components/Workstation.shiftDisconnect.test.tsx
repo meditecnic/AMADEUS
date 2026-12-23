@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { Workstation } from './Workstation';
 import { SHIFT_TIMING } from '../workstation/WorldlineShift';
 import { resetShiftStageForTests } from '../workstation/shiftStage';
-import { setStage2Source } from '../workstation/stage2/source';
 
 vi.mock('../hooks/useAudioPlayer', () => ({
   useAudioPlayer: () => ({ currentVolume: 0, isPlaying: false }),
@@ -267,7 +266,6 @@ describe('Workstation worldline shift WebSocket disconnect recovery', () => {
     localStorage.setItem('amadeus_pc_enable_tts', 'false');
     localStorage.setItem('amadeus_pc_history_collapsed', 'false');
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
-    setStage2Source(null);
 
     FakeWebSocket.instances = [];
     FakeWebSocket.holdWorldlineSwitch = false;

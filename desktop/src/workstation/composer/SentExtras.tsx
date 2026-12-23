@@ -4,13 +4,12 @@ import { useFocusTrap } from '../useFocusTrap';
 import type { SentAttachment, TurnExtras } from '../stage2/types';
 import { fetchAttachmentThumbnail } from './attachmentApi';
 import { previewOf } from './sentPreviews';
-import { attachmentsLine, formatChars, formatSize } from './tray';
+import { formatChars, formatSize } from './tray';
 import './sent.css';
 
-/** A line that is only its attachments: empty text or legacy stand-in words are not shown as yours. */
+/** A line that is only its attachments. */
 export function onlyAttachments(content: string, extras: TurnExtras | undefined): boolean {
-  if (!extras?.attachments.length) return false;
-  return content.trim() === '' || content === attachmentsLine(extras.attachments);
+  return Boolean(extras?.attachments.length) && content.trim() === '';
 }
 
 interface Looking { src: string; name: string; size: number; note: string | null; from: HTMLElement | null }
