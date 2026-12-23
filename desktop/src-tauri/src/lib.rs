@@ -9,7 +9,6 @@ use std::sync::{
 
 use tauri::{Manager, RunEvent};
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_updater::UpdaterExt;
 
 mod backend_logs;
 mod backend;
@@ -22,6 +21,7 @@ mod instance;
 use instance::{acquire_instance_lock, backend_runtime_dir};
 
 mod redaction;
+mod updater;
 mod data_location;
 use data_location::{
     backend_data_dir, ensure_no_links_in_chain, metadata_is_link_or_reparse,
@@ -49,52 +49,6 @@ struct StartupDiagnostics {
 }
 
 
-
-/// Set once the update hook has stopped the backend. If the installer then fails to launch, the app is still
-/// open without a backend, and the page asks this to tell the user to reopen it.
-static BACKEND_STOPPED_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
-
-/// After a failed install: whether the update hook had stopped the backend. If it had, its cleanup also hid the
-/// window (on Windows), so this shows it again for the page's reopen notice.
-#[tauri::command]
-fn backend_stopped_for_update(window: tauri::WebviewWindow) -> bool {
-    if window.label() != "main" || !BACKEND_STOPPED_FOR_UPDATE.load(Ordering::SeqCst) {
-        return false;
-    }
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
-    true
-}
-
-#[tauri::command]
-async fn check_update(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
-    if webview.label() != "main" {
-        return Err("updates are only available to the main window".into());
-    }
-    let app = webview.app_handle().clone();
-    // The hook belongs to the Update created by this check.
-    let updater = webview
-        .updater_builder()
-        .on_before_exit(move || {
-            BACKEND_STOPPED_FOR_UPDATE.store(true, Ordering::SeqCst);
-            stop_backend_and_release_lock(&app);
-            app.cleanup_before_exit();
-        })
-        .build()
-        .map_err(|error| error.to_string())?;
-    let Some(update) = updater.check().await.map_err(|error| error.to_string())? else {
-        return Ok(None);
-    };
-    Ok(Some(serde_json::json!({
-        "currentVersion": update.current_version,
-        "version": update.version,
-        "body": update.body,
-        "date": update.raw_json.get("pub_date"),
-        "rawJson": update.raw_json,
-        "rid": webview.resources_table().add(update),
-    })))
-}
 
 fn read_log_window(path: &Path, window_bytes: u64) -> io::Result<String> {
     use std::io::{Read as _, Seek, SeekFrom};
@@ -1295,8 +1249,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             backend::get_local_backend,
             backend::restart_app,
-            check_update,
-            backend_stopped_for_update,
+            updater::check_update,
+            updater::backend_stopped_for_update,
             get_startup_diagnostics,
             open_startup_log_dir,
             pick_path,
