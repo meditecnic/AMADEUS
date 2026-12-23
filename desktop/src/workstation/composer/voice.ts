@@ -170,10 +170,15 @@ export const socketTranscriber: Transcriber = {
           break;
         case 'stt.partial': {
           if (typeof frame.content !== 'string') break;
-          // The last word may still be in progress when the audio snapshot ends.
+          // SenseVoice adds punctuation even to an unfinished word. Hold the last word
+          // and adjacent single Han characters until the next pass can resolve the compound.
           const parts = Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(frame.content));
-          const last = parts[parts.length - 1];
-          const text = last?.isWordLike ? frame.content.slice(0, last.index).trimEnd() : frame.content;
+          let tail = parts.length - 1;
+          while (tail >= 0 && !parts[tail].isWordLike) tail--;
+          if (tail < 0) break;
+          const singleHan = /^\p{Script=Han}$/u;
+          while (tail > 0 && singleHan.test(parts[tail].segment) && singleHan.test(parts[tail - 1].segment)) tail--;
+          const text = frame.content.slice(0, parts[tail].index).trimEnd();
           if (text) on.text({ text, partial: true, previewId: null });
           break;
         }
