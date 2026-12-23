@@ -1376,7 +1376,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
 
         async def complete(messages, limit, visible, **kwargs):
             if not kwargs.get("json_output"):
-                return Completion("[EMO:neutral] 资料我读过了。", 5, 0)
+                return Completion("[EMO:neutral] 資料は読んだわ。", 5, 0)
             memory_calls.append(messages)
             raise StopRun("budget: insufficient list-price balance or unsettled request")
 
@@ -1395,7 +1395,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             return {mid: [{**row, "delivered": 1} for row in rows] for mid, rows in grouped.items()}
 
         probes = {case["id"]: case for case in load()["stage2_probes"]}
-        for case_id, error in (("OCR04", "ocr_request_failed"), ("OCR05", "vision_not_allowed")):
+        for case_id, error in (("OCR04", "attachment"), ("OCR05", "no_images")):
             with self.subTest(case=case_id):
                 resent = await product.ocr_resend_case(runtime, probes[case_id], "self")
                 self.assertEqual(resent["status"], "pass", resent)

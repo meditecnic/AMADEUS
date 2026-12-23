@@ -666,8 +666,9 @@ class Stage2Turns:
             _, frame = queue.get_nowait()
             frames.append(frame)
         self.frames.append(frames)
-        errors = [str(frame.get("code") or "error") for frame in frames
-                  if isinstance(frame, dict) and frame.get("type") == "error"]
+        errors = [str(frame.get("code") or "error") if frame.get("type") == "error" else frame["ending"]["reason"]
+                  for frame in frames
+                  if isinstance(frame, dict) and (frame.get("type") == "error" or frame.get("ending"))]
         self.errors.extend(errors)
         return self.requests[start:], errors
 
