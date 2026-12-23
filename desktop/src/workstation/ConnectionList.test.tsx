@@ -82,7 +82,8 @@ describe('ConnectionsPanel custom service onboarding', () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(json(200, { catalog_verified_at: '2026-12-09T06:00:00Z' }))
       .mockResolvedValueOnce(json(502, { detail: { code: 'model_catalog_refresh_failed' } }));
-    vi.stubGlobal('fetch', fetcher);
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).endsWith('/api/voice/input') ? Promise.resolve(json(404, {})) : fetcher(input, init)));
     const onReload = vi.fn(async () => undefined);
     render(<ConnectionsPanel {...makePanelProps({ onReload })} />);
     expect(fetcher).not.toHaveBeenCalled();
@@ -125,8 +126,9 @@ describe('ConnectionsPanel custom service onboarding', () => {
     fireEvent.click(next);
 
     expect(await within(dialog).findByRole('button', { name: '模型' })).toHaveTextContent('muse-ember-1.1');
-    expect(fetcher.mock.calls[0][0]).toBe('/api/providers/connect');
-    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    const sent = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(sent[0][0]).toBe('/api/providers/connect');
+    expect(JSON.parse(String(sent[0][1]?.body))).toEqual({
       base_url: 'https://api.meta.ai/v1', display_name: 'Meta', catalog_id: 'meta', api_key: 'fake-key',
     });
   });
