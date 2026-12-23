@@ -952,6 +952,14 @@ describe('dev-mock /ws/voice and /api/voice/input', () => {
     expect(final.content).toBeTruthy();
     expect(final.preview_id).toEqual(expect.any(String));
 
+    mock.rest(new URL('/api/voice/input/model/download', BASE_URL), 'POST');
+    vi.advanceTimersByTime(2500);
+    const continuous = open();
+    send(continuous, { type: 'auth' });
+    continuous.audio(3 * second);
+    expect(frames.at(-1)?.type).toBe('stt.partial');
+    send(continuous, { type: 'voice.commit' });
+    expect(frames.at(-1)?.type).toBe('stt.final');
     for (const type of VOICE_S2C) expect(seen, type).toContain(type);
 
     const chat: Frame[] = [];

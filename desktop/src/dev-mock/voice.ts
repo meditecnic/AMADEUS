@@ -120,6 +120,10 @@ export function createVoiceInput(now: () => number = Date.now, options: VoiceInp
         audio(bytes: number) {
           if (!authenticated) { refuse(); return; }
           spoken += bytes;
+          if (localUsable() && spoken >= 2.5 * BYTES_PER_SECOND && !said) {
+            if (spoken - bytes < 2.5 * BYTES_PER_SECOND) send({ type: 'stt.partial', content: line[0] });
+            return;
+          }
           if (said < line.length - 1 && spoken >= (said + 1) * BYTES_PER_SECOND) recognise('vad_silence', [line[said++]]);
         },
         receive(frame: Frame) {
@@ -143,7 +147,7 @@ export function createVoiceInput(now: () => number = Date.now, options: VoiceInp
             }
             const rest = line.slice(said);
             said = line.length;
-            recognise('manual_commit', rest);
+            recognise('manual_commit', [rest.join(/^[A-Za-z]/.test(line[0]) ? ' ' : '')]);
           } else if (frame.type === 'voice.cancel') {
             spoken = 0;
             send({ type: 'voice.cancelled' });

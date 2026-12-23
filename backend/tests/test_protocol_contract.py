@@ -884,6 +884,16 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
         _ws_send(ws, "/ws/voice", {"type": "voice.cancel"})
         assert _ws_recv(ws, "/ws/voice")["type"] == "voice.cancelled"
 
+        with monkeypatch.context() as local:
+            local.setattr(voice_ws.speech_service, "local_usable", lambda: True)
+            local.setattr(voice_ws.speech_service, "has_speech", AsyncMock(return_value=True))
+            local.setattr(voice_ws.speech_service, "preview_pcm", AsyncMock(return_value="红莉栖你好"))
+            ws.send_bytes(bytes(3 * 32000))
+            assert _ws_recv(ws, "/ws/voice") == {"type": "stt.partial", "content": "红莉栖你好"}
+            _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
+            assert _ws_recv(ws, "/ws/voice")["type"] == "stt.status"
+            assert _ws_recv(ws, "/ws/voice")["type"] == "stt.final"
+
         # A full utterance ends at stt.final with a preview id; nothing else follows.
         final = utterance(ws)
         assert final["type"] == "stt.final"
