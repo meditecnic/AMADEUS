@@ -322,6 +322,15 @@
 .ws2 .ws2-m-btn.armed { --edge: var(--tgt); color: var(--tgt) !important; background-color: color-mix(in srgb, var(--tgt) 10%, transparent) !important; }
 .ws2 .ws2-m-btn.armed:is(:hover, :focus-visible):not(:disabled) { --edge: var(--tgt); background-color: color-mix(in srgb, var(--tgt) 17%, transparent) !important; }
 
+/* ---------- her, while the page is open ---------- */
+
+/* What she is saying in the conversation it covers stands over her name (stage.css has the plate). */
+.ws2-plate-says {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); margin: 0; font-family: var(--ws-read); font-size: 13px; line-height: 1.7; color: var(--ws-ink);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; animation: ws2-presence-in var(--dur-base) var(--ease-main) backwards;
+}
+.ws2-plate:has(.ws2-plate-says)::before { top: -110px; }
+
 /* ---------- the embedded forms (SettingsModal's fields, set as rows) ---------- */
 
 .ws2 .settings-embedded { font-family: var(--ws-sans); color: var(--ws-ink); }
