@@ -499,7 +499,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
     expect(allSends()).toEqual([{
-      type: 'chat.send', content: '甲：进入前切走', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+      type: 'chat.send', send_id: expect.any(String), content: '甲：进入前切走', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
     }]);
     expect(input().value).toBe('');
     expect(trayNames()).toEqual([]);
@@ -522,7 +522,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     FakeWebSocket.holdSwitch = false;
 
     const sent = [{
-      type: 'chat.send', content: '甲：窄窗口切走', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+      type: 'chat.send', send_id: expect.any(String), content: '甲：窄窗口切走', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
     }];
     expect(allSends()).toEqual(sent);
     expect(deletes).toEqual([]);
@@ -552,7 +552,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
 
     expect(uploads).toHaveLength(1);
     expect(allSends()).toMatchObject([
-      { type: 'chat.send', content: '甲：换模型在途', conversation_id: 'created-1', attachment_ids: ['att-1'] },
+      { type: 'chat.send', send_id: expect.any(String), content: '甲：换模型在途', conversation_id: 'created-1', attachment_ids: ['att-1'] },
     ]);
     act(() => {
       latest().emit({ type: 'turn.accepted', conversation_id: 'created-1', task_id: 'turn-1', queued: false, worldline: 'steins_gate' });
@@ -577,7 +577,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     expect(uploads.map((u) => u.name)).toEqual(['a.txt', 'b.txt', 'b.txt']);
     await finishUpload(2, json(attachmentRecord('att-2', 'b.txt'), 201));
     expect(allSends()).toEqual([
-      { type: 'chat.send', content: '甲：两份附件', conversation_id: 'created-1', attachment_ids: ['att-1', 'att-2'] },
+      { type: 'chat.send', send_id: expect.any(String), content: '甲：两份附件', conversation_id: 'created-1', attachment_ids: ['att-1', 'att-2'] },
     ]);
   });
 
@@ -594,7 +594,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
 
     await pressSend();
     expect(allSends()).toEqual([
-      { type: 'chat.send', content: 'B 的新消息', conversation_id: 'conv-b' },
+      { type: 'chat.send', send_id: expect.any(String), content: 'B 的新消息', conversation_id: 'conv-b' },
     ]);
   });
 
@@ -726,7 +726,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
       fireEvent.change(input(), { target: { value: '空白页手打消息' } });
       await pressSend();
       expect(allSends()).toEqual([
-        { type: 'chat.send', content: '空白页手打消息', conversation_id: 'created-2' },
+        { type: 'chat.send', send_id: expect.any(String), content: '空白页手打消息', conversation_id: 'created-2' },
       ]);
       expect(allSends()[0]).not.toHaveProperty('voice_preview_id');
 
@@ -735,7 +735,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
       expect(uploads).toHaveLength(2);
       await finishUpload(1, json(attachmentRecord('att-retry'), 201));
       expect(allSends()).toEqual([
-        { type: 'chat.send', content: '空白页手打消息', conversation_id: 'created-2' },
+        { type: 'chat.send', send_id: expect.any(String), content: '空白页手打消息', conversation_id: 'created-2' },
         {
           type: 'chat.send',
           content: '空白页语音带附件',
@@ -766,7 +766,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     await finishUpload(1, json(attachmentRecord('att-b', 'b.txt'), 201));
 
     expect(allSends()).toMatchObject([
-      { type: 'chat.send', content: '甲：老文件', conversation_id: 'created-1', attachment_ids: ['att-1'] },
+      { type: 'chat.send', send_id: expect.any(String), content: '甲：老文件', conversation_id: 'created-1', attachment_ids: ['att-1'] },
     ]);
     expect(deletes).toEqual([]);
     expect(trayNames()).toHaveLength(1);
