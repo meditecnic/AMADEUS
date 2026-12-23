@@ -187,6 +187,8 @@ def test_names_and_pauses_between_foreign_sentences_go_with_them(say, middle):
     "作品タイトルは STEINS;GATE（命运石之门） として知られているわ。",
     "Kimi K3。Moonshot AIが2026年7月に発表したモデルね。",
     "岡部倫太郎、通称鳳凰院凶真。",
+    "言えるに決まってるでしょ。……「你那边天气怎么样？」でいい？",
+    "これで足りる？……『明天下午三点开会。』——はい、読んだわよ。",
 ])
 def test_names_titles_and_kanji_are_left_alone(say, reply):
     model = Model(reply)
