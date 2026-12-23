@@ -358,13 +358,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         if (!query) return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
         return ok(rows.flatMap(row => {
           if (sealed.has(row.id)) return [];
-          const hit = [...row.messages].reverse().find(msg =>
-            ['user', 'assistant'].includes(msg.role) && msg.content.toLowerCase().includes(query));
+          const hit = [...row.messages].reverse()
+            .filter(msg => ['user', 'assistant'].includes(msg.role))
+            .flatMap(msg => [msg.content, msg.translation])
+            .find(text => text?.toLowerCase().includes(query));
           if (!hit) return row.title.toLowerCase().includes(query) ? [summary(row)] : [];
-          const pos = hit.content.toLowerCase().indexOf(query);
+          const pos = hit.toLowerCase().indexOf(query);
           const start = Math.max(0, pos - 10);
           const end = pos + Math.min(48, query.length) + 20;
-          const excerpt = (start ? '…' : '') + hit.content.slice(start, end) + (end < hit.content.length ? '…' : '');
+          const excerpt = (start ? '…' : '') + hit.slice(start, end) + (end < hit.length ? '…' : '');
           return [{ ...summary(row), match_snippet: excerpt }];
         }));
       }

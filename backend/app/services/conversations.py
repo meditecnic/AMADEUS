@@ -20,6 +20,7 @@ from app.db import (
     normalize_worldline,
 )
 from app.services.conversation_admission import conversation_admission
+from app.domain.emotion_tags import EMO_TAG
 from app.services.conversation_erasure import ErasureProgress, history_erasure_cursor
 
 
@@ -246,15 +247,29 @@ class ConversationService:
                 return [_record(row, wl) for row in rows
                         if not registry.deleting(wl, session_id, str(row["id"]))]
 
+            needle = term.lower()
+
+            def excerpt(role: str, content: str, translation: str | None) -> str | None:
+                if role == "assistant":
+                    content = EMO_TAG.sub("", content).strip()
+                for text in (content, translation):
+                    if not text or (pos := text.lower().find(needle)) < 0:
+                        continue
+                    start = max(0, pos - 10)
+                    end = pos + min(len(term), 48) + 20
+                    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+                return None
+
+            await db.create_function("excerpt", 3, excerpt, deterministic=True)
             rows = await (await db.execute(
-                """SELECT c.*, m.content AS hit, instr(lower(m.content), lower(:term)) AS pos
-                   FROM conversations c LEFT JOIN messages m ON m.id=(
-                       SELECT id FROM messages
+                """SELECT c.*, (
+                       SELECT excerpt(role, content, translation) AS snippet FROM messages
                        WHERE conversation_id=c.id AND session_id=c.session_id
-                         AND role IN ('user','assistant') AND instr(lower(content), lower(:term)) > 0
+                         AND role IN ('user','assistant') AND snippet IS NOT NULL
                        ORDER BY id DESC LIMIT 1
-                   )
-                   WHERE c.session_id=:session AND (instr(lower(c.title), lower(:term)) > 0 OR m.id IS NOT NULL)
+                   ) AS hit
+                   FROM conversations c
+                   WHERE c.session_id=:session AND (instr(lower(c.title), lower(:term)) > 0 OR hit IS NOT NULL)
                    ORDER BY c.is_pinned DESC, c.last_active_at DESC, c.created_at DESC LIMIT 200""",
                 {"session": session_id, "term": term},
             )).fetchall()
@@ -264,11 +279,7 @@ class ConversationService:
                     continue
                 record = _record(row, wl)
                 if row["hit"] is not None:
-                    start = max(0, row["pos"] - 1 - 10)
-                    end = row["pos"] - 1 + min(len(term), 48) + 20
-                    record["match_snippet"] = (
-                        ("…" if start else "") + row["hit"][start:end] + ("…" if end < len(row["hit"]) else "")
-                    )
+                    record["match_snippet"] = row["hit"]
                 matches.append(record)
             return matches
         finally:

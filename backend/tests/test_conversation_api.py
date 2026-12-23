@@ -30,6 +30,10 @@ def test_search_returns_one_excerpt_of_visible_dialogue(app_client):
     assert search("秘密") == search("50%o") == []
     assert not search("新票", worldline="beta") and not search("新票", session_id=_session("other"))
     assert "match_snippet" not in search("机票")[0]
+    asyncio.run(save_message(sid, "assistant", "[EMO:neutral] 明日は晴れ", conversation_id=cid, translation="明天晴天"))
+    assert search("晴れ")[0]["match_snippet"] == "明日は晴れ"
+    assert search("晴天")[0]["match_snippet"] == "明天晴天"
+    assert search("neutral") == []
     assert "match_snippet" not in search("")[0]
 
 
