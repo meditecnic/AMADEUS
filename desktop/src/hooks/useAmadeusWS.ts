@@ -21,13 +21,17 @@ import {
   resolveConversationEmotion,
   type AmadeusEmotion,
 } from '../workstation/emotion';
+import { failedRetryText } from '../workstation/errorCopy';
 import { SEND_REJECTION_CODES, createRequestId, getOrCreateAmadeusSessionId, runtimeFields } from './amadeusWS/session';
 import {
+  hasReply,
   settleMessage,
   settleStreaming,
   truncatedFrom,
   withAbortNotice,
   withDrawnSheets,
+  withEnding,
+  withFailedRetry,
   withHistoryIds,
   withReplyStarted,
   withSegment,
@@ -1079,7 +1083,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               const sheets = Array.isArray(msg.sheets) ? msg.sheets : [];
               // A lookup that failed on the way to one that worked is not worth a note.
               const missed = sheets.some((sheet: Sheet) => sheet.kind === 'sources') ? [] : lookupMisses;
-              setMessages((prev) => withHandover(settleMessage(prev, activeAssistantMessageId), activeAssistantMessageId, sheets, missed));
+              setMessages((prev) => withHandover(
+                withEnding(prev, msg.turn_id, msg.ending), activeAssistantMessageId, sheets, missed,
+              ));
             }
             paramsRef.current.onTurnCompleted?.(activeTurnNeedsHistory);
             break;
@@ -1090,10 +1096,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               const replaced = finishReplacement(msg.conversation_id, msg.turn_id);
               endTask(msg.turn_id);
               if (msg.conversation_id === activeConversationIdRef.current) {
-                setMessages((prev) => prev.map((message) =>
-                  message.role === 'assistant' && message.turnId === msg.turn_id && message.streaming
-                    ? { ...message, streaming: false } : message
-                ));
+                setMessages((prev) => withEnding(prev, msg.turn_id, msg.ending));
                 if (replaced) paramsRef.current.onTurnHistorySaved?.(msg.conversation_id, true);
                 else paramsRef.current.onTurnHistorySaved?.(msg.conversation_id);
               }
@@ -1110,7 +1113,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
 
           case 'turn.cancelled': {
-            if (msg.conversation_id !== null) finishReplacement(msg.conversation_id, msg.turn_id);
+            const ending = msg.ending;
+            if (msg.conversation_id !== null && finishReplacement(msg.conversation_id, msg.turn_id)
+              && ending && msg.conversation_id === activeConversationIdRef.current) {
+              setMessages((prev) => withFailedRetry(prev, ending, `SYSTEM ERROR: ${failedRetryText(ending)}`));
+            }
             const task = endTask(msg.turn_id);
             const failed = task !== undefined && msg.reason === 'failed';
             const locallyStopped = task !== undefined && task.locallyCancelled === true && !task.started && msg.reason === 'stopped';
@@ -1561,7 +1568,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     // never stays live when the ACK is ignored.
     if (cancelledTurnId) {
       setMessages((prev) => prev.map((message) =>
-        message.role === 'assistant' && message.turnId === cancelledTurnId ? { ...message, streaming: false } : message
+        message.role === 'assistant' && message.turnId === cancelledTurnId
+          ? { ...message, streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
+          : message
       ));
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;

@@ -208,9 +208,10 @@ def _ws_turn(app_client, monkeypatch, outputs: list[str]):
             assert frame["type"] != "error", frame
         ws.send_json({"type": "chat.send", "content": "教えて。"})
         events: list[dict] = []
-        while (frame := ws.receive_json())["type"] not in {"turn.completed", "turn.cancelled", "error"}:
+        ends = {"turn.completed", "turn.history_saved", "turn.cancelled", "error"}
+        while (frame := ws.receive_json())["type"] not in ends:
             events.append(frame)
-        assert frame["type"] == "turn.completed", frame
+        assert frame["type"] in {"turn.completed", "turn.history_saved"}, frame
     stored = app_client.get(
         f"/api/conversations/{frame['conversation_id']}/messages", params={"session_id": session_id},
     ).json()
@@ -224,7 +225,6 @@ PLANCK = (
     "$h = 6.626\\,070\\,15 \\times 10^{-34} \\text{ J s}$"
     "（または $\\text{kg}\\cdot\\text{m}^2\\cdot\\text{s}^{-1}$）"
 )
-_RECOVERY = "ごめん。応答を正しく生成できなかった。もう一度試して。"
 
 
 def _turn(reply: str, *, screen: str | None = None, spoken: str | None = None, errors=()):
@@ -267,7 +267,7 @@ REVIEWED_REPLIES = [
     _turn("ここで止めて。（保存しないで！）次に進んで。"),
     _turn("（今日は休みです。）"),
     _turn("（ため息）違うわよ。（目を逸らす）", spoken="違うわよ。（目を逸らす）"),
-    _turn("（ため息）", screen=_RECOVERY),
+    _turn("（ため息）", screen=""),
     _turn("答えは \\(x^2\\) です。", spoken="答えは です。"),
     _turn("答えは \\[\\frac{1}{2}\\] です。", spoken="答えは です。"),
     _turn("1. 牛乳\n2. 卵\n3. 砂糖"),

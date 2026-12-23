@@ -13,6 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from app import db
 from app.security import local_transport
+from app.security.key_shapes import KEY_SHAPES
 from app.services import backups, credentials, data_location, data_startup, foreground
 from app.services.provider_runtime import provider_registry
 from app.services.search import SEARCH_CREDENTIAL_BY_PROVIDER, search_service
@@ -43,22 +44,6 @@ _PROVIDER_ENV_KEYS = (
     "SILICONFLOW_API_KEY",
 )
 
-_FALLBACK_KEY_RE = re.compile(
-    r"\b(?:"
-    r"(?:sk-|tvly-|fc-|xai-|gh[pousr]_|github_pat_)[A-Za-z0-9_-]{8,}"
-    r"|tp-[A-Za-z0-9_-]{12,}"
-    r"|ms-[0-9a-fA-F-]{16,}"
-    r"|(?:gsk_|tgp_v1_|fw_|csk-|nvapi-|pplx-|vck_)[A-Za-z0-9_-]{16,}"
-    r"|hf_[A-Za-z0-9]{16,}"
-    r"|AIza[A-Za-z0-9_-]{20,}"
-    r"|AQ\.[A-Za-z0-9._-]{20,}"
-    r"|bce-v3/[A-Za-z0-9_-]{10,}/[0-9a-fA-F]{32,}"
-    r"|[0-9a-fA-F]{32}\.[A-Za-z0-9_-]{12,}"
-    r"|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
-    r"|[a-fA-F0-9]{64}"
-    r")\b"
-)
-
 
 def _secrets() -> list[str]:
     ids = {d.id for d in provider_registry.list_definitions()}
@@ -79,7 +64,7 @@ def redact(text: str, secrets: list[str]) -> str:
     for secret in secrets:
         text = text.replace(secret, "[REDACTED]")
     text = re.sub(r"(?i)\bBearer\s+[^\s\"',;]+", "Bearer [REDACTED]", text)
-    text = _FALLBACK_KEY_RE.sub("[REDACTED]", text)
+    text = KEY_SHAPES.sub("[REDACTED]", text)
     text = re.sub(r'''(?i)(["']?(?:x-goog-api-key|x-api-key|x-amadeus-token|api[_-]?key|(?:local[_-]?)?(?:api[_-]?)?token|password|passcode|authorization)["']?\s*[:=]\s*)[^\r\n]+''', r"\1[REDACTED]", text)
     text = re.sub(r'''(?i)[a-z]:[\\/]+Users[\\/]+[^\\/\r\n"<>|]+''', "%USERPROFILE%", text)
     # URLs may contain credentials in userinfo, paths, or query parameters.

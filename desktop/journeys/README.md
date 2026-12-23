@@ -37,6 +37,8 @@ by default; choose `journey_repeat: 20` to repeat each 20 times and keep only th
   sends a line with `[MOCK_SLOW]`: the dev-mock holds that reply 10 s, so a slow machine cannot outrun it.
 - A journey that needs a reply half-way through sends a line with `[MOCK_PAUSE]`: the dev-mock holds the reply
   10 s after its first sentence.
+- A journey that needs a reply that is not whole sends a line with `[MOCK_LIMIT]` (one sentence, then the length limit)
+  or `[MOCK_BALANCE]` (no reply, the account is empty).
 - Motion and layout are checked in the real browser (`look.journey.ts`): what moves, for how long, on which
   curve, and where things land. Never by reading CSS source.
 - Deliberately slow scenarios (`memory-loading`, `shift-slow`) end once their waiting state is on screen.

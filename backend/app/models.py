@@ -7,6 +7,7 @@ import json
 import sqlite3
 
 from app.db import get_db, normalize_identity_mode, normalize_worldline
+from app.services.reply_ending import ReplyEnding
 from app.services.working_summary import decode_working_summary, encode_working_summary
 
 
@@ -41,6 +42,7 @@ async def save_message(
     translation: str | None = None,
     attachment_ids: Sequence[str] = (),
     delivered_image_ids: Sequence[str] = (),
+    ending: ReplyEnding | None = None,
 ):
     wl = normalize_worldline(worldline)
     cid = await _resolve_conversation_id(session_id, wl, conversation_id)
@@ -50,9 +52,9 @@ async def save_message(
             await db.execute("BEGIN IMMEDIATE")
         cur = await db.execute(
             """INSERT INTO messages(
-                   session_id,conversation_id,role,content,translation,turn_id,revision
-                 ) VALUES(?,?,?,?,?,?,?)""",
-            (session_id, cid, role, content, translation, turn_id, revision),
+                   session_id,conversation_id,role,content,translation,turn_id,revision,ending
+                 ) VALUES(?,?,?,?,?,?,?,?)""",
+            (session_id, cid, role, content, translation, turn_id, revision, ending.as_json() if ending else None),
         )
         message_id = cur.lastrowid
         if attachment_ids:
@@ -95,6 +97,15 @@ async def find_turn_message(
             (session_id, conversation_id, turn_id, role),
         )).fetchone()
         return int(row[0]) if row else None
+    finally:
+        await db.close()
+
+
+async def set_reply_ending(message_id: int, worldline: str, ending: ReplyEnding) -> None:
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        await db.execute("UPDATE messages SET ending=? WHERE id=? AND role='assistant'", (ending.as_json(), message_id))
+        await db.commit()
     finally:
         await db.close()
 
@@ -180,7 +191,7 @@ async def get_session_messages(
     db = await get_db(wl, "history")
     try:
         cur = await db.execute(
-            """SELECT id,conversation_id,role,content,translation,created_at,turn_id,revision
+            """SELECT id,conversation_id,role,content,translation,created_at,turn_id,revision,ending
                FROM messages WHERE session_id=? AND conversation_id=? ORDER BY id""",
             (session_id, cid),
         )
@@ -189,6 +200,9 @@ async def get_session_messages(
         await db.close()
     by_message = await attachments.for_messages(wl, cid)
     for row in rows:
+        ending = row.pop("ending")
+        if ending:
+            row["ending"] = json.loads(ending)
         attached = by_message.get(int(row["id"]))
         if attached:
             row["attachments"] = attached

@@ -96,6 +96,19 @@
   position: absolute; top: calc(var(--first) / 2 - 7px); right: calc(100% + 28px); width: calc(var(--log-names) - 11px); text-align: right;
   font-family: var(--ws-mono); font-size: 10px; line-height: 14px; letter-spacing: .2em; color: var(--ws-bad);
 }
+/* Why a reply is not whole: a quiet line of the app's under hers. Where there is no reply at all it stands as the line
+   of a failed turn, and without the red when it was you who stopped it. */
+.ws2-ending {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 8px 0 2px; padding-left: 8px;
+  border-left: 1px solid var(--ws-line-2); font-size: 12px; line-height: 1.6; letter-spacing: .04em; color: var(--ws-ink-3);
+}
+.ws2-line-error .ws2-ending {
+  margin: 0; padding: 0; border: 0; font-family: var(--ws-read); font-size: 14px; line-height: 1.8; letter-spacing: 0; color: var(--ws-ink-2);
+}
+.ws2-line-error.is-wanted .ws2-ending { color: var(--ws-ink-3); }
+.ws2-line-error.is-wanted::before { background: none; }
+.ws2-ending-text { overflow-wrap: anywhere; }
+
 .ws2-vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* She is thinking: a piece of the sheet's own figure working (SG: two wheels of the clock in mesh; β: a bright
@@ -156,12 +169,12 @@
   font-family: var(--ws-mono); font-size: 10px; letter-spacing: .12em; color: var(--ws-ink-2);
   padding: 1px 6px; box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
-.ws2-replay-bar button {
+:is(.ws2-replay-bar, .ws2-ending) button {
   padding: 0 2px; border: 0; background: none; color: var(--ws-ink-2); cursor: pointer;
   font-size: 11.5px; letter-spacing: .08em; text-decoration: underline; text-underline-offset: 4px;
   text-decoration-color: var(--ws-line-2);
 }
-.ws2-replay-bar button:is(:hover, :focus-visible) { color: var(--ws-ink); text-decoration-color: var(--log-pencil); outline: none; }
+:is(.ws2-replay-bar, .ws2-ending) button:is(:hover, :focus-visible) { color: var(--ws-ink); text-decoration-color: var(--log-pencil); outline: none; }
 .ws2-turn-notice { margin-left: var(--log-gutter); margin-right: var(--log-right); }
 .ws2-queued-message { margin: 8px 0 0; color: var(--ws-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 

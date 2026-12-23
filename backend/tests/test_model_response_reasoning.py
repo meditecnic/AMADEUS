@@ -267,15 +267,11 @@ def test_plain_chat_first_sentence_arrives_before_the_rest(app_client, monkeypat
             # Let the upstream finish or raise only after text and audio are on the wire.
             release.set()
             later = list(_turn_frames(ws, "turn.completed"))
-            if interrupted:
-                later.append(ws.receive_json())
         finally:
             release.set()
 
-    if interrupted:
-        assert [f.get("code", f["type"]) for f in later[-2:]] == ["turn_failed", "turn.history_saved"]
-    else:
-        assert later[-1]["type"] == "turn.completed"
+    assert later[-1]["type"] == "turn.completed"
+    assert later[-1].get("ending") == ({"reason": "cut"} if interrupted else None)
     assert synthesize.await_args_list[0].args[0] == REPLY
     assert [f["ja"] for f in later if f["type"] == "segment.ready"] == (
         [] if interrupted else ["次の実験も進めるわ。"]
@@ -292,6 +288,7 @@ async def test_adapter_filters_deltas_before_yielding(provider, monkeypatch):
         events.insert(0, {"type": "response.reasoning_summary_text.delta", "delta": PRIVATE})
     elif provider == "gemini":
         events = [{"candidates": [{"content": {"parts": [{"text": text}]}}]} for text in chunks]
+        events.append({"candidates": [{"finishReason": "STOP"}]})
         events.insert(0, {"candidates": [{"content": {"parts": [{"text": PRIVATE, "thought": True}]}}]})
     else:
         events = _chat_events(chunks)

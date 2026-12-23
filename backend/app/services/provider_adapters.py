@@ -19,6 +19,7 @@ from app.services.model_headers import model_headers
 from app.services.model_response import visible_model_stream, visible_model_text
 from app.services.provider_wire import chat_replay, chat_text, shape_chat_tools, with_reasoning_content
 from app.services.llm_interface import LLMInterface, build_stream_messages, content_text, fold_tail_reminder
+from app.services.reply_ending import MissingKeyError, ReplyCutOff, ReplyEnding, explain_refusal, require_whole
 
 
 _META_API_BASE_URL = "https://api.meta.ai/v1"
@@ -87,9 +88,10 @@ def _adapter_client(adapter, read_timeout: float = 120.0):
 
 
 class ProviderRequestError(RuntimeError):
-    """Upstream failure without response bodies, prompts, or credentials."""
+    """Upstream failure. Its text has no response body, prompt or credential; `ending` has the reason."""
 
-    def __init__(self, provider_id: str, status_code: int) -> None:
+    def __init__(self, provider_id: str, status_code: int, body: str = "", key: str | None = None) -> None:
+        status_code, self.ending = explain_refusal(status_code, body, key)
         super().__init__(f"{provider_id} request failed with status {status_code}")
         self.provider_id = provider_id
         self.status_code = status_code
@@ -101,6 +103,8 @@ PROVIDER_STALL_TIMEOUT_SECONDS = 120.0
 
 class ProviderStallError(RuntimeError):
     """A streaming provider sent no data lines within the progress budget."""
+
+    ending = ReplyEnding("timeout")
 
 
 async def iter_provider_lines(response: httpx.Response) -> AsyncIterator[str]:
@@ -169,7 +173,7 @@ class OpenAICompatibleAdapter(LLMInterface):
 
     def _headers(self, api_key: str | None) -> dict[str, str]:
         if self.credential_required and not api_key:
-            raise ValueError("provider credential is not configured")
+            raise MissingKeyError("provider credential is not configured")
         headers = {**model_headers(self.base_url), "Content-Type": "application/json"}
         if api_key:
             headers["Authorization"] = f"Bearer {api_key}"
@@ -286,7 +290,8 @@ class OpenAICompatibleAdapter(LLMInterface):
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise ProviderRequestError(self.provider_id, response.status_code)
+                    raise ProviderRequestError(self.provider_id, response.status_code, response.text, api_key)
+                finish_reason = None
                 async for line in iter_provider_lines(response):
                     usage.started = True
                     if not line.startswith("data:"):
@@ -294,6 +299,7 @@ class OpenAICompatibleAdapter(LLMInterface):
                     data = line[5:].strip()
                     if not data or data == "[DONE]":
                         if data == "[DONE]":
+                            finish_reason = finish_reason or "stop"
                             break
                         continue
                     try:
@@ -301,15 +307,20 @@ class OpenAICompatibleAdapter(LLMInterface):
                     except json.JSONDecodeError:
                         continue
                     usage.observe(chunk)
+                    if chunk.get("error"):
+                        raise ProviderRequestError(self.provider_id, response.status_code, data, api_key)
                     choices = chunk.get("choices", [])
                     if not choices:
                         continue
+                    finish_reason = choices[0].get("finish_reason") or finish_reason
                     delta = choices[0].get("delta", {})
                     content = chat_text(delta.get("content")) or None
                     tool_calls = delta.get("tool_calls")
                     replay = chat_replay(delta)
                     if content or tool_calls or replay:
                         yield {"content": content, "tool_calls": tool_calls, **({"replay": replay} if replay else {})}
+                if not isolated:
+                    require_whole(finish_reason)
 
     async def _complete_text(
         self,
@@ -497,7 +508,7 @@ class OpenAIResponsesAdapter(LLMInterface):
     @staticmethod
     def _headers(api_key: str | None) -> dict[str, str]:
         if not api_key:
-            raise ValueError("OpenAI credential is not configured")
+            raise MissingKeyError("OpenAI credential is not configured")
         return {
             **model_headers(),
             "Authorization": f"Bearer {api_key}",
@@ -607,12 +618,15 @@ class OpenAIResponsesAdapter(LLMInterface):
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise ProviderRequestError(self.provider_id, response.status_code)
+                    raise ProviderRequestError(self.provider_id, response.status_code, response.text, api_key)
+                finish_reason = None
                 async for line in iter_provider_lines(response):
                     usage.started = True
                     if not line.startswith("data:"):
                         continue
                     raw = line[5:].strip()
+                    if raw == "[DONE]":
+                        finish_reason = finish_reason or "stop"
                     if not raw or raw == "[DONE]":
                         continue
                     try:
@@ -621,7 +635,16 @@ class OpenAIResponsesAdapter(LLMInterface):
                         continue
                     usage.observe(event.get("response", {}))
                     event_type = event.get("type")
-                    if event_type == "response.output_text.delta" and event.get("delta"):
+                    if event_type in {"response.failed", "error"}:
+                        # The failed response repeats the request; only its error is about the failure.
+                        error = (event.get("response") or event).get("error") or event
+                        raise ProviderRequestError(self.provider_id, response.status_code, json.dumps(error), api_key)
+                    if event_type == "response.completed":
+                        finish_reason = "stop"
+                    elif event_type == "response.incomplete":
+                        details = event.get("response", {}).get("incomplete_details") or {}
+                        finish_reason = details.get("reason") or "error"
+                    elif event_type == "response.output_text.delta" and event.get("delta"):
                         yield {"content": event["delta"], "tool_calls": None}
                     elif event_type == "response.output_item.done" and event.get("item"):
                         yield {"content": None, "tool_calls": None, "replay": {"response_items": [event["item"]]}}
@@ -661,6 +684,8 @@ class OpenAIResponsesAdapter(LLMInterface):
                                 }
                             ],
                         }
+                if not isolated:
+                    require_whole(finish_reason)
 
     @staticmethod
     def _output_text(payload: dict) -> str:
@@ -793,7 +818,7 @@ class GeminiAdapter(LLMInterface):
     @staticmethod
     def _headers(api_key: str | None) -> dict[str, str]:
         if not api_key:
-            raise ValueError("Gemini credential is not configured")
+            raise MissingKeyError("Gemini credential is not configured")
         return {**model_headers(), "x-goog-api-key": api_key, "Content-Type": "application/json"}
 
     @staticmethod
@@ -917,8 +942,9 @@ class GeminiAdapter(LLMInterface):
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise ProviderRequestError(self.provider_id, response.status_code)
+                    raise ProviderRequestError(self.provider_id, response.status_code, response.text, api_key)
                 event_seq = 0
+                finish_reason = None
                 async for line in iter_provider_lines(response):
                     usage.started = True
                     if not line.startswith("data:"):
@@ -928,9 +954,16 @@ class GeminiAdapter(LLMInterface):
                     except json.JSONDecodeError:
                         continue
                     usage.observe(event)
+                    if event.get("error"):
+                        raise ProviderRequestError(
+                            self.provider_id, response.status_code, line[5:].strip(), api_key,
+                        )
+                    if (event.get("promptFeedback") or {}).get("blockReason"):
+                        raise ReplyCutOff(ReplyEnding("refused"))
                     candidates = event.get("candidates", [])
                     if not candidates:
                         continue
+                    finish_reason = candidates[0].get("finishReason") or finish_reason
                     from app.services.turn_events import coalesce_gemini_parts
 
                     parts = candidates[0].get("content", {}).get("parts", [])
@@ -938,6 +971,8 @@ class GeminiAdapter(LLMInterface):
                         chunk = coalesce_gemini_parts(parts, stream_seq=event_seq)
                         event_seq += 1
                         yield {**chunk, "replay": {"gemini_parts": parts}}
+                if not isolated:
+                    require_whole(finish_reason)
 
     @staticmethod
     def _response_text(payload: dict) -> str:

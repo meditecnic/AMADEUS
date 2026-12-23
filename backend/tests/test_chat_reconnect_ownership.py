@@ -16,7 +16,7 @@ from app.services.session_manager import cancel_inflight
 from app.services.turn_pipeline.session_state import SessionState
 
 REPLY = "次の回答は正常に完了したわ。"
-ABORTED_TURN_NOTICE = "この質問は途中で止まった"
+INTERRUPTED = {"reason": "interrupted"}
 
 
 class GatedProvider:
@@ -99,7 +99,7 @@ def test_real_reconnect_cancels_old_turn_once_and_old_disconnect_keeps_new_turn(
         auth(b, conversation_mode="history", conversation_id=cid)
         assert provider.cancelled[0].wait(3)
         assert cancelled_pipelines == [old_turn]
-        assert sum(ABORTED_TURN_NOTICE in row["content"] for row in rows(app_client, session_id, cid)) == 1
+        assert [row.get("ending") for row in rows(app_client, session_id, cid)] == [None, INTERRUPTED]
 
         b.send_json({"type": "chat.send", "content": "二問目"})
         assert provider.started[1].wait(3)
@@ -111,7 +111,7 @@ def test_real_reconnect_cancels_old_turn_once_and_old_disconnect_keeps_new_turn(
         assert "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready") == REPLY
         history = rows(app_client, session_id, cid)
         assert [row["role"] for row in history] == ["user", "assistant", "user", "assistant"]
-        assert sum(ABORTED_TURN_NOTICE in row["content"] for row in history) == 1
+        assert [row.get("ending") for row in history] == [None, INTERRUPTED, None, None]
         assert history[-1]["content"].endswith(REPLY)
 
 
@@ -139,7 +139,7 @@ def test_failed_auth_and_disconnect_do_not_cancel_another_connections_turn(
         assert "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready") == REPLY
         history = rows(app_client, session_id, cid)
         assert history[-1]["content"].endswith(REPLY)
-        assert not any(ABORTED_TURN_NOTICE in row["content"] for row in history)
+        assert not any("ending" in row for row in history)
 
 
 async def test_cancel_inflight_clears_the_task():
@@ -228,9 +228,9 @@ def test_auth_cancel_reloads_history_and_summary_without_resetting_runtime(app_c
         assert ready["model"] == "deepseek-v4-pro"
         database = rows(app_client, session_id, cid)
         assert [row["role"] for row in database] == ["user", "assistant"]
-        assert ABORTED_TURN_NOTICE in database[-1]["content"]
+        assert database[-1]["ending"] == INTERRUPTED
 
-        # Next turn on b must see both the refreshed aborted-turn history and the summary.
+        # Next turn on b must see both the refreshed history and the summary.
         b.send_json({"type": "chat.send", "content": "二問目"})
         assert provider.started[1].wait(3)
         provider.release[1].set()
@@ -239,4 +239,4 @@ def test_auth_cancel_reloads_history_and_summary_without_resetting_runtime(app_c
         assert "中断後の要約" in (second_call["memory_summary"] or second_call["system_prompt"])
         assert second_call["model"] == "deepseek-v4-pro"
         assert second_call["api_key"] == "test-provider-credential"
-        assert any(ABORTED_TURN_NOTICE in row["content"] for row in second_call["active_history"])
+        assert "一問目" in second_call["active_history"][0]["content"]

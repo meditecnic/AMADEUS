@@ -1113,6 +1113,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
               kind: 'error', text: error.message === 'turn_busy' ? '她正在回复，请稍后再试。' : '未能重新生成，请核对最新消息和附件。',
             }));
           } : undefined}
+          onContinue={!submitBlocked ? () => {
+            playback.stopAllPlayback();
+            if (sendChat('接着说')) transcriptRef.current?.scrollToLatest();
+            else pushMessageNotice({ kind: 'error', text: '现在发不出去，请稍后再试。' });
+          } : undefined}
           onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}

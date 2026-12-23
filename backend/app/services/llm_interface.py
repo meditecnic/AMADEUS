@@ -76,6 +76,27 @@ def fold_tail_reminder(messages: list[dict]) -> list[dict]:
     return messages
 
 
+def _only_what_was_said(messages: list[dict]) -> list[dict]:
+    """Leave out replies that never came, and join the questions around them: some hosts want the roles to alternate."""
+    joined: list[dict] = []
+    for message in messages:
+        role = message.get("role")
+        if role == "assistant" and not message.get("content") and not message.get("tool_calls"):
+            continue
+        if role == "user" and joined and joined[-1].get("role") == "user":
+            joined[-1] = {**message, "content": _joined_content(joined[-1].get("content"), message.get("content"))}
+        else:
+            joined.append(message)
+    return joined
+
+
+def _joined_content(first: Any, second: Any) -> Any:
+    if isinstance(second, str):
+        return _append_content_text(first, second)
+    parts = first if isinstance(first, list) else [{"type": "text", "text": str(first or "")}]
+    return [*parts, *(second or [])]
+
+
 def build_stream_messages(
     message_builder: Callable[..., list[dict]],
     active_history: list,
@@ -92,7 +113,7 @@ def build_stream_messages(
     """
 
     if not isolated:
-        return message_builder(active_history, memory_summary, system_prompt)
+        return _only_what_was_said(message_builder(active_history, memory_summary, system_prompt))
     messages: list[dict] = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})

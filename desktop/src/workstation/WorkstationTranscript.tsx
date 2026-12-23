@@ -10,6 +10,7 @@ import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/Sen
 import { ErrorText } from './logParts';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { DIVERGENCE } from './Nixie';
+import { ReplyEndNote, type EndingActions } from './ReplyEndNote';
 import { SheetSlip } from './sheets/SheetSlip';
 import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
@@ -163,7 +164,7 @@ export const UserLine = memo(function UserLine({
 
 export const KurisuLine = memo(function KurisuLine({
   message, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
-  act, actDetail, activityBusy, voicing, canStopVoice, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
+  act, actDetail, activityBusy, voicing, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
@@ -183,6 +184,7 @@ export const KurisuLine = memo(function KurisuLine({
   activityBusy: boolean;
   voicing: boolean;
   canStopVoice: boolean;
+  endingActions?: EndingActions;
   onPin: (sheet: TextSheet, from: HTMLElement) => void;
   onRegenerate?: (message: Message) => void;
   onReplay: (message: Message) => void;
@@ -231,6 +233,7 @@ export const KurisuLine = memo(function KurisuLine({
       ) : null))}
       <SourcesNote sheets={sheets.filter((sheet) => sheet.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
+      {message.ending && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
       {replay?.messageId === message.id && (
         <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
           {replay.phase === 'loading' ? (

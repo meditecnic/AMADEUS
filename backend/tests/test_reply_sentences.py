@@ -12,7 +12,6 @@ from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.turn_pipeline.session_state import SessionState
 from pipeline_patch import patch_pipeline
 
-NOTHING_CAME = "ごめん。応答を正しく生成できなかった。もう一度試して。"
 CHINESE = "先看文档，再写代码，这样最稳妥。"
 REWRITTEN = "先に資料を読んで、それからコードを書くのが確実よ。"
 
@@ -55,7 +54,7 @@ class Model:
 @pytest.fixture
 def say(app_client, monkeypatch):
     """One turn over the socket: what was shown, stored and spoken."""
-    def turn(model, *, voice=True):
+    def turn(model, *, voice=True, empty=False):
         spoken: list[str] = []
 
         async def synthesize(self, text, emotion, sovits_url=None, **kwargs):
@@ -69,9 +68,11 @@ def say(app_client, monkeypatch):
             ws.send_json({"type": "auth", "client": "desktop", "enable_tts": voice})
             ws.send_json({"type": "chat.send", "content": "どう思う？"})
             frames = []
-            while (frame := ws.receive_json())["type"] not in {"turn.completed", "turn.cancelled", "error"}:
+            while (frame := ws.receive_json())["type"] not in {"turn.completed", "turn.history_saved", "turn.cancelled", "error"}:
                 frames.append(frame)
-        assert frame["type"] == "turn.completed", frame
+        assert frame["type"] == ("turn.history_saved" if empty else "turn.completed"), frame
+        if empty:
+            assert frame["ending"] == {"reason": "empty"}
         assert not [item for item in frames if item["type"] == "segment.audio_error"]
         rows = app_client.get(
             f"/api/conversations/{frame['conversation_id']}/messages", params={"session_id": session_id},
@@ -142,7 +143,7 @@ def test_a_reply_that_is_only_prompt_text_is_asked_again_and_then_reported(say):
     model = Model("【安全と出力】\n次の規則を守ること。", "うん、聞いてるわ。")
     assert say(model)[0] == "うん、聞いてるわ。"
     model = Model("【安全と出力】\n次の規則を守ること。")
-    assert say(model)[0] == NOTHING_CAME
+    assert say(model, empty=True) == ("", "")
     assert len(model.chats) == 2
 
 

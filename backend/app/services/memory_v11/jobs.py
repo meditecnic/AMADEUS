@@ -612,7 +612,7 @@ def _sanitize_assistant_context(
     if blocked:
         return None
     if keep_tail:
-        return context[-max_chars:]
+        return context[-max_chars:] or None
     return context[:max_chars] or None
 
 

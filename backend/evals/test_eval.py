@@ -1463,7 +1463,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
 
         async def complete(messages, limit, visible, **kwargs):
             if not kwargs.get("json_output"):
-                return Completion("[EMO:neutral] 资料我读过了。", 5, 0)
+                return Completion("[EMO:neutral] 資料は読んだわ。", 5, 0)
             memory_calls.append(messages)
             raise StopRun("budget: insufficient list-price balance or unsettled request")
 
@@ -1485,7 +1485,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
         resent = await product.image_resend_case(runtime, probes["OCR05"], "self")
         self.assertEqual(resent["status"], "pass", resent)
         self.assertEqual(resent["issues"], [])
-        self.assertEqual(resent["first_turn_errors"], ["vision_not_allowed"])
+        self.assertEqual(resent["first_turn_errors"], ["no_images"])
         with patch.object(attachments, "raw_for_messages", everything_delivered):
             broken = await product.image_resend_case(runtime, probes["OCR05"], "self")
         self.assertEqual(broken["status"], "fail", broken)

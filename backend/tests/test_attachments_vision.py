@@ -225,9 +225,9 @@ def test_attachment_upload_thumbnail_limits_and_delete(isolated_provider_credent
 
 
 @pytest.mark.parametrize(("outcome", "regenerate"), [
-    ("vision_not_allowed", None), ("cancel", None), ("success", None),
-    ("turn_failed", "success"), ("vision_not_allowed", "success"),
-    ("vision_not_allowed", "cancel"), ("vision_not_allowed", "turn_failed"),
+    ("no_images", None), ("cancel", None), ("success", None),
+    ("provider_down", "success"), ("no_images", "success"),
+    ("no_images", "cancel"), ("no_images", "provider_down"),
 ])
 def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_path, monkeypatch, outcome, regenerate):
     session_id = "image-history"
@@ -235,10 +235,10 @@ def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_
     started = threading.Event() if "cancel" in (outcome, regenerate) else None
     _install_fake_providers(
         monkeypatch, chat_requests=requests,
-        pause_first_chat=started, fail_first_chat=500 if "turn_failed" in (outcome, regenerate) else 0,
+        pause_first_chat=started, fail_first_chat=500 if "provider_down" in (outcome, regenerate) else 0,
     )
     with _client(tmp_path, monkeypatch) as client:
-        if outcome == "vision_not_allowed":
+        if outcome == "no_images":
             first, first_model = "deepseek", "deepseek-v4-pro"
         else:
             first, first_model = _create_profile(client), VISION_MODEL
@@ -275,8 +275,7 @@ def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_
             elif outcome == "success":
                 _ws_recv_until(ws, {"turn.completed"})
             else:
-                assert _ws_recv_until(ws, {"error"})[-1]["code"] == outcome
-                _ws_recv_until(ws, {"turn.history_saved"})
+                assert _ws_recv_until(ws, {"turn.history_saved"})[-1]["ending"]["reason"] == outcome
 
             ws.send_json({
                 **runtime, "type": "session.set_runtime", "request_id": "switch",
@@ -295,9 +294,8 @@ def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_
                     assert started.wait(5)
                     ws.send_json({"type": "turn.cancel"})
                     _ws_recv_until(ws, {"turn.cancelled"})
-                elif regenerate == "turn_failed":
-                    assert _ws_recv_until(ws, {"error"})[-1]["code"] == "turn_failed"
-                    _ws_recv_until(ws, {"turn.cancelled"})
+                elif regenerate == "provider_down":
+                    assert _ws_recv_until(ws, {"turn.cancelled"})[-1]["ending"]["reason"] == regenerate
                 else:
                     _ws_recv_until(ws, {"turn.history_saved"})
                 assert encoded in json.dumps(requests[before_retry:])
@@ -347,9 +345,8 @@ def test_a_picture_whose_turn_ended_early_comes_along_with_the_next_line(
             if started:
                 assert started.wait(5)
                 ws.send_json({"type": "turn.cancel"})
-            else:
-                assert _ws_recv_until(ws, {"error"})[-1]["code"] == "turn_failed"
-            _ws_recv_until(ws, {"turn.history_saved"})
+            ending = _ws_recv_until(ws, {"turn.history_saved"})[-1]["ending"]
+            assert ending["reason"] == {"stopped": "stopped", "busy": "provider_down", "refused": "provider_error"}[ended]
 
             before = len(requests)
             ws.send_json({"type": "chat.send", "conversation_id": cid, "content": "刚才那张图里有什么"})
@@ -448,8 +445,7 @@ def test_unconfirmed_image_keeps_search_blocked(isolated_provider_credentials, t
             if legacy:
                 _ws_recv_until(ws, {"turn.completed"})
             else:
-                assert _ws_recv_until(ws, {"error"})[-1]["code"] == "vision_not_allowed"
-                _ws_recv_until(ws, {"turn.history_saved"})
+                assert _ws_recv_until(ws, {"turn.history_saved"})[-1]["ending"] == {"reason": "no_images"}
 
     if legacy:
         with closing(sqlite3.connect(tmp_path / "worldlines/sg/history.sqlite3")) as conn:
@@ -773,7 +769,7 @@ def test_openai_responses_and_gemini_wire_multimodal_images():
                 'data: {"type":"response.completed","response":{"usage":{"input_tokens":5,"output_tokens":2}}}\n\n'
             )
             return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
-        sse = 'data: {"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}\n\n'
+        sse = 'data: {"candidates":[{"content":{"parts":[{"text":"ok"}]},"finishReason":"STOP"}]}\n\n'
         return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
 
     transport = httpx.MockTransport(handler)
@@ -827,7 +823,7 @@ def test_openai_responses_and_gemini_wire_multimodal_images():
         ),
     ],
 )
-def test_v2_vision_recovery_fallback_brings_the_image_again(
+def test_v2_vision_empty_reply_keeps_image_for_the_next_turn(
     isolated_provider_credentials,
     tmp_path,
     monkeypatch,
@@ -910,11 +906,9 @@ def test_v2_vision_recovery_fallback_brings_the_image_again(
                 "content": "看看这张图",
                 "attachment_ids": [att_id],
             })
-            frames = _ws_recv_until(ws, {"turn.completed"})
-            delivered_text = "".join(
-                str(f.get("ja") or "") for f in frames if f.get("type") == "segment.ready"
-            )
-            assert delivered_text.strip()
+            frames = _ws_recv_until(ws, {"turn.history_saved"})
+            assert frames[-1]["ending"] == {"reason": "empty"}
+            assert not [f for f in frames if f.get("type") == "segment.ready"]
 
             rows = client.get(f"/api/conversations/{conv_id}/messages", params=params).json()
             image = next(item for row in rows for item in row.get("attachments", []) if item["id"] == att_id)

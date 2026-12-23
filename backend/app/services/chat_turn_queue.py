@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from app.db import normalize_identity_mode
 from app.services.credentials import credential_store
+from app.services.reply_ending import ReplyEnding
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import SlotEntry, keep_turn_emotion, load_turn_state, registry
 from app.services.conversations import ConversationNotFound, conversation_service
@@ -65,6 +66,7 @@ class Replacement:
     provider_id: str | None
     model_id: str | None
     attachments: tuple[str, ...]
+    had_reply: bool = True
 
 
 @dataclass(eq=False)
@@ -88,11 +90,14 @@ class ChatTurn:
     queue: ChatTurnQueue | None = None
     visible_generation: int | None = None
     cancelled: bool = False
+    stopped_by_user: bool = False
     voice_stopped: bool = False
     reported: bool = False
     ended: bool = False
     # Why the task would end unsent: stopped, withdrawn, erased or failed.
     reason: str = "stopped"
+    # Why a second try at a reply brought none.
+    failure: ReplyEnding | None = None
     ending: asyncio.Future | None = None
     held_end: dict | None = None
     confirmed_speech_emotion: tuple[str, float] | None = None
@@ -163,6 +168,7 @@ class ChatTurn:
             "turn_id": self.id,
             "generation": self.revision,
             "reason": self.reason,
+            **({"ending": self.failure.as_dict()} if self.failure is not None else {}),
         })
 
 

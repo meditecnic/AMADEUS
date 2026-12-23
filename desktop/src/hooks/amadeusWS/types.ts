@@ -5,6 +5,7 @@ import type {
   Emotion,
   IdentityMode,
   MemoryFailure,
+  ReplyEnding,
   Worldline,
 } from '../../protocol.generated';
 import type { AttachmentRecord } from '../../workstation/composer/attachmentApi';
@@ -128,6 +129,8 @@ export interface Message {
   sheets?: Sheet[];
   /** Lookups this reply asked for that could not run, by what you could do about it (status `reason`). */
   lookupMissed?: LookupMiss[];
+  /** Why this reply is not whole, or, without any words, why there is none. */
+  ending?: ReplyEnding;
 }
 
 export interface LeavingLine {
@@ -159,6 +162,7 @@ export interface HistoryMessageRow {
   translation?: string | null;
   sheets?: Sheet[];
   attachments?: AttachmentRecord[];
+  ending?: ReplyEnding;
 }
 
 export interface ConversationTurnState extends Pick<ChatConversationTurnState, 'running' | 'queued'> {
