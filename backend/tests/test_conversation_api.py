@@ -84,7 +84,6 @@ def test_new_button_reuses_only_an_idle_empty_conversation(app_client):
     first = ids[0]
     assert create(worldline="beta") != first
     assert create(identity_mode="self") != first
-    assert create(provider_id="openai", model_id="gpt-5.6-luna") != first
     assert create(title="New Conversation") != first
     assert create() == first
     asyncio.run(save_message(sid, "user", "已经聊过", conversation_id=first))
@@ -98,6 +97,25 @@ def test_new_button_reuses_only_an_idle_empty_conversation(app_client):
         assert create(reuse_empty=False) != another
     finally:
         slot.seals.discard("erasure:forget:test")
+
+
+def test_a_reused_empty_conversation_comes_back_to_the_top(app_client):
+    sid = _session("reuse-top")
+
+    def create(**options):
+        return app_client.post("/api/conversations", json={"session_id": sid, "provider_id": "deepseek", **options}).json()
+
+    def listed():
+        rows = app_client.get("/api/conversations", params={"session_id": sid}).json()
+        return [row["id"] for row in rows if not row["is_default"]]
+
+    blank, talked, pinned = (create(**options)["id"] for options in ({}, {"title": "聊过的"}, {"title": "置顶的"}))
+    app_client.patch(f"/api/conversations/{pinned}", params={"session_id": sid}, json={"is_pinned": True})
+    assert listed() == [pinned, talked, blank]
+
+    reused = create(reuse_empty=True, provider_id="openai", model_id="gpt-5.6-luna")
+    assert (reused["id"], reused["provider_id"], reused["model_id"]) == (blank, "openai", "gpt-5.6-luna")
+    assert listed() == [pinned, blank, talked]
 
 
 def test_conversation_crud_search_pin_and_model_selection(app_client):
