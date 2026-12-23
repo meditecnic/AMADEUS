@@ -6,7 +6,7 @@ long-term episodic memory.
 
 This module owns:
 - the versioned storage encoding boundary (DB representation),
-- the generated-output normalizer (sentinel / success-empty / failure),
+- the generated-output normalizer (success / failure),
 - the fail-closed decoder (legacy unversioned or unknown markers → "").
 
 Pure / local / deterministic. No network, no model, no DB.
@@ -18,10 +18,6 @@ from __future__ import annotations
 # The exact spelling is frozen by tests. Runtime representation is ALWAYS the
 # decoded plain payload; this marker must never leak through model APIs.
 _STORAGE_PREFIX = "AMADEUS_WORKING_SUMMARY_D38_V1\n"
-
-# Frozen generated-output sentinel: compression/extraction succeeded but there
-# is no short-term continuity worth retaining.
-SENTINEL = "NO_WORKING_CONTEXT"
 
 
 def encode_working_summary(text: str) -> str:
@@ -57,8 +53,6 @@ def decode_working_summary(stored: str | None) -> str:
 def normalize_generated_working_summary(raw: object) -> tuple[bool, str]:
     """Normalize generated output: (success, summary).
 
-    success=True means "generated under the D38 contract":
-    - sentinel "NO_WORKING_CONTEXT" → (True, "") — successful empty, durable.
     - non-empty plain text → (True, stripped text).
     failure (False, ""):
     - raw is not a string / empty / whitespace only / provider exception
@@ -71,8 +65,6 @@ def normalize_generated_working_summary(raw: object) -> tuple[bool, str]:
     if _STORAGE_PREFIX in raw:
         return False, ""
     stripped = raw.strip()
-    if stripped == SENTINEL:
-        return True, ""
     if not stripped:
         return False, ""
     return True, stripped

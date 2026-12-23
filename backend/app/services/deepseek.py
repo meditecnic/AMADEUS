@@ -262,7 +262,7 @@ class DeepSeekService(LLMInterface):
             apply_thinking_and_effort(payload, "disabled")
         
         async with usage_call("deepseek", model or self.model) as usage, model_http_client(
-            self, httpx.AsyncClient, timeout=20.0,
+            self, httpx.AsyncClient, timeout=60.0,
         ) as (client, request_options):
             try:
                 response = await client.post(

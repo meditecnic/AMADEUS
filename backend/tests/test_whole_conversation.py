@@ -173,14 +173,13 @@ async def test_a_long_conversation_without_a_summary_is_all_there_after_a_restar
     assert len(cache.history) == 12 and cache.memory_summary == ""
 
 
-@pytest.mark.parametrize("answer", ["それまでの要約", "NO_WORKING_CONTEXT"])
-async def test_a_restart_goes_on_right_after_what_the_summary_covers(isolated_store, answer):  # noqa: F811
+async def test_a_restart_goes_on_right_after_what_the_summary_covers(isolated_store):  # noqa: F811
     summarised: list[dict] = []
 
     class Summariser:
         async def compress_history(self, history, old_summary="", **kwargs):
             summarised.extend(history)
-            return answer
+            return "それまでの要約"
 
     owner, conversation = await _long_conversation()
     slot = await refresh_cache(SG, owner, conversation)
