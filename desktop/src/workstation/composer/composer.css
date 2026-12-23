@@ -3,14 +3,14 @@
  *
  * The console starts on the log's ledger rule (--log-names), so the double rule her lines hang from runs on into its
  * left edge; its text still starts where her text does. SG: a hairline drafting frame on the slate, one corner cut,
- * registration ticks at the others; focus sweeps a cold white line under the text. β: an amber double-ruled box on dark
- * metal with four short circuit feet; focus warms it.
+ * registration ticks at the others; focus brightens the frame. β: an amber double-ruled box on dark metal with four
+ * short circuit feet; focus warms it.
  */
 
 .ws2 .ws2-composer.ws2-c2 {
   --c2-edge: var(--ws-line-2);
   --c2-text-in: calc(var(--log-gutter) - var(--log-names) + 14px);
-  --c2-in: 12px; /* the rule under the text, ＋ and the send key all keep this far from the frame */
+  --c2-in: 12px; /* ＋ and the send key keep this far from the frame */
   --c2-bar: 44px;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto var(--c2-bar);
   grid-template-areas: 'tray tray' 'field field' 'bar send';
@@ -35,7 +35,7 @@
 .ws2 .ws2-c2 .ws2-console .c.tr { top: -4px; right: -4px; border-width: 1px 1px 0 0; }
 .ws2 .ws2-c2 .ws2-console .c.bl { bottom: -4px; left: -4px; border-width: 0 0 1px 1px; }
 .ws2 .ws2-c2 .ws2-console .c.br { bottom: -4px; right: -4px; border-width: 0 1px 1px 0; }
-.ws2 .ws2-c2:focus-within { --c2-edge: rgba(236, 235, 231, .34); }
+.ws2 .ws2-c2:focus-within { --c2-edge: rgba(236, 235, 231, .42); }
 
 /* β: an amber double-ruled terminal box on dark metal, four circuit feet off its corners */
 .ws2[data-wl='beta'] .ws2-c2 { --c2-edge: rgba(233, 150, 80, .42); }
@@ -67,10 +67,6 @@
 
 .ws2 .ws2-c2 .ws2-field-box { grid-area: field; position: relative; min-width: 0; }
 .ws2 .ws2-c2 textarea.chat-input-field { padding-left: var(--c2-text-in); padding-right: 14px; }
-/* the cold white sweep under the text while you write (β: amber) */
-.ws2 .ws2-c2 .ws2-ul { left: var(--c2-in); right: var(--c2-in); bottom: 0; }
-.ws2 .ws2-c2 .ws2-field-box:focus-within .ws2-ul { transform: none; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-ul { background: #ffc58a; box-shadow: 0 0 8px rgba(255, 154, 74, .45); }
 
 /* Send / stop: the sheet's own key, inside the console at the bar's right end, where the hand already is. */
 .ws2 .ws2-c2 .ws2-send-box { grid-area: send; display: grid; place-items: center; padding: 0 var(--c2-in) 0 6px; }
@@ -81,11 +77,6 @@
 .ws2 .ws2-c2 .ws2-bar {
   grid-area: bar; position: relative; display: flex; align-items: center; gap: 2px; min-width: 0; padding: 0 4px 0 var(--c2-in);
 }
-.ws2 .ws2-c2 .ws2-bar::before {
-  content: ''; position: absolute; top: 0; left: var(--c2-in); right: -38px; height: 1px;
-  background: repeating-linear-gradient(90deg, var(--ws-line-2) 0 1px, transparent 1px 3px); opacity: .8;
-}
-.ws2[data-wl='beta'] .ws2-c2 .ws2-bar::before { background: repeating-linear-gradient(90deg, rgba(233, 150, 80, .3) 0 1px, transparent 1px 3px); }
 .ws2 .ws2-c2 .ws2-bar-leader { flex: 1 1 8px; min-width: 6px; }
 
 .ws2 .ws2-c2 .ws2-bar-key {
@@ -116,10 +107,12 @@
 .ws2 .ws2-ability.is-on { stroke: var(--ws-ink-2); opacity: 1; }
 .ws2[data-wl='beta'] .ws2-ability.is-on { stroke: var(--ws-accent); }
 
-/* + the bar's 2px gap parts groups by 8px. */
-.ws2 .ws2-c2 .ws2-bar-model { flex: 0 1 auto; min-width: 0; display: flex; margin-right: 6px; }
+.ws2 .ws2-c2 .ws2-bar-model { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; margin-right: 4px; }
+/* The face hangs its letters low in the line; up a pixel, their middle is level with the keys'. */
+.ws2 .ws2-c2 .ws2-bar-model :is(.ws2-picker-trigger .name, .ws2-think-key .word) { position: relative; top: -1px; }
 .ws2 .ws2-c2 .ws2-bar-model > .ws2-model { min-width: 0; }
-.ws2 .ws2-c2 .ws2-model .provider-controls { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ws2 .ws2-c2 .ws2-model .provider-controls { display: flex; align-items: center; gap: 0; min-width: 0; }
+.ws2 .ws2-c2 .ws2-model .ws2-picker { display: flex; }
 .ws2 .ws2-c2 .ws2-model-slot { flex: 0 1 auto; width: auto; max-width: none; }
 .ws2 .ws2-c2 .ws2-model-slot::before { display: none; }
 .ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; max-width: 100%; padding: 0 4px 0 5px; }
@@ -129,7 +122,7 @@
 /* ---------- the tray ---------- */
 
 .ws2 .ws2-c2 .ws2-tray { grid-area: tray; position: relative; min-width: 0; padding: 10px 10px 2px var(--c2-text-in); }
-.ws2 .ws2-c2 .ws2-tray-list { display: flex; gap: 6px; margin: 0; padding: 0 0 4px; list-style: none; overflow-x: auto; }
+.ws2 .ws2-c2 .ws2-tray-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0 0 4px; list-style: none; }
 .ws2 .ws2-c2 .ws2-chip {
   position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; height: 30px; max-width: 240px; padding: 0 4px 0 4px;
   box-shadow: inset 0 0 0 1px var(--ws-line-2); background: rgba(255, 255, 255, .025);
@@ -167,15 +160,28 @@
   display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 2px 0 2px; padding-left: 16px; position: relative;
   font-size: 12px; line-height: 1.6; color: var(--ws-ink-2);
 }
+.ws2 .ws2-c2 :is(.ws2-tray-note, .ws2-edit-strip) .ws2-chip-x {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; background: none; box-shadow: none; cursor: pointer; color: var(--ws-ink-3);
+}
+.ws2 .ws2-c2 .ws2-tray-note > span { flex: 0 1 auto; min-width: 0; }
+.ws2 .ws2-c2 :is(.ws2-tray-note, .ws2-edit-strip) .ws2-chip-x:is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .07); outline: none; }
+/* which sent line is on the composer: its first words in pencil, and the way out */
+.ws2 .ws2-c2.is-editing { --c2-edge: color-mix(in srgb, var(--log-pencil) 62%, transparent); }
+.ws2 .ws2-c2 .ws2-edit-strip { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; font-size: 12px; line-height: 22px; letter-spacing: .04em; color: var(--ws-ink-3); }
+.ws2 .ws2-c2 .ws2-edit-strip > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws2 .ws2-c2 .ws2-edit-strip q {
+  margin-left: 10px; font-family: var(--ws-read); font-size: 13px; letter-spacing: 0; color: var(--ws-ink-2); quotes: none;
+  text-decoration: underline; text-decoration-color: var(--log-pencil); text-decoration-thickness: 1px; text-underline-offset: 4px;
+}
 .ws2 .ws2-c2 .ws2-tray-note::before {
   content: ''; position: absolute; left: 2px; top: 7px; width: 7px; height: 7px; background: var(--ws-warn);
   clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
 }
-.ws2 .ws2-c2 .ws2-tray-note button {
+.ws2 .ws2-c2 .ws2-tray-note button:not(.ws2-chip-x) {
   height: 22px; padding: 0 9px; border: 0; border-radius: 0; background: none; cursor: pointer;
   font-size: 11.5px; letter-spacing: .1em; color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
-.ws2 .ws2-c2 .ws2-tray-note button:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .06); outline: none; }
+.ws2 .ws2-c2 .ws2-tray-note button:not(.ws2-chip-x):is(:hover, :focus-visible) { background: rgba(255, 255, 255, .06); outline: none; }
 
 /* ---------- drop ---------- */
 
@@ -209,8 +215,6 @@
   .ws2 .ws2-c2 .ws2-chip.is-again { animation: none; }
   .ws2 .ws2-c2 .ws2-chip-read::after { animation: none; }
   .ws2 .ws2-c2 .ws2-console::before { transition: none; }
-  .ws2 .ws2-c2 .ws2-ul { transition: opacity var(--dur-reduced-fade) ease-out; transform: none; opacity: 0; }
-  .ws2 .ws2-c2 .ws2-field-box:focus-within .ws2-ul { opacity: 1; }
 }
 @keyframes ws2-chip-fade { from { opacity: 0; } }
 

@@ -199,7 +199,7 @@
 .sl-center {
   position: absolute; inset: 0;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  padding-bottom: 3vh;
+  padding-top: 2.4vh;
   pointer-events: none;
 }
 .sl-center > * { pointer-events: auto; }

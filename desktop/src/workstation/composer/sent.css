@@ -22,7 +22,7 @@
   animation: ws2-shot-develop 760ms var(--ease-sg) both;
 }
 .ws2 .ws2-sent.is-single .ws2-shot img {
-  width: auto; height: auto; min-width: 84px; min-height: 84px; max-width: min(280px, 100%); max-height: var(--shot); object-fit: contain;
+  width: auto; height: auto; min-width: 56px; min-height: 56px; max-width: 280px; max-height: var(--shot);
 }
 .ws2 .ws2-shot > button:focus-visible { outline: 1px solid var(--ws-accent); outline-offset: 3px; }
 

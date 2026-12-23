@@ -125,12 +125,13 @@ function MemoryRetry({ failure, scope }: { failure: MemoryFailure; scope: Thumbn
 }
 
 export const UserLine = memo(function UserLine({
-  message, replay, disabled, speaker, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
+  message, replay, disabled, speaker, editing, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
   replay: ReplayStatus | null;
   disabled: boolean;
   speaker: string;
+  editing: boolean;
   extras: TurnExtras | undefined;
   thumbnailScope?: ThumbnailScope;
   onCopy: (text: string, label: string) => void;
@@ -138,7 +139,7 @@ export const UserLine = memo(function UserLine({
   onOpenMemory: (request: MemoryOpenRequest) => void;
 }) {
   return (
-    <article className="ws2-line ws2-line-user" data-message-id={message.id}>
+    <article className="ws2-line ws2-line-user" data-message-id={message.id} data-editing={editing || undefined}>
       <header><span className="ws2-who" data-testid="speaker-user" data-blank={speaker === '——' ? '' : undefined}>{speaker}</span></header>
       <MessageMenu
         message={message}

@@ -2,10 +2,11 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useFocusTrap } from '../useFocusTrap';
 import type { SentAttachment, TurnExtras } from '../stage2/types';
-import { fetchAttachmentThumbnail } from './attachmentApi';
-import { previewOf } from './sentPreviews';
 import { formatChars, formatCut, formatSize } from './tray';
+import { useAttachmentPicture, type ThumbnailScope } from './useAttachmentPicture';
 import './sent.css';
+
+export type { ThumbnailScope };
 
 /** A line that is only its attachments. */
 export function onlyAttachments(content: string, extras: TurnExtras | undefined): boolean {
@@ -13,12 +14,6 @@ export function onlyAttachments(content: string, extras: TurnExtras | undefined)
 }
 
 interface Looking { src: string; name: string; size: number; note: string | null; from: HTMLElement | null }
-
-export interface ThumbnailScope {
-  conversationId: string;
-  sessionId: string;
-  worldline: string;
-}
 
 /** Under a line of yours: what went with it. An image goes as the picture itself;
  *  a file or a long paste as a slip. */
@@ -60,43 +55,8 @@ function Shot({ item, scope, onLook }: {
   scope?: ThumbnailScope;
   onLook: (looking: Looking) => void;
 }) {
-  const localSrc = previewOf(item);
-  const [remoteSrc, setRemoteSrc] = useState<string | null>(null);
+  const src = useAttachmentPicture(item, scope);
   const [broken, setBroken] = useState(false);
-
-  const canFetchRemote = Boolean(
-    !localSrc
-    && item.id
-    && item.thumbnail
-    && item.available !== false
-    && scope?.conversationId,
-  );
-
-  useEffect(() => {
-    if (!canFetchRemote || !item.id || !scope) return undefined;
-    const controller = new AbortController();
-    let objectUrl: string | null = null;
-    void fetchAttachmentThumbnail({
-      conversationId: scope.conversationId,
-      attachmentId: item.id,
-      sessionId: scope.sessionId,
-      worldline: scope.worldline,
-      signal: controller.signal,
-    }).then((url) => {
-      if (controller.signal.aborted) {
-        if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url);
-        return;
-      }
-      objectUrl = url;
-      setRemoteSrc(url);
-    });
-    return () => {
-      controller.abort();
-      if (objectUrl && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(objectUrl);
-    };
-  }, [canFetchRemote, item.id, scope?.conversationId, scope?.sessionId, scope?.worldline]);
-
-  const src = localSrc ?? remoteSrc;
   const noticeId = useId();
   const notice = item.delivered === false ? '图片未确认送达' : null;
   const describedBy = notice ? noticeId : undefined;

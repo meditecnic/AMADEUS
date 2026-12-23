@@ -77,14 +77,14 @@ test.describe('worldline shift', () => {
     // Chromium's note on a software GPU being read back for the recording.
     test.beforeEach(({ console }) => console.allow(/GL Driver Message .*GPU stall due to ReadPixels/));
 
-    for (const { from, to, target, session } of [
-      { from: 'steins_gate', to: 'β', target: '世界线 β', session: '观测笔记' },
-      { from: 'beta', to: 'STEINS;GATE', target: '世界线 STEINS;GATE', session: '实验记录' },
+    for (const { from, key, to, target, session } of [
+      { from: 'steins_gate', key: '跃迁至 β', to: 'β', target: '世界线 β', session: '观测笔记' },
+      { from: 'beta', key: '跃迁至 SG', to: 'STEINS;GATE', target: '世界线 STEINS;GATE', session: '实验记录' },
     ] as const) {
       test(`streaming: the shift to ${to} lands, and the composer takes text at once`, async ({ page, app }) => {
         await app.enter('streaming', { worldline: from });
         await page.getByRole('button', { name: /^世界线 / }).click();
-        await page.getByRole('button', { name: `跃迁至 ${to}` }).click();
+        await page.getByRole('button', { name: key }).click();
         const shift = page.getByRole('status', { name: `世界线跃迁：${to}` });
         await expect(shift).toBeVisible();
         // Whatever is still settling neither covers the composer nor holds it back. Read in the page the moment the

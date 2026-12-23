@@ -76,6 +76,7 @@
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px;
   margin: -3px -6px; padding: 3px 6px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer;
 }
+.ws2 .ws2-meter:focus-visible { outline-offset: -2px; }
 .ws2-meter::after { content: ''; position: absolute; inset: 0; border: 1px solid transparent; transition: border-color .2s; pointer-events: none; }
 .ws2-meter:hover::after { border-color: rgba(255, 179, 107, .16); }
 /* Tips (Radix Tooltip) replace the browser's title bubble: a small slip like the menus' (slips.css), mounted inside .ws2
