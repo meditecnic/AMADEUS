@@ -90,6 +90,51 @@ def _archive(
     )
 
 
+@pytest.mark.parametrize("reason", ["manual", "weekly", "pre-upgrade", "pre-restore"])
+def test_saved_voice_survives_erasure_and_uses_shared_backup_files(app_client, reason):
+    owner = "kept"
+    cid = _conv(app_client, owner)
+    mid = _save(owner, cid, "assistant", "[EMO:happy] いいね。")
+    wavs = [_wav(10), _wav(11)]
+    assert _archive(owner, cid, mid, wavs)
+    scope = {"session_id": owner}
+    query = dict(scope, conversation_id=cid, message_id=mid)
+    response = app_client.post("/api/saved-voices", params=query)
+    assert response.status_code == 200, response.text
+    item = response.json()
+    assert item["ja"] == "いいね。" and item["source"] == "original"
+    assert app_client.delete(f"/api/conversations/{cid}", params=scope).status_code == 204
+    assert app_client.get("/api/saved-voices", params=dict(scope, conversation_id=cid)).json()["count"] == 1
+    url = f"/api/saved-voices/{item['id']}"
+    assert app_client.get(url + "/audio", params={"session_id": "other"}).status_code == 404
+    assert app_client.get(url + "/audio", params=dict(scope, worldline="beta")).status_code == 404
+    played = app_client.get(url + "/audio", params=scope).json()
+    assert [base64.b64decode(s) for s in played["segments"]] == wavs
+    root = db.get_data_root()
+    live = next((root / "attachments/saved_voices/sg").glob("*.zip"))
+    assert app_client.get("/api/data/disk").json()["categories"]["saved_voices"] == live.stat().st_size
+    backup = backups.create_backup(reason)
+    kept = root / "backups/files/saved_voices/sg" / live.name
+    assert kept.samefile(live)
+    assert app_client.delete(url, params=scope).status_code == 200
+    assert not live.exists() and kept.exists()
+    assert app_client.get("/api/saved-voices", params=scope).json()["count"] == 0
+    assert backup["id"]
+
+
+def test_saved_voice_synthesizes_once_on_a_cache_miss(app_client, monkeypatch):
+    owner = "synthesized"
+    cid = _conv(app_client, owner)
+    mid = _save(owner, cid, "assistant", "今日はいい天気だね。")
+    synth = AsyncMock(return_value=_wav(10))
+    monkeypatch.setattr(tts_manager, "synthesize_replay_async", synth)
+    params = dict(session_id=owner, conversation_id=cid, message_id=mid)
+    saved = app_client.post("/api/saved-voices", params=params).json()
+    assert saved["source"] == "synthesized"
+    assert app_client.post("/api/saved-voices", params=params).json() == saved
+    synth.assert_awaited_once()
+
+
 def test_voice_cache_archive_replay_legacy_background_and_unavailable(app_client, monkeypatch):
     # 1. Fully sent foreground turn archives byte-identical segments and replays from cache.
     owner1 = "vc-ac1"

@@ -728,13 +728,71 @@
       },
       "additionalProperties": false
     },
+    "saved_voice": {
+      "type": "object",
+      "required": [
+        "id",
+        "conversation_id",
+        "conversation_title",
+        "message_id",
+        "worldline",
+        "identity_mode",
+        "ja",
+        "zh",
+        "spoken_at",
+        "saved_at",
+        "source"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "conversation_title": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "worldline": {
+          "$ref": "#/definitions/worldline"
+        },
+        "identity_mode": {
+          "$ref": "#/definitions/identity_mode"
+        },
+        "ja": {
+          "type": "string"
+        },
+        "zh": {
+          "type": "string"
+        },
+        "spoken_at": {
+          "type": "string"
+        },
+        "saved_at": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "original",
+            "synthesized"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
     "disk_categories": {
       "type": "object",
-      "required": ["conversations_memory", "attachments", "voice_models", "voice_cache", "speech_models", "embedding_models", "asset_pack", "pi_components", "logs", "backups", "other"],
+      "required": ["conversations_memory", "attachments", "voice_models", "voice_cache", "saved_voices", "speech_models", "embedding_models", "asset_pack", "pi_components", "logs", "backups", "other"],
       "properties": {
         "conversations_memory": { "type": "integer", "minimum": 0 },
         "attachments": { "type": "integer", "minimum": 0 },
         "voice_models": { "type": "integer", "minimum": 0 },
+        "saved_voices": { "type": "integer", "minimum": 0 },
         "voice_cache": { "type": "integer", "minimum": 0 },
         "speech_models": { "type": "integer", "minimum": 0 },
         "embedding_models": { "type": "integer", "minimum": 0 },
@@ -2390,6 +2448,178 @@
           }
         },
         "error_statuses": [404, 409, 422, 502, 503]
+      },
+      "POST /api/saved-voices": {
+        "method": "POST",
+        "path": "/api/saved-voices",
+        "frontend_used": true,
+        "query": {
+          "session_id": {
+            "type": "string",
+            "required": true
+          },
+          "worldline": {
+            "$ref": "#/definitions/worldline",
+            "required": false
+          },
+          "conversation_id": {
+            "type": "string",
+            "required": true
+          },
+          "message_id": {
+            "type": "integer",
+            "minimum": 1,
+            "required": true
+          }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "$ref": "#/definitions/saved_voice"
+            }
+          }
+        },
+        "error_statuses": [
+          404,
+          409,
+          422,
+          503
+        ]
+      },
+      "GET /api/saved-voices": {
+        "method": "GET",
+        "path": "/api/saved-voices",
+        "frontend_used": true,
+        "query": {
+          "session_id": {
+            "type": "string",
+            "required": true
+          },
+          "worldline": {
+            "$ref": "#/definitions/worldline",
+            "required": false
+          },
+          "conversation_id": {
+            "type": "string",
+            "required": false
+          },
+          "message_id": {
+            "type": "integer",
+            "minimum": 1,
+            "required": false
+          }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "count",
+                "items"
+              ],
+              "properties": {
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/definitions/saved_voice"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [
+          404,
+          409,
+          422,
+          503
+        ]
+      },
+      "GET /api/saved-voices/{voice_id}/audio": {
+        "method": "GET",
+        "path": "/api/saved-voices/{voice_id}/audio",
+        "frontend_used": true,
+        "query": {
+          "session_id": {
+            "type": "string",
+            "required": true
+          },
+          "worldline": {
+            "$ref": "#/definitions/worldline",
+            "required": false
+          }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "segments"
+              ],
+              "properties": {
+                "segments": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [
+          404,
+          409,
+          422,
+          503
+        ]
+      },
+      "DELETE /api/saved-voices/{voice_id}": {
+        "method": "DELETE",
+        "path": "/api/saved-voices/{voice_id}",
+        "frontend_used": true,
+        "query": {
+          "session_id": {
+            "type": "string",
+            "required": true
+          },
+          "worldline": {
+            "$ref": "#/definitions/worldline",
+            "required": false
+          }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": [
+                "deleted"
+              ],
+              "properties": {
+                "deleted": {
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [
+          404,
+          409,
+          422,
+          503
+        ]
       },
       "GET /api/worldlines/summary": {
         "method": "GET",

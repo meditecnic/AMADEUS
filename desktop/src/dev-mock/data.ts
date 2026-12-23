@@ -35,7 +35,7 @@ const BACKUP_ID_PATTERN = /^[0-9]{8}T[0-9]{12}Z-(manual|pre-upgrade|weekly|pre-r
 
 const ROOT = 'C:\\Users\\lab\\AppData\\Roaming\\Amadeus';
 const MOCK_DISK_CATEGORIES = {
-  conversations_memory: 13_001_728, attachments: 6_291_456, voice_models: 431_947_776, voice_cache: 12_582_912, speech_models: 0, embedding_models: 0,
+  conversations_memory: 13_001_728, attachments: 6_291_456, voice_models: 431_947_776, voice_cache: 12_582_912, saved_voices: 0, speech_models: 0, embedding_models: 0,
   asset_pack: 1_395_864_371, pi_components: 0, logs: 3_250_585, backups: 70_778_880, other: 412_160,
 };
 const MOCK_TOTAL_BYTES = Object.values(MOCK_DISK_CATEGORIES).reduce((a, b) => a + b, 0);
@@ -117,6 +117,7 @@ const toBackup = (seed: SeedBackup): Backup => {
 
 export function createDataStore(seed: DataSeed | undefined, passcode: string | null) {
   return {
+    savedVoiceBytes: 0,
     status: seed?.status ?? 'ok',
     available: seed?.available ?? (seed?.status !== 'corrupt'),
     detail: seed?.detail ?? null,
@@ -287,7 +288,7 @@ export function handleData(url: URL, method: string, body: Frame, store: DataSto
     return { ...ok({ status: 'success' }), delayMs: 350 };
   }
   if (path === '/api/data/disk' && method === 'GET') {
-    return { ...ok({ categories: MOCK_DISK_CATEGORIES, total_bytes: MOCK_TOTAL_BYTES }), delayMs: 450 };
+    return { ...ok({ categories: { ...MOCK_DISK_CATEGORIES, saved_voices: store.savedVoiceBytes }, total_bytes: MOCK_TOTAL_BYTES + store.savedVoiceBytes }), delayMs: 450 };
   }
   if (path === '/api/diagnostics/bundle' && method === 'POST') {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');

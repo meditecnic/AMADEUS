@@ -409,6 +409,37 @@ def test_a_file_only_the_backups_still_have_stays_in_the_next_ones(tmp_path, mon
         assert _pictures(owner, client, conversation)[sent["id"]][0] is True
 
 
+def test_saved_voice_moves_and_restores_after_forgetting_the_chat(tmp_path, monkeypatch, disk):
+    from app.services import data_location
+    from test_voice_cache_replay import _archive, _conv, _save as save_message, _wav
+
+    source, target = tmp_path / "source", tmp_path / "target"
+    monkeypatch.setenv("AMADEUS_LOCATION_FILE", str(tmp_path / "location.json"))
+    owner = "voice-move"
+    scope = {"session_id": owner, "worldline": "beta"}
+    with _running_app(source, monkeypatch) as client:
+        cid = _conv(client, owner, "beta")
+        mid = save_message(owner, cid, "assistant", "そうね。", "beta")
+        assert _archive(owner, cid, mid, [_wav(15)], "beta")
+        saved = client.post("/api/saved-voices", params=dict(scope, conversation_id=cid, message_id=mid)).json()
+        url = f"/api/saved-voices/{saved['id']}"
+        audio = client.get(url + "/audio", params=scope)
+        assert audio.status_code == 200
+        assert client.post(f"/api/conversations/{cid}/forget", params=scope,
+                           json={"forget_long_term": False}).status_code == 200
+        backup = _back_up(client, "manual")
+        data_location.copy_and_switch(str(target))
+    with _running_app(target, monkeypatch) as client:
+        assert client.get(url + "/audio", params=scope).json() == audio.json()
+        live = next((target / "attachments/saved_voices/beta").glob("*.zip"))
+        assert live.samefile(target / "backups/files/saved_voices/beta" / live.name) == (disk == "linked")
+        assert client.delete(url, params=scope).status_code == 200
+        _restore(client, backup)
+    with _running_app(target, monkeypatch) as client:
+        assert client.get(url + "/audio", params=scope).json() == audio.json()
+        assert client.get("/api/saved-voices", params=scope).json()["items"] == [saved]
+
+
 def test_moving_the_data_folder_keeps_one_copy_of_each_file(tmp_path, monkeypatch, disk):
     from app.services import data_location
 

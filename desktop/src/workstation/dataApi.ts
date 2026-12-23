@@ -192,7 +192,7 @@ export type DataLocationMoveResult = {
   path: string;
 };
 export type DiskCategory =
-  | 'conversations_memory' | 'attachments' | 'voice_models' | 'voice_cache' | 'speech_models' | 'embedding_models' | 'asset_pack'
+  | 'conversations_memory' | 'attachments' | 'voice_models' | 'saved_voices' | 'voice_cache' | 'speech_models' | 'embedding_models' | 'asset_pack'
   | 'pi_components' | 'logs' | 'backups' | 'other';
 export type DiskUsage = { categories: Partial<Record<DiskCategory, number>>; total_bytes: number };
 export const dataLocation = () => json<DataLocation>('/api/data/location');
