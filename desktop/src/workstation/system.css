@@ -135,7 +135,6 @@
 .ws2-m-foot .ws2-m-btn { white-space: nowrap; }
 
 /* An act is an outline plate (the log's and the dialogs'), a size up. */
-/* (plain selectors, not one :is(), so the armed key below can outrank them) */
 .ws2 .ws2-m-btn, .ws2 .settings-embedded .modal-footer .save-btn {
   --edge: var(--ws-ink-3);
   position: relative; flex: none; height: 34px; padding: 0 20px 0 22px; border: 0; border-radius: 0; overflow: hidden;
@@ -198,13 +197,10 @@
 
 /* ---------- 01 the worldline: two cards, each cut from its own line's sheet (WorldlinePanel.tsx) ---------- */
 
-/* The other line's accent, on its key, is --tgt. */
 .ws2-wl {
-  --tgt: var(--scale-beta-accent-primary); --tgt-rgb: var(--scale-beta-accent-rgb);
   --gap: clamp(16px, 5.4cqi, 40px);
   container-type: inline-size;
 }
-.ws2-wl[data-target='sg'] { --tgt: var(--scale-sg-accent-primary); --tgt-rgb: var(--scale-sg-accent-rgb); }
 .ws2-wl-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); padding-top: 20px; }
 
 /* --ink: the card's own line colour (slate silver, β amber), whatever line the page is on. */
@@ -264,7 +260,10 @@
   font-family: var(--ws-serif); font-weight: 400; font-size: clamp(21px, 5.6cqi, 30px); line-height: .95; letter-spacing: .02em; color: var(--ws-ink); white-space: nowrap;
   transition: color .3s ease;
 }
-.ws2-wlc .nm small { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .32em; color: var(--ws-ink-3); }
+.ws2-wlc.beta .nm { font-family: 'EB Garamond Greek', var(--ws-serif); font-weight: 500; }
+/* The bundled EB Garamond is Latin only: without this the β beside "SG" comes from whatever serif the system has. */
+@font-face { font-family: 'EB Garamond Greek'; font-weight: 500; font-display: swap; src: url('@fontsource/eb-garamond/files/eb-garamond-greek-500-normal.woff2') format('woff2'); }
+.ws2-wlc .nm small { font-weight: 400; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .32em; color: var(--ws-ink-3); }
 .ws2-wlc:not(.cur):not(.aim) .nm { color: var(--ws-ink-2); }
 .ws2-wlc .meter { padding: 10px var(--p) 0; }
 .ws2-wlc .meter .nixie { display: block; width: 100%; }
@@ -293,10 +292,23 @@
 
 /* the key, or where you are */
 .ws2-wlc .act { display: flex; margin-top: auto; padding: 14px var(--p) var(--p); }
-.ws2-wlc .act .ws2-m-btn { flex: 1 1 auto; min-width: 0; padding: 0 10px 0 12px; }
 /* where you are is stamped, where the other card has its key */
 .ws2-wlc .act .here { position: relative; flex: 1; height: 34px; }
 .ws2-wlc .act .ws2-wlc-stamp { --stamp-word: clamp(13px, 3.6cqi, 16px); left: 50%; top: 50%; translate: -50% -50%; padding: 5px 12px 4px; white-space: nowrap; animation-delay: .7s; }
+
+/* the other card's key is the same stamp, struck without ink; reaching for the card inks it */
+.ws2-wlc .act .ws2-wlc-key { padding: 0; border: 0; background: none; cursor: pointer; outline: none; }
+.ws2-wlc-key .ws2-stamp { opacity: 1; animation: none; transition: color .25s ease, border-color .25s ease, outline-color .25s ease, opacity .25s ease, scale .14s var(--ease-press); }
+.ws2-wlc:not(.aim) .ws2-wlc-key .ws2-stamp { --ink: rgba(236, 235, 231, .3); -webkit-mask: none; mask: none; text-shadow: 0 1px 0 rgba(0, 0, 0, .8); }
+.ws2-wlc.aim .ws2-wlc-key .ws2-stamp { opacity: .92; }
+.ws2-wlc.aim.sg .ws2-wlc-key .ws2-stamp { --ink: #d8343b; }
+.ws2-wlc.aim.beta .ws2-wlc-key .ws2-stamp { --ink: #e3542a; }
+.ws2-wlc-key:is(:hover, :focus-visible):not(:disabled) .ws2-stamp { scale: 1.05; }
+.ws2-wlc-key:active:not(:disabled) .ws2-stamp { scale: .95; }
+.ws2-wlc-key:focus-visible::after { content: ''; position: absolute; left: 50%; top: -5px; bottom: -5px; width: 104px; translate: -50% 0; box-shadow: 0 0 0 1px rgba(var(--ws-accent-rgb), .7); }
+/* while the other card is up, the stamp here steps back with its tubes */
+.ws2-wl.aiming .ws2-wlc.cur .ws2-wlc-stamp { filter: opacity(.45); transition: filter .3s ease; }
+.ws2-wlc-key:disabled { cursor: default; opacity: .5; }
 
 /* how each is held to the sheet: a strip of tape over the slate's top edge; two solder stubs off the metal's */
 .ws2-wlc .tape {
@@ -318,9 +330,6 @@
 @keyframes ws2-draw { to { stroke-dashoffset: 0; } }
 @keyframes ws2-fade-in { to { opacity: 1; } }
 @keyframes ws2-ignite { 0% { opacity: 0; } 20% { opacity: .7; } 32% { opacity: .08; } 50% { opacity: 1; } 64% { opacity: .35; } 76%, 100% { opacity: 1; } }
-
-.ws2 .ws2-m-btn.armed { --edge: var(--tgt); color: var(--tgt) !important; background-color: color-mix(in srgb, var(--tgt) 10%, transparent) !important; }
-.ws2 .ws2-m-btn.armed:is(:hover, :focus-visible):not(:disabled) { --edge: var(--tgt); background-color: color-mix(in srgb, var(--tgt) 17%, transparent) !important; }
 
 /* ---------- her, while the page is open ---------- */
 
