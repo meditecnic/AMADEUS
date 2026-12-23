@@ -500,7 +500,7 @@ function exerciseScenario(
         '/api/conversations/{conversation_id}/truncate',
         `/api/conversations/${sampleConvId}/truncate?${convQuery}`,
         {
-          body: { from_message_id: userMsg.id, expected_last_message_id: lastMsg.id, keep_attachments: true },
+          body: { from_message_id: userMsg.id, expected_last_message_id: lastMsg.id, keep_attachments: [] },
           validateRequest: true,
         },
       );

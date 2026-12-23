@@ -383,15 +383,23 @@ def test_a_line_sent_again_after_an_edit_keeps_its_attachments(isolated_provider
             _ws_recv_until(ws, {"turn.completed"})
             rows = client.get(f"/api/conversations/{cid}/messages", params=params).json()
 
-            def take_back(last):
+            def take_back(last, files=tuple(item["id"] for item in sent)):
                 return client.post(f"/api/conversations/{cid}/truncate", params=params, json={
-                    "from_message_id": rows[0]["id"], "expected_last_message_id": last, "keep_attachments": True,
+                    "from_message_id": rows[0]["id"], "expected_last_message_id": last,
+                    "keep_attachments": list(files),
                 })
 
             folder = tmp_path / "attachments" / "sg"
             before = {path.name for path in folder.iterdir()}
             assert take_back(rows[-1]["id"] + 1).json()["detail"]["code"] == "conversation_changed"
             assert {path.name for path in folder.iterdir()} == before
+
+            picture = next(path for path in folder.iterdir() if path.read_bytes() == png)
+            away = picture.rename(tmp_path / "away")
+            assert take_back(rows[-1]["id"]).json()["detail"]["code"] == "attachment_unavailable"
+            assert client.get(f"/api/conversations/{cid}/messages", params=params).json()[-1]["id"] == rows[-1]["id"]
+            assert {path.name for path in folder.iterdir()} == before - {picture.name}
+            away.rename(picture)
 
             answer = take_back(rows[-1]["id"])
             validate_http_response(

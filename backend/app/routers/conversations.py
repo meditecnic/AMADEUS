@@ -72,8 +72,8 @@ class ConversationForget(BaseModel):
 class ConversationTruncate(BaseModel):
     from_message_id: int = Field(gt=0, strict=True)
     expected_last_message_id: int = Field(gt=0, strict=True)
-    # The first line taken back is sent again: its attachments come back as drafts for it.
-    keep_attachments: bool = False
+    # The first line taken back is sent again: these of its attachments come back as drafts for it.
+    keep_attachments: list[str] = []
 
 
 def _not_found(exc: ConversationNotFound) -> HTTPException:
@@ -276,7 +276,7 @@ async def truncate_conversation(
     async def work(record, progress):
         stored["record"] = record
         kept = await attachments.copy_as_drafts(
-            wl, session_id, conversation_id, request.from_message_id,
+            wl, session_id, conversation_id, request.from_message_id, request.keep_attachments,
         ) if request.keep_attachments else []
         try:
             counts = await request_erasure(
@@ -294,6 +294,8 @@ async def truncate_conversation(
         counts = await _erase(conversation_id, session_id, wl, work, require_idle=True)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
+    except attachments.AttachmentUnavailable as exc:
+        raise HTTPException(409, detail={"code": "attachment_unavailable"}) from exc
     except TruncateError as exc:
         code = str(exc)
         raise HTTPException(422 if code == "invalid_truncate_point" else 409, detail={"code": code}) from exc

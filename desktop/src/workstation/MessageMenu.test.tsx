@@ -1053,7 +1053,8 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     expect(model.historyVersions[1].changeKindHuman).toBe('回退对话后恢复（沿用第 1 版）');
   });
 
-  it.each([true, false])('takes the attachments of an edited line along when it is sent again (sent: %s)', async (sent) => {
+  it.each(['sent', 'not sent', 'answer lost'])('takes the attachments of an edited line along when it is sent again (%s)', async (outcome) => {
+    const sent = outcome === 'sent';
     const image = { id: 'att-1', kind: 'image' as const, name: 'exp.png', mime: 'image/png', size: 4096, thumbnail: false, available: true };
     const withAttachment: Message[] = [
       ...SAMPLE.slice(0, 2).map((m) => ({ ...m })),
@@ -1062,7 +1063,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     ];
     wsMock.messages = withAttachment;
     wsMock.sendChat.mockReturnValue(sent);
-    truncateBody = { ...truncateBody, attachments: [{ ...image, id: 'att-copy' }] };
+    truncateBody = { ...truncateBody, attachments: outcome === 'answer lost' ? undefined : [{ ...image, id: 'att-copy' }] };
     const existing = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation((url, init) => {
       if (String(url).includes('/api/conversations/conv-1/messages?')) {
@@ -1089,10 +1090,16 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
 
     fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '看左下角' } });
     fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    if (outcome === 'answer lost') {
+      expect(await screen.findByText(/附件没有带过来/)).toBeInTheDocument();
+      expect(wsMock.sendChat).not.toHaveBeenCalled();
+      expect(screen.getByLabelText('输入消息')).toHaveValue('看左下角');
+      return;
+    }
     await waitFor(() => expect(wsMock.sendChat).toHaveBeenCalledWith(
       '看左下角', undefined, expect.any(Function), expect.objectContaining({ attachmentIds: ['att-copy'] }),
     ));
-    expect(callOrder).toContain(`truncate:${JSON.stringify({ from_message_id: 12, expected_last_message_id: 13, keep_attachments: true })}`);
+    expect(callOrder).toContain(`truncate:${JSON.stringify({ from_message_id: 12, expected_last_message_id: 13, keep_attachments: ['att-1'] })}`);
     const tray = screen.queryByRole('list', { name: '附件' });
     if (sent) {
       expect(tray).not.toBeInTheDocument();
