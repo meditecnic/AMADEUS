@@ -23,7 +23,7 @@ function useConversationSearch(
   }>();
   const key = query && new URLSearchParams({ session_id: sessionId, worldline, query }).toString();
   useEffect(() => {
-    setResult(undefined);
+    setResult((prev) => (!key || clearing || prev?.key !== key ? undefined : prev));
     if (!key || clearing) return;
     const controller = new AbortController();
     const { signal } = controller;
