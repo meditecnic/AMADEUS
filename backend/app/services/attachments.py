@@ -10,20 +10,28 @@ import io
 import json
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING
 import uuid
 
 from app.db import get_data_root, get_db, normalize_worldline
-from app.services import documents
+from app.services import documents, spreadsheets
 from app.services.documents import DOCX_MIME, PDF_MIME, PPTX_MIME, AttachmentError
 
+if TYPE_CHECKING:
+    from PIL import Image
+
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
 IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp"})
+# Models differ in taking these, so they are kept as PNG.
+CONVERTED_MIMES = frozenset({"image/gif", "image/bmp"})
 TEXT_MIMES = frozenset({
     "text/plain",
     "text/markdown",
     "text/csv",
     "application/json",
 })
-TEXT_CONTEXT_MIMES = TEXT_MIMES | frozenset({DOCX_MIME})
+TEXT_CONTEXT_MIMES = TEXT_MIMES | frozenset({DOCX_MIME, XLSX_MIME})
 EXTENSIONS = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -31,15 +39,20 @@ EXTENSIONS = {
     PDF_MIME: ".pdf",
     PPTX_MIME: ".pptx",
     DOCX_MIME: ".txt",
+    XLSX_MIME: ".txt",
     "text/plain": ".txt",
     "text/markdown": ".md",
     "text/csv": ".csv",
     "application/json": ".json",
 }
-_PIL_FORMAT_BY_MIME = {
-    "image/png": "PNG",
-    "image/jpeg": "JPEG",
-    "image/webp": "WEBP",
+UPLOAD_MIMES = EXTENSIONS.keys() | CONVERTED_MIMES
+_PIL_FORMATS_BY_MIME = {
+    "image/png": {"PNG"},
+    # MPO: a JPEG with more pictures after it, as some phones save a photo.
+    "image/jpeg": {"JPEG", "MPO"},
+    "image/webp": {"WEBP"},
+    "image/gif": {"GIF"},
+    "image/bmp": {"BMP"},
 }
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -94,6 +107,7 @@ class PreparedAttachment:
     pages: int | None
     chars: int | None
     thumbnail: bytes | None
+    cut: Sequence[spreadsheets.Cut] = ()
 
 
 def normalize_mime(content_type: str | None) -> str:
@@ -118,7 +132,8 @@ def sanitize_name(raw_name: str | None) -> str:
     return cleaned
 
 
-def _make_webp_thumbnail(data: bytes, expected_mime: str) -> bytes:
+def _read_picture(data: bytes, expected_mime: str) -> Image.Image:
+    """The picture the right way up; the first frame of one that moves."""
     from PIL import Image, ImageOps, UnidentifiedImageError
 
     prev_limit = Image.MAX_IMAGE_PIXELS
@@ -126,11 +141,10 @@ def _make_webp_thumbnail(data: bytes, expected_mime: str) -> bytes:
     try:
         with Image.open(io.BytesIO(data)) as raw:
             actual_format = (raw.format or "").upper()
-            if actual_format != _PIL_FORMAT_BY_MIME.get(expected_mime):
+            if actual_format not in _PIL_FORMATS_BY_MIME.get(expected_mime, ()):
                 raise AttachmentError(422, "invalid_attachment_content", "图片内容与声明的类型不一致。")
             raw.load()
-            img = ImageOps.exif_transpose(raw)
-            thumb = img.copy()
+            return ImageOps.exif_transpose(raw).copy()
     except AttachmentError:
         raise
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
@@ -138,6 +152,17 @@ def _make_webp_thumbnail(data: bytes, expected_mime: str) -> bytes:
     finally:
         Image.MAX_IMAGE_PIXELS = prev_limit
 
+
+def _as_png(data: bytes, mime: str) -> bytes:
+    out = io.BytesIO()
+    _read_picture(data, mime).save(out, format="PNG")
+    return out.getvalue()
+
+
+def _make_webp_thumbnail(data: bytes, expected_mime: str) -> bytes:
+    from PIL import Image
+
+    thumb = _read_picture(data, expected_mime)
     thumb.thumbnail((THUMBNAIL_MAX_EDGE, THUMBNAIL_MAX_EDGE), Image.Resampling.LANCZOS)
     if thumb.mode in {"RGBA", "LA"} or (thumb.mode == "P" and "transparency" in thumb.info):
         thumb = thumb.convert("RGBA")
@@ -156,7 +181,7 @@ def prepare_upload(
     kind: str = "file",
 ) -> PreparedAttachment:
     normalized_mime = normalize_mime(mime)
-    if normalized_mime not in EXTENSIONS:
+    if normalized_mime not in UPLOAD_MIMES:
         raise AttachmentError(415, "unsupported_attachment", "暂不支持这种文件类型。")
     clean_name = sanitize_name(name)
     if not data:
@@ -165,6 +190,8 @@ def prepare_upload(
     if len(data) > limit:
         raise AttachmentError(413, "attachment_too_large", "文件大小超过上限。")
 
+    if normalized_mime in CONVERTED_MIMES:
+        data, normalized_mime = _as_png(data, normalized_mime), "image/png"
     if normalized_mime in IMAGE_MIMES:
         thumbnail = _make_webp_thumbnail(data, normalized_mime)
         return PreparedAttachment(
@@ -178,25 +205,25 @@ def prepare_upload(
         )
 
     if normalized_mime in TEXT_MIMES:
-        if b"\x00" in data:
-            raise AttachmentError(422, "invalid_attachment_content", "文本文件包含二进制内容。")
-        try:
-            text = data.decode("utf-8-sig")
-        except UnicodeDecodeError as exc:
-            raise AttachmentError(422, "invalid_attachment_content", "文本文件不是有效的 UTF-8 编码。") from exc
+        text = documents.plain_text(data)
         resolved_kind = "paste" if kind == "paste" else "file"
         return PreparedAttachment(
             kind=resolved_kind,
             name=clean_name,
             mime=normalized_mime,
-            data=data,
+            data=text.encode("utf-8"),
             pages=None,
             chars=len(text),
             thumbnail=None,
         )
 
-    if normalized_mime == DOCX_MIME:
-        text = documents.docx_text(data)
+    cut: Sequence[spreadsheets.Cut] = ()
+    if normalized_mime in {DOCX_MIME, XLSX_MIME}:
+        if normalized_mime == DOCX_MIME:
+            text = documents.docx_text(data)
+        else:
+            workbook = spreadsheets.read_workbook(data)
+            text, cut = workbook.text, workbook.cut
         content, pages, chars = text.encode("utf-8"), None, len(text)
         text_bytes = len(content)
     else:
@@ -213,6 +240,7 @@ def prepare_upload(
         pages=pages,
         chars=chars,
         thumbnail=None,
+        cut=cut,
     )
 
 
@@ -265,12 +293,15 @@ def describe(row) -> dict:
         item["pages"] = row["pages"]
     if row["chars"] is not None:
         item["chars"] = row["chars"]
+    if row["cut"]:
+        item["cut"] = json.loads(row["cut"])
     return item
 
 
 async def store(worldline: str, session_id: str, conversation_id: str, *, kind: str, name: str, mime: str,
                 data: bytes, pages: int | None = None, chars: int | None = None,
-                thumbnail: bytes | None = None, original_size: int | None = None) -> dict:
+                thumbnail: bytes | None = None, original_size: int | None = None,
+                cut: Sequence[spreadsheets.Cut] = ()) -> dict:
     """Write `.part` files, commit the row, then rename: a file with a real name always has a row behind it."""
     if mime not in EXTENSIONS:
         raise ValueError("unsupported attachment type")
@@ -287,10 +318,10 @@ async def store(worldline: str, session_id: str, conversation_id: str, *, kind: 
     try:
         await db.execute(
             """INSERT INTO attachments(id,session_id,conversation_id,kind,name,mime,size,pages,chars,
-                                       file_path,thumbnail_path) VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+                                       file_path,thumbnail_path,cut) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
             (attachment_id, session_id, conversation_id, kind, name, mime,
              original_size if original_size is not None else len(data), pages, chars,
-             file_path, thumbnail_path),
+             file_path, thumbnail_path, json.dumps(cut, ensure_ascii=False) if cut else None),
         )
         await db.commit()
         row = await (await db.execute("SELECT * FROM attachments WHERE id=?", (attachment_id,))).fetchone()
@@ -341,6 +372,7 @@ async def copy_as_drafts(
             copies.append(await store(
                 worldline, session_id, conversation_id, kind=row["kind"], name=row["name"], mime=row["mime"],
                 data=data, pages=row["pages"], chars=row["chars"], thumbnail=thumbnail, original_size=row["size"],
+                cut=json.loads(row["cut"] or "[]"),
             ))
     except OSError as exc:
         for copy in copies:

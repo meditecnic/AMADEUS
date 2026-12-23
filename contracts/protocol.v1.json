@@ -518,6 +518,20 @@
         "size": { "type": "integer", "minimum": 0, "description": "Original upload size in bytes. Legacy DOCX records may report extracted UTF-8 bytes." },
         "pages": { "type": ["integer", "null"], "minimum": 0 },
         "chars": { "type": "integer", "minimum": 0, "description": "Character count of decoded or extracted text. 0 for a scanned document, which only a model that takes images can read." },
+        "cut": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Workbooks only: the sheets too long to be read to their end, each with the number of the last row that was read, or 0 when nothing of it was. Absent when everything was read.",
+          "items": {
+            "type": "object",
+            "required": ["sheet", "row"],
+            "properties": {
+              "sheet": { "type": "string" },
+              "row": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
+        },
         "thumbnail": { "type": "boolean" },
         "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed to a provider the picture was not already addressed to." },
         "available": { "type": "boolean" }
@@ -3509,9 +3523,12 @@
           "image/png",
           "image/jpeg",
           "image/webp",
+          "image/gif",
+          "image/bmp",
           "application/pdf",
           "application/vnd.openxmlformats-officedocument.presentationml.presentation",
           "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           "text/plain",
           "text/markdown",
           "text/csv",
@@ -3534,6 +3551,7 @@
           "attachment_empty",
           "attachment_encrypted",
           "attachment_no_text",
+          "attachment_unknown_encoding",
           "invalid_attachment_content",
           "attachment_too_many_pages"
         ]

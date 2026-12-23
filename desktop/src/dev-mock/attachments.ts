@@ -9,6 +9,7 @@ export type MockAttachment = {
   size: number;
   pages?: number | null;
   chars?: number;
+  cut?: { sheet: string; row: number }[];
   thumbnail: boolean;
   available: boolean;
 };
@@ -17,16 +18,19 @@ export type StoredMockAttachment = MockAttachment & {
   messageId?: number;
 };
 
-const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const CONVERTED_TYPES = new Set(['image/gif', 'image/bmp']);
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', ...CONVERTED_TYPES]);
 const PAGED_TYPES = new Set([
   'application/pdf',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
 ]);
-const LOCAL_DOC_TYPES = new Set([
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+/** What a document of the type must hold to be one. */
+const LOCAL_DOC_TYPES = new Map([
+  ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'word/document.xml'],
+  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xl/workbook.xml'],
 ]);
 const TEXT_TYPES = new Set(['text/plain', 'text/markdown', 'text/csv', 'application/json']);
-export const ATTACHMENT_TYPES = new Set([...IMAGE_TYPES, ...TEXT_TYPES, ...LOCAL_DOC_TYPES, ...PAGED_TYPES]);
+export const ATTACHMENT_TYPES = new Set([...IMAGE_TYPES, ...TEXT_TYPES, ...LOCAL_DOC_TYPES.keys(), ...PAGED_TYPES]);
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
@@ -56,8 +60,6 @@ function zipEntryNames(bytes: Uint8Array): string[] | null {
   }
   return names;
 }
-
-const isWordDocument = (bytes: Uint8Array) => zipEntryNames(bytes)?.includes('word/document.xml') ?? false;
 
 let sequence = 0;
 
@@ -138,7 +140,8 @@ export function handleAttachments(
     if (!bytes.byteLength) return fail(422, 'attachment_empty');
     const limit = TEXT_TYPES.has(mime) ? MAX_TEXT_BYTES : MAX_BYTES;
     if (bytes.byteLength > limit) return fail(413, 'attachment_too_large');
-    if (LOCAL_DOC_TYPES.has(mime) && !isWordDocument(bytes)) return fail(422, 'invalid_attachment_content');
+    const core = LOCAL_DOC_TYPES.get(mime);
+    if (core && !zipEntryNames(bytes)?.includes(core)) return fail(422, 'invalid_attachment_content');
     const queryKind = url.searchParams.get('kind');
     const text = TEXT_TYPES.has(mime) ? new TextDecoder().decode(bytes) : null;
     const paged = PAGED_TYPES.has(mime);
@@ -147,10 +150,11 @@ export function handleAttachments(
       id: `att-${++sequence}`,
       kind: IMAGE_TYPES.has(mime) ? 'image' : (TEXT_TYPES.has(mime) && queryKind === 'paste' ? 'paste' : 'file'),
       name,
-      mime,
+      mime: CONVERTED_TYPES.has(mime) ? 'image/png' : mime,
       size: bytes.byteLength,
       ...(paged ? { pages: 1 } : {}),
       ...(IMAGE_TYPES.has(mime) ? {} : { chars }),
+      ...(core === 'xl/workbook.xml' && /流水/.test(name) ? { cut: [{ sheet: '明细', row: 3456 }] } : {}),
       thumbnail: IMAGE_TYPES.has(mime),
       available: true,
     };

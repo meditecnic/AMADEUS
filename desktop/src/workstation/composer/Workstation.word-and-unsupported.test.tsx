@@ -327,8 +327,7 @@ describe('[662] unsupported format feedback and .docx upload', () => {
     await flush(50);
 
     const alert = screen.getByRole('alert');
-    expect(alert.textContent).toContain('old.doc');
-    expect(alert.textContent).toContain('暂不支持');
+    expect(alert.textContent).toBe('old.doc：暂不支持这种文件类型，另存为 .docx 再传。');
     expect(screen.queryByRole('list', { name: '附件' })).toBeNull();
     expect(uploadCalls).toHaveLength(0);
   });
@@ -433,6 +432,8 @@ describe('[662] unsupported format feedback and .docx upload', () => {
   it.each([
     ['attachment_encrypted', /要密码才能打开/],
     ['attachment_no_text', /另存为 PDF 再传/],
+    ['attachment_unknown_encoding', /另存为 UTF-8 再传/],
+    ['unsupported_attachment', /转了再传/],
   ])('says what to do when a document is refused with %s', async (code, advice) => {
     await mountReady();
     nextUploadResponse = json({ detail: { code } }, 422);
@@ -446,5 +447,35 @@ describe('[662] unsupported format feedback and .docx upload', () => {
     await act(async () => { fireEvent.click(sendBtn()); });
     await flush(600);
     expect(screen.getByRole('alert').textContent).toMatch(advice);
+  });
+
+  it('gives each kind of file that cannot be read its own advice', async () => {
+    await mountReady();
+    const files = ['旧账.xls', '更旧的.xls', '照片.heic'].map((name) => new File(['x'], name));
+    await act(async () => { fireEvent.paste(input(), { clipboardData: { files, getData: () => '' } }); });
+    await flush(50);
+    expect(screen.getByRole('alert').textContent).toBe(
+      '旧账.xls、更旧的.xls：暂不支持这种文件类型，另存为 .xlsx 再传。照片.heic：暂不支持这种文件类型，转成 JPG 或 PNG 再传。',
+    );
+  });
+
+  it('shows how far a long workbook was read, in the tray and under the line that took it', async () => {
+    await mountReady();
+    fireEvent.click(document.querySelector<HTMLButtonElement>('[data-conversation-id="conv-a"] .conversation-select')!);
+    await flush(50);
+    nextUploadResponse = json({
+      id: 'att-book', kind: 'file', name: '流水.xlsx', mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      size: 2048, chars: 9000, cut: [{ sheet: '明细', row: 3456 }, { sheet: '日志', row: 0 }], thumbnail: false, available: true,
+    }, 201);
+    await act(async () => {
+      fireEvent.paste(input(), { clipboardData: { files: [new File(['pk'], '流水.xlsx')], getData: () => '' } });
+    });
+    await flush(600);
+    expect(screen.getByText('流水.xlsx 太长：「明细」只读到第 3456 行，「日志」没读。')).toBeTruthy();
+
+    fireEvent.change(input(), { target: { value: '合计多少' } });
+    await act(async () => { fireEvent.click(sendBtn()); });
+    await flush(50);
+    expect(within(screen.getByRole('list', { name: '随这句发出' })).getByText('「明细」只读到第 3456 行，「日志」没读')).toBeTruthy();
   });
 });

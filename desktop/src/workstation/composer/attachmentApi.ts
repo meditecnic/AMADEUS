@@ -1,6 +1,12 @@
 import { apiFetch } from '../../apiBase';
 import type { CapabilityManifest } from '../capabilities';
 
+/** A sheet too long to be read to its end, and the last row that was read; 0 when none was. */
+export interface SheetCut {
+  sheet: string;
+  row: number;
+}
+
 export interface AttachmentRecord {
   id: string;
   kind: 'image' | 'file' | 'paste';
@@ -9,6 +15,7 @@ export interface AttachmentRecord {
   size: number;
   pages?: number | null;
   chars?: number;
+  cut?: SheetCut[];
   thumbnail: boolean;
   available: boolean;
 }
@@ -18,14 +25,20 @@ const IMAGE_EXT_MIME: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
   webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
 };
 
 export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const DOC_EXT_MIME: Record<string, string> = {
   pdf: 'application/pdf',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
   docx: DOCX_MIME,
+  xlsx: XLSX_MIME,
+  xlsm: XLSX_MIME,
 };
 
 const TEXT_EXT_MIME: Record<string, string> = {
@@ -151,6 +164,7 @@ const REJECTED_UPLOAD_CODES = new Set([
   'attachment_empty',
   'attachment_encrypted',
   'attachment_no_text',
+  'attachment_unknown_encoding',
   'attachment_too_large',
   'attachment_too_many_pages',
   'invalid_attachment_name',
@@ -160,16 +174,30 @@ export function isRejectedAttachmentErrorCode(code: string): boolean {
   return REJECTED_UPLOAD_CODES.has(code);
 }
 
-export const UNSUPPORTED_ATTACHMENT_COPY = '暂不支持这种文件类型。';
+const SAVE_AS: ReadonlyArray<readonly [advice: string, extensions: string]> = [
+  ['另存为 .xlsx 再传', 'xls xlsb xlt et ett ods numbers'],
+  ['另存为 .docx 再传', 'doc dot wps wpt odt rtf pages'],
+  ['另存为 .pptx 再传', 'ppt pps pot dps dpt odp key'],
+  ['转成 PDF 再传', 'epub mobi azw3 caj ofd xps djvu chm'],
+  ['转成 JPG 或 PNG 再传', 'heic heif avif tif tiff svg ico psd ai raw cr2 cr3 nef arw dng'],
+  ['先解压，把里面的文件拿出来传', 'zip rar 7z tar gz tgz bz2 xz'],
+];
+
+/** What to do about a file that cannot be read. */
+export function unsupportedAttachmentCopy(name: string): string {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  const advice = SAVE_AS.find(([, extensions]) => extensions.split(' ').includes(ext))?.[0];
+  return `暂不支持这种文件类型，${advice ?? '能转成 PDF、文本或图片的，转了再传'}。`;
+}
 
 const ERROR_COPY: Record<string, string> = {
   attachment_too_large: '文件太大，超过了上传上限。',
   attachment_too_many_pages: '文档页数超过了上限。',
-  unsupported_attachment: UNSUPPORTED_ATTACHMENT_COPY,
   attachment_empty: '不能附加空文件。',
   attachment_encrypted: '这份文件要密码才能打开，去掉密码再传。',
   attachment_no_text: '里面没有能读出来的文字。要是字都在图片上，另存为 PDF 再传，能看图的模型就能读。',
-  invalid_attachment_content: '文件内容损坏或格式不匹配。',
+  attachment_unknown_encoding: '看不出这份文字用的什么编码。用记事本打开，另存为 UTF-8 再传。',
+  invalid_attachment_content: '文件损坏，或者后缀名和内容对不上。用原来的软件打开，另存一份再传。',
   invalid_attachment_name: '文件名无效。',
   conversation_busy: '当前对话正忙，请稍后再试。',
   conversation_erasure_pending: '当前对话正在清除，无法添加附件。',
@@ -178,8 +206,8 @@ const ERROR_COPY: Record<string, string> = {
 export class AttachmentUploadError extends Error {
   code: string;
 
-  constructor(code: string, message?: string) {
-    super(message || ERROR_COPY[code] || '附件上传失败，请重试。');
+  constructor(code: string, name: string) {
+    super(code === 'unsupported_attachment' ? unsupportedAttachmentCopy(name) : ERROR_COPY[code] || '附件上传失败，请重试。');
     this.code = code;
   }
 }
@@ -213,7 +241,7 @@ export async function uploadAttachment(params: {
       const payload = await response.json() as { detail?: { code?: string } };
       if (payload?.detail?.code) code = payload.detail.code;
     } catch {}
-    throw new AttachmentUploadError(code);
+    throw new AttachmentUploadError(code, params.name);
   }
   return await response.json() as AttachmentRecord;
 }

@@ -4,6 +4,7 @@
  */
 
 import type { SheetSources, SheetText } from '../../protocol.generated';
+import type { SheetCut } from '../composer/attachmentApi';
 
 export type { Sheet, SourceItem } from '../../protocol.generated';
 
@@ -26,6 +27,7 @@ export interface SentAttachment {
   pages?: number | null;
   /** A long paste: how many characters it held. */
   chars?: number;
+  cut?: SheetCut[];
   thumbnail?: boolean;
   delivered?: boolean | null;
   available?: boolean;
