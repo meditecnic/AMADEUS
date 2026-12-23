@@ -326,9 +326,14 @@ async def copy_as_drafts(
     """These files of a sent line, once more, for a line sent in its place. All of them, or AttachmentUnavailable."""
     rows = [row for row in (await raw_for_messages(worldline, conversation_id, [message_id])).get(message_id, [])
             if row["id"] in wanted]
-    contents = [await asyncio.to_thread(read_bytes, row["file_path"]) for row in rows]
-    if len(rows) < len(set(wanted)) or None in contents:
+    if len(rows) < len(set(wanted)):
         raise AttachmentUnavailable
+    contents: list[bytes] = []
+    for row in rows:
+        data = await asyncio.to_thread(read_bytes, row["file_path"])
+        if data is None:
+            raise AttachmentUnavailable
+        contents.append(data)
     copies: list[dict] = []
     try:
         for row, data in zip(rows, contents, strict=True):
