@@ -342,6 +342,20 @@ test.describe('system pages', () => {
     await expect(inUse).toContainText('录音不出这台电脑');
   });
 
+  test('checking an asset pack shows its pictures at a size you can make out, each with its name', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.openSystemPage(/^角色与对话/);
+    const pack = page.getByRole('region', { name: '原版素材包' });
+    await pack.getByRole('button', { name: '手动输入路径' }).click();
+    await pack.getByRole('textbox').fill('D:\\pack.zip');
+    await pack.getByRole('button', { name: '检查素材' }).click();
+    const picture = pack.getByRole('img', { name: '开心' });
+    await picture.scrollIntoViewIfNeeded();
+    expect((await picture.boundingBox())!.width).toBeGreaterThan(60);
+    const name = pack.getByText('开心', { exact: true });
+    expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
   test('a wide window keeps the search fallbacks in rows: name and price on one line, what it sends below', async ({ page, app }) => {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await app.enter('streaming');

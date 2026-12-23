@@ -261,6 +261,7 @@
 
 .ws2-pack-preview-card {
   display: flex;
+  margin: 0;
   flex-direction: column;
   gap: 4px;
   padding: 6px;
