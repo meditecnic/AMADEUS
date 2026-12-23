@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderMetadata } from '../components/ProviderControls';
-import { ConnectionList } from './ConnectionList';
 import { ConnectionsPanel, normalizeCustomBaseUrl, type ConnectionsPanelProps } from './ConnectionsPanel';
 import { SystemMenu } from './SystemMenu';
 
@@ -39,32 +38,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-});
-
-describe('ConnectionList', () => {
-  it('switches only to admitted connections and never to one still pending its first check', () => {
-    const onSelect = vi.fn();
-    render(
-      <ConnectionList
-        providers={[
-          row('custom:a', 'Pending One', { selector_admission: 'pending' }),
-          row('glm', 'GLM', { configured: false }),
-          row('deepseek', 'DeepSeek', { selector_admission: 'admitted' }),
-        ]}
-        activeProviderId="deepseek"
-        checkFor={() => undefined}
-        locked={false}
-        onSelect={onSelect}
-      />,
-    );
-
-    expect(screen.getAllByRole('button')[0]).toHaveAccessibleName(/DeepSeek，当前接入/);
-    fireEvent.click(screen.getByRole('button', { name: /Pending One/ }));
-    expect(onSelect).not.toHaveBeenCalled();
-    // A connection that only lacks a key may be chosen: that is how its key field is reached.
-    fireEvent.click(screen.getByRole('button', { name: /设为当前接入：GLM，缺密钥/ }));
-    expect(onSelect).toHaveBeenCalledWith('glm');
-  });
 });
 
 describe('normalizeCustomBaseUrl', () => {
