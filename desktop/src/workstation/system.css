@@ -264,7 +264,7 @@
   font-family: var(--ws-serif); font-weight: 400; font-size: clamp(21px, 5.6cqi, 30px); line-height: .95; letter-spacing: .02em; color: var(--ws-ink); white-space: nowrap;
   transition: color .3s ease;
 }
-.ws2-wlc .nm small { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .26em; color: var(--ws-ink-3); }
+.ws2-wlc .nm small { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .32em; color: var(--ws-ink-3); }
 .ws2-wlc:not(.cur):not(.aim) .nm { color: var(--ws-ink-2); }
 .ws2-wlc .meter { padding: 10px var(--p) 0; }
 .ws2-wlc .meter .nixie { display: block; width: 100%; }
