@@ -519,6 +519,40 @@ class Transport(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(budget.ledger_total(ledger)[1], client.spent)
 
 
+    async def test_an_answer_after_a_search_is_sent_the_way_the_app_sends_it(self):
+        from persona_eval_v2 import StopRun
+
+        requests = []
+
+        def handler(request):
+            requests.append(body := json.loads(request.content))
+            called = [row for row in body["messages"] if row.get("tool_calls")]
+            if called and not (body.get("tools") and all("reasoning_content" in row for row in called)):
+                return httpx.Response(400, json={"error": {"message": "refused"}})
+            return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"了解。"},"finish_reason":"stop"}]}\n'
+                                  'data: {"usage":{"prompt_tokens":100,"completion_tokens":2}}\n'
+                                  "data: [DONE]\n")
+
+        rate = {"input": 0.3, "output": 1.2, "cached_input": 0}
+        price = {**rate, "currency": "USD", "schedule": {"peak": rate, "off_peak": rate}}
+        messages = [
+            {"role": "user", "content": "調べて"},
+            {"role": "assistant", "content": None, "tool_calls": [
+                {"id": "a", "type": "function", "function": {"name": "web_search", "arguments": "{}"}}]},
+            {"role": "tool", "tool_call_id": "a", "name": "web_search", "content": "結果"},
+        ]
+        http_client = httpx.Client
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "transport.httpx.Client", side_effect=lambda **kw: http_client(transport=httpx.MockTransport(handler), **kw),
+        ):
+            client = DeepSeek("fixture-token", NetworkGuard(), price, Decimal(1), True, Path(directory) / "usage.jsonl", "gate")
+            answered = await client.complete(messages, 8192, str.lstrip)
+            self.assertEqual((answered.text, answered.issue), ("了解。", None))
+            self.assertEqual(requests[-1]["tool_choice"], "none")
+            with self.assertRaisesRegex(StopRun, "HTTP 400"):
+                await client.complete(messages, 8192, str.lstrip, thinking="disabled")
+
+
 class Selection(unittest.TestCase):
     @staticmethod
     def panel():
