@@ -85,7 +85,7 @@ _REPAIR_MAX_DELAY = 30.0
 
 class ConversationService:
     def __init__(self) -> None:
-        self._title_tasks: set[asyncio.Task] = set()
+        self._title_tasks: dict[tuple[str, str, str, int | None], asyncio.Task] = {}
         self._repairs: set[asyncio.Task] = set()
 
     async def create(
@@ -325,8 +325,9 @@ class ConversationService:
                 try:
                     await db.execute(
                         """UPDATE conversations SET title=?,updated_at=?
-                           WHERE id=? AND session_id=? AND title_source='auto'""",
-                        (clean, _utc_now(), conversation_id, session_id),
+                           WHERE id=? AND session_id=? AND title_source='auto' AND title IN (?,?)""",
+                        (clean, _utc_now(), conversation_id, session_id,
+                         NEW_CONVERSATION_TITLE, DEFAULT_CONVERSATION_TITLE),
                     )
                     await db.commit()
                 finally:
@@ -346,7 +347,7 @@ class ConversationService:
         expected_erasure: int | None = None,
     ) -> ConversationRecord:
         record = await self.require_owned(conversation_id, session_id, worldline)
-        if record["title_source"] == "manual":
+        if record["title_source"] != "auto" or record["title"] not in (NEW_CONVERSATION_TITLE, DEFAULT_CONVERSATION_TITLE):
             return record
         if expected_erasure is None:
             expected_erasure = await history_erasure_cursor(worldline, session_id, conversation_id)
@@ -420,12 +421,15 @@ class ConversationService:
             expected_erasure=await history_erasure_cursor(worldline, session_id, cid),
         )
 
-    def schedule_auto_title(self, *args, **kwargs) -> asyncio.Task:
-        task = asyncio.create_task(self.generate_auto_title(*args, **kwargs))
-        self._title_tasks.add(task)
+    def schedule_auto_title(self, conversation_id: str, session_id: str, worldline: str, **kwargs) -> asyncio.Task:
+        key = (conversation_id, session_id, worldline, kwargs.get("expected_erasure"))
+        if key in self._title_tasks:
+            return self._title_tasks[key]
+        task = asyncio.create_task(self.generate_auto_title(conversation_id, session_id, worldline, **kwargs))
+        self._title_tasks[key] = task
 
         def finished(completed: asyncio.Task) -> None:
-            self._title_tasks.discard(completed)
+            self._title_tasks.pop(key, None)
             try:
                 completed.result()
             except asyncio.CancelledError:
@@ -437,7 +441,7 @@ class ConversationService:
         return task
 
     async def close(self) -> None:
-        tasks = [*self._title_tasks, *self._repairs]
+        tasks = [*self._title_tasks.values(), *self._repairs]
         for task in tasks:
             if not task.done():
                 task.cancel()
