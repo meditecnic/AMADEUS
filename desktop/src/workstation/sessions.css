@@ -86,9 +86,9 @@
 .ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open'])) { background: linear-gradient(90deg, transparent 25px, rgba(255, 255, 255, .03) 25px); }
 .ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open']))::before { box-shadow: inset 0 0 0 1px var(--ws-ink); }
 .ws2 .conversation-item.active { background: none; box-shadow: none; }
-.ws2 .conversation-active-plate { position: absolute; top: 0; right: 0; bottom: 0; left: 25px; background: rgba(var(--ws-accent-rgb), .05); pointer-events: none; }
+.ws2 .conversation-active-plate { position: absolute; top: 0; right: 0; bottom: 0; left: 25px; background: rgba(var(--ws-accent-rgb), .06); pointer-events: none; }
 .ws2 .conversation-item > :not(.conversation-active-plate) { position: relative; }
-.ws2 .conversation-item.active::before { background: var(--ws-accent); box-shadow: 0 0 0 3px rgba(var(--ws-accent-rgb), .16), 0 0 9px var(--ws-accent); }
+.ws2 .conversation-item.active::before { background: var(--ws-accent); box-shadow: 0 0 0 3px rgba(var(--ws-accent-rgb), .15); }
 /* A pinned conversation hangs on the spine as a diamond. */
 .ws2 .conversation-item.pinned::before { border-radius: 0; rotate: 45deg; width: 6px; height: 6px; left: 11.5px; top: 13px; }
 .ws2 .conversation-item.pinned:not(.active)::before { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .7); }

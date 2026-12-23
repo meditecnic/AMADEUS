@@ -59,7 +59,7 @@ const sparkHash = (a: number, b: number) => { const v = Math.sin(a * 127.1 + b *
 
 function chalk(act: Act): Paint {
   const ink = (a: number) => `rgba(236,235,231,${Math.max(0, Math.min(1, a)).toFixed(3)})`;
-  const cyan = (a: number) => `rgba(143,220,255,${Math.max(0, Math.min(1, a)).toFixed(3)})`;
+  const silver = (a: number) => `rgba(205,216,218,${Math.max(0, Math.min(1, a)).toFixed(3)})`;
   return (c, t, age) => {
     c.lineWidth = 1;
     c.lineCap = 'round';
@@ -85,7 +85,7 @@ function chalk(act: Act): Paint {
         // deep: a dashed halo turns outside the rim
         c.save();
         c.setLineDash([1.5, 2.5]); c.lineDashOffset = -t * 6;
-        c.strokeStyle = cyan(0.4 * d3 * (0.75 + 0.25 * Math.sin(t * 2.4)));
+        c.strokeStyle = silver(0.4 * d3 * (0.75 + 0.25 * Math.sin(t * 2.4)));
         c.beginPath(); c.arc(0, 0, R + 1.6, 0, Math.PI * 2); c.stroke();
         c.restore();
       }
@@ -95,9 +95,9 @@ function chalk(act: Act): Paint {
       lats.forEach((lat) => parallel(lat, -1, 1, 0.18 + 0.17 * d2));
       // satellites: one from the start, a tilted second, then a third the other way
       const orbits = [
-        { speed: 2.1, tilt: 0, phase: 0, on: 1, color: cyan },
+        { speed: 2.1, tilt: 0, phase: 0, on: 1, color: silver },
         { speed: -1.6, tilt: 1.05, phase: 1.9, on: d1, color: ink },
-        { speed: 1.3, tilt: -0.9, phase: 4.1, on: d3, color: cyan },
+        { speed: 1.3, tilt: -0.9, phase: 4.1, on: d3, color: silver },
       ];
       const at = orbits.map((o) => {
         const a = t * o.speed + o.phase;
@@ -111,7 +111,7 @@ function chalk(act: Act): Paint {
           for (let j = i + 1; j < at.length; j += 1) {
             const on = Math.min(at[i].o.on, at[j].o.on);
             if (on <= 0.05) continue;
-            c.strokeStyle = cyan((at[i].front && at[j].front ? 0.75 : 0.3) * d2 * on);
+            c.strokeStyle = silver((at[i].front && at[j].front ? 0.75 : 0.3) * d2 * on);
             c.beginPath(); c.moveTo(at[i].x, at[i].y); c.lineTo(at[j].x, at[j].y); c.stroke();
           }
         }
@@ -129,7 +129,7 @@ function chalk(act: Act): Paint {
         if (sparkHash(k, 3) < 0.45 * d3) {
           const lat = lats[Math.floor(sparkHash(k, 7) * lats.length)];
           const lon = (sparkHash(k, 11) - 0.5) * 2 * Math.cos(lat) * R * 0.9;
-          c.fillStyle = cyan(1 - ((t * 5) % 1));
+          c.fillStyle = silver(1 - ((t * 5) % 1));
           c.beginPath(); c.arc(lon, Math.sin(lat) * R, 1.1, 0, Math.PI * 2); c.fill();
         }
       }
@@ -140,7 +140,7 @@ function chalk(act: Act): Paint {
       lats.forEach((lat) => parallel(lat, -1, 1, 0.15));
       const lx = sweep * R * 0.55;
       const ly = Math.sin(t * 3.1) * R * 0.35;
-      c.strokeStyle = cyan(0.95); c.lineWidth = 1.3;
+      c.strokeStyle = silver(0.95); c.lineWidth = 1.3;
       c.beginPath(); c.arc(lx, ly, 3.6, 0, Math.PI * 2); c.stroke();
       c.beginPath(); c.moveTo(lx + 2.6, ly + 2.6); c.lineTo(lx + 5, ly + 5); c.stroke();
     } else if (act === 'reading') {
@@ -153,7 +153,7 @@ function chalk(act: Act): Paint {
         const now = i === Math.floor(p);
         parallel(lat, -1, 1, 0.14);
         if (done) parallel(lat, -1, 1, 0.75);
-        if (now) parallel(lat, -1, -1 + 2 * (p % 1), 1, cyan);
+        if (now) parallel(lat, -1, -1 + 2 * (p % 1), 1, silver);
       });
     } else if (act === 'recalling') {
       rim();
@@ -161,10 +161,10 @@ function chalk(act: Act): Paint {
       for (let i = 0; i < 3; i += 1) {
         const f = (t * 0.55 + i / 3) % 1;
         const r = R * (1 - f) * 0.95;
-        c.strokeStyle = (f > 0.7 ? cyan : ink)(0.15 + 0.85 * f);
+        c.strokeStyle = (f > 0.7 ? silver : ink)(0.15 + 0.85 * f);
         c.beginPath(); c.arc(0, 0, Math.max(0.4, r), 0, Math.PI * 2); c.stroke();
       }
-      c.fillStyle = cyan(0.6 + 0.4 * Math.sin(t * 5)); c.beginPath(); c.arc(0, 0, 1.2, 0, Math.PI * 2); c.fill();
+      c.fillStyle = silver(0.6 + 0.4 * Math.sin(t * 5)); c.beginPath(); c.arc(0, 0, 1.2, 0, Math.PI * 2); c.fill();
     } else {
       rim();
       lats.forEach((lat) => parallel(lat, -1, 1, 0.12));
@@ -181,7 +181,7 @@ function chalk(act: Act): Paint {
       }
       c.stroke();
       const u = head;
-      c.fillStyle = cyan(1);
+      c.fillStyle = silver(1);
       c.beginPath(); c.arc(-R * 0.8 + u * R * 1.6, Math.sin(u * Math.PI * 5) * R * 0.28 + Math.sin(u * 11) * 0.8, 1.5, 0, Math.PI * 2); c.fill();
     }
   };

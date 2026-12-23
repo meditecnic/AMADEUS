@@ -15,7 +15,7 @@
 .ws2 :is(.ws2-lines, .ws2-composer, .ws2-turn-notice) { --log-names: 96px; --log-gutter: calc(var(--log-names) + 17px); --log-right: 84px; }
 /* a sentence pointed at, and the one it pairs with: a pencil line under it (SG red, β amber) */
 .ws2 { --log-pencil: rgba(222, 62, 66, .8); }
-.ws2[data-wl='beta'] { --log-pencil: rgba(240, 156, 88, .85); }
+.ws2[data-wl='beta'] { --log-pencil: rgba(227, 84, 42, .88); }
 
 /* ---------- plates (buttons only; who speaks is set as type) ---------- */
 
@@ -174,7 +174,7 @@
   font-size: 11.5px; letter-spacing: .08em; text-decoration: underline; text-underline-offset: 4px;
   text-decoration-color: var(--ws-line-2);
 }
-:is(.ws2-replay-bar, .ws2-ending) button:is(:hover, :focus-visible) { color: var(--ws-ink); text-decoration-color: var(--log-pencil); outline: none; }
+:is(.ws2-replay-bar, .ws2-ending) button:is(:hover, :focus-visible) { color: var(--ws-ink); text-decoration-color: var(--ws-accent); outline: none; }
 .ws2-turn-notice { margin-left: var(--log-gutter); margin-right: var(--log-right); }
 .ws2-queued-message { margin: 8px 0 0; color: var(--ws-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -239,7 +239,7 @@
 /* Pointing at a sentence lights the pair (her Chinese and the Japanese it translates): a pencil line under each, no box. */
 .ws2 .bilingual-message .s.hot {
   background: none; box-shadow: none; color: var(--ws-ink);
-  text-decoration: underline; text-decoration-color: var(--log-pencil); text-decoration-thickness: 1.5px; text-underline-offset: 6px; text-decoration-skip-ink: none;
+  text-decoration: underline; text-decoration-color: rgba(var(--ws-accent-rgb), .8); text-decoration-thickness: 1px; text-underline-offset: 6px; text-decoration-skip-ink: none;
 }
 .ws2 .bilingual-message .japanese-sub .s.hot { text-decoration-thickness: 1px; text-underline-offset: 5px; }
 .ws2 .bilingual-message .chinese-main .s.hot { box-shadow: none; }

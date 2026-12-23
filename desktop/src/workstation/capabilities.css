@@ -21,8 +21,8 @@
 }
 .ws2 .ws2-caps-list li.is-off b { color: var(--ws-ink-3); }
 .ws2 .ws2-caps-list li.is-off { opacity: .55; }
-.ws2[data-wl='beta'] .ws2-caps-list { border-bottom-color: rgba(233, 150, 80, .3); }
-.ws2[data-wl='beta'] .ws2-caps-list li + li::before { background: repeating-linear-gradient(180deg, rgba(233, 150, 80, .28) 0 2px, transparent 2px 4px); }
+.ws2[data-wl='beta'] .ws2-caps-list { border-bottom-color: rgba(var(--ws-accent-rgb), .3); }
+.ws2[data-wl='beta'] .ws2-caps-list li + li::before { background: repeating-linear-gradient(180deg, rgba(var(--ws-accent-rgb), .28) 0 2px, transparent 2px 4px); }
 
 @container (max-width: 420px) {
   .ws2 .ws2-caps-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }

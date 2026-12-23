@@ -24,6 +24,7 @@
   --scale-sg-surface-1: #121316;
   --scale-sg-surface-2: #1a1c20;
   --scale-sg-surface-3: #23262b;
+  --scale-beta-error: #ff7886;
   --scale-beta-surface-1: #12100d;
   --scale-beta-surface-2: #1a1510;
   --scale-beta-surface-3: #292017;
@@ -45,14 +46,14 @@
   --scale-sg-ink-tertiary: rgba(236, 235, 231, .5);
   --scale-sg-line-primary: rgba(222, 224, 228, .11);
   --scale-sg-line-strong: rgba(222, 224, 228, .22);
-  --scale-sg-accent-primary: #8fdcff;
+  --scale-sg-accent-primary: #cdd8da;
   --scale-sg-accent-secondary: #ff9cc3;
-  --scale-sg-accent-rgb: 143, 220, 255;
+  --scale-sg-accent-rgb: 205, 216, 218;
   --scale-sg-surface-panel: rgba(10, 11, 13, .88);
   --scale-sg-surface-slab: rgba(214, 222, 230, .085);
   --scale-sg-surface-atmosphere: radial-gradient(900px 780px at 84% 30%, rgba(214, 222, 230, .1), transparent 62%),
               radial-gradient(640px 520px at 62% 34%, rgba(96, 104, 214, .075), transparent 68%),
-              radial-gradient(520px 420px at 76% 88%, rgba(143, 220, 255, .035), transparent 70%),
+              radial-gradient(520px 420px at 76% 88%, rgba(205, 216, 218, .035), transparent 70%),
               linear-gradient(180deg, #0c0d10 0%, #08090a 100%);
   --scale-sg-ink-rim: #f0f0ec;
   --scale-sg-surface-memory-bg: #080d12;
@@ -72,9 +73,9 @@
   --scale-beta-ink-tertiary: rgba(237, 230, 221, .52);
   --scale-beta-line-primary: rgba(214, 190, 166, .12);
   --scale-beta-line-strong: rgba(214, 190, 166, .23);
-  --scale-beta-accent-primary: #e98a4f;
+  --scale-beta-accent-primary: #e0633f;
   --scale-beta-accent-secondary: #c9a063;
-  --scale-beta-accent-rgb: 233, 138, 79;
+  --scale-beta-accent-rgb: 224, 99, 63;
   --scale-beta-surface-panel: rgba(12, 12, 13, .88);
   --scale-beta-surface-slab: rgba(201, 110, 58, .16);
   --scale-beta-surface-atmosphere: radial-gradient(860px 620px at 82% 104%, rgba(233, 128, 62, .13), transparent 62%),
@@ -169,7 +170,7 @@
   --surface-2: var(--scale-beta-surface-2);
   --surface-3: var(--scale-beta-surface-3);
   --status-ok: var(--scale-ok);
-  --status-error: var(--scale-error);
+  --status-error: var(--scale-beta-error);
   --status-danger: var(--scale-danger);
   --status-danger-dim: var(--scale-danger-dim);
   --status-warning: var(--scale-warning);

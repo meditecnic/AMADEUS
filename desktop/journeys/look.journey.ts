@@ -220,14 +220,19 @@ test.describe('look and motion in the real browser', () => {
     });
   });
 
-  test('worldline accents: the session list label is SG blue on SG and turns β orange after the shift', async ({ page, app }) => {
+  test('worldline accents: the session list label is colourless on SG and turns red on β after the shift', async ({ page, app }) => {
     await app.enter('streaming');
     const label = page.getByRole('navigation', { name: '会话' }).getByText('CONVERSATIONS', { exact: true });
-    await expect(label).toHaveCSS('color', 'rgb(143, 220, 255)');
+    // How far red stands above blue: near nothing for silver, plenty for ember red.
+    const redness = () => label.evaluate((node) => {
+      const [red, , blue] = getComputedStyle(node).color.match(/[\d.]+/g)!.map(Number);
+      return red - blue;
+    });
+    expect(Math.abs(await redness())).toBeLessThan(30);
     await page.getByRole('button', { name: /^世界线 STEINS;GATE/ }).click();
     await page.getByRole('button', { name: '跃迁至 β' }).click();
     await expect(page.getByRole('button', { name: /^世界线 β/ })).toBeVisible();
-    await expect(label).toHaveCSS('color', 'rgb(233, 138, 79)');
+    await expect.poll(redness).toBeGreaterThan(100);
   });
 
   test('fonts: the self-hosted faces load', async ({ page, app }) => {

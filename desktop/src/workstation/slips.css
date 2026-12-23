@@ -17,7 +17,7 @@
   /* a pencil arrow pointing right, drawn by hand; filled with the pencil's colour through a mask */
   --pencil-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 11'%3E%3Cpath d='M1.2 5.8C3.9 5.5 6.9 5.3 11 5.4M7.6 2C8.9 3.3 10 4.4 11.3 5.4C10 6.4 8.9 7.6 7.5 9' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
-.ws2[data-wl='beta'] { --ws-danger-ink: #ec6a3c; }
+.ws2[data-wl='beta'] { --ws-danger-ink: #f0606e; }
 
 /* ---------- the rows every slip is made of ---------- */
 

@@ -106,7 +106,7 @@
 .ws2 .ws2-md a[data-streamdown='link'] {
   color: var(--ws-ink); text-decoration: underline; text-decoration-color: var(--ws-line-2); text-underline-offset: 4px;
 }
-.ws2 .ws2-md a[data-streamdown='link']:is(:hover, :focus-visible) { text-decoration-color: var(--log-pencil, var(--ws-accent)); outline: none; }
+.ws2 .ws2-md a[data-streamdown='link']:is(:hover, :focus-visible) { text-decoration-color: var(--ws-accent); outline: none; }
 
 /* ---------- formulas ---------- */
 
