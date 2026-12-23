@@ -16,7 +16,7 @@ import stat
 
 FOLDERS = ("sg", "beta")
 _LIVE, _KEPT = "attachments/", "backups/files/"
-_PATH = re.compile(r"attachments/(sg|beta)/[A-Za-z0-9][A-Za-z0-9._-]*")
+_PATH = re.compile(r"attachments/(?:saved_voices/)?(sg|beta)/[A-Za-z0-9][A-Za-z0-9._-]*")
 _UNFINISHED = ".tmp-"
 
 Files = dict[str, os.stat_result]
@@ -40,7 +40,7 @@ def _kept_path(root: Path, relative: str) -> Path:
 
 def _list(root: Path, prefix: str) -> Files:
     found: Files = {}
-    for folder in FOLDERS:
+    for folder in (*FOLDERS, *(f"saved_voices/{name}" for name in FOLDERS)):
         directory = root / prefix / folder
         for path in directory.iterdir() if directory.is_dir() else ():
             with suppress(FileNotFoundError):
@@ -81,7 +81,10 @@ def _ids(history: Path) -> set[str]:
     with closing(sqlite3.connect(history.as_uri() + "?immutable=1", uri=True)) as connection:
         if not connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='attachments'").fetchone():
             return set()
-        return {_id(row[0]) for row in connection.execute("SELECT file_path FROM attachments")}
+        ids = {_id(row[0]) for row in connection.execute("SELECT file_path FROM attachments")}
+        if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='saved_voices'").fetchone():
+            ids.update(_id(row[0]) for row in connection.execute("SELECT file_path FROM saved_voices"))
+        return ids
 
 
 def keep(root: Path, histories: dict[str, Path], known: dict[str, dict], digest: Callable[[Path], str],
@@ -100,7 +103,7 @@ def keep(root: Path, histories: dict[str, Path], known: dict[str, dict], digest:
             sources[name], sizes[name] = root / relative, info.st_size
     needed = [relative for folder, history in histories.items() if (ids := _ids(history))
               for relative in sorted(sources.keys() | held.keys())
-              if relative.startswith(f"{_LIVE}{folder}/") and _id(relative) in ids]
+              if relative.startswith((f"{_LIVE}{folder}/", f"{_LIVE}saved_voices/{folder}/")) and _id(relative) in ids]
     settled = {relative for relative in needed if relative in held
                and (relative not in sources or relative in known and known[relative]["size"] == held[relative].st_size)}
     to_keep = [relative for relative in needed if relative not in settled]
@@ -150,7 +153,7 @@ def drop_all_but(root: Path, needed: set[str]) -> None:
 
 def clear_unfinished(root: Path) -> None:
     for prefix in (_LIVE, _KEPT):
-        for path in (root / prefix).glob(f"*/{_UNFINISHED}*"):
+        for path in (root / prefix).glob(f"**/{_UNFINISHED}*"):
             with suppress(OSError):
                 path.unlink()
 

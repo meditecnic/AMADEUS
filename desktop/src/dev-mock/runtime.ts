@@ -118,6 +118,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     sealedConversations: Map<string, 'delete' | 'forget'>;
     regenerate: Map<string, (turn: MockTurn) => boolean>;
     erasers: Set<(conversationId: string) => void>;
+    savedVoices: Map<string, Frame[]>;
     replayCache: Map<string, 'original' | 'synthesized'>;
     attachments: Map<string, StoredMockAttachment[]>;
     nextMessageId: number;
@@ -148,6 +149,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         sealedConversations: new Map(),
         regenerate: new Map(),
         erasers: new Set(),
+        savedVoices: new Map(),
         replayCache: new Map(),
         attachments: new Map(),
         nextMessageId: 100,
@@ -343,11 +345,52 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       return ok(result);
     }
     if (path.startsWith('/api/memory/')) return handleMemory(url, method, body, state(name, client).memory)!;
-    if (!path.startsWith('/api/conversations')) return fail(404, 'mock_route_not_found');
+    if (!path.startsWith('/api/conversations') && !path.startsWith('/api/saved-voices')) return fail(404, 'mock_route_not_found');
 
     const session = String(body.session_id ?? url.searchParams.get('session_id') ?? 'default');
     const worldline = worldlineOf(body.worldline ?? url.searchParams.get('worldline'));
     const rows = conversations(name, client, session, worldline);
+    if (path.startsWith('/api/saved-voices')) {
+      const scope = JSON.stringify([session, worldline]);
+      const saved = clientState.savedVoices.get(scope) ?? [];
+      const voiceBytes = () => atob(replayWavFor(scenario.replayDurationSec)).length;
+      clientState.savedVoices.set(scope, saved);
+      const cid = url.searchParams.get('conversation_id');
+      const mid = url.searchParams.get('message_id');
+      if (path === '/api/saved-voices') {
+        const items = saved.filter(row => (cid === null || row.conversation_id === cid)
+          && (mid === null || row.message_id === Number(mid)));
+        if (method === 'GET') return ok({ count: items.length, items });
+        if (method !== 'POST') return fail(405, 'method_not_allowed');
+        if (cid === null || mid === null) return fail(422, 'invalid_request');
+        if (items.length) return ok(items[0]);
+        const conversation = rows.find(row => row.id === cid);
+        const message = conversation?.messages.find(msg => msg.id === Number(mid) && msg.role === 'assistant');
+        if (!conversation || !message) return fail(404, 'message_not_found');
+        const cacheKey = `${cid}:${mid}`;
+        const source = clientState.replayCache.get(cacheKey) ?? 'synthesized';
+        clientState.replayCache.set(cacheKey, source);
+        const item = {
+          id: `voice-${++counter}`, conversation_id: cid, conversation_title: conversation.title,
+          message_id: message.id, worldline, identity_mode: conversation.identity_mode,
+          ja: message.content.replace(/\[EMO:[^\]]+\]/gi, '').trim(), zh: message.translation ?? '',
+          spoken_at: conversation.last_active_at, saved_at: new Date().toISOString(), source,
+        };
+        saved.unshift(item);
+        data.savedVoiceBytes += voiceBytes();
+        return ok(item);
+      }
+      const match = path.match(/^\/api\/saved-voices\/([^/]+)(\/audio)?$/);
+      const index = saved.findIndex(row => row.id === match?.[1]);
+      if (!match || index < 0) return fail(404, 'saved_voice_not_found');
+      if (match[2] && method === 'GET') return ok({ segments: [replayWavFor(scenario.replayDurationSec)] });
+      if (!match[2] && method === 'DELETE') {
+        saved.splice(index, 1);
+        data.savedVoiceBytes -= voiceBytes();
+        return ok({ deleted: true });
+      }
+      return fail(405, 'method_not_allowed');
+    }
     if (path === '/api/conversations') {
       const sealed = state(name, client).sealedConversations;
       if (method === 'GET') {

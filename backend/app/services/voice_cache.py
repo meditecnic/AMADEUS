@@ -474,6 +474,10 @@ async def cleanup_orphan_voice_cache() -> dict[str, int]:
     return await asyncio.to_thread(_sweep)
 
 
+def spoken_text(content: str) -> str:
+    return _ANY_EMO_RE.sub("", content or "").strip()
+
+
 def _split_replay_chunks(raw_content: str) -> tuple[str, list[str]]:
     match = _LEADING_EMO_RE.match(raw_content or "")
     emotion = (
@@ -481,7 +485,7 @@ def _split_replay_chunks(raw_content: str) -> tuple[str, list[str]]:
         if match and match.group(1).lower() in _VALID_EMOTIONS
         else "neutral"
     )
-    text = _ANY_EMO_RE.sub("", raw_content or "").strip()
+    text = spoken_text(raw_content)
     prepared = prepare_tts_text(text)
     if prepared.error is None:
         return emotion, [prepared.text]

@@ -429,6 +429,13 @@ function exerciseScenario(
         '/api/conversations/{conversation_id}/messages/{message_id}/replay',
         `/api/conversations/${sampleConvId}/messages/${assistantMsg.id}/replay?${convQuery}`,
       );
+      const filter = `${convQuery}&conversation_id=${sampleConvId}&message_id=${assistantMsg.id}`;
+      const save = () => callRest('POST', '/api/saved-voices', `/api/saved-voices?${filter}`, { queryCoercions: { message_id: 'int' } });
+      const saved = save().body as Frame;
+      expect(save().body).toEqual(saved);
+      expect(callRest('GET', '/api/saved-voices', `/api/saved-voices?${filter}`, { queryCoercions: { message_id: 'int' } }).body).toEqual({ count: 1, items: [saved] });
+      callRest('GET', '/api/saved-voices/{voice_id}/audio', `/api/saved-voices/${saved.id}/audio?${convQuery}`);
+      callRest('DELETE', '/api/saved-voices/{voice_id}', `/api/saved-voices/${saved.id}?${convQuery}`);
     }
     if (scenarioName === 'rollback') {
       const socket = mock.connect(makeUrl('/ws/chat?session_id=contract-session', scenarioName), (frame) => {

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.security.local_transport import HTTPOriginGuardMiddleware, LOCAL_ORIGINS, LocalAPITokenMiddleware, LOCAL_API_TOKEN
 from app import config
-from app.routers import asset_pack, asset_pack_manage, auth, capabilities, chat_ws, conversations, data, data_location, diagnostics, providers, system_api, voice_output, voice_ws
+from app.routers import asset_pack, asset_pack_manage, auth, capabilities, chat_ws, conversations, data, data_location, diagnostics, providers, saved_voices, system_api, voice_output, voice_ws
 from app.services.chat_sessions import close_chat_sessions
 from app.services.tts_queue import tts_manager
 from app.services.tts_sidecar import sidecar_supervisor
@@ -205,6 +205,7 @@ app.include_router(asset_pack.router)
 app.include_router(asset_pack_manage.router)
 app.include_router(capabilities.router)
 app.include_router(voice_output.router)
+app.include_router(saved_voices.router)
 
 from app.security.prompt import SYSTEM_PROMPT_BASE as DEFAULT_SYSTEM_PROMPT
 

@@ -248,6 +248,10 @@ def _folder(worldline: str) -> str:
     return "attachments/" + ("sg" if normalize_worldline(worldline) == "steins_gate" else "beta")
 
 
+def saved_voice_folder(worldline: str) -> str:
+    return "attachments/saved_voices/" + ("sg" if normalize_worldline(worldline) == "steins_gate" else "beta")
+
+
 def _absolute(relative: str) -> Path:
     root = (get_data_root() / "attachments").resolve()
     path = (get_data_root() / relative).resolve()
@@ -272,6 +276,17 @@ def _settle(path: Path) -> None:
     """Give a written file its real name once its row is committed."""
     if _part(path).exists():
         os.replace(_part(path), path)
+
+
+async def stage_saved_voice(relative: str, data: bytes) -> None:
+    await asyncio.to_thread(_write_part, _absolute(relative), data)
+
+
+async def finish_saved_voice(relative: str, *, committed: bool) -> None:
+    if committed:
+        await asyncio.to_thread(_settle, _absolute(relative))
+    else:
+        await asyncio.to_thread(_unlink, relative)
 
 
 def _available(row) -> bool:
@@ -554,7 +569,7 @@ async def sweep_orphans(worldline: str, *, now: datetime | None = None) -> int:
         )
         await db.commit()
         rows = await (await db.execute(
-            "SELECT file_path, thumbnail_path FROM attachments"
+            "SELECT file_path, thumbnail_path FROM attachments UNION ALL SELECT file_path, NULL FROM saved_voices"
         )).fetchall()
     finally:
         await db.close()
@@ -563,15 +578,15 @@ async def sweep_orphans(worldline: str, *, now: datetime | None = None) -> int:
         known.add(row[0])
         if row[1] is not None:
             known.add(row[1])
-    folder = _folder(worldline)
-    directory = get_data_root() / folder
     strays = 0
-    for path in directory.glob("*.part") if directory.is_dir() else []:
-        final = f"{folder}/{path.name.removesuffix('.part')}"
-        if final in known:
-            await asyncio.to_thread(_settle, _absolute(final))
-        elif datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < cutoff and await asyncio.to_thread(
-            _unlink, f"{folder}/{path.name}"
-        ):
-            strays += 1
+    for folder in (_folder(worldline), saved_voice_folder(worldline)):
+        directory = get_data_root() / folder
+        for path in directory.glob("*.part") if directory.is_dir() else []:
+            final = f"{folder}/{path.name.removesuffix('.part')}"
+            if final in known:
+                await asyncio.to_thread(_settle, _absolute(final))
+            elif datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < cutoff and await asyncio.to_thread(
+                _unlink, f"{folder}/{path.name}"
+            ):
+                strays += 1
     return strays + await sweep_pending_deletions(worldline)
