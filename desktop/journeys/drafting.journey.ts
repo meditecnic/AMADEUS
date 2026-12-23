@@ -35,7 +35,9 @@ async function recordActs(page: Page, words: string[]) {
   return () => page.evaluate(() => (window as unknown as { __acts: string[] }).__acts);
 }
 
-async function attach(page: Page, item: RegExp, file: string | { name: string; mimeType: string; buffer: Buffer }) {
+type Upload = { name: string; mimeType: string; buffer: Buffer };
+
+async function attach(page: Page, item: RegExp, file: string | Upload | Upload[]) {
   await page.getByRole('button', { name: '添加附件' }).click();
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('menuitem', { name: item }).click();
@@ -253,6 +255,50 @@ test.describe('drafting', () => {
     await page.keyboard.press('Escape');
     await expect(table).toHaveCount(0);
     await expect(look).toBeFocused();
+  });
+
+  test('a file left out is said on the composer until you close it or go on (U 12-23)', async ({ page, app, console }) => {
+    console.allow(/status of 413/);
+    await app.enter('drafting');
+    await app.session('图纸样张').click();
+    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
+    await attach(page, /^文件/, { name: 'DSC_8981.png', mimeType: 'image/png', buffer: Buffer.alloc(21 * 1024 * 1024) });
+    const tooLarge = page.getByText('DSC_8981.png：文件太大，超过了上传上限。');
+    await expect(tooLarge).toBeVisible();
+    await page.getByRole('button', { name: '关闭提示' }).click();
+    await expect(tooLarge).toHaveCount(0);
+
+    const nine = Array.from({ length: 9 }, (_, i) => ({ name: `n${i + 1}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`${i}`) }));
+    await attach(page, /^文件/, nine);
+    await expect(page.getByRole('list', { name: '附件', exact: true }).getByRole('listitem')).toHaveCount(8);
+    await expect(page.getByText('最多附 8 个，n9.txt 没有附上。').first()).toBeVisible();
+    await page.getByRole('button', { name: '关闭提示' }).click();
+    await expect(page.getByRole('button', { name: '关闭提示' })).toHaveCount(0);
+  });
+
+  test('a sent picture is mounted at its own shape, however wide or tall (U 12-23)', async ({ page, app }) => {
+    await app.enter('drafting');
+    await app.session('图纸样张').click();
+    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
+    await page.getByRole('button', { name: '模型', exact: true }).click();
+    await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: 'Mock Vision' }).click();
+    for (const [name, width, height] of [['wide.png', 2000, 400], ['tall.png', 400, 1200]] as const) {
+      const data = await page.evaluate(([w, h]) => {
+        const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        canvas.getContext('2d')!.fillRect(0, 0, w, h);
+        return canvas.toDataURL('image/png').split(',')[1];
+      }, [width, height] as const);
+      await attach(page, /^文件/, { name, mimeType: 'image/png', buffer: Buffer.from(data, 'base64') });
+      await page.getByRole('button', { name: '发送' }).click();
+      const mount = page.getByRole('button', { name: `查看 ${name}` });
+      const picture = mount.getByRole('img', { name });
+      await expect(picture).toBeVisible();
+      const [outer, inner] = [(await mount.boundingBox())!, (await picture.boundingBox())!];
+      expect(inner.width / inner.height).toBeCloseTo(width / height, 0);
+      // The same thin margin on every side.
+      expect(Math.abs((outer.width - inner.width) - (outer.height - inner.height))).toBeLessThanOrEqual(1);
+      await expect(page.getByRole('button', { name: '发送' })).toBeVisible();
+    }
   });
 
   test('a file goes in the tray once, comes out again, and a table comes back for it', async ({ page, app }, testInfo) => {

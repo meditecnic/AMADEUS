@@ -73,15 +73,23 @@
 .ws2-sysmenu.open .ws2-sys-content[data-anim-phase='a'] { animation: ws2-sys-enter-a var(--dur-base) var(--ease-enter) both; }
 .ws2-sysmenu.open .ws2-sys-content[data-anim-phase='b'] { animation: ws2-sys-enter-b var(--dur-base) var(--ease-enter) both; }
 .ws2-sys-pane[hidden] { display: none; }
-.ws2-sys-body > header { display: flex; align-items: baseline; gap: 14px; margin: 0 0 14px; padding: 2px 0 14px; border-bottom: 1px solid var(--ws-rule); }
+.ws2-sys-body > header { position: relative; display: flex; align-items: baseline; gap: 14px; margin: 0 0 14px; padding: 2px 0 15px; }
+.ws2-sys-body > header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--ws-rule); transform-origin: left; }
 .ws2-sys-body > header .no { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .08em; color: var(--ws-ink-3); }
 .ws2-sys-body > header h2 { margin: 0; font-family: var(--ws-serif-cjk); font-size: 26px; font-weight: 400; letter-spacing: .18em; color: var(--ws-ink); }
 .ws2-sys-body > header .en { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .36em; color: var(--ws-ink-3); }
-/* DraftWord plays once when opening the menu; keep it crisp within the base duration tier. */
-.ws2-sys-body > header .draft::before { animation-duration: calc(var(--len) * var(--step) + var(--dur-quick)); animation-timing-function: var(--ease-enter); }
-.ws2-sys-body > header .draft::after { animation-duration: calc(var(--len) * var(--step) + var(--dur-quick)); animation-timing-function: var(--ease-enter); animation-delay: var(--dur-instant); }
-.ws2-sys-body > header .draft .ch { animation-duration: var(--dur-quick); animation-timing-function: var(--ease-enter); animation-delay: calc(var(--i) * var(--step)); }
-.ws2-sys-body > header .draft .ch::after { animation-duration: var(--dur-quick); animation-delay: calc(var(--i) * var(--step)); }
+/* The title is drafted each time its page comes up, one stroke after another: the rule runs out and the number steps
+   in, the word is outlined glyph by glyph and inked (DraftWord), and the English is lettered after it. Turning from
+   page to page plays the same strokes faster. */
+.ws2-sysmenu.open .ws2-sys-body > header { --lead: 180ms; --ink: 500ms; }
+.ws2-sysmenu.open .ws2-sys-body > header.is-turned { --lead: 70ms; --ink: 340ms; }
+.ws2-sysmenu.open .ws2-sys-body > header::after { animation: ws2-title-rule calc(var(--lead) * 2 + var(--ink)) var(--ease-move) backwards; }
+.ws2-sysmenu.open .ws2-sys-body > header .no { animation: ws2-title-letter var(--dur-base) steps(2) backwards; }
+.ws2-sysmenu.open .ws2-sys-body > header .en { animation: ws2-title-letter calc(var(--letters) * 26ms) steps(var(--letters)) calc(var(--lead) + var(--glyphs) * var(--step)) backwards; }
+.ws2-sys-body > header .draft .ch { animation-delay: calc(var(--lead) + var(--i) * var(--step)); animation-duration: var(--ink); }
+.ws2-sys-body > header .draft .ch::after { animation-delay: calc(var(--lead) + var(--i) * var(--step)); animation-duration: var(--ink); }
+@keyframes ws2-title-rule { from { transform: scaleX(0); } }
+@keyframes ws2-title-letter { from { clip-path: inset(-2px 100% -2px 0); } to { clip-path: inset(-2px 0 -2px 0); } }
 
 /* Bidirectional collapsible fold (T29 accordion, T33 DataPanel forms, manual path input). */
 .ws2-fold {
@@ -139,6 +147,7 @@
 .ws2 .ws2-m-btn:is(:hover, :focus-visible):not(:disabled), .ws2 .settings-embedded .modal-footer .save-btn:is(:hover, :focus-visible):not(:disabled) {
   --edge: var(--ws-ink-2); background-color: rgba(255, 255, 255, .05) !important; outline: none;
 }
+.ws2 .ws2-m-btn:focus-visible:not(:disabled), .ws2 .settings-embedded .modal-footer .save-btn:focus-visible:not(:disabled) { --edge: var(--ws-accent); }
 .ws2 .ws2-m-btn:disabled, .ws2 .settings-embedded .modal-footer .save-btn:disabled { --edge: var(--ws-line-2); color: var(--ws-ink-3) !important; cursor: default; }
 
 /* Channel toggle: ticked/filled in ink when enabled, matching the TTS checkbox below. */
@@ -160,6 +169,7 @@
 @container (max-width: 520px) {
   .ws2-channel { flex-wrap: wrap; row-gap: 2px; padding: 10px 0 6px; }
   .ws2-channel .ws2-m-label { flex: 1 0 100%; flex-direction: row; align-items: baseline; gap: 10px; }
+  .ws2-channel .ws2-ruler { min-width: 0; }
 }
 /* A narrow window gives the index less room. */
 @media (max-width: 1180px) {
@@ -188,7 +198,7 @@
 
 /* ---------- 01 the worldline: two cards, each cut from its own line's sheet (WorldlinePanel.tsx) ---------- */
 
-/* The other line's accent (its key, the gap dimension) is --tgt. */
+/* The other line's accent, on its key, is --tgt. */
 .ws2-wl {
   --tgt: var(--scale-beta-accent-primary); --tgt-rgb: var(--scale-beta-accent-rgb);
   --gap: clamp(16px, 5.4cqi, 40px);
@@ -247,17 +257,14 @@
 .ws2-sysmenu.open .ws2-wlc .fig .orbit { animation-duration: 2.4s; }
 .ws2-wlc .moth { position: absolute; left: 3%; bottom: 7%; width: 32%; rotate: -10deg; opacity: .72; pointer-events: none; transition: opacity .45s ease; }
 .ws2-wlc:not(.cur):not(.aim) .moth { opacity: .3; }
-.ws2-wlc .pl { position: absolute; left: var(--p); top: calc(var(--p) - 3px); font-family: 'EB Garamond', Georgia, serif; font-size: 14px; letter-spacing: .1em; color: rgba(var(--ink), .7); }
-.ws2-wlc .cap { position: absolute; right: var(--p); bottom: 5px; z-index: 1; font-family: var(--ws-mono); font-size: 9px; letter-spacing: .2em; color: rgba(var(--ink), .5); white-space: nowrap; }
 
 /* the name, then the reading on eight tubes with its figure under them */
 .ws2-wlc .nm {
   display: flex; align-items: baseline; gap: 10px; min-height: 30px; margin: 0; padding: 6px var(--p) 0;
-  font-family: var(--ws-display); font-weight: 500; font-size: clamp(13px, 3.5cqi, 19px); line-height: 1.2; letter-spacing: .22em; color: var(--ws-ink); white-space: nowrap;
+  font-family: var(--ws-serif); font-weight: 400; font-size: clamp(21px, 5.6cqi, 30px); line-height: .95; letter-spacing: .02em; color: var(--ws-ink); white-space: nowrap;
   transition: color .3s ease;
 }
-.ws2-wlc.beta .nm { font-size: clamp(21px, 5.6cqi, 30px); line-height: .95; letter-spacing: 0; }
-.ws2-wlc.beta .nm small { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .32em; color: var(--ws-ink-3); }
+.ws2-wlc .nm small { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .32em; color: var(--ws-ink-3); }
 .ws2-wlc:not(.cur):not(.aim) .nm { color: var(--ws-ink-2); }
 .ws2-wlc .meter { padding: 10px var(--p) 0; }
 .ws2-wlc .meter .nixie { display: block; width: 100%; }
@@ -302,23 +309,10 @@
 .ws2-wlc .stub.a { left: 24%; }
 .ws2-wlc .stub.b { right: 24%; }
 
-/* the gap between the two readings, dimensioned from card to card */
-.ws2-wl-dim {
-  display: flex; align-items: center; gap: 10px; height: 14px; margin: 14px calc((100% - var(--gap)) / 4) 0;
-  background: linear-gradient(rgba(var(--tgt-rgb), .4), rgba(var(--tgt-rgb), .4)) 0 0 / 1px 100% no-repeat,
-    linear-gradient(rgba(var(--tgt-rgb), .4), rgba(var(--tgt-rgb), .4)) 100% 0 / 1px 100% no-repeat;
-  transition: opacity .3s ease;
-}
-.ws2-wl-dim::before, .ws2-wl-dim::after { content: ''; flex: 1; height: 1px; background: rgba(var(--tgt-rgb), .32); }
-.ws2-wl-dim .d { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .14em; color: rgba(var(--tgt-rgb), .7); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ws2-wl-dim.is-aimed::before, .ws2-wl-dim.is-aimed::after { background: rgba(var(--tgt-rgb), .7); }
-.ws2-wl-dim.is-aimed .d { color: var(--tgt); }
-.ws2-wl .ws2-m-note { margin: 16px 0 0; }
 .ws2-data > .ws2-m-note { margin: 28px 0 0; }
 
 @container (max-width: 330px) {
   .ws2-wl-pair { grid-template-columns: minmax(0, 1fr); row-gap: 34px; }
-  .ws2-wl-dim { display: none; }
 }
 
 @keyframes ws2-draw { to { stroke-dashoffset: 0; } }
@@ -516,6 +510,7 @@
   transition: color .15s, text-decoration-color .15s;
 }
 .ws2 .ws2-m-link:is(:hover, :focus-visible):not(:disabled) { outline: none; color: var(--ws-ink); text-decoration-color: var(--log-pencil); text-decoration-thickness: 1.5px; }
+.ws2 .ws2-m-link:focus-visible:not(:disabled) { text-decoration-color: var(--ws-accent); }
 .ws2 .ws2-m-link.is-danger { color: color-mix(in srgb, var(--ws-danger-ink) 80%, var(--ws-ink-2)); text-decoration-color: color-mix(in srgb, var(--ws-danger-ink) 35%, transparent); }
 .ws2 .ws2-m-link.is-danger:is(:hover, :focus-visible):not(:disabled) { color: var(--ws-danger-ink); text-decoration-color: var(--ws-danger-ink); }
 .ws2 .ws2-m-link:disabled { color: var(--ws-ink-3); text-decoration-color: transparent; }
@@ -606,7 +601,9 @@
 }
 .ws2-backups .detail { grid-column: 1 / -1; padding: 0 0 9px; font-family: var(--ws-mono); font-size: 10.5px; line-height: 1.5; color: var(--ws-ink-3); overflow-wrap: anywhere; }
 @container (max-width: 520px) {
-  .ws2-backups .meta { grid-template-columns: 128px 42px auto; }
+  .ws2-backups li { padding-left: 20px; }
+  .ws2-backups .meta { grid-template-columns: auto 36px auto; justify-content: start; gap: 0 8px; }
+  .ws2-backups .when { font-size: 11.5px; letter-spacing: 0; }
   .ws2-backups .ver { display: none; }
 }
 
@@ -723,7 +720,7 @@
 /* ---------- 07 about ---------- */
 
 .ws2-about-head { display: flex; align-items: baseline; gap: 16px; padding: 6px 0 2px; }
-.ws2-about-head .name { font-family: var(--ws-display); font-size: 26px; font-weight: 500; letter-spacing: .4em; color: var(--ws-ink); }
+.ws2-about-head .name { font-family: var(--ws-serif); font-size: 30px; line-height: 1; letter-spacing: .22em; color: var(--ws-ink); }
 .ws2-about-head .ver { font-family: var(--ws-mono); font-size: 12.5px; letter-spacing: .1em; color: var(--ws-ink-2); }
 /* a new version: its number, its notes as a short list, then the plate */
 .ws2-update { padding-top: 12px; }

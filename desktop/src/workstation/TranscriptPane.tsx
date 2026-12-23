@@ -110,6 +110,8 @@ export interface TranscriptPaneProps {
   onStopReplay: () => void;
   onStopVoice: () => void;
   onTruncateRequest: (target: TruncateTarget) => void;
+  /** The line of yours that is on the composer to be changed. */
+  editingId: number | null;
   onOpenMemory: (request: MemoryOpenRequest) => void;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   queuedTurns: readonly string[];
@@ -169,6 +171,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     onStopReplay,
     onStopVoice,
     onTruncateRequest,
+    editingId,
     onOpenMemory,
     pushMessageNotice,
     queuedTurns,
@@ -402,6 +405,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       replay={replayStatus}
                       disabled={relocating}
                       speaker={userHudLabel}
+                      editing={editingId !== null && msg.dbId === editingId}
                       extras={extrasOf(msg)}
                       thumbnailScope={thumbnailScope}
                       onCopy={copyLine}

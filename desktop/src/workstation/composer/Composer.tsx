@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ClipboardEvent, type ComponentProps, type FormEvent, type ReactNode } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
 import type { CapabilityHint } from '../capabilities';
 import { SUPPORTED_FILE_ACCEPT } from './attachmentApi';
-import { PASTE_CHIP_CHARS, formatChars, formatCut, formatSize, needsEyes, type Tray, type TrayItem } from './tray';
+import { PASTE_CHIP_CHARS, formatChars, formatCut, formatSize, needsEyes, toSentAttachment, type Tray, type TrayItem } from './tray';
+import { useAttachmentPicture, type ThumbnailScope } from './useAttachmentPicture';
 import { useTranscriber } from './voice';
 import { VoiceKey, VoiceSetup, VoiceStage, useHandedLineInView, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
 import './composer.css';
@@ -35,13 +36,22 @@ export interface ComposerPreview {
   onRestorePaste: (text: string) => void;
   /** Ignore drags and drops (a page is open over the conversation). */
   dropOff?: boolean;
+  /** Where the pictures of a line being edited are kept. */
+  thumbnailScope?: ThumbnailScope;
+}
+
+/** The sent line on the composer to be changed and sent again. */
+export interface EditedLine {
+  quote: string;
+  onCancel: () => void;
 }
 
 const HIDE_PROVIDER_MARK_BELOW_PX = 300;
 
-export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope }: {
+export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, editing = null }: {
   worldline: 'steins_gate' | 'beta';
   voiceScope?: VoiceScope | null;
+  editing?: EditedLine | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   field: ReactNode;
   sendKey: ReactNode;
@@ -89,15 +99,21 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   return (
     <form
       ref={formRef}
-      className={`ws2-composer ws2-c2${compact ? ' is-compact' : ''}${dropping ? ' is-dropping' : ''}${voice.phase !== 'idle' ? ' is-listening' : ''}${voice.handed ? ' is-handed' : ''}`}
+      className={`ws2-composer ws2-c2${compact ? ' is-compact' : ''}${dropping ? ' is-dropping' : ''}${voice.phase !== 'idle' ? ' is-listening' : ''}${voice.handed ? ' is-handed' : ''}${editing ? ' is-editing' : ''}`}
       data-wl={worldline}
       onSubmit={onSubmit}
       onPaste={onPaste}
     >
       <span className="ws2-console" aria-hidden="true"><i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" /></span>
-      {tray && (tray.items.length > 0 || tray.errorNote) && (
+      {(editing || (tray && (tray.items.length > 0 || tray.errorNote))) && (
         <div className="ws2-tray">
-          {tray.items.length > 0 && (
+          {editing && (
+            <div className="ws2-edit-strip">
+              <span role="status">正在改<q>{editing.quote}</q></span>
+              <Tip label="取消修改（Esc）" side="top"><CloseKey label="取消修改" onClick={editing.onCancel} /></Tip>
+            </div>
+          )}
+          {tray && tray.items.length > 0 && (
             <ul className="ws2-tray-list" aria-label="附件">
               {tray.items.map((item) => (
                 <TrayChip
@@ -105,6 +121,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
                   item={item}
                   blind={unseen.includes(item)}
                   again={tray.again === item.id}
+                  thumbnailScope={preview!.thumbnailScope}
                   onRemove={() => tray.remove(item.id)}
                   onRestore={() => preview!.onRestorePaste(tray.unpaste(item.id))}
                 />
@@ -126,16 +143,19 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
               ) : preview!.onOpenConnections ? (
                 <button type="button" onClick={preview!.onOpenConnections}>打开连接设置</button>
               ) : null}
+              <button type="button" onClick={() => unseen.forEach((item) => tray!.remove(item.id))}>{onlyScans ? '去掉扫描件' : '去掉图片'}</button>
             </p>
           )}
-          {tray.items.map((item) => item.cut && (
+          {tray?.items.map((item) => item.cut && !item.cutSeen && (
             <p key={item.id} className="ws2-tray-note" role="status">
               <span>{item.name} 太长：{formatCut(item.cut)}。</span>
+              <CloseKey label="关闭提示" onClick={() => tray.dismissCut(item.id)} />
             </p>
           ))}
-          {tray.errorNote && (
+          {tray?.errorNote && (
             <p className="ws2-tray-note" role="alert">
               <span>{tray.errorNote}</span>
+              <CloseKey label="关闭提示" onClick={tray.clearError} />
             </p>
           )}
         </div>
@@ -144,7 +164,6 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
         {field}
         <VoiceStage voice={voice} />
         <VoiceSetup voice={voice} />
-        <i className="ws2-ul" aria-hidden="true" />
       </div>
       <div className="ws2-send-box">{sendKey}</div>
       <div ref={barRef} className="ws2-bar" role="toolbar" aria-label="输入工具" aria-orientation="horizontal">
@@ -162,8 +181,21 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   );
 }
 
-function TrayChip({ item, blind, again, onRemove, onRestore }: {
-  item: TrayItem; blind: boolean; again: boolean; onRemove: () => void; onRestore: () => void;
+function CloseKey({ label, ...button }: { label: string } & ComponentProps<'button'>) {
+  return (
+    <button type="button" {...button} className="ws2-chip-x" aria-label={label}>
+      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg>
+    </button>
+  );
+}
+
+function SentThumb({ item, scope }: { item: TrayItem; scope: ThumbnailScope | undefined }) {
+  const src = useAttachmentPicture(toSentAttachment(item), scope);
+  return src ? <img className="ws2-chip-thumb" src={src} alt="" /> : <span className="ws2-chip-thumb" aria-hidden="true" />;
+}
+
+function TrayChip({ item, blind, again, thumbnailScope, onRemove, onRestore }: {
+  item: TrayItem; blind: boolean; again: boolean; thumbnailScope: ThumbnailScope | undefined; onRemove: () => void; onRestore: () => void;
 }) {
   const reading = item.phase === 'reading';
   const label = item.kind === 'paste' ? `粘贴文本 · ${formatChars(item.chars ?? 0)}` : item.name;
@@ -171,7 +203,7 @@ function TrayChip({ item, blind, again, onRemove, onRestore }: {
     <li className={`ws2-chip is-${item.kind}${reading ? ' is-reading' : ''}${blind ? ' is-blind' : ''}${again ? ' is-again' : ''}`}>
       {item.kind === 'image' && (item.preview
         ? <img className="ws2-chip-thumb" src={item.preview} alt="" />
-        : <span className="ws2-chip-thumb" aria-hidden="true" />)}
+        : <SentThumb item={item} scope={thumbnailScope} />)}
       {item.kind === 'file' && <span className="ws2-chip-ext" aria-hidden="true">{item.ext}</span>}
       {item.kind === 'paste' && <span className="ws2-chip-ext is-paste" aria-hidden="true">¶</span>}
       <Tip label={item.kind === 'paste' ? (item.text ?? '').slice(0, 140) + ((item.text ?? '').length > 140 ? '…' : '') : item.name} side="top">
@@ -182,12 +214,10 @@ function TrayChip({ item, blind, again, onRemove, onRestore }: {
         <span className="ws2-chip-read" role="progressbar" aria-label={`正在读入 ${item.name}`} />
       ) : (
         <>
-          {item.kind === 'paste' && (
+          {item.kind === 'paste' && item.text !== undefined && (
             <button type="button" className="ws2-chip-act" aria-label="把粘贴的文字放回输入框" onClick={onRestore}>放回</button>
           )}
-          <button type="button" className="ws2-chip-x" aria-label={`移除 ${label}`} onClick={onRemove}>
-            <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" /></svg>
-          </button>
+          <CloseKey label={`移除 ${label}`} onClick={onRemove} />
         </>
       )}
     </li>

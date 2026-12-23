@@ -15,12 +15,15 @@ const withUnsent = (current: string, text: string) => {
   return current.trim() === text.trim() ? current : `${text}\n\n${current}`;
 };
 
+export const editScopeOf = (page: string, messageId: number) => `${page}#${messageId}`;
+
 export interface UseDraftStoreParams {
   worldline: 'steins_gate' | 'beta';
   activeConversationId: string | null;
+  /** The sent line being edited; it is written on its own page, so the unsent draft waits untouched. */
+  editingId?: number | null;
   entering: boolean;
   typingBlocked: boolean;
-  pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   onTooLongChange?: (tooLong: boolean) => void;
 }
 
@@ -34,7 +37,6 @@ export interface DraftStoreController {
   windRef: MutableRefObject<number>;
   voicePreviewsRef: MutableRefObject<Map<string, string>>;
   draftsByScopeRef: MutableRefObject<Map<string, string>>;
-  preserveDraft: (editedText: string, noticeText?: string) => void;
   stashUnsent: (scope: string, content: string) => void;
   markMaterializing: (scope: string | null, target?: string | null) => void;
   markDeleted: (deletedScope: string, wasActive: boolean) => void;
@@ -46,9 +48,9 @@ export interface DraftStoreController {
 export function useDraftStore({
   worldline,
   activeConversationId,
+  editingId = null,
   entering,
   typingBlocked,
-  pushMessageNotice,
   onTooLongChange,
 }: UseDraftStoreParams): DraftStoreController {
   const [inputText, setInputTextState] = useState('');
@@ -64,7 +66,8 @@ export function useDraftStore({
   }, []);
   const messageTooLong = isUserMessageTooLong(inputText);
 
-  const draftScopeKey = `${worldline}:${activeConversationId ?? 'draft'}`;
+  const pageKey = `${worldline}:${activeConversationId ?? 'draft'}`;
+  const draftScopeKey = editingId === null ? pageKey : editScopeOf(pageKey, editingId);
   const draftsByScopeRef = useRef<Map<string, string>>(new Map());
   const draftScopeRef = useRef(draftScopeKey);
   const materializeDraftFromRef = useRef<string | null>(null);
@@ -102,7 +105,7 @@ export function useDraftStore({
       else draftsByScopeRef.current.delete(previous);
     }
     setInputText(draftsByScopeRef.current.get(draftScopeKey) ?? '');
-  }, [draftScopeKey]);
+  }, [draftScopeKey, setInputText]);
 
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const windRef = useRef(0);
@@ -131,19 +134,14 @@ export function useDraftStore({
     if (!inputText.trim()) voicePreviewsRef.current.delete(draftScopeKeyRef.current);
   }, [inputText]);
 
-  const preserveDraft = useCallback((editedText: string, noticeText?: string) => {
-    setInputText((current) => withUnsent(current, editedText));
-    window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
-    if (noticeText) pushMessageNotice({ text: noticeText, kind: 'error' });
-  }, [pushMessageNotice]);
-
   const stashUnsent = useCallback((scope: string, content: string) => {
     if (scope === draftScopeRef.current) {
-      preserveDraft(content);
+      setInputText((current) => withUnsent(current, content));
+      window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 0);
       return;
     }
     draftsByScopeRef.current.set(scope, withUnsent(draftsByScopeRef.current.get(scope) ?? '', content));
-  }, [preserveDraft]);
+  }, [setInputText]);
 
   const markMaterializing = useCallback((scope: string | null, target: string | null = null) => {
     materializeDraftFromRef.current = scope;
@@ -180,7 +178,6 @@ export function useDraftStore({
     windRef,
     voicePreviewsRef,
     draftsByScopeRef,
-    preserveDraft,
     stashUnsent,
     markMaterializing,
     markDeleted,

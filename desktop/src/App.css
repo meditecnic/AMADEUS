@@ -1371,11 +1371,6 @@ input[type="range"]:disabled { opacity: 0.35; cursor: not-allowed; }
   border-radius: 2px;
   transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
 }
-.history-new-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent-primary) 12%, transparent);
-  color: var(--accent-primary);
-  border-color: var(--line-primary);
-}
 .history-new-btn:disabled {
   opacity: 0.4;
   cursor: not-allowed;
@@ -1534,7 +1529,6 @@ input[type="range"]:disabled { opacity: 0.35; cursor: not-allowed; }
 /* S4-DS semantic focus-visible rings */
 .history-sidebar-toggle:focus-visible,
 .history-sidebar-icon:focus-visible,
-.conversation-select:focus-visible,
 .conversation-actions button:focus-visible,
 .history-new-btn:focus-visible {
   outline: 2px solid var(--color-signal, var(--accent-primary));

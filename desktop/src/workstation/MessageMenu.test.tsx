@@ -300,29 +300,21 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.getByText('正在排队的另一句')).toBeInTheDocument();
 
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '改好的第二句' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '改好的第二句');
     expect(await screen.findByText('这段对话有消息在排队，请先撤回排队的消息再试。')).toBeInTheDocument();
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue('改好的第二句');
-    expect(composer).toHaveValue('原有输入稿');
+    expect(composer).toHaveValue('改好的第二句');
     expect(wsMock.applyTruncate).not.toHaveBeenCalled();
     expect(wsMock.sendChat).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(screen.queryByTestId('truncate-edit-textarea')).not.toBeInTheDocument();
-    expect(composer).toHaveValue('改好的第二句\n\n原有输入稿');
+    fireEvent.click(screen.getByRole('button', { name: '取消修改' }));
+    expect(composer).toHaveValue('原有输入稿');
   });
 
   it('edit-and-resend runs two steps and keeps edited text in composer when sending fails', async () => {
     wsMock.sendChat.mockReturnValue(false);
     await mountSelected();
-    const trigger = screen.getByTestId('message-menu-trigger-u2');
-    trigger.focus(); fireEvent.keyDown(trigger, { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: '改这句重发…' }));
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '改写后的第二轮问题' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '改写后的第二轮问题');
     await waitFor(() => expect(wsMock.applyTruncate).toHaveBeenCalledWith(12));
     expect(wsMock.sendChat.mock.calls[0]?.[0]).toBe('改写后的第二轮问题');
     expect((screen.getByLabelText('输入消息') as HTMLTextAreaElement).value).toBe('改写后的第二轮问题');
@@ -373,6 +365,14 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     trigger.focus();
     fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name }));
+  }
+
+  /** Puts a sent line on the composer, changes it and sends it. */
+  function editLine(messageId: string, text: string) {
+    openAction(messageId, '改这句重发…');
+    const composer = screen.getByLabelText('输入消息');
+    fireEvent.change(composer, { target: { value: text } });
+    fireEvent.keyDown(composer, { key: 'Enter' });
   }
 
   it('stops the current voice when a cached replay is requested', async () => {
@@ -505,21 +505,17 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
 
   it('rejects an overlong edit before sending a truncate request', async () => {
     await mountSelected();
-    openAction('u2', '改这句重发…');
     const draft = 'あ'.repeat(8001);
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: draft } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', draft);
     expect(await screen.findByText(/上限 8000 字/)).toBeInTheDocument();
     expect(callOrder.some((call) => call.startsWith('truncate:'))).toBe(false);
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue(draft);
+    expect(screen.getByLabelText('输入消息')).toHaveValue(draft);
   });
 
   it('preserves the edit after truncate when writing the websocket throws', async () => {
     wsMock.sendChat.mockImplementation(() => { throw new DOMException('socket closed'); });
     await mountSelected();
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '改写后要保留' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '改写后要保留');
     expect(await screen.findByTestId('message-action-toast')).toHaveTextContent('改好的话已留在输入框里');
     expect(wsMock.applyTruncate).toHaveBeenCalledWith(12);
     expect(screen.getByLabelText('输入消息')).toHaveValue('改写后要保留');
@@ -529,9 +525,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     await mountSelected();
     const composer = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
     fireEvent.change(composer, { target: { value: '原有未发草稿' } });
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '改写后的问题' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '改写后的问题');
     await waitFor(() => expect(wsMock.sendChat).toHaveBeenCalledWith('改写后的问题', undefined, expect.any(Function)));
     expect(composer).toHaveValue('原有未发草稿');
   });
@@ -543,9 +537,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     // 1) Synchronous send failure keeps both edited text and pre-existing draft.
     wsMock.sendChat.mockReturnValueOnce(false);
     fireEvent.change(composer, { target: { value: '原有草稿A' } });
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '未能发出的改稿' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '未能发出的改稿');
     expect(await screen.findByTestId('message-action-toast')).toHaveTextContent('改好的话已留在输入框里');
     expect(composer.value).toContain('未能发出的改稿');
     expect(composer.value).toContain('原有草稿A');
@@ -554,9 +546,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     wsMock.sendChat.mockClear();
     wsMock.sendChat.mockReturnValueOnce(true);
     fireEvent.change(composer, { target: { value: '原有草稿B' } });
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '被拒收的改稿' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '被拒收的改稿');
     await waitFor(() => expect(wsMock.sendChat).toHaveBeenCalled());
     expect(composer).toHaveValue('原有草稿B');
     act(() => wsMock.sendChat.mock.calls[0]?.[2]?.());
@@ -603,7 +593,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
   });
 
-  it('updates the confirm dialog count without stopping audio or posting truncate when scope changes while open', async () => {
+  it('asks before an edit that would delete a later turn, counting what the server has rather than what is on screen', async () => {
     wsMock.isPlaying = true;
     await mountSelected();
     const existing = vi.mocked(fetch).getMockImplementation()!;
@@ -622,22 +612,21 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     wsMock.stopVoice.mockClear();
 
     openAction('u2', '改这句重发…');
-    const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText('1 轮')).toBeInTheDocument();
-    expect(within(dialog).getByText(/将删除从这句起的 1 轮对话/)).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '改好的第二句' } });
+    const composer = screen.getByLabelText('输入消息');
+    fireEvent.change(composer, { target: { value: '改好的第二句' } });
 
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
-    expect(await within(dialog).findByText('对话内容刚刚有更新，请刷新画面确认后再试。')).toBeInTheDocument();
+    // On screen only its own turn would go; the server already holds one more, so it asks before deleting that too.
+    fireEvent.keyDown(composer, { key: 'Enter' });
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(dialog).getByText('2 轮')).toBeInTheDocument();
     expect(within(dialog).getByText(/将删除从这句起的 2 轮对话/)).toBeInTheDocument();
     expect(within(dialog).getByText(/她会忘掉只在这 2 轮里说过的事/)).toBeInTheDocument();
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue('改好的第二句');
+    expect(composer).toHaveValue('改好的第二句');
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect(wsMock.stopAll).not.toHaveBeenCalled();
     expect(wsMock.stopVoice).not.toHaveBeenCalled();
 
-    // Re-confirming after seeing the updated count stops audio and sends the new last message id.
     fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
     await waitFor(() => expect(wsMock.applyTruncate).toHaveBeenCalledWith(12));
     expect(wsMock.stopAll).toHaveBeenCalled();
@@ -666,21 +655,18 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     wsMock.stopAll.mockClear();
     wsMock.stopVoice.mockClear();
 
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '读历史失败保留稿' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '读历史失败保留稿');
     expect(await screen.findByText('回退对话时连接失败，请稍后再试。')).toBeInTheDocument();
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect(wsMock.stopAll).not.toHaveBeenCalled();
     expect(wsMock.stopVoice).not.toHaveBeenCalled();
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue('读历史失败保留稿');
+    expect(composer).toHaveValue('读历史失败保留稿');
 
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(composer.value).toContain('读历史失败保留稿');
-    expect(composer.value).toContain('原有草稿历史失败');
+    fireEvent.click(screen.getByRole('button', { name: '取消修改' }));
+    expect(composer).toHaveValue('原有草稿历史失败');
   });
 
-  it('closes dialog, preserves edit draft, and reloads without posting truncate when target message is gone in history', async () => {
+  it('keeps the edited text and reloads without posting truncate when the line is gone in history', async () => {
     await mountSelected();
     const existing = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation((url, init) => {
@@ -693,11 +679,9 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     });
     callOrder = [];
 
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '目标已删保留稿' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '目标已删保留稿');
     expect(await screen.findByTestId('message-action-toast')).toHaveTextContent('改好的话已留在输入框里');
-    expect(screen.queryByTestId('truncate-edit-textarea')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '取消修改' })).not.toBeInTheDocument();
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect((screen.getByLabelText('输入消息') as HTMLTextAreaElement).value).toContain('目标已删保留稿');
     await waitFor(() => expect(wsMock.switchConversation).toHaveBeenCalledTimes(2));
@@ -721,15 +705,13 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     wsMock.stopVoice.mockClear();
 
     // 1) Foreground still thinking: rejects locally without posting truncate or stopping voice, keeping edit draft.
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '前台忙时改句' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '前台忙时改句');
     expect(await screen.findByText('她正在回复这一轮，请先停掉当前回复后再试。')).toBeInTheDocument();
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect(wsMock.stopAll).not.toHaveBeenCalled();
     expect(wsMock.stopVoice).not.toHaveBeenCalled();
     expect(wsMock.applyTruncate).not.toHaveBeenCalled();
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue('前台忙时改句');
+    expect(composer).toHaveValue('前台忙时改句');
 
     // 2) Foreground streaming text without audio playing (including TTS synthesizing before playback): same local busy rejection.
     wsMock.isThinking = false;
@@ -737,15 +719,14 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     wsMock.isSynthesizing = true;
     wsMock.isPlaying = false;
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    fireEvent.keyDown(composer, { key: 'Enter' });
     expect(screen.getByText('她正在回复这一轮，请先停掉当前回复后再试。')).toBeInTheDocument();
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect(wsMock.stopAll).not.toHaveBeenCalled();
     expect(wsMock.stopVoice).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(composer.value).toContain('前台忙时改句');
-    expect(composer.value).toContain('原有草稿前台忙');
+    fireEvent.click(screen.getByRole('button', { name: '取消修改' }));
+    expect(composer).toHaveValue('原有草稿前台忙');
   });
 
   it('rejects immediately with conversation_busy when returning to a background-running conversation', async () => {
@@ -767,19 +748,16 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     wsMock.stopAll.mockClear();
     wsMock.stopVoice.mockClear();
 
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '后台忙时改句' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '后台忙时改句');
     expect(await screen.findByText('她正在回复这一轮，请先停掉当前回复后再试。')).toBeInTheDocument();
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect(wsMock.stopAll).not.toHaveBeenCalled();
     expect(wsMock.stopVoice).not.toHaveBeenCalled();
     expect(wsMock.applyTruncate).not.toHaveBeenCalled();
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue('后台忙时改句');
+    expect(composer).toHaveValue('后台忙时改句');
 
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(composer.value).toContain('后台忙时改句');
-    expect(composer.value).toContain('原有草稿后台忙');
+    fireEvent.click(screen.getByRole('button', { name: '取消修改' }));
+    expect(composer).toHaveValue('原有草稿后台忙');
   });
 
   it('blocks truncate locally before error arrives after pre-save failure, then re-verifies history to 1 turn and truncates on re-confirm', async () => {
@@ -915,28 +893,21 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     wsMock.stopAll.mockClear();
     wsMock.stopVoice.mockClear();
 
-    // Edit on u2: initially displays 2 turns (u2 + u4, missing zero-output u3 until history arrives).
-    openAction('u2', '改这句重发…');
-    const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText('2 轮')).toBeInTheDocument();
-    expect(within(dialog).getByText(/将删除从这句起的 2 轮对话/)).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '保留改句零输出回归' } });
-
-    // Confirm triggers delayed history read; once history arrives with 3 persisted user turns, must NOT post truncate yet.
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    // On screen the edit reaches 2 turns (u2 + u4); the history that is still on its way has 3.
+    editLine('u2', '保留改句零输出回归');
     await waitFor(() => expect(resolveDelayedHistory).not.toBeNull());
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
     await act(async () => resolveDelayedHistory!(Response.json(fullHistory)));
 
-    expect(await within(dialog).findByText('对话内容刚刚有更新，请刷新画面确认后再试。')).toBeInTheDocument();
+    const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('3 轮')).toBeInTheDocument();
     expect(within(dialog).getByText(/将删除从这句起的 3 轮对话/)).toBeInTheDocument();
     expect(within(dialog).getByText(/她会忘掉只在这 3 轮里说过的事/)).toBeInTheDocument();
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue('保留改句零输出回归');
+    expect(screen.getByLabelText('输入消息')).toHaveValue('保留改句零输出回归');
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect(wsMock.stopAll).not.toHaveBeenCalled();
     expect(wsMock.stopVoice).not.toHaveBeenCalled();
 
-    // Re-confirming after seeing the verified count of 3 turns sends from=105, last=110 and succeeds.
     fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
     await waitFor(() => expect(wsMock.applyTruncate).toHaveBeenCalledWith(105));
     expect(wsMock.stopAll).toHaveBeenCalled();
@@ -978,33 +949,27 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     await mountSelected();
     const composer = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
 
-    // 1) 409 conversation_changed closes the modal and merges edited text + existing draft into composer.
+    // 1) 409 conversation_changed ends the edit and leaves both texts on the composer.
     truncateStatus = 409;
     truncateBody = { detail: { code: 'conversation_changed' } };
     fireEvent.change(composer, { target: { value: '原有草稿409' } });
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '改好的话409' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '改好的话409');
     expect(await screen.findByTestId('message-action-toast')).toHaveTextContent('改好的话已留在输入框里');
-    expect(screen.queryByTestId('truncate-edit-textarea')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '取消修改' })).not.toBeInTheDocument();
     expect(composer.value).toContain('改好的话409');
     expect(composer.value).toContain('原有草稿409');
 
-    // 2) Other non-2xx (e.g. 409 conversation_busy) keeps both texts alive and preserves both on cancel.
+    // 2) Any other refusal leaves the line being edited; cancelling brings the draft back.
     truncateStatus = 409;
     truncateBody = { detail: { code: 'conversation_busy' } };
     fireEvent.change(composer, { target: { value: '原有草稿忙' } });
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '改好的话忙' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '改好的话忙');
     expect(await screen.findByText('她正在回复这一轮，请先停掉当前回复后再试。')).toBeInTheDocument();
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue('改好的话忙');
+    expect(composer).toHaveValue('改好的话忙');
+    fireEvent.click(screen.getByRole('button', { name: '取消修改' }));
     expect(composer).toHaveValue('原有草稿忙');
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(composer.value).toContain('改好的话忙');
-    expect(composer.value).toContain('原有草稿忙');
 
-    // 3) Network failure keeps both texts alive while open and preserves both in composer if cancelled.
+    // 3) So does a lost connection.
     const existing = vi.mocked(fetch).getMockImplementation()!;
     vi.mocked(fetch).mockImplementation((url, init) => {
       if (String(url).includes('/api/conversations/conv-1/truncate')) {
@@ -1013,15 +978,11 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
       return existing(url, init);
     });
     fireEvent.change(composer, { target: { value: '原有草稿断网' } });
-    openAction('u2', '改这句重发…');
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '改好的话断网' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    editLine('u2', '改好的话断网');
     expect(await screen.findByText('回退对话时连接失败，请稍后再试。')).toBeInTheDocument();
-    expect(screen.getByTestId('truncate-edit-textarea')).toHaveValue('改好的话断网');
+    expect(composer).toHaveValue('改好的话断网');
+    fireEvent.click(screen.getByRole('button', { name: '取消修改' }));
     expect(composer).toHaveValue('原有草稿断网');
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(composer.value).toContain('改好的话断网');
-    expect(composer.value).toContain('原有草稿断网');
   });
 
   it('lists voice_cache separately in DataPanel disk usage', async () => {
@@ -1082,13 +1043,10 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     callOrder = [];
 
     openAction('u2', '改这句重发…');
-    const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText('这句带的 1 个附件会跟着一起重发。')).toBeInTheDocument();
-    expect(within(dialog).queryByText(/附件文件会被永久删除/)).not.toBeInTheDocument();
-    expect(within(dialog).getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
-
-    fireEvent.change(screen.getByTestId('truncate-edit-textarea'), { target: { value: '看左下角' } });
-    fireEvent.click(screen.getByRole('button', { name: '截断并重发' }));
+    expect(within(screen.getByRole('list', { name: '附件' })).getByText('exp.png')).toBeInTheDocument();
+    const composer = screen.getByLabelText('输入消息');
+    fireEvent.change(composer, { target: { value: '看左下角' } });
+    fireEvent.keyDown(composer, { key: 'Enter' });
     if (outcome === 'answer lost') {
       expect(await screen.findByText(/附件没有带过来/)).toBeInTheDocument();
       expect(wsMock.sendChat).not.toHaveBeenCalled();
@@ -1134,8 +1092,9 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
   it('omits attachment deletion warning on edit-and-resend when no truncated turn has attachments', async () => {
     await mountSelected();
 
-    openAction('u2', '改这句重发…');
-    const dialog = screen.getByRole('alertdialog');
+    editLine('u1', '改好的第一句');
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(/将删除从这句起的 2 轮对话/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/附件文件会被永久删除/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/跟着一起重发/)).not.toBeInTheDocument();
     expect(within(dialog).getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();

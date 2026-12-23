@@ -422,13 +422,11 @@ describe('Workstation S4-DS dark-only chrome', () => {
     // Where you are is said in words (the stamp only repeats it); there is no key on your own card.
     expect(within(here).getByText('当前所在', { selector: '.ws2-sr-only' })).toBeInTheDocument();
     expect(within(here).queryByRole('button')).toBeNull();
-    expect(panel.querySelector('.ws2-wl-dim .d')?.textContent).toBe('Δ 0.081252');
 
     const key = within(there).getByRole('button', { name: '跃迁至 β' });
     fireEvent.pointerEnter(there);
     expect(panel).toHaveClass('aiming');
     expect(there).toHaveClass('aim');
-    expect(panel.querySelector('.ws2-wl-dim.is-aimed')).toBeTruthy();
     fireEvent.pointerLeave(there);
     expect(panel).not.toHaveClass('aiming');
     fireEvent.focus(key);

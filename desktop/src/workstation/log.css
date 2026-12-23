@@ -178,15 +178,6 @@
 .ws2-turn-notice { margin-left: var(--log-gutter); margin-right: var(--log-right); }
 .ws2-queued-message { margin: 8px 0 0; color: var(--ws-ink-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Edit-and-resend field inside ConfirmDialog. */
-.ws2-truncate-edit { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-.ws2-truncate-edit > span { font-size: 11.5px; letter-spacing: .14em; color: var(--ws-ink-3); }
-.ws2-truncate-edit textarea {
-  width: 100%; box-sizing: border-box; padding: 9px 11px; resize: vertical;
-  border: 1px solid var(--ws-line-2); border-radius: 0; background: rgba(255, 255, 255, .03);
-  font-family: var(--ws-read); font-size: 14px; line-height: 1.6; color: var(--ws-ink); outline: none;
-}
-.ws2-truncate-edit textarea:focus { border-color: var(--ws-ink-2); }
 @media (prefers-reduced-motion: reduce) {
   .ws2-msg-menu, .ws2 .ws2-msg-more { transition: none; }
 }
@@ -255,6 +246,11 @@
 /* selected text: a pencil wash, not the browser's blue */
 .ws2 :is(.ws2-lines, .ws2-lines *)::selection { background: color-mix(in srgb, var(--log-pencil) 34%, transparent); color: var(--ws-ink); }
 
+/* A line on the composer to be changed: marked in pencil where it stands, and what will go with it steps back until then. */
+.ws2 .ws2-lines > .ws2-line { transition: opacity var(--dur-base) var(--ease-move); }
+.ws2 .ws2-line-user[data-editing] .ws2-user-text { text-decoration: underline; text-decoration-color: var(--log-pencil); text-decoration-thickness: 1.5px; text-underline-offset: 6px; }
+.ws2 .ws2-line-user[data-editing] ~ .ws2-line { opacity: .32; }
+
 /* ---------- composer ---------- */
 
 /* Under the log, in her text column; the send key sits inside the console, at its bar's right end. */
@@ -262,11 +258,7 @@
   position: relative; flex: none; padding: 0 0 0 var(--log-gutter); border: 0; border-radius: 0; background: none; box-shadow: none;
 }
 
-/* The console itself (frame, tray, bar) is composer/composer.css; the field, its sweep line and the send key stay here. */
-.ws2 .ws2-ul {
-  position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--ws-ink); box-shadow: 0 0 8px rgba(241, 240, 235, .45);
-  transform: scaleX(0); transform-origin: left; transition: transform .32s cubic-bezier(.6, 0, .2, 1);
-}
+/* The console itself (frame, tray, bar) is composer/composer.css; the field and the send key stay here. */
 .ws2 .ws2-composer textarea.chat-input-field {
   display: block; box-sizing: border-box; width: 100%; margin: 0; padding: 12px 14px 10px; resize: none;
   border: 0; outline: none; background: none; box-shadow: none;

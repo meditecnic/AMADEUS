@@ -32,10 +32,13 @@
   .ws2-stage .ws2-matrix, .ws2-stage .ws2-matrix::before { animation: none !important; }
   .ws2-stage.presence-speaking .ws2-matrix { opacity: .3; }
 }
-.ws2 .avatar-viewer-container.avatar-stage { position: absolute; inset: 0; z-index: 1; overflow: visible; }
+.ws2 .avatar-viewer-container.avatar-stage {
+  --art-h: min(100vh - var(--ws-head), 930px); --art-w: calc(var(--art-h) * .5605);
+  position: absolute; inset: 0; z-index: 1; overflow: visible;
+}
 .ws2 .avatar-stage .avatar-sprite-wrapper {
-  position: absolute; left: 8px; bottom: 0; top: auto; right: auto; transform: none; margin: 0;
-  height: min(calc(100% - var(--ws-head)), 930px); width: auto; max-width: none; max-height: none; aspect-ratio: 454 / 810;
+  position: absolute; left: calc((100% - var(--art-w)) * .42); bottom: 0; top: auto; right: auto; transform: none; margin: 0;
+  height: var(--art-h); width: auto; max-width: none; max-height: none; aspect-ratio: 454 / 810;
   /* A hard offset copy of her, not a glow: the observer's afterimage of the neighbouring line. Before it, the
      line's light (#ws2-rim-*): light wrapping the lit edge, a soft shade on the far one — no outline around her. */
   --ws-portrait-light: url(#ws2-rim-sg);
@@ -47,9 +50,7 @@
 }
 .ws2 .avatar-stage .avatar-sprite-layer { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; max-height: none; object-fit: contain; object-position: bottom; transition: none; filter: none; }
 @media (max-width: 1239px) {
-  .ws2 .avatar-stage .avatar-sprite-wrapper {
-    height: min(calc(100% - var(--ws-head)), 930px, calc((var(--ws-stage) - 16px) / .5605));
-  }
+  .ws2 .avatar-viewer-container.avatar-stage { --art-h: min(100vh - var(--ws-head), 930px, (var(--ws-stage) - 16px) / .5605); }
 }
 .ws2 .avatar-stage .breath-animation { animation: ws2-breathe 5.5s ease-in-out infinite; }
 .ws2 .avatar-absent { display: grid; place-items: center; }

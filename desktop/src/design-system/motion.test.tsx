@@ -16,7 +16,6 @@ import { PresenceModal } from './PresenceModal';
 import { PresencePopover } from './PresencePopover';
 import { PresenceToast } from './PresenceToast';
 import { ForgetConversationModal } from '../components/ForgetConversationModal';
-import { TruncateConfirmDialog } from '../workstation/MessageMenu';
 import { wsTransition } from '../workstation/motionTokens';
 
 function stubReducedMotion(matches: boolean) {
@@ -314,55 +313,5 @@ describe('PresenceModal / PresencePopover / PresenceToast', () => {
     expect(within(thirdDialog).getByRole('checkbox')).not.toBeChecked();
     fireEvent.click(within(thirdDialog).getByRole('button', { name: '清空会话内容' }));
     expect(onConfirm).toHaveBeenCalledWith('c2', false);
-  });
-
-  it('P1: reopening TruncateConfirmDialog for the same message during exit discards cancelled draft and focuses textarea', () => {
-    stubReducedMotion(false);
-    const sampleTarget = {
-      mode: 'edit' as const,
-      message: { id: 'm1', role: 'user' as const, content: '原句内容' },
-      deletedTurns: 1,
-    };
-    function Harness() {
-      const [target, setTarget] = useState<typeof sampleTarget | null>(null);
-      return (
-        <div>
-          <button type="button" onClick={() => setTarget(sampleTarget)}>edit-m1</button>
-          <PresenceModal value={target} resetKey={target ? `${target.mode}:${target.message.id}` : undefined}>
-            {(item, { leaving, done }) => (
-              <TruncateConfirmDialog
-                target={item}
-                busy={false}
-                error={null}
-                leaving={leaving}
-                onExited={done}
-                onConfirm={() => setTarget(null)}
-                onCancel={() => setTarget(null)}
-              />
-            )}
-          </PresenceModal>
-        </div>
-      );
-    }
-
-    const { container } = render(<Harness />);
-    const editBtn = screen.getByRole('button', { name: 'edit-m1' });
-    editBtn.focus();
-    fireEvent.click(editBtn);
-
-    const firstTextarea = screen.getByTestId('truncate-edit-textarea') as HTMLTextAreaElement;
-    expect(document.activeElement).toBe(firstTextarea);
-    fireEvent.change(firstTextarea, { target: { value: '放弃的旧草稿' } });
-    expect(firstTextarea.value).toBe('放弃的旧草稿');
-
-    fireEvent.click(screen.getByRole('button', { name: '取消' }));
-    expect(container.querySelector('.ws2-dialog-scrim.leaving')).not.toBeNull();
-    expect(document.activeElement).toBe(editBtn);
-
-    // Reopen the exact same message before exit completes.
-    fireEvent.click(editBtn);
-    const reopenedTextarea = screen.getByTestId('truncate-edit-textarea') as HTMLTextAreaElement;
-    expect(reopenedTextarea.value).toBe('原句内容');
-    expect(document.activeElement).toBe(reopenedTextarea);
   });
 });

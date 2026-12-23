@@ -36,6 +36,10 @@ export interface TrayItem {
   preview?: string;
   /** File extension, upper case, for the tag on a file chip. */
   ext?: string;
+  /** It went out with a line already: taking it off the tray leaves that line's own copy alone. */
+  sent?: boolean;
+  /** You closed the note that says how far it was read. */
+  cutSeen?: boolean;
   /** A dropped or picked file's identity (name, size, last change), so the same file is not attached twice. */
   key?: string;
   phase: 'reading' | 'ready';
@@ -53,7 +57,7 @@ export interface Tray {
   items: TrayItem[];
   /** The last change, for the polite announcement under the tray. */
   said: string;
-  /** Visible error note when an upload is rejected (size, pages, unsupported type). */
+  /** What was not attached and why (size, pages, unsupported type, one too many). */
   errorNote: string | null;
   /** A chip that was just offered again: it stirs, once, instead of a second copy joining the tray. */
   again: string | null;
@@ -65,6 +69,8 @@ export interface Tray {
   unpaste: (id: string) => string;
   clear: () => void;
   clearError: () => void;
+  /** Closes the note about a file read only in part. */
+  dismissCut: (id: string) => void;
   /** Empties the tray once the line went out, handing over the images' previews instead of letting them go. */
   release: () => Array<{ name: string; size: number; preview: string }>;
   forSend: () => SentAttachment[];
@@ -78,6 +84,8 @@ export interface ScopedTray extends Tray {
   releaseScope: (scope: string, itemIds?: ReadonlySet<string>) => Array<{ name: string; size: number; preview: string }>;
   restoreScope: (scope: string, items: readonly TrayItem[]) => void;
   deleteScope: (scope: string) => void;
+  /** Puts these on a scope's tray in place of what it held; the server lets go of what was never sent. */
+  replaceScope: (scope: string, items: readonly TrayItem[]) => void;
 }
 
 interface ScopeTrayState {
@@ -144,6 +152,16 @@ export function storedItem(record: AttachmentRecord): TrayItem {
     id: `tray-${++serial}`, kind: record.kind, name: record.name, size: record.size, phase: 'ready',
     ...(record.kind === 'file' ? { ext: extOf(record.name) } : {}),
   }, record);
+}
+
+/** A file of a line already sent, on the tray while that line is edited. */
+export function sentItem(attachment: SentAttachment): TrayItem {
+  return {
+    id: `tray-${++serial}`, kind: attachment.kind, name: attachment.name, size: attachment.size, phase: 'ready', sent: true,
+    attachmentId: attachment.id, mime: attachment.mime, pages: attachment.pages, chars: attachment.chars,
+    thumbnail: attachment.thumbnail, available: attachment.available, cut: attachment.cut, cutSeen: true,
+    ...(attachment.kind === 'file' ? { ext: extOf(attachment.name) } : {}),
+  };
 }
 
 export function toSentAttachment(item: TrayItem): SentAttachment {
@@ -346,20 +364,19 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     const room = Math.max(0, TRAY_LIMIT - currentItems.length);
     const kept = next.slice(0, room);
     next.slice(room).forEach((item) => { if (item.preview) URL.revokeObjectURL(item.preview); });
+    const leftOver = next.slice(room).map((item) => item.name);
+    const fullNote = leftOver.length ? `最多附 ${TRAY_LIMIT} 个，${leftOver.join('、')} 没有附上。` : '';
+    const errorNote = [rejectedNote, fullNote].filter(Boolean).join('') || null;
     if (!kept.length) {
-      updateScope(originScope, (current) => ({
-        ...current,
-        errorNote: rejectedNote,
-        said: rejectedNote || already || `最多附 ${TRAY_LIMIT} 个，没有再加。`,
-      }));
+      updateScope(originScope, (current) => ({ ...current, errorNote, said: errorNote ?? already }));
       return;
     }
-    const attachedLine = `已附上 ${kept.map((item) => item.name).join('、')}${next.length > kept.length ? `；最多附 ${TRAY_LIMIT} 个` : ''}。${already}`;
+    const attachedLine = `已附上 ${kept.map((item) => item.name).join('、')}。${already}`;
     updateScope(originScope, (current) => ({
       ...current,
       items: [...current.items, ...kept],
-      errorNote: rejectedNote,
-      said: rejectedNote ? `${attachedLine}${rejectedNote}` : attachedLine,
+      errorNote,
+      said: `${attachedLine}${errorNote ?? ''}`,
     }));
     uploadItems(originScope, kept);
   }, [updateScope, uploadItems]);
@@ -398,18 +415,23 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     }]);
   }, [add]);
 
+  const letGo = useCallback((scope: string, item: TrayItem) => {
+    if (item.sent) return;
+    if (item.preview) URL.revokeObjectURL(item.preview);
+    if (item.attachmentId) void transportRef.current?.discard?.(scope, item.attachmentId);
+  }, []);
+
   const drop = useCallback((id: string) => {
     const originScope = activeScopeRef.current;
     const currentItems = traysRef.current.get(originScope)?.items ?? EMPTY_ITEMS;
     const item = currentItems.find((row) => row.id === id);
-    if (item?.preview) URL.revokeObjectURL(item.preview);
-    if (item?.attachmentId) void transportRef.current?.discard?.(originScope, item.attachmentId);
+    if (item) letGo(originScope, item);
     updateScope(originScope, (current) => ({
       ...current,
       items: current.items.filter((row) => row.id !== id),
     }));
     return item;
-  }, [updateScope]);
+  }, [letGo, updateScope]);
 
   const remove = useCallback((id: string) => {
     const originScope = activeScopeRef.current;
@@ -428,14 +450,17 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     return item?.text ?? '';
   }, [drop, updateScope]);
 
-  const clear = useCallback(() => {
-    const originScope = activeScopeRef.current;
-    const currentItems = traysRef.current.get(originScope)?.items ?? EMPTY_ITEMS;
-    currentItems.forEach((item) => {
-      if (item.preview) URL.revokeObjectURL(item.preview);
-      if (item.attachmentId) void transportRef.current?.discard?.(originScope, item.attachmentId);
-    });
-    updateScope(originScope, () => EMPTY_SCOPE);
+  const replaceScope = useCallback((targetScope: string, items: readonly TrayItem[]) => {
+    traysRef.current.get(targetScope)?.items.forEach((item) => letGo(targetScope, item));
+    updateScope(targetScope, () => ({ ...EMPTY_SCOPE, items: [...items] }));
+  }, [letGo, updateScope]);
+
+  const clear = useCallback(() => replaceScope(activeScopeRef.current, EMPTY_ITEMS), [replaceScope]);
+
+  const dismissCut = useCallback((id: string) => {
+    updateScope(activeScopeRef.current, (current) => ({
+      ...current, items: current.items.map((item) => (item.id === id ? { ...item, cutSeen: true } : item)),
+    }));
   }, [updateScope]);
 
   const clearError = useCallback(() => {
@@ -478,7 +503,7 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     const current = traysRef.current.get(targetScope);
     if (!current) return;
     current.items.forEach((item) => {
-      if (item.preview) URL.revokeObjectURL(item.preview);
+      if (item.preview && !item.sent) URL.revokeObjectURL(item.preview);
     });
     const next = new Map(traysRef.current);
     next.delete(targetScope);
@@ -496,7 +521,7 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
       mountedRef.current = false;
       timers.current.forEach((timer) => window.clearTimeout(timer));
       traysRef.current.forEach((state) => {
-        state.items.forEach((item) => { if (item.preview) URL.revokeObjectURL(item.preview); });
+        state.items.forEach((item) => { if (item.preview && !item.sent) URL.revokeObjectURL(item.preview); });
       });
     };
   }, []);
@@ -515,6 +540,7 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     unpaste,
     clear,
     clearError,
+    dismissCut,
     release,
     forSend,
     markMaterializing,
@@ -524,5 +550,6 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     releaseScope,
     restoreScope,
     deleteScope,
+    replaceScope,
   };
 }

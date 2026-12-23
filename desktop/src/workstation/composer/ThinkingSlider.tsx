@@ -212,7 +212,6 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title }:
           className="reasoning-compact-trigger ws2-think-key"
           data-level={current?.value}
           data-top={top ? '' : undefined}
-          style={{ '--widest': Math.max(...stops.map((stop) => stop.label.length)) } as CSSProperties}
           aria-label="思考"
           aria-haspopup="listbox"
           aria-expanded={open}
@@ -223,7 +222,7 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title }:
           onClick={() => { setHushed(true); if (open) close(); else setOpen(true); }}
         >
           <span className="ws2-vh">思考：</span>
-          <span className="word">{current?.label ?? value}</span>
+          <span className="word" data-room={stops.map((stop) => stop.label).join('\n')}>{current?.label ?? value}</span>
         </button>
       </Tip>
       {presence.shown && (
