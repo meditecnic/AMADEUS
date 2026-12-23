@@ -119,18 +119,24 @@ class ConversationService:
                 await db.execute("BEGIN IMMEDIATE")
                 candidates = await (await db.execute(
                     """SELECT * FROM conversations c
-                       WHERE session_id=? AND identity_mode=? AND provider_id IS ? AND model_id IS ?
-                         AND title_source='auto' AND title=? AND is_pinned=0
+                       WHERE session_id=? AND identity_mode=? AND title_source='auto' AND title=? AND is_pinned=0
                          AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=c.id)
                          AND NOT EXISTS (SELECT 1 FROM attachments WHERE conversation_id=c.id)
                        ORDER BY last_active_at DESC, created_at DESC""",
-                    (session_id, mode, provider_id, model_id, NEW_CONVERSATION_TITLE),
+                    (session_id, mode, NEW_CONVERSATION_TITLE),
                 )).fetchall()
                 for row in candidates:
                     key = (wl, session_id, str(row["id"]))
                     if not registry.sealed(*key) and not registry.busy(*key):
+                        # Reused, it is as good as new: at the top of the list, on the model a new one would get.
+                        reused = await (await db.execute(
+                            """UPDATE conversations
+                               SET provider_id=?,model_id=?,last_active_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
+                               WHERE id=? RETURNING *""",
+                            (provider_id, model_id, row["id"]),
+                        )).fetchone()
                         await db.commit()
-                        return _record(row, wl)
+                        return _record(reused, wl)
 
             await db.execute(
                 """INSERT INTO conversations(

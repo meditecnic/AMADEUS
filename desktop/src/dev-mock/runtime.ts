@@ -374,10 +374,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         conversation.model_id = String(body.model_id ?? model.id);
         if (body.reuse_empty && !body.title) {
           const existing = rows.find(row => row.identity_mode === conversation.identity_mode
-            && row.provider_id === conversation.provider_id && row.model_id === conversation.model_id
             && row.title_source === 'auto' && row.title === '新会话' && !row.is_pinned && !row.messages.length
             && !clientState.attachments.get(row.id)?.length && !sealed.has(row.id) && !clientState.busyConversations.has(row.id));
-          if (existing) return ok(summary(existing), 201);
+          if (existing) {
+            Object.assign(existing, {
+              provider_id: conversation.provider_id, model_id: conversation.model_id, last_active_at: conversation.last_active_at,
+            });
+            rows.unshift(...rows.splice(rows.indexOf(existing), 1));
+            return ok(summary(existing), 201);
+          }
         }
         rows.unshift(conversation);
         return ok(summary(conversation), 201);
