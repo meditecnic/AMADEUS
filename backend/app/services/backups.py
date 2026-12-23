@@ -174,7 +174,10 @@ def attachments_bytes() -> int:
 
 
 def _listed_attachments(directory: Path) -> list[dict]:
-    return json.loads((directory / "manifest.json").read_text(encoding="utf-8")).get("attachments") or []
+    manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
+    if manifest["format"] != 1:
+        raise ValueError("A backup of another format lists its files in its own way")
+    return manifest.get("attachments") or []
 
 
 def _known_attachments() -> dict[str, dict]:

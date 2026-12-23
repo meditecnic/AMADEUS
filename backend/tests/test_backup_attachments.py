@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_attachments_vision_ocr import (
+from test_attachments_vision import (
     ORIGIN,
     VISION_MODEL,
     _create_conv,
@@ -102,7 +102,7 @@ def test_a_restore_brings_the_pictures_and_files_back(tmp_path, monkeypatch, dis
 
 def test_she_can_go_on_looking_at_a_picture_after_a_restore(isolated_provider_credentials, tmp_path, monkeypatch):
     owner, requests = "backup-vision", []
-    _install_fake_providers(monkeypatch, chat_requests=requests, ocr_requests=[])
+    _install_fake_providers(monkeypatch, chat_requests=requests)
 
     def say(client, content, **extra):
         with client.websocket_connect(f"/ws/chat?session_id={owner}", headers=ORIGIN) as ws:
@@ -198,7 +198,8 @@ def test_a_file_goes_with_the_last_backup_that_needs_it(tmp_path, monkeypatch, d
         assert _files_holding(tmp_path / "attachments", later)
 
 
-def test_nothing_goes_while_a_backup_cannot_say_what_it_needs(tmp_path, monkeypatch):
+@pytest.mark.parametrize("unreadable", ["{", "{}", '{"format": 2, "attachments": []}'])
+def test_nothing_goes_while_a_backup_cannot_say_what_it_needs(tmp_path, monkeypatch, unreadable):
     owner, marker = "backup-unknown", _marker()
     with _running_app(tmp_path, monkeypatch) as client:
         conversation = _create_conversation(client, owner, "title")
@@ -206,7 +207,7 @@ def test_nothing_goes_while_a_backup_cannot_say_what_it_needs(tmp_path, monkeypa
         damaged, other = _back_up(client, "manual"), _back_up(client, "manual")
         manifest = tmp_path / "backups" / damaged / "manifest.json"
         whole = manifest.read_text(encoding="utf-8")
-        manifest.write_text("{", encoding="utf-8")
+        manifest.write_text(unreadable, encoding="utf-8")
         _erase(client, "delete", owner, conversation, message)
 
         assert client.delete(f"/api/data/backups/{other}").status_code == 200

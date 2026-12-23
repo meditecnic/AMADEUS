@@ -170,9 +170,13 @@ def _place(pairs: Iterable[tuple[Path, Path]], root: Path, size: int, digest: Ca
             if not room and (needed := int(size * 1.2)) > shutil.disk_usage(root).free:
                 raise OSError(errno.ENOSPC, f"The images and files require {needed} bytes of free space") from None
             room = True
-            _copy(source, staged)
-            if digest(staged) != digest(source):
-                raise OSError(errno.EIO, "A copied attachment differs from its original") from None
+            try:
+                _copy(source, staged)
+                if digest(staged) != digest(source):
+                    raise OSError(errno.EIO, "A copied attachment differs from its original")
+            except OSError:
+                staged.unlink(missing_ok=True)
+                raise
         os.replace(staged, target)
         staged.unlink(missing_ok=True)  # Renaming onto another name of the same file does nothing.
 
