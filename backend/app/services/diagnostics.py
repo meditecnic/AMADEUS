@@ -87,9 +87,6 @@ V2_OBSERVATION_FIELDS = frozenset(
     {"source_hash", "source_length", "language", "audio_bytes"}
 )
 ALLOWED_EVENT_FIELDS = V1_EVENT_FIELDS | V2_OBSERVATION_FIELDS
-DIAGNOSTIC_EXPORT_EXCLUSIONS = frozenset(
-    {"diagnostics.sqlite3", "diagnostic_events", "diagnostic_verbose"}
-)
 FAILURE_CATEGORIES = frozenset(
     {"open_failed", "write_failed", "readonly", "disk_full"}
 )
@@ -433,64 +430,6 @@ def validate_event(event: Mapping[str, Any]) -> dict[str, Any]:
                 raise DiagnosticSchemaError("this tts status cannot carry observations")
 
     return dict(event)
-
-
-class DiagnosticEventLedger:
-    """Bounded in-memory fold used by schema tests and summary readers.
-
-    It is intentionally not a persistence layer and has no connection to the
-    live Turn pipeline. The eventual SQLite writer can use the same contract
-    while retaining append-only rows.
-    """
-
-    def __init__(self, *, max_events: int = 200):
-        if max_events < 2:
-            raise ValueError("max_events must reserve an overflow slot")
-        self.max_events = max_events
-        self._events: list[dict[str, Any]] = []
-        self._sealed = False
-
-    def append(self, event: Mapping[str, Any]) -> None:
-        if self._sealed:
-            raise DiagnosticSchemaError("turn diagnostic ledger is sealed")
-        normalized = validate_event(event)
-        if normalized["status"] == "overflow":
-            if len(self._events) != self.max_events - 1:
-                raise DiagnosticSchemaError("overflow must occupy the reserved final slot")
-            self._events.append(normalized)
-            self._sealed = True
-            return
-        if len(self._events) >= self.max_events - 1:
-            raise DiagnosticSchemaError("diagnostic event cap reached")
-        self._events.append(normalized)
-
-    def incomplete_attempts(self) -> set[tuple[str, str | None, str, int]]:
-        started: set[tuple[str, str | None, str, int]] = set()
-        terminal: set[tuple[str, str | None, str, int]] = set()
-        for event in self._events:
-            if event["stage"] is None:
-                continue
-            key = (
-                event["turn_id"],
-                event["segment_id"],
-                event["stage"],
-                event["attempt_no"],
-            )
-            if event["status"] == "started":
-                started.add(key)
-            elif event["status"] in {"succeeded", "failed", "cancelled", "skipped"}:
-                terminal.add(key)
-        return started - terminal
-
-    def segment_summary(self, turn_id: str, segment_id: str) -> dict[str, str]:
-        summary: dict[str, str] = {}
-        for event in self._events:
-            if event["turn_id"] != turn_id or event["segment_id"] != segment_id:
-                continue
-            if event["stage"] is None or event["status"] in {"started", "late_rejected"}:
-                continue
-            summary[event["stage"]] = event["status"]
-        return summary
 
 
 class DiagnosticStore:
@@ -869,78 +808,6 @@ class DiagnosticStore:
                 (now.isoformat(),),
             )
         return cursor.rowcount
-
-    def enable_verbose(self, session_id: str) -> None:
-        now = self._now()
-        expires = now + timedelta(hours=24)
-        with self._connect() as connection:
-            connection.execute(
-                """
-                INSERT INTO verbose_sessions(session_id, enabled_at, expires_at, active)
-                VALUES (?, ?, ?, 1)
-                ON CONFLICT(session_id) DO UPDATE SET
-                    enabled_at=excluded.enabled_at,
-                    expires_at=excluded.expires_at,
-                    active=1
-                """,
-                (session_id, now.isoformat(), expires.isoformat()),
-            )
-
-    def capture_verbose(self, session_id: str, complete_text: str) -> bool:
-        now = self._now()
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT expires_at, active FROM verbose_sessions WHERE session_id=?",
-                (session_id,),
-            ).fetchone()
-            if row is None or not row["active"] or datetime.fromisoformat(row["expires_at"]) <= now:
-                connection.execute(
-                    "DELETE FROM diagnostic_verbose WHERE session_id=?", (session_id,)
-                )
-                connection.execute(
-                    "UPDATE verbose_sessions SET active=0 WHERE session_id=?", (session_id,)
-                )
-                return False
-            connection.execute(
-                "INSERT INTO diagnostic_verbose(session_id, captured_at, complete_text) "
-                "VALUES (?, ?, ?)",
-                (session_id, now.isoformat(), complete_text),
-            )
-        return True
-
-    def read_verbose(self, session_id: str) -> list[str]:
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT complete_text FROM diagnostic_verbose WHERE session_id=? "
-                "ORDER BY row_id",
-                (session_id,),
-            ).fetchall()
-        return [str(row[0]) for row in rows]
-
-    def has_foreign_keys(self, table: str) -> bool:
-        if table not in {"diagnostic_events", "diagnostic_verbose", "verbose_sessions"}:
-            raise ValueError("unsupported diagnostics table")
-        with self._connect() as connection:
-            return bool(connection.execute(f"PRAGMA foreign_key_list({table})").fetchall())
-
-    def clear_all(self) -> None:
-        with self._connect() as connection:
-            connection.execute("DELETE FROM diagnostic_events")
-            connection.execute("DELETE FROM diagnostic_verbose")
-            connection.execute("DELETE FROM verbose_sessions")
-        with self._control_connect() as connection:
-            connection.execute(
-                """
-                UPDATE diagnostic_state
-                SET cumulative_failures=0, last_failure_at=NULL,
-                    last_failure_category=NULL, degraded=0
-                WHERE singleton=1
-                """
-            )
-        self._consecutive_failures = 0
-        self._circuit_open = False
-        self._sealed_turns.clear()
-        self._turn_counts.clear()
 
 
 def _default_store_factory() -> DiagnosticStore:
