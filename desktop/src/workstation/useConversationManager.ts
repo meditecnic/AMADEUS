@@ -11,7 +11,7 @@ import type {
 } from '../hooks/useAmadeusWS';
 import { parseLeadingEmotion, stripHistoryEmotionTags } from './emotion';
 import { createErrorText } from './errorCopy';
-import { conversationNo, conversationNumbers } from './numbering';
+import { conversationNo, conversationNumbers, inListOrder } from './numbering';
 import { readStoredThinking } from './thinkingStorage';
 
 type Worldline = 'steins_gate' | 'beta';
@@ -623,10 +623,11 @@ export function useConversationManager({
     }
     const seq = ++entry.seq;
     const currentEntry = entry;
+    const show = (pinned: boolean) => setConversations((current) => inListOrder(current.map((row) => (
+      row.id === id ? { ...row, is_pinned: pinned } : row
+    ))));
 
-    setConversations((current) => current.map((row) => (
-      row.id === id ? { ...row, is_pinned: nextPinned } : row
-    )));
+    show(nextPinned);
 
     const run = currentEntry.chain.then(async () => {
       if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
@@ -638,17 +639,13 @@ export function useConversationManager({
           && latestWorldlineRef.current === targetWorldline
           && currentEntry.seq === seq
         ) {
-          setConversations((current) => current.map((row) => (
-            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
-          )));
+          show(currentEntry.committed);
         }
       } catch (error) {
         console.warn('Conversation pin update failed:', error);
         if (!workstationMountedRef.current || latestWorldlineRef.current !== targetWorldline) return;
         if (currentEntry.seq === seq) {
-          setConversations((current) => current.map((row) => (
-            row.id === id ? { ...row, is_pinned: currentEntry.committed } : row
-          )));
+          show(currentEntry.committed);
           pushMessageNotice({
             text: nextPinned
               ? `置顶「${conversation.title}」失败，已恢复原状态，请稍后重试。`

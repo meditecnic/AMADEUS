@@ -31,7 +31,7 @@ import { useRestoreFailure } from '../workstation/RestoreNotice';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
-import { conversationNo } from '../workstation/numbering';
+import { conversationNo, nextConversationNumber } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
 import { TruncateConfirmDialog } from '../workstation/MessageMenu';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
@@ -1044,6 +1044,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           isCollapsed={rail}
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conv.conversations}
+          nextNo={nextConversationNumber(conv.conversations, defaultIdentityMode)}
           activeId={conv.pendingConversation?.conversationId ?? activeConversationId}
           searchResults={conv.searchResults}
           searchQuery={conv.conversationSearch}
