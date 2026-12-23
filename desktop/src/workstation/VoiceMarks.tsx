@@ -1,6 +1,11 @@
-import type { KeepState } from './keptVoices';
+import type { CSSProperties } from 'react';
+import { DROP_AFTER_MS, type KeepState } from './keptVoices';
 import type { ReplayStatus } from './MessageMenu';
 import { Tip } from './Tip';
+
+const KEEP_TIP: Record<KeepState, string> = {
+  open: '存下这句语音', keeping: '存下这句语音', kept: '已存下，点一下取消', leaving: '已取消，再点一下放回去',
+};
 
 /** The end of her Japanese line: a ribbon that keeps her voice, and a mark that plays it again. */
 export function VoiceMarks({ replay, keep, disabled, onKeep, onPlay, onStop }: {
@@ -13,9 +18,10 @@ export function VoiceMarks({ replay, keep, disabled, onKeep, onPlay, onStop }: {
   onStop: () => void;
 }) {
   return (
-    <span className="ws2-voice-marks" data-keep={keep} data-replay={replay?.phase} lang="zh-CN">
+    <span className="ws2-voice-marks" data-keep={keep} data-replay={replay?.phase} lang="zh-CN"
+      style={{ '--drop-after': `${DROP_AFTER_MS}ms` } as CSSProperties}>
       <span>
-        <Tip label={keep === 'kept' ? '已存下，点一下取消' : '存下这句语音'} side="top">
+        <Tip label={KEEP_TIP[keep]} side="top">
           <button type="button" className="ws2-keep" aria-label="存下这句语音" aria-pressed={keep === 'kept'}
             aria-busy={keep === 'keeping'} disabled={disabled || keep === 'keeping'} onClick={onKeep}>
             <svg width="11" height="15" viewBox="0 0 11 15" aria-hidden="true">
