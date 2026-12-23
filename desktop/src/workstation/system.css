@@ -596,7 +596,7 @@
 .ws2-backups .ver { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .06em; color: var(--ws-ink-3); }
 .ws2-backups .acts { display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
 /* restoring is offered on every row, quietly; deleting shows only on the row you point at */
-.ws2-backups .acts .ws2-m-link { opacity: .6; transition: opacity .12s, color .15s, text-decoration-color .15s; }
+.ws2-backups .acts .ws2-m-link { opacity: .9; transition: opacity .12s, color .15s, text-decoration-color .15s; }
 .ws2-backups .acts .ws2-m-link.is-danger { opacity: 0; }
 .ws2-backups li:is(:hover, :focus-within) .acts .ws2-m-link { opacity: 1; }
 .ws2-backups .tag { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .2em; color: var(--ws-ink-3); }

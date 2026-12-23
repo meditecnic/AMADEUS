@@ -410,7 +410,7 @@
 .sl-msg.backend-status-banner { font-family: var(--mono); font-size: 12px; letter-spacing: .14em; }
 .sl-msg.backend-status-banner i { animation: sl-blink 1s steps(2) infinite; }
 .sl-msg.is-error { color: var(--err-ink); animation: sl-msg-in .26s var(--ease-out) both; }
-.sl-msg.is-note { font-size: clamp(14px, .9vw, 16px); color: var(--ink-3); }
+.sl-msg.is-note { font-size: clamp(14px, .9vw, 16px); }
 .sl-msg.sl-forgot-hint { line-height: 1.55; letter-spacing: .04em; }
 .sl-msg.is-error i { background: var(--err); }
 @keyframes sl-msg-in { from { opacity: 0; transform: translateY(-4px); } }

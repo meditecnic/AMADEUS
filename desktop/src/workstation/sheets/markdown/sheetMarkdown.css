@@ -79,7 +79,11 @@
 
 /* ---------- tables: cells may carry bold, links and `code` ---------- */
 
-.ws2 .ws2-md [data-streamdown='table-wrapper'], .ws2 .ws2-md div:has(> .ws2-md-table) { overflow-x: auto; }
+.ws2 .ws2-md [data-streamdown='table-wrapper'], .ws2 .ws2-md div:has(> .ws2-md-table) {
+  overflow-x: auto; animation: ws2-md-more linear both; animation-timeline: scroll(self inline);
+}
+/* A table that goes on to the right fades there, so a figure cut in the middle does not read as a whole one. */
+@keyframes ws2-md-more { 0%, 98% { mask-image: linear-gradient(to right, #000 calc(100% - 48px), transparent); } 99%, 100% { mask-image: none; } }
 .ws2 .ws2-md-table { border-collapse: collapse; min-width: 100%; font-family: var(--ws-sans); font-size: 12.5px; line-height: 1.5; color: var(--ws-ink-2); }
 .ws2 .ws2-md-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--ws-line); }
 .ws2 .ws2-md-table :is(th, td):first-child { padding-left: 2px; }
