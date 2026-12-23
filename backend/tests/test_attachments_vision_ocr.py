@@ -21,6 +21,7 @@ from app.main import app
 from app.services import backups
 from app.services.provider_adapters import GeminiAdapter, OpenAIResponsesAdapter
 from app.services.provider_runtime import deepseek_service
+from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_END
 from tests.contract_validator import validate_http_response, validate_ws_frame
 
 ORIGIN = {"host": "localhost", "origin": "http://localhost:1420"}
@@ -517,6 +518,7 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
                 for m in user_msgs
             ]
             assert sum(image_part_counts) == 3
+            assert all(ATTACHMENT_DATA_END in m["content"][0]["text"] for m in user_msgs if isinstance(m["content"], list))
             assert image_part_counts[0] == 0
             assert "shot-0.png" in str(user_msgs[0]["content"])
             assert not any("image_url" in json.dumps(m) for m in fourth_messages if m["role"] == "system")
@@ -658,6 +660,8 @@ def test_ocr_text_is_user_data_counted_once_and_searches_nothing_by_itself(
         assert 'name="file"' in ocr_requests[0]["body"]
 
         first_req = chat_requests[0]
+        asked = next(m["content"] for m in first_req["messages"] if m["role"] == "user")
+        assert asked.index("MARS_DIESEL_42") < asked.index(ATTACHMENT_DATA_END), "whose wish counts is said after the material"
         system_blob = "\n".join(str(m.get("content", "")) for m in first_req["messages"] if m["role"] == "system")
         user_blob = "\n".join(str(m.get("content", "")) for m in first_req["messages"] if m["role"] == "user")
         assert injected_ocr not in system_blob
