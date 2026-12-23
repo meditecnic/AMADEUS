@@ -38,8 +38,13 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
+/** A recording deleted is gone for good, so a ribbon taken off can be put back for this long before that happens. */
+export const DROP_AFTER_MS = 8_000;
+/** Ids taken off a line and not deleted yet: listed nowhere. */
+const leaving = new Set<string>();
+
 export const listKeptVoices = async (shelf: VoiceShelf, signal?: AbortSignal) => (
-  (await call<{ items: KeptVoice[] }>(keptVoicePath(shelf), { signal })).items
+  (await call<{ items: KeptVoice[] }>(keptVoicePath(shelf), { signal })).items.filter((item) => !leaving.has(item.id))
 );
 export const removeKeptVoice = (shelf: VoiceShelf, id: string) => (
   call(keptVoicePath(shelf, `/${encodeURIComponent(id)}`), { method: 'DELETE' })
@@ -50,7 +55,8 @@ export const keptVoiceAudio = async (shelf: VoiceShelf, id: string, signal?: Abo
 
 const lineKey = (conversationId: string, messageId: number) => `${conversationId}:${messageId}`;
 
-export type KeepState = 'open' | 'keeping' | 'kept';
+/** `leaving`: just taken off, and pressing again puts it back. */
+export type KeepState = 'open' | 'keeping' | 'kept' | 'leaving';
 
 /** Which lines of this worldline are kept, for the ribbon at the end of each. `paused` holds the reading while the
  *  page is locked or another page may be changing the list; it is read again when that ends. */
@@ -60,11 +66,18 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
 }) {
   const [kept, setKept] = useState<ReadonlyMap<string, string>>(() => new Map());
   const [keeping, setKeeping] = useState<ReadonlySet<string>>(() => new Set());
+  const [dropping, setDropping] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const dropsRef = useRef(new Map<string, { timer: number; drop: () => void }>());
   const shelfKey = `${sessionId}:${worldline}`;
   const shelfRef = useRef(shelfKey);
   shelfRef.current = shelfKey;
 
   useEffect(() => { setKept(new Map()); setKeeping(new Set()); }, [shelfKey]);
+
+  useEffect(() => {
+    const drops = dropsRef.current;
+    return () => drops.forEach(({ timer, drop }) => { window.clearTimeout(timer); drop(); });
+  }, []);
 
   useEffect(() => {
     if (paused) return undefined;
@@ -85,14 +98,32 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
       if (voiceId) next.set(key, voiceId); else next.delete(key);
       return next;
     });
+    const settle = (voiceId: string) => {
+      window.clearTimeout(dropsRef.current.get(voiceId)?.timer);
+      dropsRef.current.delete(voiceId);
+      setDropping((current) => { const next = new Map(current); next.delete(key); return next; });
+    };
+    const taken = dropping.get(key);
+    if (taken) {
+      settle(taken);
+      leaving.delete(taken);
+      put(taken);
+      return;
+    }
     if (id) {
+      const drop = () => {
+        settle(id);
+        removeKeptVoice(shelf, id).catch((error: KeptVoiceError) => {
+          leaving.delete(id);
+          if (!here() || error.code === 'saved_voice_not_found') return;
+          put(id);
+          onError(error.code, 'drop');
+        });
+      };
       put(null);
-      try { await removeKeptVoice(shelf, id); } catch (error) {
-        const code = (error as KeptVoiceError).code;
-        if (!here() || code === 'saved_voice_not_found') return;
-        put(id);
-        onError(code, 'drop');
-      }
+      leaving.add(id);
+      setDropping((current) => new Map(current).set(key, id));
+      dropsRef.current.set(id, { drop, timer: window.setTimeout(drop, DROP_AFTER_MS) });
       return;
     }
     setKeeping((current) => new Set(current).add(key));
@@ -106,11 +137,11 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
     } finally {
       setKeeping((current) => { const next = new Set(current); next.delete(key); return next; });
     }
-  }, [kept, onError, sessionId, shelfKey, worldline]);
+  }, [dropping, kept, onError, sessionId, shelfKey, worldline]);
 
   const stateOf = (conversationId: string, messageId: number): KeepState => {
     const key = lineKey(conversationId, messageId);
-    return keeping.has(key) ? 'keeping' : kept.has(key) ? 'kept' : 'open';
+    return keeping.has(key) ? 'keeping' : dropping.has(key) ? 'leaving' : kept.has(key) ? 'kept' : 'open';
   };
   return { stateOf, toggle };
 }

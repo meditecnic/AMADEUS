@@ -172,7 +172,7 @@
 .ws2 .ws2-voice-marks button:focus-visible { outline: 1px solid var(--ws-line-2); outline-offset: -1px; }
 .ws2-line:is(:hover, :focus-within) .ws2-voice-marks button,
 .ws2 .ws2-voice-marks[data-heard] .ws2-hear,
-.ws2 .ws2-voice-marks:is([data-keep='kept'], [data-keep='keeping']) .ws2-keep { opacity: 1; }
+.ws2 .ws2-voice-marks:is([data-keep='kept'], [data-keep='keeping'], [data-keep='leaving']) .ws2-keep { opacity: 1; }
 .ws2-voice-marks svg { overflow: visible; }
 .ws2-hear path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
 .ws2-voice-marks[data-heard] .ws2-hear path { fill: currentColor; }
@@ -181,6 +181,9 @@
 .ws2-keep .fill { fill: var(--ws-accent); transform: scaleY(0); transform-origin: 0 0; transition: transform .24s var(--ease-main); }
 .ws2-voice-marks[data-keep='kept'] .fill { transform: none; }
 .ws2 .ws2-voice-marks[data-keep='kept'] .ws2-keep { color: var(--ws-accent); }
+/* taken off: the ribbon runs out while it can still be put back */
+.ws2-voice-marks[data-keep='leaving'] .fill { opacity: .42; animation: ws2-ribbon-out var(--drop-after) linear both; }
+@keyframes ws2-ribbon-out { from { transform: none; } to { transform: scaleY(0); } }
 @media (hover: none) { .ws2 .ws2-voice-marks button { opacity: .7; } }
 
 /* Quiet status lines among the replies. */
@@ -200,6 +203,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ws2-msg-menu, .ws2 .ws2-msg-more { transition: none; }
   .ws2-keep .fill { transition: none; }
+  .ws2-voice-marks[data-keep='leaving'] .fill { animation: none; transform: none; }
 }
 
 .ws2 .ws2-to-latest {
