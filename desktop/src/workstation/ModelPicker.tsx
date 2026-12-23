@@ -5,6 +5,7 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useExitPresence } from './useExitPresence';
 import { Tip } from './Tip';
 import { AbilityGlyph } from './composer/glyphs';
+import { isChatModel } from './providerCatalog';
 import './modelDeck.css';
 
 /** Options past this index enter together, so a long catalog finishes its cascade promptly. */
@@ -117,13 +118,16 @@ export function ModelPicker({
   const browsed = conns.find((conn) => conn.id === browseId)!;
   const browseIndex = conns.indexOf(browsed);
 
+  const visibleModels = (conn: Conn) => conn.models.filter(
+    (option) => isChatModel(option.value) || (conn.current && option.value === value),
+  );
   const q = query.trim().toLocaleLowerCase();
   const matches = (option: PickerOption) => option.label.toLocaleLowerCase().includes(q) || option.value.toLocaleLowerCase().includes(q);
   const rows = useMemo<Row[]>(() => (q
     ? conns.filter((conn) => !conn.needsKey).flatMap((conn) => conn.models.filter(matches).map((option) => ({ conn, option })))
-    : browsed.models.map((option) => ({ conn: browsed, option }))
+    : visibleModels(browsed).map((option) => ({ conn: browsed, option }))
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ), [q, conns, browsed]);
+  ), [q, conns, browsed, value]);
   const shown = rows[Math.min(active, rows.length - 1)];
   const optionId = (i: number) => `${listId}-o${i}`;
 
@@ -141,7 +145,7 @@ export function ModelPicker({
   };
   useEffect(() => {
     if (!open) return undefined;
-    const selected = Math.max(0, options.findIndex((option) => option.value === value));
+    const selected = Math.max(0, visibleModels(conns[0]).findIndex((option) => option.value === value));
     setActive(selected);
     // The picker sits inside the clipped `.ws2` root; a plain focus() would scroll that root.
     searchRef.current?.focus({ preventScroll: true });
@@ -178,7 +182,7 @@ export function ModelPicker({
     setBrowse(next.id);
     setQuery('');
     setTyped(true);
-    setActive(Math.max(0, next.current ? next.models.findIndex((option) => option.value === value) : 0));
+    setActive(Math.max(0, next.current ? visibleModels(next).findIndex((option) => option.value === value) : 0));
   };
   const choose = (row: Row | undefined) => {
     if (!row || row.option.disabled || row.conn.locked || row.conn.needsKey) return;
