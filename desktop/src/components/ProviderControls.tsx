@@ -1,3 +1,4 @@
+import { serviceName } from '../workstation/capabilities';
 import React from 'react';
 import { ModelPicker } from '../workstation/ModelPicker';
 import { ProviderMark } from '../workstation/ProviderMark';
@@ -259,7 +260,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
     : thinkingOptions;
   const toggleOnly = thinkingOptions.length === 2 && thinkingOptions[0].value === 'disabled'
     && thinkingOptions[1].value === 'enabled';
-  const activeSourceLabel = activeProvider?.display_name || activeProviderId;
+  const activeSourceLabel = activeProvider?.display_name || serviceName(activeProviderId);
   const activeSourceName = activeProvider?.enabled === false
     ? `${activeSourceLabel}（已停用/不可用）`
     : activeSourceLabel;
@@ -340,7 +341,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
               .filter((provider) => provider.id !== activeProviderId && provider.enabled !== false)
               .map((provider) => ({
                 id: provider.id,
-                name: provider.display_name || provider.id,
+                name: provider.display_name || serviceName(provider.id),
                 model: provider.default_model_capability?.display_name || provider.default_model,
                 mark: <ProviderMark provider={provider} />,
                 needsKey: provider.credential_required && !provider.configured,

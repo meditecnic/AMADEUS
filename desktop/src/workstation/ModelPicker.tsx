@@ -5,6 +5,7 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useExitPresence } from './useExitPresence';
 import { Tip } from './Tip';
 import { AbilityGlyph } from './composer/glyphs';
+import { isChatModel } from './providerCatalog';
 import './modelDeck.css';
 
 /** Options past this index enter together, so a long catalog finishes its cascade promptly. */
@@ -112,7 +113,8 @@ export function ModelPicker({
     ...otherSources.filter((source) => source.needsKey && (onNeedsKey || onSource)).map((source) => ({
       id: source.id, name: source.name, mark: source.mark, current: false, needsKey: true, locked: false, models: [],
     })),
-  ], [sourceId, sourceName, sourceMark, options, otherSources, onSource, onNeedsKey]);
+  ].map((conn) => ({ ...conn, models: conn.models.filter((option) => isChatModel(option.value)) })),
+  [sourceId, sourceName, sourceMark, options, otherSources, onSource, onNeedsKey]);
   const browseId = conns.some((conn) => conn.id === browse) ? browse : conns[0].id;
   const browsed = conns.find((conn) => conn.id === browseId)!;
   const browseIndex = conns.indexOf(browsed);
@@ -141,7 +143,7 @@ export function ModelPicker({
   };
   useEffect(() => {
     if (!open) return undefined;
-    const selected = Math.max(0, options.findIndex((option) => option.value === value));
+    const selected = Math.max(0, conns[0].models.findIndex((option) => option.value === value));
     setActive(selected);
     // The picker sits inside the clipped `.ws2` root; a plain focus() would scroll that root.
     searchRef.current?.focus({ preventScroll: true });

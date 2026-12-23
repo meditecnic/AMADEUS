@@ -5,6 +5,18 @@ import { ModelPicker } from './ModelPicker';
 afterEach(cleanup);
 
 describe('ModelPicker', () => {
+  it('omits non-chat models on both the current and other connections', () => {
+    render(<ModelPicker value="chat" sourceName="甲" onChange={vi.fn()} onSource={vi.fn()}
+      options={[{ value: 'chat', label: '聊天' }, { value: 'text-embedding-3-small', label: '向量' }]}
+      otherSources={[{ id: 'b', name: '乙', models: [{ value: 'whisper-1', label: '语音识别' }] }]}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(screen.getByRole('option', { name: '聊天' })).toBeVisible();
+    expect(screen.queryByRole('option', { name: '向量' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '乙' }));
+    expect(screen.queryByRole('option', { name: '语音识别' })).toBeNull();
+  });
+
   it('follows an async provider switch instead of stranding an open picker on the now-keyless previous provider', () => {
     const onSource = vi.fn();
     const onChange = vi.fn();

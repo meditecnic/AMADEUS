@@ -122,6 +122,8 @@ export function connectError(failure: unknown, step?: 'save' | 'list' | 'check')
     return { title: '读不到模型列表', fix: '服务商回了一个看不懂的错误。检查服务地址，稍后再试。' };
   }
   switch (code) {
+    case 'connection_exists':
+      return { title: '这个接入已存在', fix: '换个名称，或在原接入里点「更换」修改密钥。' };
     case 'address_unreachable':
       return { title: '连不上这个地址', fix: '检查服务地址是否写对（通常以 /v1 结尾）、网络或代理是否通畅；本机服务要先开着。' };
     case 'rate_limited':

@@ -19,7 +19,7 @@ import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
 import { SettingsOverlay } from '../workstation/SettingsOverlay';
-import { refreshCapabilities } from '../workstation/capabilities';
+import { refreshCapabilities, serviceName } from '../workstation/capabilities';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
@@ -1131,7 +1131,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           retryCount={retryCount}
           retryMax={retry?.max ?? 5}
           needsApiKey={providerRuntime.needsApiKey}
-          activeProviderLabel={providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}
+          activeProviderLabel={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           onOpenConnections={openConnectionsAt}
           onReconnect={reconnect}
         />
@@ -1141,7 +1141,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           dataRelocation={dataRelocation}
           onRelocationChange={setDataRelocation}
           providerGone={providerRuntime.providerGone}
-          activeProviderDisplayName={providerRuntime.activeProvider?.display_name}
+          activeProviderDisplayName={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           activeProviderId={providerRuntime.activeProviderId}
           reconnectStopped={reconnectStopped}
           reconnecting={reconnecting}
