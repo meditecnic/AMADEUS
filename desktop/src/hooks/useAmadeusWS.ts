@@ -161,6 +161,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     onRejected?: () => void;
     cancelled?: true;
   } | null>(null);
+  const speechRef = useRef<{ turn_id: string; generation: number; conversation_id: string } | null>(null);
   const activeTurnIdRef = useRef<string>('');
   const tasksRef = useRef(new Map<string, {
     conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
@@ -379,6 +380,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
+    speechRef.current = null;
     voiceStoppedRef.current = false;
     audioDegradedV2Ref.current = null;
     keepUnsettled();
@@ -815,6 +817,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'turn.accepted': {
+            if (!msg.repeated) speechRef.current = null;
             const settled = unsettledRef.current.shift();
             const elsewhere = settled?.onScreen === false ? settled.line : null;
             if (elsewhere) hideLine(elsewhere.id);
@@ -916,6 +919,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (pendingWorldlineSwitchRef.current) break;
             if (paramsRef.current.pendingConversation
               && confirmedConversationEpochRef.current !== paramsRef.current.pendingConversation.requestEpoch) break;
+            speechRef.current = msg;
             const task = tasksRef.current.get(msg.turn_id);
             if (task) task.started = true;
             watchedTaskRef.current = msg.turn_id;
@@ -963,12 +967,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'segment.audio':
             if (
-              msg.turn_id === activeTurnIdRef.current &&
-              msg.generation === activeGenerationRef.current &&
+              msg.turn_id === speechRef.current?.turn_id &&
+              msg.generation === speechRef.current.generation &&
+              msg.conversation_id === speechRef.current.conversation_id &&
               !voiceStoppedRef.current &&
               paramsRef.current.onAudioChunk && msg.data
             ) {
-              paramsRef.current.onAudioChunk(msg.segment_id, msg.data);
+              paramsRef.current.onAudioChunk(msg.segment_id, msg.data, {
+                conversationId: msg.conversation_id, turnId: msg.turn_id, ja: msg.ja,
+              });
             }
             break;
 
@@ -1542,6 +1549,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   ), [messages, leavingHere]);
 
   const stopVoice = useCallback(() => {
+    speechRef.current = null;
     voiceStoppedRef.current = true;
     setIsSynthesizing(false);
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
@@ -1563,6 +1571,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
+    speechRef.current = null;
     voiceStoppedRef.current = true;
     // Keep partial content, but end streaming immediately so the bubble
     // never stays live when the ACK is ignored.
@@ -1805,6 +1814,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     activeTurnIdRef.current = '';
     activeGenerationRef.current = -1;
     activeConversationIdRef.current = null;
+    speechRef.current = null;
     voiceStoppedRef.current = true;
     clearConversationSwitchTimeout();
     pendingConversationSwitchRef.current = null;

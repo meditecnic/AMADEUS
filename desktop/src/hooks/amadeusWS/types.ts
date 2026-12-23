@@ -40,7 +40,7 @@ export interface UseAmadeusWSParams {
   identityMode?: IdentityMode;
   /** Slice B: app-level self-mode call name (empty = unset); resent on every auth. */
   selfName?: string;
-  onAudioChunk?: (sentenceId: number, base64Data: string) => void;
+  onAudioChunk?: (sentenceId: number, base64Data: string, source?: { conversationId: string; turnId: string; ja?: string }) => void;
   onAudioDegraded?: (reason: string) => void;
   onSessionReady?: (details: {
     conversationMode?: 'draft' | 'history';

@@ -943,7 +943,7 @@ describe('useAmadeusWS', () => {
     });
 
     expect(onAudioChunk).toHaveBeenCalledTimes(1);
-    expect(onAudioChunk).toHaveBeenCalledWith(0, 'YXVkaW8tYmVmb3Jl');
+    expect(onAudioChunk).toHaveBeenCalledWith(0, 'YXVkaW8tYmVmb3Jl', expect.objectContaining({ turnId: 't' }));
     expect(onAudioChunk).not.toHaveBeenCalledWith(1, 'YXVkaW8tbGF0ZQ==');
     unmount();
   });
@@ -978,7 +978,7 @@ describe('useAmadeusWS', () => {
     });
 
     expect(onAudioChunk).toHaveBeenCalledTimes(1);
-    expect(onAudioChunk).toHaveBeenCalledWith(0, 'bmV3LXR1cm4=');
+    expect(onAudioChunk).toHaveBeenCalledWith(0, 'bmV3LXR1cm4=', expect.anything());
     expect(onAudioChunk).not.toHaveBeenCalledWith(0, 'bGF0ZS1vbGQ=');
     unmount();
   });

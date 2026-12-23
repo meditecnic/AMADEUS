@@ -342,7 +342,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       const blank = line.scope;
       markMaterializing(blank);
       const created = await createConversation(defaultIdentityModeRef.current, {
-        deferPlaybackStop: true,
         onCreated: (conversationId) => {
           line.scope = `${line.worldline}:${conversationId}`;
           markMaterializing(blank, line.scope);
@@ -447,7 +446,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     };
 
     const announceSend = () => {
-      if (isPlaying) {
+      if (isPlaying || hasActiveOrPendingPlayback()) {
         stopPlayerOnly();
         stopVoice();
       }

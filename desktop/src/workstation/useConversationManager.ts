@@ -81,7 +81,7 @@ export type ConversationCreateResult =
       entered: Promise<boolean>;
     };
 
-export type ConversationEntryOptions = { reuseEmpty?: boolean; deferPlaybackStop?: boolean; onCreated?: (conversationId: string) => void };
+export type ConversationEntryOptions = { reuseEmpty?: boolean; onCreated?: (conversationId: string) => void };
 
 export interface ConversationManagerBridge {
   status: WSStatus;
@@ -104,6 +104,7 @@ export interface ConversationManagerBridge {
   resetToDraft?: () => void;
   hydrateMessageIds?: (rows: ReadonlyArray<HistoryMessageRow>, reconcile?: boolean) => void;
   invalidatePendingRuntime: () => void;
+  speakingConversationId?: string;
   stopAllPlayback: () => void;
   stopPlayerOnly: () => void;
   cancelPendingScroll: () => void;
@@ -413,7 +414,6 @@ export function useConversationManager({
     conversation: ConversationSummary,
     history: Message[],
     requestEpoch: number,
-    options: ConversationEntryOptions = {},
   ) => {
     if (requestEpoch !== conversationEpochRef.current || worldline !== latestWorldlineRef.current) {
       return Promise.resolve(false);
@@ -432,7 +432,6 @@ export function useConversationManager({
     const entered = new Promise<boolean>((resolve) => { pendingEntryRef.current = { epoch: requestEpoch, resolve }; });
     pendingConversationRef.current = target;
     setPendingConversation(target);
-    if (!options.deferPlaybackStop) bridge.stopPlayerOnly();
     target.switchDispatched = bridge.switchConversation(
       conversation.id,
       history,
@@ -488,7 +487,6 @@ export function useConversationManager({
     const epoch = beginConversationEntry();
     let failedStatus: number | null = null;
     try {
-      bridgeRef.current.stopAllPlayback();
       const isCurrent = () => workstationMountedRef.current && epoch === conversationEpochRef.current
         && worldline === latestWorldlineRef.current;
       const response = await readHistory(
@@ -572,7 +570,7 @@ export function useConversationManager({
       }
       const created = displayConversation(await response.json() as ConversationSummary);
       options.onCreated?.(created.id);
-      const entered = enterConversation(created, [], epoch, options);
+      const entered = enterConversation(created, [], epoch);
       scheduleConversationRefresh();
       return { status: 'created', conversation: created, requestEpoch: epoch, entered };
     } catch (error) {
@@ -706,11 +704,11 @@ export function useConversationManager({
       setConversations((current) => current.filter((row) => row.id !== conversation.id));
       setDeleteTarget(null);
       if (pendingConversationRef.current?.conversationId === conversation.id) abandonConversationEntry();
+      if (bridgeRef.current.speakingConversationId === conversation.id) bridgeRef.current.stopAllPlayback();
       if (wasActive) {
         abandonConversationEntry(false);
         const live = bridgeRef.current;
         if (cancelTurnAtClick) live.cancelTurn();
-        live.stopPlayerOnly();
         live.cancelPendingScroll();
         live.clearLocalSend();
         setActiveConversationId(null);

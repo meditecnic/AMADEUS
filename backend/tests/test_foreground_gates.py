@@ -1687,13 +1687,13 @@ def test_a2_queued_turn_that_starts_while_the_switch_prepares_loses_the_front_at
         second.finish.set()
         chat.expect("turn.history_saved", turn_id=queued["task_id"])
         late = [f["type"] for f in chat.since(after) if f.get("turn_id") == queued["task_id"]]
-        assert late == ["turn.history_saved"]
+        assert late == ["segment.audio", "segment.audio", "turn.history_saved"]
         assert switched["generation"] > 0
     assert users(env, b) == ["D の質問", "B の質問"]
 
 
 @pytest.mark.parametrize("release", ["before_finalize", "after_finalize"])
-def test_a3_reply_released_around_the_switch_finalize_is_not_delivered(env, release):
+def test_a3_only_audio_continues_around_switch_finalize(env, release):
     from app.routers import chat_ws
     from app.services import chat_sessions
 
@@ -1716,8 +1716,10 @@ def test_a3_reply_released_around_the_switch_finalize_is_not_delivered(env, rele
         held.finish.set()
         chat.expect("turn.history_saved", turn_id=accepted["task_id"])
         gate.open()
-        assert turn_frames(chat.frames, accepted["task_id"]) == ["turn.started", "turn.history_saved"]
-        assert env.tts.await_count == voices
+        assert turn_frames(chat.frames, accepted["task_id"]) == [
+            "turn.started", "segment.audio", "segment.audio", "turn.history_saved",
+        ]
+        assert env.tts.await_count == voices + 2
     assert users(env, b) == ["B の質問"]
 
 

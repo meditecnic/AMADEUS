@@ -236,6 +236,26 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     unmount();
   });
 
+  it('keeps only the original voice across a conversation switch until stopped', () => {
+    const onAudioChunk = vi.fn();
+    const { result, unmount } = renderHook(() => useAmadeusWS({ ...params, onAudioChunk }));
+    const socket = FakeWebSocket.instances[0];
+    const turn = { conversation_id: 'c', turn_id: 't', generation: 1 };
+    const audio = { ...turn, type: 'segment.audio', segment_id: 0, data: 'YQ==' };
+    act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
+    act(() => socket.emit({ type: 'turn.started', ...turn }));
+    act(() => { result.current.switchConversation('b', []); });
+    act(() => {
+      socket.emit({ ...audio, generation: 2 });
+      socket.emit(audio);
+      result.current.stopVoice();
+      socket.emit(audio);
+    });
+    expect(onAudioChunk).toHaveBeenCalledOnce();
+    unmount();
+  });
+
   it('drops late heartbeat/ready/audio after cancelTurn', () => {
     const onAudioChunk = vi.fn();
     const { result, unmount } = renderHook(() =>

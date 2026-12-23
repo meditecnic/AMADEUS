@@ -375,15 +375,14 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     fireEvent.click(screen.getByRole('menuitem', { name }));
   }
 
-  it('keeps foreground playback intact when a cached replay is requested', async () => {
+  it('stops the current voice when a cached replay is requested', async () => {
     wsMock.isPlaying = true;
     await mountSelected();
     wsMock.stopAll.mockClear();
     openAction('a1', '重播');
-    expect(await screen.findByTestId('message-action-toast')).toHaveTextContent('等这轮结束后再重播');
-    expect(wsMock.stopAll).not.toHaveBeenCalled();
-    expect(wsMock.playBase64).not.toHaveBeenCalled();
-    expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/replay?'))).toBe(false);
+    await waitFor(() => expect(wsMock.playBase64).toHaveBeenCalledOnce());
+    expect(wsMock.stopAll).toHaveBeenCalled();
+    expect(wsMock.stopVoice).toHaveBeenCalled();
   });
 
   it.each(['stop', 'new turn'])('discards a loading replay after %s', async (source) => {
@@ -399,6 +398,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     });
     openAction('a1', '重播');
     const bar = await screen.findByTestId('replay-status-bar');
+    wsMock.stopAll.mockClear();
     if (source === 'stop') {
       wsMock.isPlaying = true;
       fireEvent.click(within(bar).getByRole('button', { name: '停止' }));
@@ -412,7 +412,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     expect(screen.queryByTestId('replay-status-bar')).not.toBeInTheDocument();
   });
 
-  it('clears replay after the final segment fails and protects subsequent foreground audio', async () => {
+  it('clears replay after the final segment fails and can replace subsequent foreground audio', async () => {
     await mountSelected();
     openAction('a1', '重播');
     await waitFor(() => expect(screen.getByTestId('replay-status-bar')).toHaveTextContent('正在重播'));
@@ -424,9 +424,8 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     wsMock.isPlaying = true;
     wsMock.stopAll.mockClear();
     openAction('a1', '重播');
-    expect(await screen.findByTestId('message-action-toast')).toHaveTextContent('等这轮结束后再重播');
-    expect(wsMock.playBase64).toHaveBeenCalledOnce();
-    expect(wsMock.stopAll).not.toHaveBeenCalled();
+    await waitFor(() => expect(wsMock.playBase64).toHaveBeenCalledTimes(2));
+    expect(wsMock.stopAll).toHaveBeenCalled();
   });
 
   function delayHistory(count: number) {

@@ -1363,6 +1363,7 @@ class SegmentPipeline:
                             "segment.audio",
                             segment_id=current_segment.id,
                             data=current_audio,
+                            ja=current_segment.text,
                             emotion=current_segment.emotion,
                         )
                     )
