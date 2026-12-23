@@ -395,7 +395,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       const sealed = state(name, client).sealedConversations;
       if (method === 'GET') {
         const query = url.searchParams.get('query')?.trim().toLowerCase();
-        if (!query) return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
+        if (!query) {
+          return ok(rows.filter(row => sealed.get(row.id) !== 'delete').sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned)).map(summary));
+        }
         return ok(rows.flatMap(row => {
           if (sealed.has(row.id)) return [];
           const hit = [...row.messages].reverse()
