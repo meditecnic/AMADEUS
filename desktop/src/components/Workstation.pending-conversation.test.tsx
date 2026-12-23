@@ -140,6 +140,8 @@ const failedHistory = new Set<string>();
 const statusHistory = new Map<string, number>();
 const heldHistory = new Map<string, Promise<void>>();
 let heldProviders: Promise<void> | null = null;
+let heldSearch: Promise<void> | null = null;
+let refreshSearchSnippet = '旧匹配结果。';
 let flashThinkingControl: Record<string, unknown> | null = null;
 
 beforeEach(() => {
@@ -153,7 +155,7 @@ beforeEach(() => {
   FakeWebSocket.instances = []; rows = [oldRow]; httpDown = false; postCount = 0; historyCount = 0; patchCount = 0; deleteCount = 0;
   FakeWebSocket.autoReady = true; FakeWebSocket.autoSwitch = true; FakeWebSocket.autoRuntime = true; afterPost = null; missingHistory.clear();
   failedHistory.clear(); heldHistory.clear(); statusHistory.clear(); playback.playing = false;
-  heldProviders = null; flashThinkingControl = null;
+  heldProviders = null; heldSearch = null; refreshSearchSnippet = '旧匹配结果。'; flashThinkingControl = null;
   listQueryCount = 0; assistantHistory = null; historyByConversation.clear(); wireHistory.clear();
   vi.stubGlobal('WebSocket', FakeWebSocket);
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
@@ -208,6 +210,17 @@ beforeEach(() => {
       ],
     });
     if (url.startsWith('/api/conversations?')) {
+      if (new URL(url, 'http://localhost').searchParams.get('query') === '早班') {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        return json([{ ...oldRow, match_snippet: '赶早班车。' }]);
+      }
+      if (new URL(url, 'http://localhost').searchParams.get('query') === '车站') {
+        return json([{ ...oldRow, match_snippet: '明天在车站见。' }]);
+      }
+      if (new URL(url, 'http://localhost').searchParams.get('query') === '回信') {
+        if (heldSearch) await heldSearch;
+        return json([{ ...oldRow, match_snippet: refreshSearchSnippet }]);
+      }
       listQueryCount++;
       return json(url.includes('worldline=beta') ? [] : rows);
     }
@@ -256,6 +269,47 @@ async function recover() {
   if (FakeWebSocket.autoReady) expect(screen.getByLabelText('输入消息')).toBeEnabled();
   return socket;
 }
+
+it('finds dialogue beyond the title and clears its excerpt without changing the open conversation', async () => {
+  await startOld(false);
+  const search = screen.getByLabelText('搜索会话');
+  fireEvent.change(search, { target: { value: '早班' } });
+  await flush(260);
+  fireEvent.change(search, { target: { value: '车站' } });
+  await flush(800);
+  expect(screen.queryByText('赶早班车。')).toBeNull();
+  expect(screen.getByText('明天在车站见。')).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('清除搜索'));
+  expect(screen.queryByText('明天在车站见。')).toBeNull();
+  expect(active()).toBe('old');
+});
+
+it('keeps prior search results visible while refreshing the same query after a conversation list update', async () => {
+  await startOld(false);
+  const search = screen.getByLabelText('搜索会话');
+  fireEvent.change(search, { target: { value: '回信' } });
+  await flush(260);
+  expect(screen.getByText('旧匹配结果。')).toBeInTheDocument();
+
+  let releaseRefresh!: () => void;
+  heldSearch = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+  refreshSearchSnippet = '新匹配结果。';
+  rows = [{ ...oldRow, last_active_at: '2026-10-23T00:05:00Z' }];
+  const listsBefore = listQueryCount;
+  act(() => {
+    latest().emit({ type: 'turn.completed', conversation_id: 'old', turn_id: 'reply', generation: 2 });
+  });
+  await flush(300);
+  expect(listQueryCount).toBeGreaterThan(listsBefore);
+  await flush(200);
+  expect(screen.getByText('旧匹配结果。')).toBeInTheDocument();
+  expect(screen.queryByText('正在搜索…')).toBeNull();
+
+  releaseRefresh();
+  await flush(50);
+  expect(screen.getByText('新匹配结果。')).toBeInTheDocument();
+  expect(screen.queryByText('旧匹配结果。')).toBeNull();
+});
 
 it('A regression: a successful offline create must become the target after reconnect', async () => {
   await startOld();

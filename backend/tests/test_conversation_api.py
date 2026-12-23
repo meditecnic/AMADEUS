@@ -8,6 +8,49 @@ def _session(prefix: str) -> str:
     return f"{prefix}-{uuid4()}"
 
 
+def test_search_returns_one_excerpt_of_visible_dialogue(app_client):
+    import asyncio
+
+    from app.models import save_message
+
+    sid = _session("search")
+    params = {"session_id": sid, "worldline": "steins_gate"}
+    cid = app_client.post("/api/conversations", json={**params, "title": "机票"}).json()["id"]
+    for role, text in [("user", "旧的 50%_off"), ("assistant", "前" * 100 + "新票 50%_OFF" + "后" * 100),
+                       ("system", "秘密 50%_off"), ("tool", "秘密工具")]:
+        asyncio.run(save_message(sid, role, text, conversation_id=cid))
+
+    def search(query, **scope):
+        return app_client.get("/api/conversations", params={**params, **scope, "query": query}).json()
+
+    hits = search(" 50%_off ")
+    assert [row["id"] for row in hits] == [cid]
+    assert "新票 50%_OFF" in hits[0]["match_snippet"]
+    assert len(hits[0]["match_snippet"]) < 90
+    assert search("秘密") == search("50%o") == []
+    assert not search("新票", worldline="beta") and not search("新票", session_id=_session("other"))
+    assert "match_snippet" not in search("机票")[0]
+    asyncio.run(save_message(sid, "assistant", "[EMO:neutral] 明日は晴れ", conversation_id=cid, translation="明天晴天"))
+    assert search("晴れ")[0]["match_snippet"] == "明日は晴れ"
+    assert search("晴天")[0]["match_snippet"] == "明天晴天"
+    assert search("neutral") == []
+    assert "match_snippet" not in search("")[0]
+
+
+def test_search_hides_conversations_while_clearing(app_client):
+    from app.services.conversation_slots import registry
+
+    sid = _session("clearing")
+    cid = app_client.post("/api/conversations", json={"session_id": sid, "title": "隐藏"}).json()["id"]
+    slot = registry.slot("steins_gate", sid, cid)
+    for reason in ("erasure:forget:test", "erasure:delete:test"):
+        slot.seals.add(reason)
+        try:
+            assert app_client.get("/api/conversations", params={"session_id": sid, "query": "隐藏"}).json() == []
+        finally:
+            slot.seals.discard(reason)
+
+
 def test_conversation_crud_search_pin_and_model_selection(app_client):
     session_id = _session("conversation-crud")
     created = app_client.post(
