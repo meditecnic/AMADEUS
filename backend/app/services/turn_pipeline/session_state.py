@@ -247,9 +247,9 @@ def _extract_last_assistant_emotion(
     allowed: set[str],
 ) -> str:
     for msg in reversed(history):
-        if msg.get("role") != "assistant":
-            continue
         content = str(msg.get("content") or "").lstrip()
+        if msg.get("role") != "assistant" or not content:
+            continue
         match = EMO_TAG_PATTERN.match(content)
         if not match:
             return "neutral"

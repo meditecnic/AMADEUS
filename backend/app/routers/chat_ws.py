@@ -701,6 +701,8 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     continue
                 active = turn_queue.active()
                 pending = turn_queue.cancel_pending_start() if active is None else None
+                if active is not None:
+                    active.stopped_by_user = True
                 if active is not None and active.state.active_segment_pipeline is not None:
                     await active.state.active_segment_pipeline.cancel(reason="user_turn_cancel")
                 if pending is not None:

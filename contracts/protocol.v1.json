@@ -221,6 +221,20 @@
       },
       "additionalProperties": true
     },
+    "reply_ending": {
+      "type": "object",
+      "description": "Why a reply is not whole, or why there is none. A reply that finished has no ending. The client says it in words and offers what to do next; she never does.",
+      "required": ["reason"],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": ["stopped", "interrupted", "length", "cut", "timeout", "unreachable", "no_key", "key_rejected", "balance", "rate_limited", "too_long", "refused", "no_images", "model_missing", "provider_down", "provider_error", "attachment", "empty", "failed"],
+          "description": "stopped: turn.cancel. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app."
+        },
+        "detail": { "type": "string", "minLength": 1, "description": "The provider's own words, shortened, without keys or URL parameters." }
+      },
+      "additionalProperties": false
+    },
     "history_message": {
       "type": "object",
       "required": ["id", "role", "content"],
@@ -233,6 +247,7 @@
         "created_at": { "type": ["string", "null"] },
         "turn_id": { "type": ["string", "null"] },
         "revision": { "type": ["integer", "null"] },
+        "ending": { "$ref": "#/definitions/reply_ending" },
         "attachments": {
           "type": "array",
           "items": { "$ref": "#/definitions/attachment" }
@@ -696,7 +711,7 @@
   },
   "websockets": {
     "/ws/chat": {
-      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. chat.send.conversation_id must equal the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message) and the current foreground, otherwise send_conversation_mismatch. A send without conversation_id uses that confirmed target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled ends a task stopped or failed before its message was stored, including tasks that never started, and its reason says whether the text may be offered again; a task stopped or failed after its message was stored ends with turn.history_saved once its interruption notice is stored (if that notice still cannot be stored after a few attempts, an error{code: \"turn_failed\"} precedes the turn.history_saved), a task whose message write had an unknown outcome is settled by reading its stored rows, and a turn.completed the connection did not receive because the task left the foreground is replaced by turn.history_saved. turn.cancel and voice.stop act only on this connection's confirmed target; once that is no longer the foreground (for example after an HTTP worldline switch) they change nothing and answer error{code: \"turn_scope_mismatch\", recoverable: true}, and the client must be confirmed again. chat.send.voice_preview_id names a transcript /ws/voice sent on the same session_id (stt.final.preview_id); the text sent is whatever is in content, edited or not, and the preview's speech emotion is applied once, when that turn starts. An unknown or already used preview id is ignored and the message is sent as typed text. /ws/voice only transcribes: it never starts a turn and never changes emotion, the chat foreground or the durable selection.",
+      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. chat.send.conversation_id must equal the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message) and the current foreground, otherwise send_conversation_mismatch. A send without conversation_id uses that confirmed target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled ends a task stopped or failed before its message was stored, including tasks that never started, and its reason says whether the text may be offered again; a task stopped or failed after its message was stored ends with turn.history_saved{ending} once the sentences already sent as segment.ready are stored as the reply, with that ending and an empty content when there were none (if they still cannot be stored after a few attempts, an error{code: \"turn_failed\"} precedes the turn.history_saved); a reply the provider broke off after some words is finished with them and ends with turn.completed{ending}. No error frame accompanies either: error is for a turn whose message was not stored, a task whose message write had an unknown outcome is settled by reading its stored rows, and a turn.completed the connection did not receive because the task left the foreground is replaced by turn.history_saved. turn.cancel and voice.stop act only on this connection's confirmed target; once that is no longer the foreground (for example after an HTTP worldline switch) they change nothing and answer error{code: \"turn_scope_mismatch\", recoverable: true}, and the client must be confirmed again. chat.send.voice_preview_id names a transcript /ws/voice sent on the same session_id (stt.final.preview_id); the text sent is whatever is in content, edited or not, and the preview's speech emotion is applied once, when that turn starts. An unknown or already used preview id is ignored and the message is sent as typed text. /ws/voice only transcribes: it never starts a turn and never changes emotion, the chat foreground or the durable selection.",
       "query_params": {
         "session_id": { "type": "string", "required": false, "default": "default" }
       },
@@ -1150,6 +1165,7 @@
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 1 },
             "segment_count": { "type": "integer", "minimum": 0 },
+            "ending": { "$ref": "#/definitions/reply_ending" },
             "sheets": {
               "type": "array",
               "items": { "$ref": "#/definitions/sheet" }
@@ -1166,6 +1182,7 @@
             "conversation_id": { "type": ["string", "null"] },
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 0 },
+            "ending": { "$ref": "#/definitions/reply_ending" },
             "reason": {
               "type": "string",
               "enum": ["stopped", "withdrawn", "erased", "failed"],
@@ -1182,7 +1199,8 @@
             "type": { "type": "string", "const": "turn.history_saved" },
             "conversation_id": { "type": "string", "minLength": 1 },
             "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 }
+            "generation": { "type": "integer", "minimum": 1 },
+            "ending": { "$ref": "#/definitions/reply_ending" }
           },
           "additionalProperties": false
         },
@@ -3445,7 +3463,7 @@
         "method": "POST",
         "path": "/api/conversations/{conversation_id}/regenerate",
         "frontend_used": true,
-        "notes": "HTTP accepts regeneration without turn.accepted. The fresh task turn_id scopes turn.started, turn.history_saved (reload the conversation) or turn.cancelled (keep the old reply). The replacement row retains the original user turn_id for memory and attachment provenance.",
+        "notes": "HTTP accepts regeneration without turn.accepted. The fresh task turn_id scopes turn.started, turn.history_saved (reload the conversation) or turn.cancelled (keep the old reply; ending says why the new one failed, and an old reply without words now carries it too). The replacement row retains the original user turn_id for memory and attachment provenance.",
         "query": {
           "session_id": { "type": "string", "required": true },
           "worldline": { "$ref": "#/definitions/worldline", "required": false }

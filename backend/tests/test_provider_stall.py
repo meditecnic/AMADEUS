@@ -102,8 +102,9 @@ async def test_silent_stream_is_cancelled_and_closed(streaming_adapter, monkeypa
 ])
 async def test_data_lines_advance_budget_even_without_visible_text(streaming_adapter, line, monkeypatch):
     # The 0.15 s between data lines fits the 0.2 s budget; the whole stream does not.
+    ends = ['data: {"candidates":[{"finishReason":"STOP"}]}', "data: [DONE]"]
     with monkeypatch.context() as clock:
-        stream = ClockedSSE([line, ": keep-alive", ""] * 25, clock)
+        stream = ClockedSSE([line, ": keep-alive", ""] * 25 + ends, clock)
         await collect(streaming_adapter(stream))
     assert stream.closed
 

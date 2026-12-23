@@ -369,7 +369,7 @@ async def test_gemini_stream_maps_persona_roles_and_native_parts():
         return httpx.Response(
             200,
             text=(
-                'data: {"candidates":[{"content":{"parts":[{"text":"[EMO:neutral] データを確認したわ。"}]}}]}\n\n'
+                'data: {"candidates":[{"content":{"parts":[{"text":"[EMO:neutral] データを確認したわ。"}]},"finishReason":"STOP"}]}\n\n'
             ),
             headers={"content-type": "text/event-stream"},
         )
@@ -416,7 +416,7 @@ async def test_gemini_same_event_text_and_function_call_stay_one_chunk():
                 'data: {"candidates":[{"content":{"parts":['
                 '{"text":"前言"},'
                 '{"functionCall":{"name":"recall_memory","args":{"needs":["pet"]}}}'
-                ']}}]}\n\n'
+                ']},"finishReason":"STOP"}]}\n\n'
             ),
             headers={"content-type": "text/event-stream"},
         )

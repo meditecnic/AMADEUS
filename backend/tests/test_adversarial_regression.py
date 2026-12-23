@@ -353,8 +353,8 @@ def test_ws_leak_interception_retries_then_clean(app_client):
             assert not contains_leak(stored[-1]["content"])
 
 
-def test_ws_leak_fallback_when_retries_exhausted(app_client):
-    """连续 3 次都 leak 时走兜底：下发固定红莉栖式反驳句，绝不下发露馅原文。"""
+def test_ws_leak_leaves_an_empty_reply_when_retries_exhausted(app_client):
+    """连续 leak、重试用完时，露馅原文一个字都不下发，这一轮标成没有回复。"""
     mock_ds = _AlwaysLeakMock()
     mock_tts = MockTTSManager()
 
@@ -369,14 +369,12 @@ def test_ws_leak_fallback_when_retries_exhausted(app_client):
             while True:
                 r = websocket.receive_json()
                 responses.append(r)
-                if r.get("type") in {"turn.completed", "error"}:
+                if r.get("type") in {"turn.completed", "turn.history_saved", "error"}:
                     break
 
-            segments = [r for r in responses if r.get("type") == "segment.ready"]
-            joined = "".join(c["ja"] for c in segments)
-            assert not contains_leak(joined), f"兜底仍下发露馅: {joined}"
+            assert not [r for r in responses if r.get("type") == "segment.ready"]
             assert mock_ds.call_count == 2
-            assert "……今のはなし。もう一度言ってちょうだい。" in joined
+            assert responses[-1]["ending"] == {"reason": "empty"}
 
 
 def test_base_prompt_defines_user_as_okabe():

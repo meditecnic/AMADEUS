@@ -33,7 +33,6 @@ from foreground_gates import create_selected
 
 SG = "steins_gate"
 REPLY_JA = "そうですね、それは良いですね。"
-ABORTED_TURN_NOTICE = "この質問は途中で止まった"
 CHAT_LOGGER = "app.routers.chat_ws"
 
 
@@ -201,7 +200,7 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     original_save = models.save_message
 
     async def gated_save(session_id, role, content, *args, **kwargs):
-        if role == "assistant" and ABORTED_TURN_NOTICE in content:
+        if role == "assistant" and kwargs.get("ending"):
             running["notice"] = asyncio.current_task()
             await release.wait()
         return await original_save(session_id, role, content, *args, **kwargs)
@@ -244,8 +243,7 @@ async def test_aborted_turn_notice_is_held_when_the_shield_is_interrupted(
     rows = await models.get_recent_messages(
         session.session_id, worldline=SG, conversation_id=session.conversation_id
     )
-    assert [row["role"] for row in rows] == ["user", "assistant"], rows
-    assert ABORTED_TURN_NOTICE in rows[1]["content"]
+    assert [(row["role"], row["content"]) for row in rows] == [("user", user_msg), ("assistant", "")]
     assert session.history == rows
 
 
@@ -320,7 +318,7 @@ async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeyp
     original_save = models.save_message
 
     async def gated_save(session_id, role, content, *args, **kwargs):
-        if role == "assistant" and ABORTED_TURN_NOTICE in content:
+        if role == "assistant" and kwargs.get("ending"):
             running["notice"] = asyncio.current_task()
             await release_notice.wait()
             result = await original_save(session_id, role, content, *args, **kwargs)
@@ -383,7 +381,7 @@ async def test_follow_up_tasks_outlive_a_real_disconnect(isolated_store, monkeyp
             session_id, worldline=SG, conversation_id=session.conversation_id
         )
         assert [row["role"] for row in rows] == ["user", "assistant", "user", "assistant"], rows
-        assert ABORTED_TURN_NOTICE in rows[-1]["content"]
+        assert rows[-1]["ending"] == {"reason": "interrupted"}
     finally:
         release_notice.set()
         release_follow_ups.set()

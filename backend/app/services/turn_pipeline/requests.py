@@ -5,10 +5,12 @@ from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.services import sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.provider_adapters import ProviderRequestError
+from app.services.reply_ending import ReplyEnding, ending_of
 from app.services.turn_pipeline.attachments_context import (
     VISION_DEGRADED_NOTICE,
     build_attachment_history,
 )
+from app.services.turn_pipeline.model_request import PROVIDER_FAILURES, reply_broke_off
 from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
@@ -41,6 +43,7 @@ class TurnRequests:
         self.next_look = 0.0
         self.first_number: int | None = None
         self.tools = None
+        self.ending: ReplyEnding | None = None
         self.turn_record = None
         self.outbound = TurnOutbound(execute_tool_call, person=[
             str(row.get("content") or "") for row in turn.active_history if row.get("role") == "user"
@@ -86,10 +89,20 @@ class TurnRequests:
     async def generate(self):
         said, emotion, tagged = "", self.turn.session.last_assistant_emotion, False
         rounds = closing_rounds = 0
+        broke_off: list[ReplyEnding] = []
+        reply_broke_off.set(broke_off)
         while True:
             closing = rounds >= MAX_TOOL_ROUNDS or self.outbound.spent
             closing_rounds += closing
-            text, emotion, calls, found, message = await self.ask(emotion, closing)
+            try:
+                text, emotion, calls, found, message = await self.ask(emotion, closing)
+            except PROVIDER_FAILURES as exc:
+                last = self.turn.delivery.last_said()
+                if last is None:
+                    raise
+                # What she already said stands, and the reply ends there.
+                self.ending = ending_of(exc)
+                return said or last.text, last.emotion, tagged
             said, tagged = said + text, tagged or found
             if not calls or closing_rounds > CLOSING_RETRIES:
                 break
@@ -100,6 +113,10 @@ class TurnRequests:
             self.called.extend(await self.run_calls(message["tool_calls"]))
             rounds += 1
             await self.send_status()
+        if broke_off:
+            self.ending = broke_off[-1]
+        elif self.turn.delivery.unusable or not (text.strip() or self.turn.drawn):
+            self.ending = ReplyEnding("empty")
         return said, emotion, tagged
 
     async def ask(self, emotion, closing):

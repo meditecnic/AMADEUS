@@ -596,7 +596,7 @@ def _run_v2_turn(app_client, session_id: str, user_text: str, *, enable_tts: boo
         while True:
             frame = ws.receive_json()
             responses.append(frame)
-            if frame.get("type") in {"turn.completed", "error", "turn.cancelled"}:
+            if frame.get("type") in {"turn.completed", "turn.history_saved", "error", "turn.cancelled"}:
                 return responses
 
 
@@ -613,15 +613,13 @@ def _last_persisted_assistant(app_client, session_id: str) -> str:
 
 
 def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client):
-    # 1. Chinese input + incident garbage -> visible recovery, never persists garbage
+    # 1. Chinese input + incident garbage -> nothing of it is shown or persisted, and the reply says it is empty
     sid1 = f"lang-collapse-{uuid.uuid4().hex[:8]}"
     with pipeline_patch("deepseek_service", _SequencedStreamProvider([f"[EMO:neutral] {INCIDENT_GARBAGE_TAIL}"])), pipeline_patch("tts_manager", _SilentTTSManager()):
         r1 = _run_v2_turn(app_client, sid1, "你好，实验还要继续吗？")
-    assert r1[-1]["type"] == "turn.completed"
-    vis1 = "".join(f.get("ja", "") for f in r1 if f.get("type") == "segment.ready")
-    assert ("日本語の応答を正しく生成できなかった" in vis1 or "もう一度試して" in vis1) and "嫌身無等業" not in vis1
-    persisted1 = _last_persisted_assistant(app_client, sid1)
-    assert ("日本語の応答を正しく生成できなかった" in persisted1 or "もう一度試して" in persisted1) and "嫌身無等業" not in persisted1
+    assert (r1[-1]["type"], r1[-1]["ending"]) == ("turn.history_saved", {"reason": "empty"})
+    assert not [f for f in r1 if f.get("type") == "segment.ready"]
+    assert _last_persisted_assistant(app_client, sid1) == ""
 
     # 2. Natural code-switch publishes in 1 pass without failure copy
     sid2 = f"code-switch-ok-{uuid.uuid4().hex[:8]}"
@@ -662,13 +660,10 @@ def test_v2_ws_publication_recovery_code_switch_renderer_and_collapse(app_client
     execute_tool = AsyncMock(return_value="must not run")
     with pipeline_patch("deepseek_service", p4), pipeline_patch("tts_manager", tts4), pipeline_patch("execute_tool_call", execute_tool):
         r4 = _run_v2_turn(app_client, sid4, "能给我讲个笑话吗", enable_tts=True)
-    assert r4[-1]["type"] == "turn.completed" and p4.call_count == 3
+    assert r4[-1]["ending"] == {"reason": "empty"} and p4.call_count == 3
     execute_tool.assert_not_awaited()
-    vis4 = "".join(f.get("ja", "") for f in r4 if f.get("type") == "segment.ready")
-    assert "笑话" not in vis4 and "日本語の応答を正しく生成できなかった" in vis4
-    assert tts4.texts and all("笑话" not in t for t in tts4.texts)
-    persisted4 = _last_persisted_assistant(app_client, sid4)
-    assert "笑话" not in persisted4 and "日本語の応答を正しく生成できなかった" in persisted4
+    assert not [f for f in r4 if f.get("type") == "segment.ready"] and not tts4.texts
+    assert _last_persisted_assistant(app_client, sid4) == ""
 
     # 5. Safe JA prefix + Chinese tail renders tail cleanly
     class _PrefixThenChinese:

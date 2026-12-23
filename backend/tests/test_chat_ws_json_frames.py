@@ -216,7 +216,7 @@ def test_blank_system_prompt_does_not_drop_inflight_reply(app_client, monkeypatc
             params={"session_id": sid, "worldline": "steins_gate"},
         ).json()
         assert any("頼んでない" in r["content"] for r in rows if r["role"] == "assistant")
-        assert not any("途中で止まった" in r["content"] for r in rows)
+        assert not any("ending" in r for r in rows)
     finally:
         provider.release.set()
 

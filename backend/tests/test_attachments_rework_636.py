@@ -207,8 +207,8 @@ def test_rule2_no_ocr_without_a_deepseek_key_and_no_history_image_for_a_text_onl
                 "content": "读一下这份 PDF",
                 "attachment_ids": [pdf_id],
             })
-            frames = _ws_recv_until(ws, {"error", "turn.completed"})
-            assert [f["code"] for f in frames if f["type"] == "error"] == ["ocr_not_allowed"]
+            ending = _ws_recv_until(ws, {"turn.history_saved", "turn.completed"})[-1]["ending"]
+            assert ending["reason"] == "attachment" and ending["detail"]
         assert ocr_requests == []
         assert chat_requests == []
 
@@ -333,8 +333,8 @@ def test_rule3_ocr_called_at_most_once_never_retried_on_followup_and_overpage_st
                 "content": "读一下这份文件",
                 "attachment_ids": [pdf_id],
             })
-            first_frames = _ws_recv_until(ws, {"error", "turn.completed"})
-            assert any(f.get("type") == "error" and f.get("code") == "attachment_too_many_pages" for f in first_frames)
+            ending = _ws_recv_until(ws, {"turn.history_saved", "turn.completed"})[-1]["ending"]
+            assert ending["reason"] == "attachment" and "50" in ending["detail"]
 
             ws.send_json({
                 "type": "chat.send",
@@ -379,8 +379,7 @@ def test_rule3_ocr_called_at_most_once_never_retried_on_followup_and_overpage_st
                 "content": "看看这份",
                 "attachment_ids": [pdf2],
             })
-            err_frames = _ws_recv_until(ws, {"error", "turn.completed"})
-            assert any(f.get("type") == "error" for f in err_frames)
+            assert _ws_recv_until(ws, {"turn.history_saved", "turn.completed"})[-1]["ending"]["reason"] == "attachment"
 
             assert client.post("/api/providers/deepseek/credentials", json={"api_key": "sk-ds-added"}).status_code == 200
             ws.send_json({

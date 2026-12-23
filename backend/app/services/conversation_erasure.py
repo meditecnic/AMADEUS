@@ -153,11 +153,12 @@ async def replace_reply(turn, handed_over, progress):
         if [row[0] for row in rows] != [target.reply_id, target.user_id]:
             raise TruncateError("stale_message")
         await db.execute(
-            """INSERT INTO staged_replies(request_id,user_id,reply_id,content,translation,sheets,image_ids)
-               VALUES(?,?,?,?,?,?,?)""",
+            """INSERT INTO staged_replies(request_id,user_id,reply_id,content,translation,sheets,image_ids,ending)
+               VALUES(?,?,?,?,?,?,?,?)""",
             (request["request_id"], target.user_id, target.reply_id, turn.delivery.history_content,
              turn.delivery.history_translation or None, json.dumps(handed_over),
-             json.dumps(turn.current_image_ids)),
+             json.dumps(turn.current_image_ids),
+             turn.delivery.ending.as_json() if turn.delivery.ending else None),
         )
         await db.commit()
     finally:
@@ -630,10 +631,10 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
             if not staged or messages.rowcount != 1:
                 raise ErasurePending(request)
             inserted = await db.execute(
-                '''INSERT INTO messages(session_id,conversation_id,role,content,translation,turn_id,revision)
-                   SELECT session_id,conversation_id,'assistant',?,?,turn_id,revision FROM messages
+                '''INSERT INTO messages(session_id,conversation_id,role,content,translation,turn_id,revision,ending)
+                   SELECT session_id,conversation_id,'assistant',?,?,turn_id,revision,? FROM messages
                    WHERE id=? AND role='user' AND session_id=? AND conversation_id=?''',
-                (staged["content"], staged["translation"], staged["user_id"],
+                (staged["content"], staged["translation"], staged["ending"], staged["user_id"],
                  request["session_id"], request["conversation_id"]),
             )
             if inserted.rowcount != 1:

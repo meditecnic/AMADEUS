@@ -16,6 +16,7 @@ from app.services.provider_adapters import (
     iter_provider_lines,
     model_http_client,
 )
+from app.services.reply_ending import MissingKeyError, require_whole
 
 
 class DeepSeekTranslationError(RuntimeError):
@@ -145,7 +146,7 @@ class DeepSeekService(LLMInterface):
         """
         effective_api_key = api_key or self.api_key
         if not effective_api_key:
-            raise ValueError("DEEPSEEK_API_KEY is not configured.")
+            raise MissingKeyError("DEEPSEEK_API_KEY is not configured.")
 
         messages = build_stream_messages(
             self.build_persona_messages,
@@ -191,8 +192,9 @@ class DeepSeekService(LLMInterface):
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise ProviderRequestError("deepseek", response.status_code)
-                
+                    raise ProviderRequestError("deepseek", response.status_code, response.text, effective_api_key)
+
+                finish_reason = None
                 async for line in iter_provider_lines(response):
                     usage.started = True
                     if not line:
@@ -200,11 +202,17 @@ class DeepSeekService(LLMInterface):
                     if line.startswith("data: "):
                         data_str = line[6:]
                         if data_str.strip() == "[DONE]":
+                            finish_reason = finish_reason or "stop"
                             break
                         try:
                             chunk_data = json.loads(data_str)
                             usage.observe(chunk_data)
+                            if chunk_data.get("error"):
+                                raise ProviderRequestError(
+                                    "deepseek", response.status_code, data_str, effective_api_key,
+                                )
                             if "choices" in chunk_data and len(chunk_data["choices"]) > 0:
+                                finish_reason = chunk_data["choices"][0].get("finish_reason") or finish_reason
                                 delta = chunk_data["choices"][0].get("delta", {})
                                 content = chat_text(delta.get("content")) or None
                                 tool_calls = delta.get("tool_calls")
@@ -213,6 +221,8 @@ class DeepSeekService(LLMInterface):
                                     yield {"content": content, "tool_calls": tool_calls, **({"replay": replay} if replay else {})}
                         except json.JSONDecodeError:
                             continue
+                if not isolated:
+                    require_whole(finish_reason)
 
     async def compress_history(
         self,

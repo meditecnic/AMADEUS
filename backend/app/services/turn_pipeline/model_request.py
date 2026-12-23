@@ -1,6 +1,11 @@
 """One request to the chat model: what it says, how it fits the budget, and how its stream is opened."""
 
 import inspect
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from contextvars import ContextVar
+
+import httpx
 
 from app.agent_tools import (
     DRAW_SHEET_TOOL_NAME,
@@ -10,7 +15,9 @@ from app.agent_tools import (
 )
 from app.services.llm_interface import content_text, is_web_evidence
 from app.services.prompt_compiler import render_tail_reminder
+from app.services.provider_adapters import ProviderRequestError, ProviderStallError
 from app.services.provider_registry import ProviderSnapshot
+from app.services.reply_ending import ReplyCutOff, ReplyEnding, ending_of
 from app.services.sheets import DRAWN_HEADER
 from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_MARKER
 from app.services.turn_pipeline.log import logger
@@ -25,6 +32,11 @@ from app.services.turn_tool_orchestrator import (
     trim_request_history,
 )
 from app.services.web_outbound import WEB_TOOL_NAMES
+
+# What goes wrong at the provider's end once a request is on its way.
+PROVIDER_FAILURES = (ReplyCutOff, ProviderRequestError, ProviderStallError, httpx.TransportError)
+# Where the running turn wants to be told why its last answer stopped before it was whole.
+reply_broke_off: ContextVar[list[ReplyEnding] | None] = ContextVar("reply_broke_off", default=None)
 
 
 def _user_needs_japanese_reminder(history: list) -> bool:
@@ -134,4 +146,26 @@ def open_stream(provider, options: dict):
     parameters = inspect.signature(provider.get_chat_stream).parameters
     if not any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
         options = {name: value for name, value in options.items() if name in parameters}
-    return provider.get_chat_stream(**options)
+    stream = provider.get_chat_stream(**options)
+    broke_off = reply_broke_off.get()
+    if options.get("isolated") or broke_off is None:
+        return stream
+    broke_off.clear()
+    return _keep_what_came(stream, broke_off)
+
+
+async def _keep_what_came(stream, broke_off: list[ReplyEnding]) -> AsyncGenerator[dict]:
+    """A stream that breaks off after some words ends there, and `broke_off` says why; without words it raises."""
+    said = called = False
+    try:
+        async with aclosing(stream) as chunks:
+            async for chunk in chunks:
+                said = said or bool(chunk.get("content"))
+                called = called or bool(chunk.get("tool_calls"))
+                yield chunk
+    except PROVIDER_FAILURES as exc:
+        if called and isinstance(exc, ReplyCutOff):
+            return  # The turn goes on from the calls; one that is not whole is answered with an error.
+        if called or not said:
+            raise
+        broke_off.append(ending_of(exc))

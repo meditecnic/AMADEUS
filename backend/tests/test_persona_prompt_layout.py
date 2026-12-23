@@ -54,8 +54,10 @@ HISTORY = [
 CURRENT = "当前Z9：你觉得下一步先做哪个？"
 SSE = {
     "chat": 'data: {"choices":[{"delta":{"content":"[EMO:neutral] まずは温度からね。"}}]}\n\ndata: [DONE]\n\n',
-    "responses": 'data: {"type":"response.output_text.delta","delta":"[EMO:neutral] まずは温度からね。"}\n\n',
-    "gemini": 'data: {"candidates":[{"content":{"parts":[{"text":"[EMO:neutral] まずは温度からね。"}]}}]}\n\n',
+    "responses": 'data: {"type":"response.output_text.delta","delta":"[EMO:neutral] まずは温度からね。"}\n\n'
+                 'data: {"type":"response.completed"}\n\n',
+    "gemini": 'data: {"candidates":[{"content":{"parts":[{"text":"[EMO:neutral] まずは温度からね。"}]},'
+              '"finishReason":"STOP"}]}\n\n',
 }
 ADAPTERS = ("deepseek_service", "compatible_deepseek", "compatible_custom", "responses", "gemini")
 

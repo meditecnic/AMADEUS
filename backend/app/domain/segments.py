@@ -991,6 +991,7 @@ class SegmentPipeline:
         self._segment_tasks: set[asyncio.Task] = set()
         self._voice_tasks: set[asyncio.Task] = set()
         self._voice_stopped = False
+        self._sealed = False
         self._cancelled = False
         self._cancel_event_sent = False
         self._complete_event_sent = False
@@ -1005,6 +1006,11 @@ class SegmentPipeline:
     def has_translation_errors(self) -> bool:
         """Whether any committed segment exhausted its translation attempts."""
         return self._translation_error_count > 0
+
+    @property
+    def shown(self) -> int:
+        """How many sentences the client has been sent, from the first on."""
+        return self._next_text_id
 
     @property
     def voice_stopped(self) -> bool:
@@ -1107,10 +1113,14 @@ class SegmentPipeline:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def seal(self) -> None:
+        """Nothing more is shown from here on; cancel() still has to end the work under way."""
+        self._sealed = True
+
     async def cancel(self, *, reason: str | None = "user_turn_cancel") -> None:
         if self._cancelled:
             return
-        self._cancelled = True
+        self._cancelled = self._sealed = True
         tasks = [*self._segment_tasks, *self._voice_tasks]
         for task in tasks:
             task.cancel()
@@ -1231,10 +1241,10 @@ class SegmentPipeline:
         self, segment: Segment, translation: str, translation_error: str | None
     ) -> None:
         """Commit ordered text (segment.ready) without waiting for audio."""
-        if self._cancelled:
+        if self._sealed:
             return
         async with self._text_lock:
-            if self._cancelled:
+            if self._sealed:
                 return
             self._text_buffer[segment.id] = (segment, translation, translation_error)
             while self._next_text_id in self._text_buffer:
@@ -1265,10 +1275,10 @@ class SegmentPipeline:
         self, segment: Segment, audio: bytes | None, audio_error: str | None
     ) -> None:
         """Commit ordered audio on its own cursor; never blocks text."""
-        if self._cancelled:
+        if self._sealed:
             return
         async with self._audio_lock:
-            if self._cancelled:
+            if self._sealed:
                 return
             self._audio_buffer[segment.id] = (segment, audio, audio_error)
             while self._next_audio_id in self._audio_buffer:
