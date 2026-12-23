@@ -884,6 +884,16 @@ def test_ws_voice_all_contract_server_frames_emitted_and_validated(contract_clie
         _ws_send(ws, "/ws/voice", {"type": "voice.cancel"})
         assert _ws_recv(ws, "/ws/voice")["type"] == "voice.cancelled"
 
+        with monkeypatch.context() as local:
+            local.setattr(voice_ws.speech_service, "local_usable", lambda: True)
+            local.setattr(voice_ws.speech_service, "has_speech", AsyncMock(return_value=True))
+            local.setattr(voice_ws.speech_service, "preview_pcm", AsyncMock(return_value="红莉栖你好"))
+            ws.send_bytes(bytes(3 * 32000))
+            assert _ws_recv(ws, "/ws/voice") == {"type": "stt.partial", "content": "红莉栖你好"}
+            _ws_send(ws, "/ws/voice", {"type": "voice.commit"})
+            assert _ws_recv(ws, "/ws/voice")["type"] == "stt.status"
+            assert _ws_recv(ws, "/ws/voice")["type"] == "stt.final"
+
         # A full utterance ends at stt.final with a preview id; nothing else follows.
         final = utterance(ws)
         assert final["type"] == "stt.final"
@@ -1029,6 +1039,20 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     )
     assert r.status_code == 200, r.text
     _assert_http(r, "POST", "/api/conversations/{conversation_id}/messages/{message_id}/replay", observed_http)
+
+    scope = {"session_id": "http-contract", "worldline": "steins_gate"}
+    query = dict(scope, conversation_id=conv_id, message_id=assistant_msg_id)
+    saved = _assert_http(app_client.post("/api/saved-voices", params=query), "POST", "/api/saved-voices", observed_http)
+    assert saved["source"] == "original"
+    assert app_client.post("/api/saved-voices", params=query).json() == saved
+    listing = _assert_http(app_client.get("/api/saved-voices", params=query), "GET", "/api/saved-voices", observed_http)
+    assert listing == {"count": 1, "items": [saved]}
+    url = f"/api/saved-voices/{saved['id']}"
+    audio = _assert_http(app_client.get(url + "/audio", params=scope), "GET",
+                         "/api/saved-voices/{voice_id}/audio", observed_http)
+    assert audio["segments"] == r.json()["segments"]
+    _assert_http(app_client.delete(url, params=scope), "DELETE", "/api/saved-voices/{voice_id}", observed_http)
+    assert app_client.get(url + "/audio", params=scope).status_code == 404
 
     import base64 as _b64
 
@@ -1197,7 +1221,7 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/search/settings", observed_http)
 
-    search_patch = {"order": ["tavily", "firecrawl", "tinyfish", "exa", "gemini_native"], "enabled": True}
+    search_patch = {"order": ["tavily", "firecrawl", "tinyfish", "exa"], "enabled": True}
     validate_http_request("PATCH", "/api/search/settings", search_patch)
     r = app_client.patch("/api/search/settings", json=search_patch)
     assert r.status_code == 200
@@ -1208,10 +1232,6 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
         r = app_client.patch("/api/search/settings", json=switch)
         assert r.status_code == 200
         _assert_http(r, "PATCH", "/api/search/settings")
-    r = app_client.patch("/api/search/settings", json={"model_native_paid_fallback": True})
-    assert r.status_code == 501
-    assert r.json()["detail"]["code"] == "not_open"
-    _assert_http(r, "PATCH", "/api/search/settings")
 
     search_cred = {"provider": "tavily", "api_key": "tvly-test-placeholder-0123456789012345"}
     validate_http_request("PUT", "/api/search/credential", search_cred)

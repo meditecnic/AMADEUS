@@ -78,6 +78,7 @@ function SystemMenuBase({
   children: ReactNode;
 }) {
   const cur = Math.max(0, MENU_SECTIONS.findIndex((s) => s.key === section));
+  const title = MENU_SECTIONS[cur];
   const menuRef = useRef<HTMLDivElement>(null);
   const navRef = useRef<HTMLElement>(null);
   const bodyRef = useRef<HTMLElement>(null);
@@ -114,6 +115,8 @@ function SystemMenuBase({
       visited: nextVisited,
     });
   }
+
+  const step = navState.switchedInOpen ? 45 : 70;
 
   useLayoutEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -208,14 +211,14 @@ function SystemMenuBase({
           </button>
         </nav>
         <section className="ws2-sys-body" ref={bodyRef} data-reduced-fade="transition">
-          <header>
+          <header
+            key={`${navState.openSeq}:${section}`}
+            className={navState.switchedInOpen ? 'is-turned' : undefined}
+            style={{ '--glyphs': title.zh.length, '--letters': title.en.length, '--step': `${step}ms` } as CSSProperties}
+          >
             <span className="no">{String(cur + 1).padStart(2, '0')}</span>
-            <h2>
-              {open && !navState.switchedInOpen
-                ? <DraftWord key={navState.openSeq} text={MENU_SECTIONS[cur].zh} step={25} />
-                : MENU_SECTIONS[cur].zh}
-            </h2>
-            <span className="en">{MENU_SECTIONS[cur].en}</span>
+            <h2>{open ? <DraftWord text={title.zh} step={step} /> : title.zh}</h2>
+            <span className="en">{title.en}</span>
           </header>
           <div
             className="ws2-sys-content"

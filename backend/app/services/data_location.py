@@ -75,14 +75,14 @@ def walk_files(root: Path, *, reject_links: bool = False):
 
 
 UsageCategory = Literal[
-    "conversations_memory", "attachments", "voice_models", "voice_cache", "speech_models",
+    "conversations_memory", "attachments", "voice_models", "voice_cache", "saved_voices", "speech_models",
     "embedding_models", "asset_pack", "pi_components", "logs", "backups", "other",
 ]
 
 
 def disk_usage() -> dict:
     category_keys: tuple[UsageCategory, ...] = (
-        "conversations_memory", "attachments", "voice_models", "voice_cache", "speech_models",
+        "conversations_memory", "attachments", "voice_models", "voice_cache", "saved_voices", "speech_models",
         "embedding_models", "asset_pack", "pi_components", "logs", "backups", "other",
     )
     categories: dict[UsageCategory, int] = dict.fromkeys(category_keys, 0)
@@ -97,6 +97,8 @@ def disk_usage() -> dict:
         category: UsageCategory
         if relative.name.endswith((".sqlite3", ".sqlite3-wal", ".sqlite3-shm", ".db", ".db-wal", ".db-shm")) and parts[0] != "backups":
             category = "conversations_memory"
+        elif parts[:2] == ("attachments", "saved_voices"):
+            category = "saved_voices"
         elif parts[:2] == ("models", "speech"):
             category = "speech_models"
         else:

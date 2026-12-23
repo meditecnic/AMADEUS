@@ -28,6 +28,45 @@ def _open_voice(env, stack):
     return voice
 
 
+def test_quiet_speech_can_be_previewed_when_short_packets_miss_vad(env):
+    from unittest.mock import AsyncMock
+
+    env.monkeypatch.setattr(speech_service, "local_usable", lambda: True)
+    env.monkeypatch.setattr(speech_service, "has_speech", AsyncMock(return_value=False))
+    env.monkeypatch.setattr(speech_service, "preview_pcm", AsyncMock(return_value="先说这一句"))
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice.session.send_bytes(b"\x98\x00\x68\xff" * 24000)
+        assert voice.expect("stt.partial", timeout=2)["content"] == "先说这一句"
+
+
+def test_slow_preview_cannot_overtake_commit_or_build_a_backlog(env):
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    async def slow(pcm, *_):
+        calls.append(len(pcm))
+        started.set()
+        await asyncio.to_thread(release.wait, 5)
+        return "unfinished"
+
+    env.monkeypatch.setattr(speech_service, "local_usable", lambda: True)
+    env.monkeypatch.setattr(speech_service, "preview_pcm", slow)
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice.session.send_bytes(b"\x00\x10" * 48000)
+        assert started.wait(3)
+        for _ in range(3):
+            voice.session.send_bytes(b"\x00\x10" * 48000)
+        voice.send({"type": "voice.commit"})
+        release.set()
+        voice.expect("stt.final")
+        voice.send({"type": "ping"})
+        voice.expect("pong")
+        assert calls == [96000]
+        assert not any(f["type"] == "stt.partial" for f in voice.frames)
+
+
 class _Server:
 
     def __init__(self):

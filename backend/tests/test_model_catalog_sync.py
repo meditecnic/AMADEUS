@@ -46,12 +46,12 @@ def test_ids_only_discovery_keeps_official_capabilities_and_separate_pro_pricing
         assert by_id["deepseek-v4-flash"]["lifecycle"] == "unavailable"
         assert by_id["deepseek-v4-flash"]["callable"] is False
         assert by_id["deepseek-v4-flash"]["id"] == "deepseek-v4-flash"
-        assert by_id["deepseek-v4-flash"]["compatibility_of"] == "deepseek-flash"
+        assert "compatibility_of" not in by_id["deepseek-v4-flash"]
         pro = by_id["deepseek-v4-pro"]
         assert pro["display_name"] == "DeepSeek-V4-Pro"
         assert pro["disclosed_version"] == "DeepSeek-V4-Pro-0813"
         assert pro["lifecycle"] == "stable" and pro["callable"]
-        assert pro["compatibility_of"] is None
+        assert "compatibility_of" not in pro
         assert (pro["context_window"], pro["max_output_tokens"]) == (1_048_576, 393_216)
         pricing = model_catalog.pricing_for("deepseek", "deepseek-v4-pro")
         assert pricing is not None
@@ -120,7 +120,7 @@ def test_custom_provider_does_not_receive_official_deepseek_alias_mapping():
         assert flash["thinking_control"] is None
         assert flash["disclosed_version"] is None
         assert flash["display_name"] == "deepseek-flash"
-        assert flash["compatibility_of"] is None
+        assert "compatibility_of" not in flash
         model_catalog.ensure_callable("custom", "deepseek-flash")
     finally:
         model_catalog.clear_discovery("custom")

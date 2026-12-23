@@ -87,6 +87,33 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     unmount();
   });
 
+  it.each(['conversation', 'worldline'])('a line accepted while already switching %s does not hold up the next screen', (kind) => {
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const socket = FakeWebSocket.instances[0];
+    act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
+    act(() => { result.current.sendChat('hello'); });
+    act(() => {
+      if (kind === 'conversation') result.current.switchConversation('other', []);
+      else result.current.switchWorldline('beta');
+    });
+    const { request_id } = JSON.parse(socket.sent[socket.sent.length - 1]);
+
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
+      socket.emit(kind === 'conversation'
+        ? { type: 'conversation.switched', request_id, conversation_id: 'other', worldline: 'steins_gate' }
+        : { type: 'worldline.switched', request_id, worldline: 'beta' });
+    });
+    expect(result.current.isThinking).toBe(false);
+    expect(result.current.isTurnActive).toBe(false);
+
+    act(() => { vi.advanceTimersByTime(31_000); });
+    expect(socket.closeCalled).toBe(false);
+    expect(result.current.messages).toEqual([]);
+    unmount();
+  });
+
   it('shows an interrupted turn after an earlier completed reply', () => {
     const { result, unmount } = renderHook(() => useAmadeusWS(params));
     const socket = FakeWebSocket.instances[0];
@@ -233,6 +260,26 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
       });
     });
     expect(onAudioDegraded).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
+  it('keeps only the original voice across a conversation switch until stopped', () => {
+    const onAudioChunk = vi.fn();
+    const { result, unmount } = renderHook(() => useAmadeusWS({ ...params, onAudioChunk }));
+    const socket = FakeWebSocket.instances[0];
+    const turn = { conversation_id: 'c', turn_id: 't', generation: 1 };
+    const audio = { ...turn, type: 'segment.audio', segment_id: 0, data: 'YQ==' };
+    act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
+    act(() => socket.emit({ type: 'turn.started', ...turn }));
+    act(() => { result.current.switchConversation('b', []); });
+    act(() => {
+      socket.emit({ ...audio, generation: 2 });
+      socket.emit(audio);
+      result.current.stopVoice();
+      socket.emit(audio);
+    });
+    expect(onAudioChunk).toHaveBeenCalledOnce();
     unmount();
   });
 

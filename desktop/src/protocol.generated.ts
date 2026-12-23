@@ -318,6 +318,7 @@ export interface ChatSegmentReady {
 
 export interface ChatSegmentAudio {
   type: 'segment.audio';
+  ja?: string;
   conversation_id: string;
   turn_id: string;
   generation: number;
@@ -508,6 +509,11 @@ export interface VoiceSttStatus {
   reason: 'vad_silence' | 'max_duration' | 'manual_commit';
 }
 
+export interface VoiceSttPartial {
+  type: 'stt.partial';
+  content: string;
+}
+
 export interface VoiceSttFinal {
   type: 'stt.final';
   content: string;
@@ -527,5 +533,6 @@ export type VoiceServerMessage =
   | VoiceDiscarded
   | VoiceCancelled
   | VoiceSttStatus
+  | VoiceSttPartial
   | VoiceSttFinal
   | VoicePong;

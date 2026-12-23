@@ -334,23 +334,3 @@ async def invalidate_memory_summaries(
     finally:
         await db.close()
     return epochs
-
-
-async def clear_session_data(session_id: str, worldline: str = "steins_gate", include_memories: bool = False):
-    wl = normalize_worldline(worldline)
-    db = await get_db(wl, "history")
-    try:
-        await db.execute("DELETE FROM messages WHERE session_id=?", (session_id,))
-        await db.execute("DELETE FROM memory_summaries WHERE session_id=?", (session_id,))
-        await db.commit()
-    finally:
-        await db.close()
-    if include_memories:
-        memory = await get_db(wl, "memory")
-        try:
-            await memory.execute("DELETE FROM episodic_memories WHERE session_id=?", (session_id,))
-            await memory.execute("DELETE FROM core_facts WHERE session_id=?", (session_id,))
-            await memory.execute("DELETE FROM emotion_states WHERE session_id=?", (session_id,))
-            await memory.commit()
-        finally:
-            await memory.close()

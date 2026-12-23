@@ -78,7 +78,6 @@ class ModelControl:
     options: tuple[tuple[str, str], ...]
     aliases: tuple[tuple[str, str], ...]
     disable_with_tools: bool = False
-    supports_chat_completions_tools: bool = True
 
     @property
     def values(self) -> frozenset[str]:
@@ -114,12 +113,10 @@ class CatalogModel:
     lifecycle: str
     context_window: int | None
     max_output_tokens: int | None
-    persona_certification: str
     thinking_control: ModelControl | None
     evidence: tuple[str, ...]
     disclosed_version: str | None = None
     compatibility_of: str | None = None
-    compatibility_scope: str | None = None
     preferred: bool = False
     pricing: dict[str, Any] | None = None
 
@@ -363,14 +360,12 @@ class ModelCatalog:
         compatibility_scope = raw.get("compatibility_scope")
         if compatibility_of is None and compatibility_scope is None:
             alias_of = None
-            alias_scope = None
         elif (
             isinstance(compatibility_of, str)
             and compatibility_of.strip()
             and compatibility_scope in _COMPATIBILITY_SCOPES
         ):
             alias_of = compatibility_of.strip()
-            alias_scope = str(compatibility_scope)
         else:
             raise ValueError("invalid compatibility alias fields")
         preferred = raw.get("preferred", False)
@@ -383,14 +378,10 @@ class ModelCatalog:
             lifecycle=lifecycle,
             context_window=context_window,
             max_output_tokens=max_output_tokens,
-            persona_certification=str(
-                raw.get("persona_certification") or "not_evaluated"
-            ),
             thinking_control=cls._parse_control(raw.get("thinking_control")),
             evidence=tuple(evidence),
             disclosed_version=version,
             compatibility_of=alias_of,
-            compatibility_scope=alias_scope,
             preferred=preferred,
             pricing=cls._parse_pricing(raw.get("pricing")),
         )
@@ -482,13 +473,10 @@ class ModelCatalog:
         source: str,
         context_window: int | None,
         max_output_tokens: int | None,
-        persona_certification: str,
         evidence: list[str],
         live: dict[str, Any],
         thinking_control: dict[str, Any] | None,
         disclosed_version: str | None = None,
-        compatibility_of: str | None = None,
-        compatibility_scope: str | None = None,
         preferred: bool = False,
     ) -> dict[str, Any]:
         return {
@@ -501,13 +489,10 @@ class ModelCatalog:
             "source": source,
             "context_window": context_window,
             "max_output_tokens": max_output_tokens,
-            "persona_certification": persona_certification,
             "evidence": evidence,
             "live_metadata": live,
             "thinking_control": thinking_control,
             "disclosed_version": disclosed_version,
-            "compatibility_of": compatibility_of,
-            "compatibility_scope": compatibility_scope,
             "preferred": preferred,
         }
 
@@ -534,13 +519,10 @@ class ModelCatalog:
                 "max_output_tokens",
                 model.max_output_tokens or (metadata.output if metadata else None),
             ),
-            persona_certification=model.persona_certification,
             evidence=list(model.evidence),
             live=live,
             thinking_control=control.public() if control is not None else None,
             disclosed_version=model.disclosed_version,
-            compatibility_of=model.compatibility_of,
-            compatibility_scope=model.compatibility_scope,
             preferred=model.preferred,
         ), pricing=deepcopy(model.pricing), **self._accepts(model.provider_id, model.id))
 
@@ -567,7 +549,6 @@ class ModelCatalog:
             source="dynamic",
             context_window=self._live_positive_int(live, "context_window", metadata.context if metadata else None),
             max_output_tokens=self._live_positive_int(live, "max_output_tokens", metadata.output if metadata else None),
-            persona_certification="not_evaluated",
             evidence=[],
             live=live,
             thinking_control=control.public() if control is not None else None,
@@ -662,16 +643,6 @@ class ModelCatalog:
         if provider_id == "gemini" and model is not None and model.compatibility_of:
             return model.compatibility_of
         return model_id
-
-    def uses_native_reasoning(
-        self, provider_id: str, model_id: str, base_url: str | None = None
-    ) -> bool:
-        control = self.control_for(provider_id, model_id, base_url)
-        return (
-            control is not None
-            and control.native
-            and control.request_mode != "gemini_thinking_level"
-        )
 
     def metadata_for(
         self, provider_id: str, model_id: str, base_url: str | None = None
@@ -784,7 +755,6 @@ class ModelCatalog:
                 vendor == "openai" and is_user_custom_provider(provider_id)
                 and request_id in _CHAT_TOOLS_WITHOUT_REASONING and "none" in levels
             ),
-            supports_chat_completions_tools=self.supports_tools(provider_id, model_id, base_url),
         )
 
     @staticmethod

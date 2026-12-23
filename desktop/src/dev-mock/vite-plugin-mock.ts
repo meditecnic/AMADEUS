@@ -131,14 +131,6 @@ export function devMockPlugin(): Plugin {
       server.httpServer.once('close', cleanup);
       server.middlewares.use(async (request, response, next) => {
         const url = new URL(request.url || '/', 'http://localhost');
-        if (url.pathname === '/__mock/status') {
-          try {
-            response.setHeader('Content-Type', 'text/html; charset=utf-8');
-            response.setHeader('Cache-Control', 'no-store');
-            response.end(await server.transformIndexHtml(url.pathname, '<!doctype html><html lang="zh-CN"><head><title>Silent status preview</title></head><body><div id="root"></div><script type="module" src="/src/dev-mock/status-preview.tsx"></script></body></html>'));
-          } catch (error) { next(error as Error); }
-          return;
-        }
         // The update check's stand-in (workstation/updates.ts): the version in tauri.conf.json, and what the scenario offers.
         if (url.pathname === '/__mock/update') {
           const offer = scenarios[selectScenario(url, request.headers.cookie || '')].update;

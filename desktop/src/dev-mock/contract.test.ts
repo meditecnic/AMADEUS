@@ -365,7 +365,7 @@ function exerciseScenario(
   }
   callRest('GET', '/api/search/settings', '/api/search/settings');
   callRest('PATCH', '/api/search/settings', '/api/search/settings', {
-    body: { order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'], keyless_fallback: false },
+    body: { order: ['firecrawl', 'tavily', 'tinyfish', 'exa'], keyless_fallback: false },
     validateRequest: true,
   });
   callRest('PUT', '/api/search/credential', '/api/search/credential', {
@@ -429,6 +429,13 @@ function exerciseScenario(
         '/api/conversations/{conversation_id}/messages/{message_id}/replay',
         `/api/conversations/${sampleConvId}/messages/${assistantMsg.id}/replay?${convQuery}`,
       );
+      const filter = `${convQuery}&conversation_id=${sampleConvId}&message_id=${assistantMsg.id}`;
+      const save = () => callRest('POST', '/api/saved-voices', `/api/saved-voices?${filter}`, { queryCoercions: { message_id: 'int' } });
+      const saved = save().body as Frame;
+      expect(save().body).toEqual(saved);
+      expect(callRest('GET', '/api/saved-voices', `/api/saved-voices?${filter}`, { queryCoercions: { message_id: 'int' } }).body).toEqual({ count: 1, items: [saved] });
+      callRest('GET', '/api/saved-voices/{voice_id}/audio', `/api/saved-voices/${saved.id}/audio?${convQuery}`);
+      callRest('DELETE', '/api/saved-voices/{voice_id}', `/api/saved-voices/${saved.id}?${convQuery}`);
     }
     if (scenarioName === 'rollback') {
       const socket = mock.connect(makeUrl('/ws/chat?session_id=contract-session', scenarioName), (frame) => {
@@ -952,6 +959,14 @@ describe('dev-mock /ws/voice and /api/voice/input', () => {
     expect(final.content).toBeTruthy();
     expect(final.preview_id).toEqual(expect.any(String));
 
+    mock.rest(new URL('/api/voice/input/model/download', BASE_URL), 'POST');
+    vi.advanceTimersByTime(2500);
+    const continuous = open();
+    send(continuous, { type: 'auth' });
+    continuous.audio(3 * second);
+    expect(frames.at(-1)?.type).toBe('stt.partial');
+    send(continuous, { type: 'voice.commit' });
+    expect(frames.at(-1)?.type).toBe('stt.final');
     for (const type of VOICE_S2C) expect(seen, type).toContain(type);
 
     const chat: Frame[] = [];
@@ -1161,31 +1176,28 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     };
     const initial = call('GET', '/api/search/settings');
     expect(initial.body).toMatchObject({
-      order: ['tinyfish', 'exa', 'tavily', 'firecrawl', 'gemini_native'],
+      order: ['tinyfish', 'exa', 'tavily', 'firecrawl'],
       configured: false,
       keyless_fallback: { enabled: false, scope: 'no_key_only' },
       deepseek_search_fallback: { enabled: false },
-      model_native_paid_fallback: { enabled: false },
     });
 
     const saved = call('PUT', '/api/search/credential', { provider: 'firecrawl', api_key: 'fc-key-1' });
     expect(saved.body).toMatchObject({ configured: true, providers: { firecrawl: { configured: true }, tavily: { configured: false } } });
 
     const reordered = call('PATCH', '/api/search/settings', {
-      order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'],
+      order: ['firecrawl', 'tavily', 'tinyfish', 'exa'],
     });
-    expect(reordered.body).toMatchObject({ order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'] });
+    expect(reordered.body).toMatchObject({ order: ['firecrawl', 'tavily', 'tinyfish', 'exa'] });
     expect(call('PATCH', '/api/search/settings', { order: ['firecrawl', 'tavily'] }).status).toBe(422);
 
     const removed = call('DELETE', '/api/search/credential?provider=firecrawl');
-    expect(removed.body).toMatchObject({ configured: false, order: ['firecrawl', 'tavily', 'tinyfish', 'exa', 'gemini_native'] });
+    expect(removed.body).toMatchObject({ configured: false, order: ['firecrawl', 'tavily', 'tinyfish', 'exa'] });
 
     expect(call('PUT', '/api/search/credential', { provider: 'exa', api_key: 'exa-key' }).body)
       .toMatchObject({ provider: 'exa', configured: true, providers: { exa: { search: { used_local: 0, quota: 1400 } } } });
     expect(call('PATCH', '/api/search/settings', { deepseek_search_fallback: true }).body)
       .toMatchObject({ deepseek_search_fallback: { enabled: true } });
-    const closed = call('PATCH', '/api/search/settings', { model_native_paid_fallback: true });
-    expect([closed.status, closed.body]).toEqual([501, { detail: { code: 'not_open' } }]);
     mock.dispose();
   });
 
@@ -1207,7 +1219,7 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     expect(switched).toMatchObject({ active_provider: 'firecrawl', provider: 'firecrawl' });
     expect(switched.order.indexOf('firecrawl')).toBeLessThan(switched.order.indexOf('tavily'));
     expect(call('PATCH', '/api/search/settings', {
-      order: ['tavily', 'firecrawl', 'tinyfish', 'exa', 'gemini_native'], active_provider: 'firecrawl',
+      order: ['tavily', 'firecrawl', 'tinyfish', 'exa'], active_provider: 'firecrawl',
     }).status).toBe(422);
     expect(call('DELETE', '/api/search/credential?provider=firecrawl').body)
       .toMatchObject({ provider: 'firecrawl', configured: false, active_provider: 'tavily' });

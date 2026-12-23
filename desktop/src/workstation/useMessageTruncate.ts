@@ -3,6 +3,7 @@ import { apiFetch } from '../apiBase';
 import type { ConversationSummary } from '../components/HistorySidebar';
 import type { HistoryMessageRow, UseAmadeusWSReturn } from '../hooks/useAmadeusWS';
 import type { AttachmentRecord } from './composer/attachmentApi';
+import { storedItem, toSentAttachment, type TrayItem } from './composer/tray';
 import {
   formatTruncateError,
   resolveTruncateFromHistory,
@@ -45,19 +46,39 @@ export interface UseMessageTruncateParams {
   applyTruncate?: UseAmadeusWSReturn['applyTruncate'];
   canSendChat?: UseAmadeusWSReturn['canSendChat'];
   sendChat: UseAmadeusWSReturn['sendChat'];
-  scrollTranscriptToLatest: () => void;
-  preserveEditDraft: (editedText: string, noticeText?: string, attachments?: readonly AttachmentRecord[]) => void;
+  /** Puts a sent line on the composer to be changed, on a page of its own beside the conversation's unsent draft. */
+  openEdit: (page: string, target: TruncateTarget) => void;
+  /** Takes it off again. `sent`: its files went out, so the server keeps them. */
+  closeEdit: (page: string, messageId: number, sent: boolean) => void;
+  restoreDraft: (page: string, text: string, items: readonly TrayItem[], notice: string) => void;
   canRead: (attachments: readonly AttachmentRecord[]) => boolean;
-  lockComposerHandoff: () => void;
+  /** The changed line went out. */
+  onEditSent: () => void;
+}
+
+/** A sent line as changed on the composer. */
+export interface LineEdit {
+  text: string;
+  /** What is on the tray: the line's own files (`sent`) and those added since. */
+  items: readonly TrayItem[];
+  voicePreviewId: string | null;
 }
 
 export interface MessageTruncateController {
   target: TruncateTarget | null;
   busy: boolean;
   error: string | null;
+  /** The line of the open conversation that is on the composer to be changed. */
+  editing: TruncateTarget | null;
+  /** Going back to a turn asks first; changing a line of yours puts it on the composer. */
   request: (target: TruncateTarget) => void;
-  confirm: (editedText?: string) => Promise<void>;
+  confirm: () => Promise<void>;
   cancel: () => void;
+  /** Sends the changed line. Only its own turn goes: at once. Later turns go with it: asks first. */
+  submitEdit: (edit: LineEdit) => Promise<void>;
+  cancelEdit: () => void;
+  /** The conversation is gone, and so is what was being changed in it. */
+  forgetPage: (page: string) => void;
 }
 
 export function useMessageTruncate({
@@ -89,39 +110,59 @@ export function useMessageTruncate({
   applyTruncate,
   canSendChat,
   sendChat,
-  scrollTranscriptToLatest,
-  preserveEditDraft,
+  openEdit,
+  closeEdit,
+  restoreDraft,
   canRead,
-  lockComposerHandoff,
+  onEditSent,
 }: UseMessageTruncateParams): MessageTruncateController {
   const [target, setTarget] = useState<TruncateTarget | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const failedEditDraftRef = useRef<string | null>(null);
+  const [edits, setEdits] = useState<Readonly<Record<string, TruncateTarget>>>({});
+  const askedEditRef = useRef<LineEdit | null>(null);
+  const pageKey = () => `${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`;
+  const editing = edits[pageKey()] ?? null;
 
-  const request = useCallback((nextTarget: TruncateTarget) => {
+  const endEdit = (page: string, sent: boolean) => {
+    const ending = edits[page];
+    if (!ending?.message.dbId) return;
+    closeEdit(page, ending.message.dbId, sent);
+    setEdits(({ [page]: _, ...rest }) => rest);
+  };
+
+  const request = (nextTarget: TruncateTarget) => {
     setError(null);
-    setTarget(nextTarget);
-  }, []);
+    if (nextTarget.mode === 'rollback') {
+      setTarget(nextTarget);
+      return;
+    }
+    const page = pageKey();
+    endEdit(page, false);
+    openEdit(page, nextTarget);
+    setEdits((current) => ({ ...current, [page]: nextTarget }));
+  };
 
   const cancel = useCallback(() => {
     if (busy) return;
-    const failedEdit = failedEditDraftRef.current;
-    failedEditDraftRef.current = null;
+    askedEditRef.current = null;
     setTarget(null);
     setError(null);
-    if (failedEdit) preserveEditDraft(failedEdit);
-  }, [busy, preserveEditDraft]);
+  }, [busy]);
 
-  const confirm = async (editedText?: string) => {
-    const currentTarget = target;
+  /** Runs one step against the open conversation; its failure is said in the dialog when one is open. */
+  const run = async (currentTarget: TruncateTarget, edit: LineEdit | null, asked: boolean) => {
     const convId = activeConversationIdRef.current;
-    if (!currentTarget || !convId || busy || relocating) return;
-    const edited = currentTarget.mode === 'edit' ? editedText ?? '' : null;
-    if (edited && isUserMessageTooLong(edited)) {
-      setError(`消息太长了，请分几次发（上限 ${MAX_USER_MESSAGE_LENGTH} 字）。`);
+    if (!convId || busy || relocating) return;
+    const fail = (text: string) => {
+      if (asked) setError(text);
+      else pushMessageNotice({ text, kind: 'error' });
+    };
+    if (edit && isUserMessageTooLong(edit.text)) {
+      fail(`消息太长了，请分几次发（上限 ${MAX_USER_MESSAGE_LENGTH} 字）。`);
       return;
     }
+    const page = pageKey();
     const entryEpoch = conversationEpochRef.current;
     const wl = latestWorldlineRef.current;
     const activeReplyBusy = (
@@ -131,16 +172,15 @@ export function useMessageTruncate({
       || queuedTurnsCount > 0
     );
     if (activeReplyBusy) {
-      if (edited !== null) failedEditDraftRef.current = edited;
-      setError(formatTruncateError('conversation_busy', queuedTurnsCount > 0));
+      fail(formatTruncateError('conversation_busy', queuedTurnsCount > 0));
       return;
     }
+    const added = edit?.items.filter((item) => !item.sent) ?? [];
     const closeAndReloadStale = () => {
-      failedEditDraftRef.current = null;
       setTarget(null);
-      if (edited !== null) {
-        preserveEditDraft(edited);
-        pushMessageNotice({ text: '对话内容刚刚有更新，改好的话已留在输入框里，请重新选择消息后再确认。', kind: 'info' });
+      if (edit) {
+        endEdit(page, true);
+        restoreDraft(page, edit.text, added, '对话内容刚刚有更新，改好的话已留在输入框里，请重新选择消息后再确认。');
       } else {
         pushMessageNotice({ text: '对话内容刚刚有更新，请重新选择消息后再确认。', kind: 'info' });
       }
@@ -159,8 +199,7 @@ export function useMessageTruncate({
         || latestWorldlineRef.current !== wl
       ) return;
       if (!rows) {
-        if (edited !== null) failedEditDraftRef.current = edited;
-        setError('回退对话时连接失败，请稍后再试。');
+        fail('回退对话时连接失败，请稍后再试。');
         return;
       }
       const verified = resolveTruncateFromHistory(rows, currentTarget);
@@ -168,14 +207,18 @@ export function useMessageTruncate({
         closeAndReloadStale();
         return;
       }
-      if (
+      if (edit && !asked && verified.deletedTurns > 1) {
+        askedEditRef.current = edit;
+        setTarget(verified);
+        return;
+      }
+      if (asked && (
         verified.deletedTurns !== currentTarget.deletedTurns
         || verified.fromMessageId !== currentTarget.fromMessageId
         || (verified.deletedAttachments ?? 0) !== (currentTarget.deletedAttachments ?? 0)
         || String(verified.keptAttachments ?? []) !== String(currentTarget.keptAttachments ?? [])
-      ) {
+      )) {
         if (hasInflightRefresh) hydrateMessageIds?.(rows, true);
-        if (edited !== null) failedEditDraftRef.current = edited;
         setTarget(verified);
         setError(formatTruncateError('conversation_changed'));
         return;
@@ -200,34 +243,35 @@ export function useMessageTruncate({
         await flagIfRelocating(response);
         const body = await response.json().catch(() => null);
         const code = body?.detail?.code as string | undefined;
-        if (code === 'conversation_changed') {
-          closeAndReloadStale();
-        } else {
-          if (edited !== null) failedEditDraftRef.current = edited;
-          setError(formatTruncateError(code, queuedTurnsCount > 0));
-        }
+        if (code === 'conversation_changed') closeAndReloadStale();
+        else fail(formatTruncateError(code, queuedTurnsCount > 0));
         return;
       }
-      const attachments: AttachmentRecord[] = kept.length
+      const copies: AttachmentRecord[] = kept.length
         ? (await response.json().catch(() => null))?.attachments ?? []
         : [];
-      failedEditDraftRef.current = null;
+      askedEditRef.current = null;
       messageHistoryReadRef.current += 1;
       applyTruncate?.(verified.fromMessageId);
       setTarget(null);
       setError(null);
       scheduleConversationRefresh();
+      const lineOnComposer = edits[page]?.message.dbId;
+      if (lineOnComposer && lineOnComposer >= verified.fromMessageId) endEdit(page, Boolean(edit));
 
-      if (edited !== null) {
-        const allHere = attachments.length === kept.length;
-        const restoreEditDraft = () => preserveEditDraft(
-          edited,
+      if (edit) {
+        const allHere = copies.length === kept.length;
+        const items = [...copies.map(storedItem), ...added];
+        const restoreEditDraft = () => restoreDraft(
+          page,
+          edit.text,
+          items,
           allHere
             ? '已回到这句之前，但消息未能发出，改好的话已留在输入框里。'
             : '已回到这句之前，但附件没有带过来。改好的话已留在输入框里，请重新添加附件再发。',
-          attachments,
         );
-        const attachmentIds = attachments.map((item) => item.id);
+        const attachments = items.map(toSentAttachment);
+        const attachmentIds = attachments.flatMap((item) => (item.id ? [item.id] : []));
         const readyToSend = (
           !conversationBusy
           && conversationReconnectEpoch === null
@@ -236,15 +280,16 @@ export function useMessageTruncate({
           && !providerGone
           && !relocating
           && allHere
-          && canRead(attachments)
-          && (!canSendChat || canSendChat(edited, attachmentIds))
+          && canRead(copies)
+          && (!canSendChat || canSendChat(edit.text, attachmentIds))
         );
+        const options = {
+          ...(attachments.length ? { attachmentIds, attachments } : {}),
+          ...(edit.voicePreviewId ? { voicePreviewId: edit.voicePreviewId } : {}),
+        };
         try {
-          if (readyToSend && sendChat(edited, undefined, () => {
-            if (activeConversationIdRef.current === convId) restoreEditDraft();
-          }, ...(attachments.length ? [{ attachmentIds, attachments }] : []))) {
-            scrollTranscriptToLatest();
-            lockComposerHandoff();
+          if (readyToSend && sendChat(edit.text, undefined, restoreEditDraft, ...(Object.keys(options).length ? [options] : []))) {
+            onEditSent();
             return;
           }
         } catch {
@@ -252,8 +297,7 @@ export function useMessageTruncate({
         restoreEditDraft();
       }
     } catch {
-      if (edited !== null) failedEditDraftRef.current = edited;
-      setError('回退对话时连接失败，请稍后再试。');
+      fail('回退对话时连接失败，请稍后再试。');
     } finally {
       setBusy(false);
     }
@@ -263,8 +307,16 @@ export function useMessageTruncate({
     target,
     busy,
     error,
+    editing,
     request,
-    confirm,
+    confirm: async () => { if (target) await run(target, askedEditRef.current, true); },
     cancel,
+    submitEdit: async (edit) => {
+      if (!editing) return;
+      const keptAttachments = edit.items.flatMap((item) => (item.sent && item.attachmentId ? [item.attachmentId] : []));
+      await run({ ...editing, keptAttachments }, edit, false);
+    },
+    cancelEdit: () => endEdit(pageKey(), false),
+    forgetPage: (page) => endEdit(page, false),
   };
 }

@@ -28,10 +28,12 @@ import {
   resolveUploadMime,
   uploadAttachment,
 } from './attachmentApi';
+import type { TruncateTarget } from '../MessageMenu';
+import type { LineEdit } from '../useMessageTruncate';
 import { Composer, type ComposerPreview } from './Composer';
 import { keepPreviews } from './sentPreviews';
-import { needsEyes, storedItem, toSentAttachment, uploadedItem, useComposerTray, type TrayItem } from './tray';
-import { useDraftStore } from './useDraftStore';
+import { needsEyes, sentItem, toSentAttachment, uploadedItem, useComposerTray, type TrayItem } from './tray';
+import { editScopeOf, useDraftStore } from './useDraftStore';
 import { joinSpoken } from './voice';
 import type { VoiceScope } from './VoiceCapture';
 
@@ -50,7 +52,7 @@ interface Outgoing {
 const parseScope = (scope: string): { worldline: string; conversationId: string | null } => {
   const sep = scope.indexOf(':');
   const worldline = scope.slice(0, sep);
-  const id = scope.slice(sep + 1);
+  const [id] = scope.slice(sep + 1).split('#');
   return { worldline, conversationId: id === 'draft' ? null : id };
 };
 
@@ -58,7 +60,10 @@ const idsOf = (items: readonly TrayItem[]) => items.flatMap((item) => (item.atta
 
 export interface WorkstationComposerHandle {
   fieldElement: () => HTMLTextAreaElement | null;
-  preserveDraft: (editedText: string, noticeText?: string, attachments?: readonly AttachmentRecord[]) => void;
+  openEdit: (page: string, target: TruncateTarget) => void;
+  closeEdit: (page: string, messageId: number, sent: boolean) => void;
+  /** Puts a line that could not go out back on its conversation's page. */
+  restoreDraft: (page: string, text: string, items: readonly TrayItem[], notice: string) => void;
   /** The model in use can read all of these. */
   canRead: (attachments: readonly AttachmentRecord[]) => boolean;
   stashUnsent: (scope: string, content: string) => void;
@@ -98,6 +103,11 @@ export interface WorkstationComposerProps {
   showLine: UseAmadeusWSReturn['showLine'];
   hideLine: UseAmadeusWSReturn['hideLine'];
   sendElsewhere: UseAmadeusWSReturn['sendElsewhere'];
+  /** The sent line on the composer to be changed. */
+  editing: TruncateTarget | null;
+  editBusy: boolean;
+  onSubmitEdit: (edit: LineEdit) => void;
+  onCancelEdit: () => void;
   createConversation: (mode: IdentityMode, options?: ConversationEntryOptions) => Promise<ConversationCreateResult>;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   onCancelTurn: () => void;
@@ -141,6 +151,10 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       showLine,
       hideLine,
       sendElsewhere,
+      editing,
+      editBusy,
+      onSubmitEdit,
+      onCancelEdit,
       createConversation,
       pushMessageNotice,
       onCancelTurn,
@@ -157,9 +171,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const draft = useDraftStore({
       worldline,
       activeConversationId,
+      editingId: editing?.message.dbId ?? null,
       entering,
       typingBlocked,
-      pushMessageNotice,
       onTooLongChange,
     });
 
@@ -239,15 +253,17 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const visionHint = capabilities.hint('vision');
 
     const uploadingCurrentScope = (uploadingByScope[draft.draftScopeKey] ?? 0) > 0;
-    const trayHeld = trayBlind || tray.reading || uploadingCurrentScope;
+    const trayHeld = trayBlind || tray.reading || uploadingCurrentScope || editBusy;
     const deletedScopesRef = useRef(new Set<string>());
 
     const defaultIdentityModeRef = useRef<IdentityMode>(normalizeIdentityMode(defaultIdentityMode));
     defaultIdentityModeRef.current = normalizeIdentityMode(defaultIdentityMode);
     const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
+    // A changed line is always taken, so that it can be told what it is waiting for.
+    const held = editing ? typingBlocked : submitBlocked;
     const sendKeyDisabled = stopMode
       ? relocating
-      : (submitBlocked || trayHeld || (!draft.inputText.trim() && !trayItems.length));
+      : (held || trayHeld || (!draft.inputText.trim() && !trayItems.length));
 
     useEffect(() => {
       if (sendKeyDisabled) sendKeyPressRef.current = null;
@@ -260,9 +276,30 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     useImperativeHandle(ref, () => ({
       fieldElement: () => draft.composerRef.current,
-      preserveDraft: (editedText, noticeText, attachments = []) => {
-        draft.preserveDraft(editedText, noticeText);
-        tray.restoreScope(draft.draftScopeKey, attachments.map(storedItem));
+      openEdit: (page, target) => {
+        const { dbId, content, attachments = [] } = target.message;
+        if (!dbId) return;
+        const scope = editScopeOf(page, dbId);
+        draft.draftsByScopeRef.current.set(scope, content);
+        tray.replaceScope(scope, attachments.filter((item) => item.id && item.available !== false).map(sentItem));
+        window.setTimeout(() => {
+          const field = draft.composerRef.current;
+          field?.focus({ preventScroll: true });
+          field?.setSelectionRange(field.value.length, field.value.length);
+        }, 0);
+      },
+      closeEdit: (page, messageId, sent) => {
+        const scope = editScopeOf(page, messageId);
+        if (sent) keepPreviews(tray.releaseScope(scope));
+        else tray.replaceScope(scope, []);
+        draft.voicePreviewsRef.current.delete(scope);
+        draft.markDeleted(scope, scope === draft.draftScopeKey);
+      },
+      restoreDraft: (page, text, items, notice) => {
+        if (deletedScopesRef.current.has(page)) return;
+        draft.stashUnsent(page, text);
+        tray.restoreScope(page, items);
+        pushMessageNotice({ text: notice, kind: 'error' });
       },
       canRead: (attachments) => seesImages || !attachments.some(needsEyes),
       stashUnsent: draft.stashUnsent,
@@ -278,15 +315,18 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     }), [
       draft.composerRef,
       draft.draftScopeKey,
+      draft.draftsByScopeRef,
       draft.lockHandoff,
       draft.markDeleted,
-      draft.preserveDraft,
       draft.requestFocusWindow,
       draft.stashUnsent,
       draft.voicePreviewsRef,
       markMaterializing,
+      pushMessageNotice,
       seesImages,
       tray.deleteScope,
+      tray.releaseScope,
+      tray.replaceScope,
       tray.restoreScope,
     ]);
 
@@ -342,7 +382,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       const blank = line.scope;
       markMaterializing(blank);
       const created = await createConversation(defaultIdentityModeRef.current, {
-        deferPlaybackStop: true,
         onCreated: (conversationId) => {
           line.scope = `${line.worldline}:${conversationId}`;
           markMaterializing(blank, line.scope);
@@ -447,7 +486,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     };
 
     const announceSend = () => {
-      if (isPlaying) {
+      if (isPlaying || hasActiveOrPendingPlayback()) {
         stopPlayerOnly();
         stopVoice();
       }
@@ -456,7 +495,15 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     const handleSend = (e: FormEvent) => {
       e.preventDefault();
-      if ((!draft.inputText.trim() && !tray.items.length) || draft.messageTooLong || submitBlocked || trayHeld) return;
+      if ((!draft.inputText.trim() && !tray.items.length) || draft.messageTooLong || held || trayHeld) return;
+      if (editing) {
+        onSubmitEdit({
+          text: draft.inputText.trim(),
+          items: tray.items,
+          voicePreviewId: draft.voicePreviewsRef.current.get(draft.draftScopeKey) ?? null,
+        });
+        return;
+      }
       const ids = idsOf(tray.items);
       const waits = ids.length < tray.items.length || (!activeConversationId && defaultIdentityModeRef.current === 'self');
       if (!waits && !canGoOut(draft.inputText.trim(), ids)) {
@@ -499,6 +546,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         draft.composerRef.current?.focus({ preventScroll: true });
       },
       dropOff: overlayBlocked,
+      thumbnailScope: activeConversationId ? { conversationId: activeConversationId, sessionId, worldline } : undefined,
     };
 
     const voiceScope: VoiceScope = {
@@ -528,6 +576,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         onSubmit={handleSend}
         preview={composerPreview}
         voiceScope={voiceScope}
+        editing={editing && { quote: editing.message.content.trim() || editing.message.attachments?.[0]?.name || '', onCancel: onCancelEdit }}
         field={(
           <TextFieldMenu fieldRef={draft.composerRef}>
             <textarea
@@ -545,15 +594,21 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
                   if (e.key === 'Enter' || e.key === 'Escape') e.stopPropagation();
                   return;
                 }
+                if (e.key === 'Escape' && editing && !stopMode) {
+                  e.preventDefault();
+                  onCancelEdit();
+                  return;
+                }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  if (!submitBlocked) e.currentTarget.form?.requestSubmit();
+                  if (!held) e.currentTarget.form?.requestSubmit();
                 }
               }}
               className="chat-input-field"
               placeholder="对红莉栖说点什么……"
               aria-label="输入消息"
               disabled={typingBlocked}
+              readOnly={editBusy}
             />
           </TextFieldMenu>
         )}

@@ -102,6 +102,7 @@ export interface TranscriptPaneProps {
   replayStatus: ReplayStatus | null;
   isPlaying: boolean;
   speakingId: number | null;
+  speakingSource?: import('./useWorkstationPlayback').SpeakingSource | null;
   onRegenerate?: (message: Message) => void;
   /** Asks her to go on from where a reply broke off; absent while nothing can be sent. */
   onContinue?: () => void;
@@ -109,6 +110,8 @@ export interface TranscriptPaneProps {
   onStopReplay: () => void;
   onStopVoice: () => void;
   onTruncateRequest: (target: TruncateTarget) => void;
+  /** The line of yours that is on the composer to be changed. */
+  editingId: number | null;
   onOpenMemory: (request: MemoryOpenRequest) => void;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   queuedTurns: readonly string[];
@@ -161,12 +164,14 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     replayStatus,
     isPlaying,
     speakingId,
+    speakingSource,
     onRegenerate,
     onContinue,
     onReplay,
     onStopReplay,
     onStopVoice,
     onTruncateRequest,
+    editingId,
     onOpenMemory,
     pushMessageNotice,
     queuedTurns,
@@ -327,6 +332,10 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
   const activityBusy = Boolean(operationLabel || activeNotice);
 
   const emptyStateKind = showSetupStatus ? 'setup' : sessionConnecting || reconnecting ? 'connecting' : status.toLowerCase();
+  const speakingLine = speakingSource
+    ? messages.find((m) => m.role === 'assistant' && m.turnId === speakingSource.turnId
+      && speakingSource.conversationId === activeConversationId)
+    : messages.find((m) => m.id === lastAssistantId);
   const emptyStateMessage = reconnectStopMessage
     ? `> ${reconnectStopMessage}`
     : showSetupStatus
@@ -396,6 +405,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       replay={replayStatus}
                       disabled={relocating}
                       speaker={userHudLabel}
+                      editing={editingId !== null && msg.dbId === editingId}
                       extras={extrasOf(msg)}
                       thumbnailScope={thumbnailScope}
                       onCopy={copyLine}
@@ -411,7 +421,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       worldline={worldline}
                       arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
                       sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
-                      speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === lastAssistantId ? speakingId : null}
+                      speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === speakingLine?.id && msg.segments?.length ? speakingId : null}
                       sheets={msg.sheets ?? NO_SHEETS}
                       pinnedSheetId={pinnedSheetId}
                       canPin={canPinSheet}
@@ -419,8 +429,8 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       actDetail={msg.streaming ? activeQuery : null}
                       activityBusy={Boolean(msg.streaming && activityBusy)}
                       voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
-                      canStopVoice={msg.id === lastAssistantId && !showRunningNotice
-                        && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
+                      canStopVoice={(msg.id === lastAssistantId && !showRunningNotice && isSynthesizing)
+                        || (msg.id === speakingLine?.id && isPlaying && !replayStatus)}
                       endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}
                       onPin={steady.pin}
                       onRegenerate={onRegenerate ? steady.regenerate : undefined}
@@ -447,6 +457,19 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               />
             );
           })}
+          {replayStatus?.conversationId && replayStatus.conversationId !== activeConversationId && (
+            <div className="ws2-replay-bar">
+              <span role="status">其他会话正在重播</span>
+              <button type="button" onClick={onStopReplay}>停止</button>
+            </div>
+          )}
+          {speakingSource && !speakingLine?.segments?.length && (
+            <div className="ws2-replay-bar">
+              <span role="status">{speakingSource.conversationId === activeConversationId
+                ? speakingSource.ja || '正在说话' : '其他会话正在说话'}</span>
+              {!speakingLine && <button type="button" onClick={onStopVoice}>停止本句</button>}
+            </div>
+          )}
           {lineLeaving && (
             <div className="ws2-replay-bar ws2-turn-notice"><span role="status">正在发送…</span></div>
           )}

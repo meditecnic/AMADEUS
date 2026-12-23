@@ -87,7 +87,7 @@ def test_corruption_keeps_recovery_api_and_existing_ws_error(data_root, monkeypa
         assert state['available'] is False
         assert state['detail']
         assert state['backups'] == []
-        response = client.get('/api/settings', headers=headers)
+        response = client.get('/api/providers', headers=headers)
         assert response.status_code == 503
         assert response.json()['detail']['code'] == 'data_unavailable'
         assert client.get('/api/data/backups', headers=headers).json() == []
@@ -113,7 +113,7 @@ def test_recover_truncated_database_after_restart(data_root, monkeypatch):
         assert path.read_bytes() == corrupted
     with TestClient(app, base_url='http://localhost') as client:
         assert client.get('/api/data/status').json()['status'] == 'ok'
-        assert client.get('/api/settings').status_code == 200
+        assert client.get('/api/providers').status_code == 200
         assert value_at(path) == 'before'
     saved = list((data_root / 'backups').glob('*-pre-restore/originals/control.sqlite3'))
     assert len(saved) == 1 and saved[0].read_bytes() == corrupted

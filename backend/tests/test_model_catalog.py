@@ -149,7 +149,7 @@ def test_discovered_unknown_builtin_models_are_callable_until_removed():
         by_id = {row["id"]: row for row in rows}
         assert by_id["deepseek-next"]["lifecycle"] == "unverified"
         assert by_id["deepseek-next"]["callable"] is True
-        assert by_id["deepseek-next"]["persona_certification"] == "not_evaluated"
+        assert "persona_certification" not in by_id["deepseek-next"]
         model_catalog.ensure_callable("deepseek", "deepseek-next")
         model_catalog.reconcile("deepseek", ["deepseek-v4-flash"])
         with pytest.raises(ModelUnavailableError, match="deepseek/deepseek-next"):
@@ -347,7 +347,8 @@ def test_models_endpoint_keeps_legacy_ids_and_adds_reconciled_catalog(
         assert by_id["deepseek-flash"]["lifecycle"] == "unavailable"
         assert by_id["deepseek-v4-pro"]["lifecycle"] == "unavailable"
         assert by_id["deepseek-v4-flash"]["context_window"] == 1_500_000
-        assert by_id["deepseek-v4-flash"]["compatibility_of"] == "deepseek-flash"
+        assert "compatibility_of" not in by_id["deepseek-v4-flash"]
+        assert "compatibility_scope" not in by_id["deepseek-v4-flash"]
         assert by_id["deepseek-next"]["lifecycle"] == "unverified"
         assert by_id["deepseek-next"]["callable"] is True
         assert by_id["deepseek-next"]["live_metadata"]["owned_by"] == "deepseek"

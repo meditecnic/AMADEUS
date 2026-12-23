@@ -94,9 +94,12 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
             # Unpack msg
             msg_epoch, payload, *delivery = msg
             turn, delivered = delivery if delivery else (None, None)
-            eligible = (msg_epoch is None or msg_epoch == session.current_epoch) and _current_content(turn) and (
-                turn is None or not turn.hidden
-            )
+            if turn is not None and payload["type"] == "segment.audio":
+                eligible = turn.audible and _current_content(turn)
+            else:
+                eligible = (msg_epoch is None or msg_epoch == session.current_epoch) and _current_content(turn) and (
+                    turn is None or not turn.hidden
+                )
             if (isinstance(payload, dict) and payload.get("type") in ("memory.recorded", "memory.failed")
                     and payload.get("conversation_id") != session.conversation_id):
                 send_queue.task_done()
@@ -464,8 +467,7 @@ class ChatConnection:
         pending = session.turn_queue.pending_start() if active is None else None
         if pending is not None:
             pending.voice_stopped = True
-        elif active is not None and active.state is not None:
-            await active.state.stop_voice()
+        await session.turn_queue.stop_speech()
         self.reply({
             "type": "status",
             "dsk": "thinking" if active is not None or pending is not None else "idle",

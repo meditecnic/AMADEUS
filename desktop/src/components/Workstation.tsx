@@ -225,7 +225,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     cancelTurn: () => undefined,
     invalidatePendingRuntime: () => undefined,
     stopAllPlayback: () => undefined,
-    stopPlayerOnly: () => undefined,
     cancelPendingScroll: () => undefined,
     clearLocalSend: () => undefined,
     onDraftConversationDeleted: () => undefined,
@@ -267,7 +266,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     code: string;
   } | null>(null);
   const [menuSection, setMenuSection] = useState<MenuSection>('worldline');
-  const turnBusyRef = useRef({ turnActive: false, isSynthesizing: false });
   const playback = useWorkstationPlayback({
     locked,
     relocating,
@@ -275,7 +273,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     sessionId,
     assetPackRevision,
     activeConversationIdRef,
-    turnBusyRef,
     flagIfRelocating,
     pushMessageNotice,
   });
@@ -293,9 +290,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const setWsRoot = useCallback((el: HTMLDivElement | null) => {
     wsRootRef.current = el;
     setOverlayRoot(el);
-  }, []);
-  const preserveEditDraft = useCallback<WorkstationComposerHandle['preserveDraft']>((...draft) => {
-    composerHandleRef.current?.preserveDraft(...draft);
   }, []);
   // The header wordmark that arrives with the entrance is already inked; a later worldline change redraws it.
   const inkedLine = useRef<string | null>(entering ? worldline : null);
@@ -455,6 +449,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     isThinking,
     isTurnActive,
     isSynthesizing,
+    pendingSpeech,
     activeTool,
     activeQuery,
     activeNotice,
@@ -643,7 +638,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // Test doubles that only report isThinking still lock through it.
   wsBridgeRef.current = { reconnect, setRuntime, clearConversationEntryErrors };
   const turnActive = Boolean(isTurnActive || isThinking);
-  turnBusyRef.current = { turnActive, isSynthesizing };
 
   useEffect(() => {
     if (previousWorldlineRef.current === worldline) return;
@@ -718,11 +712,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     resetToDraft,
     hydrateMessageIds,
     invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
+    speakingConversationId: playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId,
     stopAllPlayback: playback.stopAllPlayback,
-    stopPlayerOnly: playback.stopPlayerOnly,
     cancelPendingScroll: () => transcriptRef.current?.cancelPendingScroll(),
     clearLocalSend: () => transcriptRef.current?.clearLocalSend(),
     onDraftConversationDeleted: (deletedScope, wasActive) => {
+      truncate.forgetPage(deletedScope);
       composerHandleRef.current?.markDeleted(deletedScope, wasActive);
     },
   };
@@ -871,7 +866,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     relocating,
     sessionState,
     providerGone: providerRuntime.providerGone,
-    turnActive,
+    turnActive: turnActive || Boolean(regenerating),
     isSynthesizing,
     activeConversationRunning: Boolean(activeConversationTurns?.running),
     queuedTurnsCount: queuedTurns.length,
@@ -895,10 +890,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
     applyTruncate,
     canSendChat,
     sendChat,
-    scrollTranscriptToLatest: () => transcriptRef.current?.scrollToLatest(),
-    preserveEditDraft,
+    openEdit: (...edit) => composerHandleRef.current?.openEdit(...edit),
+    closeEdit: (...edit) => composerHandleRef.current?.closeEdit(...edit),
+    restoreDraft: (...draft) => composerHandleRef.current?.restoreDraft(...draft),
     canRead: (attachments) => composerHandleRef.current?.canRead(attachments) ?? false,
-    lockComposerHandoff: () => composerHandleRef.current?.lockHandoff(),
+    onEditSent: () => {
+      playback.playSfx('send');
+      transcriptRef.current?.scrollToLatest();
+      composerHandleRef.current?.lockHandoff();
+    },
   });
   const handleCancelTurnRef = useRef(handleCancelTurn);
   handleCancelTurnRef.current = handleCancelTurn;
@@ -1119,6 +1119,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           replayStatus={playback.replayStatus}
           isPlaying={playback.isPlaying}
           speakingId={playback.speakingId}
+          speakingSource={playback.speakingSource ?? (pendingSpeech?.conversationId !== activeConversationId ? pendingSpeech : null)}
           onRegenerate={!submitBlocked && regenerate ? (message) => {
             if (!message.dbId) return;
             playback.stopAllPlayback();
@@ -1131,10 +1132,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
             if (sendChat('接着说')) transcriptRef.current?.scrollToLatest();
             else pushMessageNotice({ kind: 'error', text: '现在发不出去，请稍后再试。' });
           } : undefined}
-          onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
+          onReplay={(targetMsg) => { stopVoice(); void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}
           onTruncateRequest={truncate.request}
+          editingId={truncate.editing?.message.dbId ?? null}
           onOpenMemory={openMemoryFromMark}
           pushMessageNotice={pushMessageNotice}
           queuedTurns={queuedTurns}
@@ -1209,7 +1211,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           stopMode={stopMode}
           isPlaying={playback.isPlaying}
           hasActiveOrPendingPlayback={playback.hasActiveOrPendingPlayback}
-          stopPlayerOnly={playback.stopPlayerOnly}
+          stopPlayerOnly={playback.stopAllPlayback}
           stopVoice={stopVoice}
           playSendSfx={() => playback.playSfx('send')}
           canSendChat={canSendChat}
@@ -1217,6 +1219,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
           showLine={showLine}
           hideLine={hideLine}
           sendElsewhere={sendElsewhere}
+          editing={truncate.editing}
+          editBusy={truncate.busy}
+          onSubmitEdit={(edit) => { void truncate.submitEdit(edit); }}
+          onCancelEdit={truncate.cancelEdit}
           createConversation={conv.createConversation}
           pushMessageNotice={pushMessageNotice}
           onCancelTurn={handleCancelTurn}
@@ -1430,7 +1436,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             onExited={done}
             busy={truncate.busy}
             error={truncate.error}
-            onConfirm={(editedText) => { void truncate.confirm(editedText); }}
+            onConfirm={() => { void truncate.confirm(); }}
             onCancel={truncate.cancel}
           />
         )}

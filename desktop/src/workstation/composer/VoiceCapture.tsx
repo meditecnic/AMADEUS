@@ -135,6 +135,10 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
       hearing.current = transcriber.listen({ sessionId: at.sessionId, worldline: at.worldline }, opened, {
         text: (piece) => {
           if (stale()) return;
+          if (piece.partial) {
+            setWords([...heardRef.current, piece.text]);
+            return;
+          }
           heardRef.current = [...heardRef.current, piece.text];
           setWords(heardRef.current);
           if (piece.previewId) previewRef.current = piece.previewId;
@@ -394,7 +398,7 @@ function StageBody({ voice }: { voice: VoiceCaptureState }) {
       <canvas ref={canvas} className="ws2-voice-field" />
       <p ref={line} className="ws2-voice-words">
         {before && <span className="was">{before}</span>}
-        {voice.words.map((word, i) => <Heard key={`${i}-${word}`} word={word} land={place} />)}
+        {voice.words.map((word, i) => <Heard key={i} word={word} land={place} />)}
         {listening && !voice.words.length && !before && <span className="ws2-voice-hint">正在听…</span>}
       </p>
       <span className="ws2-voice-clock"><i />{clock}</span>

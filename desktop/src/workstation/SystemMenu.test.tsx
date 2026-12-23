@@ -117,17 +117,15 @@ describe('SystemMenu (T27 / T28 keep-alive & title drafting)', () => {
     expect(body.querySelector('header h2 .draft')).not.toBeNull();
     expect(dataMounts).toBe(0);
     expect(usageMounts).toBe(0);
-    // C23: WorldlinePanel concise copy
-    expect(screen.getByText('两条世界线的会话与记忆各自独立。')).toBeInTheDocument();
 
     const phaseOnOpen = content.getAttribute('data-anim-phase');
 
-    // Switch to 05 数据: mounts once, loads backups, DraftWord does NOT replay on section switch.
+    // Switch to 05 数据: mounts once, loads backups, and its title is drafted like the first one.
     fireEvent.click(within(nav).getByRole('button', { name: /数据/ }));
     expect(await screen.findByText('未启用')).toBeInTheDocument();
     expect(dataMounts).toBe(1);
     expect(dataStatusFetches).toBe(1);
-    expect(body.querySelector('header h2 .draft')).toBeNull();
+    expect(body.querySelector('header h2 .draft')).not.toBeNull();
     expect(body.querySelector('header h2')).toHaveTextContent('数据');
     expect(content.getAttribute('data-anim-phase')).not.toBe(phaseOnOpen);
     expect(container.querySelector('.ws2-sys-body')).toBe(body);

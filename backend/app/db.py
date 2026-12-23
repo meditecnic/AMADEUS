@@ -52,11 +52,11 @@ EMBEDDING_DIMENSION = 768
 # v11: Memory observation–fact pipeline (additive tables; legacy core_facts retained).
 # v12: jina 768-dimension stable-fact version embeddings. Legacy tables unchanged.
 # v13: content-free model invocation accounting in the control store.
-SCHEMA_VERSION = 19
+# v20: saved voices have their own lifetime in each history store.
+SCHEMA_VERSION = 20
 FIRST_RELEASED_SCHEMA = 17  # v0.1.0
 
 DEFAULT_IDENTITY_MODE: IdentityMode = "okabe"
-IDENTITY_MODES = frozenset({"okabe", "self"})
 
 _initialized_paths: set[str] = set()
 _init_lock = asyncio.Lock()
@@ -304,6 +304,21 @@ AFTER INSERT ON messages BEGIN
          last_active_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')
    WHERE id=new.conversation_id;
 END;
+CREATE TABLE IF NOT EXISTS saved_voices (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    conversation_title TEXT NOT NULL,
+    message_id INTEGER NOT NULL,
+    identity_mode TEXT NOT NULL,
+    ja TEXT NOT NULL,
+    zh TEXT NOT NULL,
+    spoken_at TEXT NOT NULL,
+    saved_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    source TEXT NOT NULL,
+    file_path TEXT NOT NULL UNIQUE,
+    UNIQUE(session_id, conversation_id, message_id)
+);
 CREATE TABLE IF NOT EXISTS attachments (
     id TEXT PRIMARY KEY,
     session_id TEXT NOT NULL,
@@ -327,6 +342,10 @@ CREATE INDEX IF NOT EXISTS idx_attachments_conversation ON attachments(conversat
 CREATE TABLE IF NOT EXISTS pending_file_deletions (
     path TEXT PRIMARY KEY
 );
+CREATE TRIGGER IF NOT EXISTS saved_voices_tombstone
+BEFORE DELETE ON saved_voices BEGIN
+  INSERT OR IGNORE INTO pending_file_deletions(path) VALUES(old.file_path);
+END;
 CREATE TRIGGER IF NOT EXISTS attachments_tombstone
 BEFORE DELETE ON attachments BEGIN
   INSERT OR IGNORE INTO pending_file_deletions(path) VALUES(old.file_path);
@@ -931,15 +950,6 @@ def _ensure_vec0_tables(connection: sqlite3.Connection) -> None:
     connection.commit()
 
 
-def _initialize_vec0(path: str) -> None:
-    """Create the dimension-locked vec0 table when sqlite-vec is installed."""
-    connection = sqlite3.connect(path)
-    try:
-        _ensure_vec0_tables(connection)
-    finally:
-        connection.close()
-
-
 def _is_current_schema_ready(
     connection: sqlite3.Connection,
     schema: str,
@@ -1188,7 +1198,7 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
                     connection.execute("DROP TABLE old_requests")
                 connection.execute("UPDATE schema_meta SET value='19' WHERE key='schema_version'")
             current = 19
-        if current not in (None, SCHEMA_VERSION):
+        if current not in (None, 19, SCHEMA_VERSION):
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
 
         connection.executescript(schema)

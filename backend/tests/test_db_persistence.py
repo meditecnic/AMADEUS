@@ -59,22 +59,3 @@ async def test_turn_state_loads_the_selected_conversation(tmp_path, monkeypatch)
     assert len(session.history) == 2
     assert session.history[0]["content"] == "Past Message"
     assert session.memory_summary == "Past memory summary"
-
-@pytest.mark.asyncio
-async def test_history_rest_endpoint(tmp_path, monkeypatch):
-    db_file = tmp_path / "test_amadeus_rest.db"
-    monkeypatch.setenv("AMADEUS_DB_PATH", str(db_file))
-    
-    await init_db()
-    await save_message("s1", "user", "REST Test User")
-    await save_message("s1", "assistant", "REST Test Assistant")
-    await save_memory_summary("s1", "REST Summary")
-    
-    client = TestClient(main_mod.app, base_url="http://localhost", headers={"host": "localhost", "origin": "http://localhost:1420"})
-    r = client.get("/api/history/s1")
-    assert r.status_code == 200
-    data = r.json()
-    assert data["session_id"] == "s1"
-    assert data["summary"] == "REST Summary"
-    assert len(data["messages"]) == 2
-    assert data["messages"][0]["content"] == "REST Test User"

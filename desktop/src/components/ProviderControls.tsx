@@ -49,15 +49,12 @@ export interface ModelCatalogEntry {
   source: 'manifest' | 'dynamic';
   context_window?: number | null;
   max_output_tokens?: number | null;
-  persona_certification?: string;
   evidence?: string[];
   takes_images?: boolean;
   takes_tools?: boolean;
   thinking_control: ModelThinkingControl | null;
   thinking_base_url?: string;
   disclosed_version?: string | null;
-  compatibility_of?: string | null;
-  compatibility_scope?: string | null;
   preferred?: boolean;
 }
 

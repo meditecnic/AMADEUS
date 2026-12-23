@@ -35,11 +35,6 @@ def test_worldline_memory_and_dependency_apis(tmp_path, monkeypatch):
     reset_initialization_cache()
     sessions.clear()
     with TestClient(app, base_url="http://localhost", headers={"host": "localhost", "origin": "http://localhost:1420"}) as client:
-        switched = client.post("/api/worldline/switch", json={"session_id": "okabe", "worldline": "beta"})
-        assert switched.status_code == 200
-        assert switched.json()["worldline"] == "beta"
-        current = client.get("/api/worldline/current", params={"session_id": "okabe"}).json()
-        assert current["worldline"] == "beta"
         memory = client.get(
             "/api/memory/status",
             params={"session_id": "okabe", "worldline": "beta", "identity_mode": "okabe"},

@@ -340,7 +340,7 @@ def test_successful_move_stays_blocked_until_restart(data_root, managed, tmp_pat
                 response = moving.result(timeout=3)
             assert response.status_code == 200, response.text
         assert response.json() == {'restart_required': True, 'path': str(target)}
-        for method, path in [('get', '/api/settings'), ('get', '/api/data/backups'),
+        for method, path in [('get', '/api/providers'), ('get', '/api/data/backups'),
                              ('post', '/api/data/backups'), ('get', '/health')]:
             denied = getattr(client, method)(path)
             assert denied.status_code == 503

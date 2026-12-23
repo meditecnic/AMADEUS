@@ -358,7 +358,7 @@ test.describe('look and motion in the real browser', () => {
     });
   });
 
-  test('the composer row holds still: the level sits right of the name, and moving between levels moves nothing', async ({ page, app }) => {
+  test('the composer row holds still: the level sits right of the name, and moving between levels with the slip open moves nothing', async ({ page, app }) => {
     await app.enter('workstation-long');
     const picker = page.getByRole('button', { name: '模型', exact: true });
     const voice = page.getByRole('button', { name: '语音输入' });
@@ -380,9 +380,9 @@ test.describe('look and motion in the real browser', () => {
     expect(level.x - (name.x + name.width)).toBeLessThanOrEqual(6);
     expect(Math.abs(level.y + level.height / 2 - (name.y + name.height / 2))).toBeLessThanOrEqual(1);
 
+    await thinking.click();
     const pickerAt = await box(picker);
     const thinkingAt = await box(thinking);
-    await thinking.click();
     await page.getByRole('option', { name: 'high' }).click();
     await expect(thinking).toContainText('思考：high');
     expect(await box(thinking)).toEqual(thinkingAt);

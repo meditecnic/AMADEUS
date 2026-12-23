@@ -16,6 +16,8 @@ export interface PlaybackSettingsPatch {
   sfxVolume: number;
 }
 
+export type SpeakingSource = { conversationId: string; turnId: string; ja?: string };
+
 export interface WorkstationPlaybackController {
   enableTts: boolean;
   sovitsUrl: string;
@@ -27,6 +29,7 @@ export interface WorkstationPlaybackController {
   voiceMuted: boolean;
   isPlaying: boolean;
   speakingId: number | null;
+  speakingSource: SpeakingSource | null;
   replayStatus: ReplayStatus | null;
   audioError: string | null;
   setAudioError: (error: string | null) => void;
@@ -36,7 +39,7 @@ export interface WorkstationPlaybackController {
   toggleVoiceMute: () => void;
   initAudio: () => void;
   playSfx: (kind: 'send' | 'ui' | 'error') => void;
-  enqueueAudioChunk: (sentenceId: number, base64Data: string) => void;
+  enqueueAudioChunk: (sentenceId: number, base64Data: string, source?: SpeakingSource) => void;
   handleAudioDegraded: (reason: string) => void;
   stopReplay: (stopPlayer?: boolean) => void;
   stopPlayerOnly: () => void;
@@ -55,7 +58,6 @@ export function useWorkstationPlayback({
   sessionId,
   assetPackRevision,
   activeConversationIdRef,
-  turnBusyRef,
   flagIfRelocating,
   pushMessageNotice,
 }: {
@@ -65,7 +67,6 @@ export function useWorkstationPlayback({
   sessionId: string;
   assetPackRevision: number;
   activeConversationIdRef: MutableRefObject<string | null>;
-  turnBusyRef: MutableRefObject<{ turnActive: boolean; isSynthesizing: boolean }>;
   flagIfRelocating: (response: Response) => Promise<void>;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
 }): WorkstationPlaybackController {
@@ -100,8 +101,8 @@ export function useWorkstationPlayback({
 
   const [audioError, setAudioError] = useState<string | null>(null);
   const [audioInfo, setAudioInfo] = useState<{ code: string } | null>(null);
-  const speakingQueueRef = useRef<number[]>([]);
-  const [speakingId, setSpeakingId] = useState<number | null>(null);
+  const speakingQueueRef = useRef<{ sentenceId: number; source?: SpeakingSource }[]>([]);
+  const [speaking, setSpeaking] = useState<(typeof speakingQueueRef.current)[number] | null>(null);
   const [replayStatus, setReplayStatus] = useState<ReplayStatus | null>(null);
   const replayAbortRef = useRef<AbortController | null>(null);
   const replayRunIdRef = useRef(0);
@@ -148,12 +149,6 @@ export function useWorkstationPlayback({
   }, [enableTts, locked, relocating]);
 
   useEffect(() => {
-    if (isPlaying) return;
-    const timer = window.setTimeout(() => { speakingQueueRef.current = []; setSpeakingId(null); }, 800);
-    return () => window.clearTimeout(timer);
-  }, [isPlaying]);
-
-  useEffect(() => {
     audioPlayer.setVoiceVolume?.(voiceVolume);
     audioPlayer.setMuted?.(voiceMuted);
     try { localStorage.setItem('amadeus_pc_voice_muted', String(voiceMuted)); } catch {}
@@ -171,16 +166,18 @@ export function useWorkstationPlayback({
   useEffect(() => () => { stopReplay(); }, [stopReplay]);
 
   const stopPlayerOnly = useCallback(() => {
+    speakingQueueRef.current = [];
+    setSpeaking(null);
     audioPlayer.stopAll();
   }, []);
 
   const stopAllPlayback = useCallback(() => {
     stopReplay(false);
-    audioPlayer.stopAll();
-  }, [stopReplay]);
+    stopPlayerOnly();
+  }, [stopReplay, stopPlayerOnly]);
 
   const fadeOutAndStop = useCallback((ms = 400) => {
-    if (!isPlaying) return;
+    if (!isPlaying) return stopAllPlayback();
     const fade = audioPlayer.fadeOut?.(ms);
     if (fade) void fade.then(stopAllPlayback);
     else stopAllPlayback();
@@ -204,12 +201,14 @@ export function useWorkstationPlayback({
     audioService.playSFX(kind, sfxVolume);
   }, [sfxVolume]);
 
-  const enqueueAudioChunk = useCallback((sentenceId: number, base64Data: string) => {
-    speakingQueueRef.current.push(sentenceId);
-    setSpeakingId(speakingQueueRef.current[0] ?? null);
-    void audioPlayer.playBase64(base64Data, () => {
-      speakingQueueRef.current.shift();
-      setSpeakingId(speakingQueueRef.current[0] ?? null);
+  const enqueueAudioChunk = useCallback((sentenceId: number, base64Data: string, source?: SpeakingSource) => {
+    const queue = speakingQueueRef.current;
+    queue.push({ sentenceId, source });
+    setSpeaking(queue[0]);
+    void audioPlayer.playBase64(base64Data, undefined, () => {
+      if (queue !== speakingQueueRef.current) return;
+      queue.shift();
+      setSpeaking(queue[0] ?? null);
     });
   }, []);
 
@@ -226,16 +225,11 @@ export function useWorkstationPlayback({
   const replayMessage = useCallback(async (message: Message) => {
     const convId = activeConversationIdRef.current;
     if (!convId || !message.dbId || relocating) return;
-    const { turnActive, isSynthesizing } = turnBusyRef.current;
-    if (turnActive || isSynthesizing || (!replayPlayingRef.current && (isPlaying || Boolean(audioPlayer.hasPendingPlayback?.())))) {
-      pushMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
-      return;
-    }
-    stopReplay();
+    stopAllPlayback();
     const runId = replayRunIdRef.current;
     const controller = new AbortController();
     replayAbortRef.current = controller;
-    setReplayStatus({ messageId: message.id, phase: 'loading' });
+    setReplayStatus({ conversationId: convId, messageId: message.id, phase: 'loading' });
     try {
       const response = await apiFetch(
         `/api/conversations/${encodeURIComponent(convId)}/messages/${message.dbId}/replay?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
@@ -257,13 +251,8 @@ export function useWorkstationPlayback({
         pushMessageNotice({ text: '这条回复没有可播放的语音。', kind: 'info' });
         return;
       }
-      if (audioPlayer.hasPendingPlayback?.()) {
-        stopReplay();
-        pushMessageNotice({ text: '她正在回复这一轮，等这轮结束后再重播。', kind: 'info' });
-        return;
-      }
       replayPlayingRef.current = true;
-      setReplayStatus({ messageId: message.id, phase: 'playing', source: data.source });
+      setReplayStatus({ conversationId: convId, messageId: message.id, phase: 'playing', source: data.source });
       const finishReplay = () => {
         if (replayRunIdRef.current === runId) {
           replayPlayingRef.current = false;
@@ -281,7 +270,7 @@ export function useWorkstationPlayback({
     } finally {
       if (replayAbortRef.current === controller) replayAbortRef.current = null;
     }
-  }, [activeConversationIdRef, flagIfRelocating, isPlaying, pushMessageNotice, relocating, sessionId, stopReplay, turnBusyRef, worldline]);
+  }, [activeConversationIdRef, flagIfRelocating, pushMessageNotice, relocating, sessionId, stopAllPlayback, worldline]);
 
   const applySettingsAudio = useCallback((patch: PlaybackSettingsPatch) => {
     setEnableBgm(patch.enableBgm);
@@ -334,7 +323,8 @@ export function useWorkstationPlayback({
     voiceVolume,
     voiceMuted,
     isPlaying,
-    speakingId,
+    speakingId: speaking?.sentenceId ?? null,
+    speakingSource: speaking?.source ?? null,
     replayStatus,
     audioError,
     setAudioError,

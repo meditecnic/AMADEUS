@@ -356,11 +356,10 @@ describe('Workstation worldline shift WebSocket disconnect recovery', () => {
       if (url.startsWith('/api/search/settings')) {
         return json({
           enabled: false,
-          order: ['tinyfish', 'exa', 'tavily', 'firecrawl', 'gemini_native'],
+          order: ['tinyfish', 'exa', 'tavily', 'firecrawl'],
           providers: {},
           keyless_fallback: { enabled: false, available: false, scope: 'no_key_only', sends_to: 'tavily', retains_queries: true },
           deepseek_search_fallback: { enabled: false, visible: false, available: false, sends_to: 'deepseek' },
-          model_native_paid_fallback: { enabled: false, available: false },
           configured: false,
           active_provider: 'tavily',
           provider: 'tavily',

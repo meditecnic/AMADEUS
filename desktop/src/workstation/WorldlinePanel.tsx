@@ -16,9 +16,9 @@ import { shortDate, type Ledger, type Worldline } from './worldlineLedger';
  */
 
 const LINES: Worldline[] = ['steins_gate', 'beta'];
-const PLATE = { steins_gate: 'PL. I', beta: 'PL. II' } as const;
+/** What each card and its key call the line. */
+const CARD_NAME = { steins_gate: 'SG', beta: 'β' } as const;
 const count = (n: number | null | undefined) => (n === null || n === undefined ? '—' : String(n));
-const pad = (n: number) => String(n).padStart(2, '0');
 
 /** The time to the minute, for the clock on the STEINS;GATE card. */
 function useMinute() {
@@ -141,12 +141,8 @@ function LineCard({ line, current, aim, busy, ledger, onAim, onShift }: {
         <div className="plate">
           {line === 'beta' ? <Attractor /> : <Clock at={now} />}
           {line === 'beta' ? <img className="moth" src="/assets/sheet/specimen-2.webp" alt="" draggable={false} decoding="async" /> : null}
-          <span className="pl" aria-hidden="true">{PLATE[line]}</span>
-          <span className="cap" aria-hidden="true">
-            {line === 'beta' ? 'LORENZ ATTRACTOR' : `CLOCK MOVEMENT · ${pad(now.getHours())}:${pad(now.getMinutes())}`}
-          </span>
         </div>
-        <h3 className="nm">{line === 'beta' ? <>β<small>WORLDLINE</small></> : name}</h3>
+        <h3 className="nm">{CARD_NAME[line]}<small>WORLDLINE</small></h3>
         <div className="meter">
           <Nixie value={reading} state={tubes} label={reading} size="sm" blueprint={false} ariaLabel={`${name} 世界线变动率 ${reading}%`} />
           <p className="read" aria-hidden="true"><span>DIVERGENCE</span><span>{reading} %</span></p>
@@ -162,7 +158,7 @@ function LineCard({ line, current, aim, busy, ledger, onAim, onShift }: {
           ) : (
             <button type="button" className="ws2-m-btn armed" disabled={busy} onClick={onShift}
               onFocus={() => onAim(true)} onBlur={() => onAim(false)}>
-              跃迁至 {name}
+              跃迁至 {CARD_NAME[line]}
             </button>
           )}
         </div>
@@ -186,7 +182,6 @@ export function WorldlinePanel({ worldline, busy, onShift, ledger = {} }: {
   useEffect(() => { setAim(false); }, [worldline]);
   const aiming = aim && !busy;
   const other: Worldline = worldline === 'beta' ? 'steins_gate' : 'beta';
-  const delta = Math.abs(Number(DIVERGENCE.beta) - Number(DIVERGENCE.steins_gate)).toFixed(6);
   return (
     <div className={`ws2-wl${aiming ? ' aiming' : ''}`} data-target={other === 'beta' ? 'beta' : 'sg'}>
       <div className="ws2-wl-pair">
@@ -203,9 +198,6 @@ export function WorldlinePanel({ worldline, busy, onShift, ledger = {} }: {
           />
         ))}
       </div>
-      {/* how far apart the two readings are, dimensioned between the cards as a drawing gives a size */}
-      <div className={`ws2-wl-dim${aiming ? ' is-aimed' : ''}`} aria-hidden="true"><span className="d">Δ {delta}</span></div>
-      <p className="ws2-m-note">两条世界线的会话与记忆各自独立。</p>
     </div>
   );
 }

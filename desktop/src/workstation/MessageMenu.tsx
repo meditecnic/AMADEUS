@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useRef, useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Ellipsis } from 'lucide-react';
 import type { Message } from '../hooks/useAmadeusWS';
@@ -16,7 +16,7 @@ export interface TruncateTarget {
   expectedLastMessageId: number;
   deletedTurns: number;
   deletedAttachments?: number;
-  /** An edited line takes its own attachments along. */
+  /** The edited line's own attachments that go out with it again. */
   keptAttachments?: string[];
 }
 
@@ -26,6 +26,7 @@ const heldFiles = (line: WithFiles) => (
   line.attachments?.filter((item) => item.available !== false).map((item) => item.id ?? '') ?? []
 );
 export interface ReplayStatus {
+  conversationId?: string;
   messageId: string;
   phase: 'loading' | 'playing';
   source?: 'original' | 'synthesized';
@@ -81,7 +82,8 @@ export function resolveTruncateFromHistory(
   const expectedLastMessageId = persisted[persisted.length - 1].id;
   const affectedRows = persisted.filter((row) => row.id >= fromRow.id);
   const deletedTurns = affectedRows.filter((row) => row.role === 'user').length;
-  const keptAttachments = target.mode === 'edit' ? heldFiles(fromRow) : [];
+  const held = target.mode === 'edit' ? heldFiles(fromRow) : [];
+  const keptAttachments = held.filter((id) => target.keptAttachments?.includes(id) ?? true);
   const deletedAttachments = affectedRows.reduce((sum, row) => sum + heldFiles(row).length, -keptAttachments.length);
   return deletedTurns > 0
     ? {
@@ -220,7 +222,7 @@ function MessageMenuItems({
       <>
         <DropdownMenu.Item className="ws2-menu-item" disabled={!message.content.trim()} onSelect={() => onCopy(message.content, '已复制')}>复制</DropdownMenu.Item>
         <DropdownMenu.Separator className="ws2-menu-sep" />
-        <DropdownMenu.Item className="ws2-menu-item danger" disabled={!editTarget}
+        <DropdownMenu.Item className="ws2-menu-item" disabled={!editTarget}
           title={unpersistedTitle}
           onSelect={() => openTruncate(editTarget)}>改这句重发…</DropdownMenu.Item>
         <DropdownMenu.Item className="ws2-menu-item danger" disabled={!rollbackTarget}
@@ -236,45 +238,28 @@ export function TruncateConfirmDialog({
 }: {
   target: TruncateTarget; busy: boolean; error: string | null;
   leaving?: boolean; onExited?: () => void;
-  onConfirm: (editedText?: string) => void; onCancel: () => void;
+  onConfirm: () => void; onCancel: () => void;
 }) {
   const isEdit = target.mode === 'edit';
   const { deletedAttachments = 0, keptAttachments = [] } = target;
-  const [draft, setDraft] = useState(target.message.content);
-  const [localError, setLocalError] = useState<string | null>(null);
-  useEffect(() => { setDraft(target.message.content); setLocalError(null); }, [target.mode, target.message.id]);
 
   return (
     <ConfirmDialog
       title={isEdit ? '修改这句并重新发送？' : '回到这一轮？'}
       confirmLabel={isEdit ? '截断并重发' : '确认回到这里'}
-      danger focusCancel={!isEdit}
+      danger focusCancel
       stamp={<Stamp sub={`${target.deletedTurns} 轮`}>不可撤回</Stamp>}
       leaving={leaving}
       onExited={onExited}
-      busy={busy} error={localError ?? error}
-      onConfirm={() => {
-        if (busy) return;
-        const trimmed = draft.trim();
-        if (isEdit && !trimmed && !keptAttachments.length) { setLocalError('发送内容不能为空。'); return; }
-        setLocalError(null);
-        onConfirm(isEdit ? trimmed : undefined);
-      }}
+      busy={busy} error={error}
+      onConfirm={() => { if (!busy) onConfirm(); }}
       onCancel={onCancel}
     >
-      {isEdit ? (
-        <>
-          <label className="ws2-truncate-edit">
-            <span>改写内容</span>
-            <textarea aria-label="修改要重发的消息" data-testid={leaving ? undefined : 'truncate-edit-textarea'} rows={3}
-              value={draft} disabled={busy}
-              onChange={(event) => { setDraft(event.target.value); if (localError) setLocalError(null); }} />
-          </label>
-          <p>将删除从这句起的 {target.deletedTurns} 轮对话，再用修改后的内容重新发送。</p>
-        </>
-      ) : (
-        <p>将删除之后的 {target.deletedTurns} 轮对话，只保留到这一轮为止。</p>
-      )}
+      <p>
+        {isEdit
+          ? `将删除从这句起的 ${target.deletedTurns} 轮对话，再用修改后的内容重新发送。`
+          : `将删除之后的 ${target.deletedTurns} 轮对话，只保留到这一轮为止。`}
+      </p>
       <p>她会忘掉只在这 {target.deletedTurns} 轮里说过的事，相关的手记与摘要也会同步清除。</p>
       {keptAttachments.length > 0 && <p>这句带的 {keptAttachments.length} 个附件会跟着一起重发。</p>}
       {deletedAttachments > 0 && (

@@ -291,29 +291,6 @@ class ConversationService:
         finally:
             await db.close()
 
-    async def mark_identity_acknowledged(
-        self,
-        session_id: str,
-        worldline: str,
-        conversation_id: str,
-    ) -> None:
-        """IDENTITY-ACK-01: one-way False→True on the owned conversation row only.
-
-        No global state, no memory-system writes; conversation binding keeps the
-        flag scoped per (session, worldline, identity_mode) automatically.
-        """
-        wl = normalize_worldline(worldline)
-        db = await get_db(wl, "history")
-        try:
-            await db.execute(
-                "UPDATE conversations SET identity_acknowledged=1 "
-                "WHERE id=? AND session_id=?",
-                (conversation_id, session_id),
-            )
-            await db.commit()
-        finally:
-            await db.close()
-
     async def list_for_session(
         self,
         session_id: str,

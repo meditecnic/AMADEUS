@@ -30,13 +30,7 @@ router = APIRouter()
 
 SearchKeyedLiteral = Literal["tinyfish", "exa", "tavily", "firecrawl"]
 SearchOpenLiteral = Literal["tavily", "firecrawl"]
-SearchPoolLiteral = Literal["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"]
-
-
-class SwitchRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    session_id: str = "default"
-    worldline: str
+SearchPoolLiteral = SearchKeyedLiteral
 
 
 class SearchCredentialUpdate(BaseModel):
@@ -57,11 +51,6 @@ class SearchSettingsUpdate(BaseModel):
     active_provider: SearchOpenLiteral | None = None
     keyless_fallback: bool | None = None
     deepseek_search_fallback: bool | None = None
-    model_native_paid_fallback: bool | None = None
-
-
-def _not_open() -> HTTPException:
-    return HTTPException(status_code=501, detail={"code": "not_open"})
 
 
 @router.get("/api/search/settings")
@@ -71,8 +60,6 @@ async def search_settings():
 
 @router.patch("/api/search/settings")
 async def patch_search_settings(update: SearchSettingsUpdate):
-    if update.model_native_paid_fallback:
-        raise _not_open()
     if update.order is not None:
         first_open = next((item for item in update.order if item in LEGACY_PROVIDERS), None)
         if update.active_provider is not None and update.active_provider != first_open:
@@ -123,42 +110,6 @@ async def _credential_result(provider: str) -> dict:
     """The settings, with `provider` and `configured` about the service this request changed."""
     return {**await search_service.snapshot(), "provider": provider,
             "configured": search_service.provider_configured(provider)}
-
-
-@router.post("/api/worldline/switch")
-async def switch_worldline(request: SwitchRequest):
-    from app.services.chat_sessions import chat_session
-    from app.services.foreground_flows import runtime_locked
-    from app.services.foreground_flows import switch_worldline as switch
-
-    try:
-        target = normalize_worldline(request.worldline)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    session = chat_session(request.session_id)
-    try:
-        async with runtime_locked(session):
-            old, new, _runtime, _emotion = await switch(
-                session, target, "history", {}, connection_id=None, bind=False,
-            )
-    except Exception as exc:
-        raise HTTPException(status_code=409, detail={"code": "worldline_switch_failed"}) from exc
-    await session.turn_queue.hide_lost(old.generation)
-    return {"session_id": request.session_id, "worldline": new.worldline, "revision": new.generation,
-            "cancelled_tasks": 0, "available": True}
-
-
-@router.get("/api/worldline/current")
-async def current_worldline(session_id: str = Query("default")):
-    from app.services.chat_sessions import sessions
-    from app.services.foreground import stored_foreground
-
-    session = sessions.get(session_id)
-    if session is not None and session.foreground.seeded:
-        worldline, revision = session.worldline, session.generation
-    else:
-        worldline, revision = await stored_foreground(session_id)
-    return {"session_id": session_id, "worldline": worldline, "revision": revision}
 
 
 @router.get("/api/memory/status")
