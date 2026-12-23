@@ -57,8 +57,8 @@
 /* your own short rule, the height of the line */
 .ws2-line-user::after { content: ''; position: absolute; top: 4px; bottom: 4px; right: -14px; width: 1px; background: var(--ws-line-2); pointer-events: none; }
 .ws2-line-error::before {
-  top: calc(var(--first) / 2 - 4.5px); left: -20px; width: 9px; height: 9px;
-  background: linear-gradient(45deg, transparent 45%, var(--ws-bad) 45% 55%, transparent 55%), linear-gradient(-45deg, transparent 45%, var(--ws-bad) 45% 55%, transparent 55%);
+  top: calc(var(--first) / 2 - 4px); left: -19.5px; width: 8px; height: 8px;
+  background: var(--ws-bad); clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
 }
 
 /* Who speaks, in the margin, set flush against the rule. */

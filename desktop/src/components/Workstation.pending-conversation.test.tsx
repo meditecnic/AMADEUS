@@ -362,10 +362,19 @@ it('A regression: a successful offline create must become the target after recon
 
 const latest = () => FakeWebSocket.instances.at(-1)!;
 const newButton = () => screen.getByRole('button', { name: /新建会话/ });
+/** The picked conversation is still opening: its line can be written, and pressing Enter sends nothing anywhere. */
+const onlyWrites = () => {
+  const field = screen.getByLabelText('输入消息');
+  fireEvent.change(field, { target: { value: '还不能发' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  fireEvent.submit(document.querySelector('form.ws2-composer')!);
+  expect(field).toHaveValue('还不能发');
+  expect(FakeWebSocket.instances.flatMap((socket) => socket.chats)).toEqual([]);
+};
 const sourceStillShown = (targetId = 'new') => {
   expect(active()).toBe(targetId);
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
-  expect(screen.getByLabelText('输入消息')).toBeDisabled();
+  onlyWrites();
 };
 async function clickHistory(id: string) {
   fireEvent.click(document.querySelector(`[data-conversation-id="${id}"] .conversation-select`)!);
@@ -813,9 +822,12 @@ it.each(['history', 'create'])(
     else { fireEvent.click(newButton()); await flush(300); }
     expect.soft(document.querySelector('.ws2-online')).toHaveTextContent('ONLINE');
     expect.soft(document.querySelector('.ws2-presence')).toHaveAttribute('data-presence', presence);
-    expect(screen.getByLabelText('输入消息')).toBeDisabled();
-    fireEvent.submit(document.querySelector('form.ws2-composer')!);
-    expect(screen.getByLabelText('输入消息')).toHaveValue('确认前的草稿');
+    if (action === 'history') onlyWrites();
+    else {
+      expect(screen.getByLabelText('输入消息')).toBeDisabled();
+      fireEvent.submit(document.querySelector('form.ws2-composer')!);
+      expect(screen.getByLabelText('输入消息')).toHaveValue('确认前的草稿');
+    }
     expect(socket.chats).toEqual([]);
     act(() => switchAck(socket)); await flush();
     expect.soft(FakeWebSocket.instances).toHaveLength(sockets);
@@ -910,7 +922,7 @@ it('REWORK56 N1: replacing an unconfirmed switch enters Y on the replacement soc
   const request = source.sent.find(f => f.type === 'conversation.switch' && f.conversation_id === 'new')!;
   await clickHistory('other');
   expect.soft(FakeWebSocket.instances).toHaveLength(2);
-  expect(screen.getByLabelText('输入消息')).toBeDisabled();
+  onlyWrites();
   act(() => lateMessage({ data: JSON.stringify({ type: 'conversation.switched',
     request_id: request.request_id, conversation_id: 'new', worldline: 'steins_gate' }) }));
   if (latest() === source) act(() => switchAck(source));
@@ -1654,7 +1666,7 @@ it('recovers from conversation switch timeout without busy deadlock', async () =
   FakeWebSocket.autoReady = false;
   const firstSocket = latest();
   await clickHistory('new');
-  expect(screen.getByLabelText('输入消息')).toBeDisabled();
+  onlyWrites();
 
   await flush(15_000);
   await flush(10);

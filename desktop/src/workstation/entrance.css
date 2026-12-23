@@ -83,7 +83,7 @@
 }
 
 /* An empty slot on the spine, as the original's save screen shows one: a hollow node, then what is missing. A list
-   that failed to load gets a cross for its node; the retry is the log's outline plate. */
+   that failed to load gets the notices' cut red square for its node; the retry is the log's outline plate. */
 .ws2 .history-empty-tip { position: relative; padding: 9px 4px 10px 33px; text-align: left; }
 .ws2 .history-empty-tip::before {
   content: ''; position: absolute; left: 10.5px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--ws-bg);
@@ -91,7 +91,7 @@
 }
 .ws2 .history-empty-tip.is-failed::before {
   outline: 0; border-radius: 0;
-  background: linear-gradient(45deg, transparent 44%, var(--ws-bad) 44% 56%, transparent 56%), linear-gradient(-45deg, var(--ws-bg) 44%, var(--ws-bad) 44% 56%, var(--ws-bg) 56%);
+  background: var(--ws-bad); clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
 }
 .ws2 .history-empty-head { display: block; font-size: 13.5px; line-height: 20px; color: var(--ws-ink-2); }
 .ws2 .history-empty-tip.is-failed .history-empty-head { color: var(--ws-ink); }

@@ -85,7 +85,7 @@
 }
 .ws2 .ws2-sent-slip .k {
   display: grid; place-items: center; min-width: 30px; height: 18px; padding: 0 4px;
-  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .08em; color: var(--ws-ink);
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink);
   background: color-mix(in srgb, var(--ws-ink) 10%, transparent);
 }
 .ws2 .ws2-sent-slip small { display: block; font-size: 11px; line-height: 1.5; color: var(--ws-ink-3); }

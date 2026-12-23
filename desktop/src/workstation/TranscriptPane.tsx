@@ -336,6 +336,8 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     ? messages.find((m) => m.role === 'assistant' && m.turnId === speakingSource.turnId
       && speakingSource.conversationId === activeConversationId)
     : messages.find((m) => m.id === lastAssistantId);
+  const waysOut = !sessionUsable && !sessionConnecting && !reconnecting && !showSetupStatus
+    ? { onReconnect, onOpenConnections: steady.openConnections } : undefined;
   const emptyStateMessage = reconnectStopMessage
     ? `> ${reconnectStopMessage}`
     : showSetupStatus
@@ -390,7 +392,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               <div className="ws2-lines">
                 {visibleMessages.map((msg) => (
                   msg.systemError ? (
-                    <ErrorLine key={msg.id} message={msg} />
+                    <ErrorLine key={msg.id} message={msg} waysOut={msg === visibleMessages[visibleMessages.length - 1] ? waysOut : undefined} />
                   ) : msg.ending && !hasReply(msg) ? (
                     <NoReplyLine
                       key={msg.id}

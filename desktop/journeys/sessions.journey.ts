@@ -119,4 +119,29 @@ test.describe('session list', () => {
     await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toHaveCount(0);
     await expect(app.line('未读回复验收')).toHaveCount(1);
   });
+
+  // U 12-23: words typed right after a click were left in the conversation just left, or lost while the next one opened.
+  test('what you type right after picking a conversation belongs to that one, even while it is still opening', async ({ page, app }) => {
+    await app.enter('rollback');
+    await app.session('回滚旅程主会话').click();
+    await expect(app.line('第三轮结果属于待回滚内容。')).toBeVisible();
+    await app.composer().fill('留在主会话里的草稿');
+
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    await page.route('**/api/conversations/rollback-busy/messages*', async (route) => { await opened; await route.continue(); });
+    await app.session('回滚忙态验证').click();
+    await page.keyboard.type('写给第二段');
+    await expect(app.composer()).toHaveValue('写给第二段');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('这段对话还在打开，稍等再按一次。')).toBeVisible();
+    open();
+    await expect(app.line('最初的前提原样保留。')).toBeVisible();
+    await expect(app.composer()).toHaveValue('写给第二段');
+    await expect(app.composer()).toBeFocused();
+
+    await app.session('回滚旅程主会话').click();
+    await expect(app.line('第三轮结果属于待回滚内容。')).toBeVisible();
+    await expect(app.composer()).toHaveValue('留在主会话里的草稿');
+  });
 });

@@ -57,6 +57,12 @@
 }
 
 /* ---------- the figure ---------- */
+/* Where it runs under the reading column it steps back: at some window sizes the dial's IX stood among the words. */
+.ws2 .ds-plate:not(.ds-pair) {
+  --edge: calc(100% - var(--ws-stage));
+  -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .3) calc(var(--edge) - 30px), #000 calc(var(--edge) + 70px));
+  mask-image: linear-gradient(90deg, rgba(0, 0, 0, .3) calc(var(--edge) - 30px), #000 calc(var(--edge) + 70px));
+}
 .ds-plate { width: 100%; height: 100%; overflow: visible; fill: none; stroke: rgba(226, 232, 235, .17); stroke-width: 1; }
 .ds-plate * { vector-effect: non-scaling-stroke; }
 .ds-plate .ln.strong { stroke: rgba(226, 232, 235, .3); }

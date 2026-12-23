@@ -114,7 +114,7 @@
 .ws2 .conversation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 20px; color: var(--ws-ink-2); transition: color .15s; }
 .ws2 .conversation-item.active :is(.conversation-title, .conversation-no), .ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open'])) .conversation-title { color: var(--ws-ink); }
 /* a reply you have not seen: a small stamped tag, as the original's tips mark a new entry */
-.ws2 .conversation-new { flex: none; padding: 2px 4px 2px 5px; font: 500 8.5px/1 var(--ws-mono); letter-spacing: .16em; color: var(--ws-accent); box-shadow: inset 0 0 0 1px var(--ws-accent); }
+.ws2 .conversation-new { flex: none; padding: 2px 4px 2px 5px; font: 500 10px/1 var(--ws-mono); letter-spacing: .1em; color: var(--ws-accent); box-shadow: inset 0 0 0 1px var(--ws-accent); }
 .ws2 .conversation-activity { flex: none; font-size: 10px; color: var(--ws-accent); }
 /* Rename in place: the title becomes a line to write on (the composer's floor, small), its keys under it. Enter saves;
    Esc or a click elsewhere restores. */
@@ -131,10 +131,10 @@
 .ws2 .conversation-keys { display: flex; align-items: center; gap: 6px; font-family: var(--ws-sans); font-size: 11px; letter-spacing: .06em; color: var(--ws-ink-3); }
 .ws2 .conversation-keys kbd {
   display: inline-grid; place-items: center; min-width: 22px; height: 16px; padding: 0 5px; border-radius: 8px;
-  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
 .ws2 .conversation-keys kbd:not(:first-child) { margin-left: 8px; }
-.ws2 .conversation-meta { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .04em; color: var(--ws-ink-3); }
+.ws2 .conversation-meta { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .04em; color: var(--ws-ink-3); }
 .ws2 .conversation-actions { position: relative; display: flex; gap: 0; margin-top: 5px; opacity: 0; transition: opacity .15s; }
 .ws2 .conversation-item:hover .conversation-actions, .ws2 .conversation-item:focus-within .conversation-actions,
 .ws2 .conversation-item.active .conversation-actions, .ws2 .conversation-actions:has([data-state='open']), .ws2 .conversation-item[data-state='open'] .conversation-actions { opacity: 1; }
