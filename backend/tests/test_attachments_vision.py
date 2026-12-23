@@ -9,6 +9,7 @@ import io
 import json
 import sqlite3
 import threading
+import time
 
 from fastapi.testclient import TestClient
 import httpx
@@ -381,10 +382,16 @@ def test_a_line_sent_again_after_an_edit_keeps_its_attachments(isolated_provider
             rows = client.get(f"/api/conversations/{cid}/messages", params=params).json()
 
             def take_back(last, files=tuple(item["id"] for item in sent)):
-                return client.post(f"/api/conversations/{cid}/truncate", params=params, json={
-                    "from_message_id": rows[0]["id"], "expected_last_message_id": last,
-                    "keep_attachments": list(files),
-                })
+                # A reply is out a moment before its turn lets go of the conversation.
+                for _ in range(200):
+                    answer = client.post(f"/api/conversations/{cid}/truncate", params=params, json={
+                        "from_message_id": rows[0]["id"], "expected_last_message_id": last,
+                        "keep_attachments": list(files),
+                    })
+                    if answer.status_code != 409 or answer.json()["detail"]["code"] != "conversation_busy":
+                        break
+                    time.sleep(0.02)
+                return answer
 
             folder = tmp_path / "attachments" / "sg"
             before = {path.name for path in folder.iterdir()}
