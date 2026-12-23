@@ -28,6 +28,18 @@ def _open_voice(env, stack):
     return voice
 
 
+def test_quiet_speech_can_be_previewed_when_short_packets_miss_vad(env):
+    from unittest.mock import AsyncMock
+
+    env.monkeypatch.setattr(speech_service, "local_usable", lambda: True)
+    env.monkeypatch.setattr(speech_service, "has_speech", AsyncMock(return_value=False))
+    env.monkeypatch.setattr(speech_service, "preview_pcm", AsyncMock(return_value="先说这一句"))
+    with ExitStack() as stack:
+        voice = _open_voice(env, stack)
+        voice.session.send_bytes(b"\x98\x00\x68\xff" * 24000)
+        assert voice.expect("stt.partial", timeout=2)["content"] == "先说这一句"
+
+
 def test_slow_preview_cannot_overtake_commit_or_build_a_backlog(env):
     started, release = threading.Event(), threading.Event()
     calls = []
