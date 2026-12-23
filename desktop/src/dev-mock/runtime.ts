@@ -353,7 +353,21 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     const rows = conversations(name, client, session, worldline);
     if (path === '/api/conversations') {
       const sealed = state(name, client).sealedConversations;
-      if (method === 'GET') return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
+      if (method === 'GET') {
+        const query = url.searchParams.get('query')?.trim().toLowerCase();
+        if (!query) return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
+        return ok(rows.flatMap(row => {
+          if (sealed.has(row.id)) return [];
+          const hit = [...row.messages].reverse().find(msg =>
+            ['user', 'assistant'].includes(msg.role) && msg.content.toLowerCase().includes(query));
+          if (!hit) return row.title.toLowerCase().includes(query) ? [summary(row)] : [];
+          const pos = hit.content.toLowerCase().indexOf(query);
+          const start = Math.max(0, pos - 10);
+          const end = pos + Math.min(48, query.length) + 20;
+          const excerpt = (start ? '…' : '') + hit.content.slice(start, end) + (end < hit.content.length ? '…' : '');
+          return [{ ...summary(row), match_snippet: excerpt }];
+        }));
+      }
       if (method === 'POST') {
         const conversation = makeConversation(body.identity_mode === 'self' ? 'self' : 'okabe');
         conversation.provider_id = String(body.provider_id ?? 'deepseek');

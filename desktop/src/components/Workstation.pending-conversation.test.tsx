@@ -208,6 +208,13 @@ beforeEach(() => {
       ],
     });
     if (url.startsWith('/api/conversations?')) {
+      if (new URL(url, 'http://localhost').searchParams.get('query') === '早班') {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        return json([{ ...oldRow, match_snippet: '赶早班车。' }]);
+      }
+      if (new URL(url, 'http://localhost').searchParams.get('query') === '车站') {
+        return json([{ ...oldRow, match_snippet: '明天在车站见。' }]);
+      }
       listQueryCount++;
       return json(url.includes('worldline=beta') ? [] : rows);
     }
@@ -256,6 +263,20 @@ async function recover() {
   if (FakeWebSocket.autoReady) expect(screen.getByLabelText('输入消息')).toBeEnabled();
   return socket;
 }
+
+it('finds dialogue beyond the title and clears its excerpt without changing the open conversation', async () => {
+  await startOld(false);
+  const search = screen.getByLabelText('搜索会话');
+  fireEvent.change(search, { target: { value: '早班' } });
+  await flush(260);
+  fireEvent.change(search, { target: { value: '车站' } });
+  await flush(800);
+  expect(screen.queryByText('赶早班车。')).toBeNull();
+  expect(screen.getByText('明天在车站见。')).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('清除搜索'));
+  expect(screen.queryByText('明天在车站见。')).toBeNull();
+  expect(active()).toBe('old');
+});
 
 it('A regression: a successful offline create must become the target after reconnect', async () => {
   await startOld();

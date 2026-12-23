@@ -1035,6 +1035,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conv.conversations}
           activeId={conv.pendingConversation?.conversationId ?? activeConversationId}
+          searchResults={conv.searchResults}
           searchQuery={conv.conversationSearch}
           onSearchChange={conv.setConversationSearch}
           onSelect={(conversation) => {

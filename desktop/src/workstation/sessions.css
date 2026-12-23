@@ -107,6 +107,7 @@
 .ws2 .conversation-sep { flex: none; }
 .ws2 .conversation-slot time { flex: none; }
 .ws2 .conversation-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.ws2 .conversation-snippet { font-size: 12px; line-height: 17px; color: var(--ws-ink-2); white-space: normal; overflow-wrap: anywhere; }
 .ws2 .conversation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 20px; color: var(--ws-ink-2); transition: color .15s; }
 .ws2 .conversation-item.active :is(.conversation-title, .conversation-no), .ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open'])) .conversation-title { color: var(--ws-ink); }
 /* a reply you have not seen: a small stamped tag, as the original's tips mark a new entry */

@@ -15,6 +15,36 @@ import { readStoredThinking } from './thinkingStorage';
 
 type Worldline = 'steins_gate' | 'beta';
 
+function useConversationSearch(
+  sessionId: string, worldline: Worldline, query: string, conversations: ConversationSummary[], clearing: boolean,
+) {
+  const [result, setResult] = useState<{
+    key: string; rows: ConversationSummary[]; failed?: boolean;
+  }>();
+  const key = query && new URLSearchParams({ session_id: sessionId, worldline, query }).toString();
+  useEffect(() => {
+    setResult(undefined);
+    if (!key || clearing) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const search = async () => {
+      try {
+        const response = await apiFetch(`/api/conversations?${key}`, { signal });
+        if (!response.ok) throw new Error('Search failed');
+        const rows = await response.json() as ConversationSummary[];
+        if (!signal.aborted) setResult({ key, rows });
+      } catch {
+        if (!signal.aborted) setResult({ key, rows: [], failed: true });
+      }
+    };
+    const timer = window.setTimeout(() => { void search(); }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [key, conversations, clearing]);
+  if (!key) return undefined;
+  if (clearing || result?.key !== key) return { rows: [], status: '正在搜索…' };
+  return { rows: result.rows, status: result.failed ? '搜索失败，请稍后再试。' : undefined };
+}
+
 class HistoryPending extends Error {}
 
 async function readHistory(url: string, isCurrent: () => boolean, onPending?: () => void) {
@@ -84,6 +114,7 @@ export interface ConversationManagerController {
   activeConversation: ConversationSummary | undefined;
   activeConversationNo: number | undefined;
   numberOf: (id: string) => string | undefined;
+  searchResults: ReturnType<typeof useConversationSearch>;
   conversationSearch: string;
   setConversationSearch: (query: string) => void;
   conversationBusy: boolean;
@@ -177,6 +208,9 @@ export function useConversationManager({
   const [forgetError, setForgetError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const searchResults = useConversationSearch(
+    sessionId, worldline, conversationSearch.trim(), conversations, deleteBusy || (!!forgetTarget && conversationBusy),
+  );
   const [deleteForgetLongTerm, setDeleteForgetLongTerm] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletedRefreshWorldline, setDeletedRefreshWorldline] = useState<string | null>(null);
@@ -346,7 +380,7 @@ export function useConversationManager({
     setConversations((current) => {
       const rows = current.some((row) => row.id === target.conversationId)
         ? current
-        : [target.conversation, ...current];
+        : [{ ...target.conversation, match_snippet: undefined }, ...current];
       return rows.map((row) => ({ ...row, is_selected: row.id === target.conversationId }));
     });
     pendingConversationRef.current = null;
@@ -738,6 +772,7 @@ export function useConversationManager({
     activeConversationNo,
     numberOf,
     conversationSearch,
+    searchResults,
     setConversationSearch,
     conversationBusy,
     setConversationBusy,
