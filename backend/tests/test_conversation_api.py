@@ -286,6 +286,10 @@ def test_the_conversations_of_a_removed_connection_move_to_the_chosen_model_on_b
         rows = app_client.get("/api/conversations", params={"session_id": session_id, "worldline": worldline}).json()
         return {row["id"]: (row["provider_id"], row["model_id"]) for row in rows}
 
+    def runtime_of(conversation_id):
+        row = app_client.get(f"/api/conversations/{conversation_id}", params={"session_id": session_id}).json()
+        return row["provider_id"], row["model_id"]
+
     old_sg = create("steins_gate", "openai", "gpt-5.6-luna")
     old_beta = create("beta", "openai", "gpt-5.6-luna")
     other = create("steins_gate", "deepseek", "deepseek-v4-flash")
@@ -295,8 +299,12 @@ def test_the_conversations_of_a_removed_connection_move_to_the_chosen_model_on_b
     assert refused.status_code == 422
     assert runtimes("beta")[old_beta] == ("openai", "gpt-5.6-luna")
 
+    for _ in range(200):  # more than the list shows
+        create("steins_gate", "openai", "gpt-5.6-luna")
+    count = app_client.get("/api/conversations/count", params={"session_id": session_id, "provider_id": "openai"})
+    assert count.json() == {"count": 202}
     moved = app_client.post("/api/conversations/move-runtime", json=body)
-    assert moved.json() == {"moved": 2}
-    assert runtimes("steins_gate")[old_sg] == ("gemini", "gemini-3.5-flash")
-    assert runtimes("steins_gate")[other] == ("deepseek", "deepseek-v4-flash")
+    assert moved.json() == {"moved": 202}
+    assert runtime_of(old_sg) == ("gemini", "gemini-3.5-flash")
+    assert runtime_of(other) == ("deepseek", "deepseek-v4-flash")
     assert runtimes("beta")[old_beta] == ("gemini", "gemini-3.5-flash")

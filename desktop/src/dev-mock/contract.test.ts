@@ -412,6 +412,7 @@ function exerciseScenario(
       '/api/conversations/{conversation_id}/messages',
       `/api/conversations/${sampleConvId}/messages?${convQuery}`,
     );
+    callRest('GET', '/api/conversations/count', '/api/conversations/count?session_id=default&provider_id=deepseek');
     callRest('POST', '/api/conversations/move-runtime', '/api/conversations/move-runtime', {
       body: { session_id: 'default', from_provider_id: 'removed-provider', provider_id: 'deepseek', model_id: 'deepseek-chat' },
       validateRequest: true,

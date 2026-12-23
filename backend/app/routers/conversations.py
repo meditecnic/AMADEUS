@@ -143,6 +143,11 @@ async def create_conversation(request: ConversationCreate):
     )
 
 
+@router.get("/count")
+async def count_conversations(session_id: str, provider_id: str):
+    return {"count": await conversation_service.count_using(session_id, provider_id)}
+
+
 @router.post("/move-runtime")
 async def move_runtime(request: RuntimeMove):
     provider = await _provider(request.provider_id, request.model_id)

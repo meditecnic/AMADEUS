@@ -2109,6 +2109,29 @@
         },
         "error_statuses": [422]
       },
+      "GET /api/conversations/count": {
+        "method": "GET",
+        "path": "/api/conversations/count",
+        "frontend_used": true,
+        "notes": "How many conversations of the session use provider_id, on both worldlines: the ones move-runtime would change.",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "provider_id": { "type": "string", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["count"],
+              "properties": { "count": { "type": "integer", "minimum": 0 } },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [],
+        "error_codes": []
+      },
       "POST /api/conversations/move-runtime": {
         "method": "POST",
         "path": "/api/conversations/move-runtime",

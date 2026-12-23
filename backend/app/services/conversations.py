@@ -159,6 +159,20 @@ class ConversationService:
             return provider_id, model_id
         return "deepseek", config.DEEPSEEK_MODEL
 
+    async def count_using(self, session_id: str, provider_id: str) -> int:
+        """The conversations `move_runtime` would move."""
+        count = 0
+        for worldline in ("steins_gate", "beta"):
+            db = await get_db(worldline, "history")
+            try:
+                row = await (await db.execute(
+                    "SELECT COUNT(*) FROM conversations WHERE session_id=? AND provider_id=?", (session_id, provider_id),
+                )).fetchone()
+                count += int(row[0]) if row else 0
+            finally:
+                await db.close()
+        return count
+
     async def move_runtime(self, session_id: str, from_provider_id: str, provider_id: str, model_id: str) -> int:
         moved = 0
         for worldline in ("steins_gate", "beta"):
