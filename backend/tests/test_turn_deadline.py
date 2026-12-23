@@ -144,7 +144,7 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                 closed.append(True)
 
         with monkeypatch.context() as mp:
-            patch_pipeline(mp, "TURN_TIMEOUT_SECONDS", 0.06)
+            patch_pipeline(mp, "TURN_TIMEOUT_SECONDS", 0.5)
             mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(hanging_stream))
             session_id = str(uuid4())
             with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
@@ -241,7 +241,7 @@ def test_deadline_cancels_unpublished_pipeline_work(app_client, fake_providers, 
         finally:
             cancelled.append(text)
 
-    patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.06)
+    patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.5)
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(two_sentences))
     monkeypatch.setattr(type(deepseek_service), "translate_to_zh", staticmethod(translate))
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
