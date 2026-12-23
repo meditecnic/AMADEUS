@@ -7,19 +7,14 @@ export const PRESENCE_LABELS = {
 };
 export type PresenceState = keyof typeof PRESENCE_LABELS;
 
-/** States that are waiting on something real; only these may carry the lamp's small loop. */
-const PENDING: ReadonlySet<PresenceState> = new Set(['connecting', 'voicing']);
-
-/**
- * Shared with the silent dev preview. State remains owned by the caller: the label
- * switches in the same render (never stale), and only its short entrance is presentation.
- */
+/** How she is, in a word. The label is business truth: it switches in the same render, never stale, and only its short
+ *  entrance is presentation. What moves with it is the line under her name (VoiceScope). */
 export function PresenceIndicator({ state }: { state: PresenceState }) {
-  return <div className="ws2-presence" role="status" data-presence={state}>
-    <i aria-hidden="true" />
-    <span key={state} className="ws2-presence-label">{PRESENCE_LABELS[state]}</span>
-    {PENDING.has(state) && <span className="ws2-presence-ticks" aria-hidden="true"><b /><b /><b /></span>}
-  </div>;
+  return (
+    <div className="ws2-presence" role="status" data-presence={state}>
+      <span key={state} className="ws2-presence-label">{PRESENCE_LABELS[state]}</span>
+    </div>
+  );
 }
 
 /*
