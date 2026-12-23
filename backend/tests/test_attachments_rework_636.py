@@ -10,11 +10,11 @@ import zipfile
 from fastapi.testclient import TestClient
 import httpx
 from PIL import Image
-from pypdf import PdfWriter
 
 from app.main import app
 from app.services.provider_runtime import deepseek_service
 from tests.contract_validator import validate_http_response, validate_ws_frame
+from tests.document_files import PPTX_MIME, pptx_bytes
 
 ORIGIN = {"host": "localhost", "origin": "http://localhost:1420"}
 
@@ -22,53 +22,6 @@ ORIGIN = {"host": "localhost", "origin": "http://localhost:1420"}
 def _png_bytes(width: int = 320, height: int = 240, color: tuple[int, int, int] = (30, 100, 180)) -> bytes:
     buf = io.BytesIO()
     Image.new("RGB", (width, height), color).save(buf, format="PNG")
-    return buf.getvalue()
-
-
-def _pdf_bytes(pages: int) -> bytes:
-    writer = PdfWriter()
-    for _ in range(pages):
-        writer.add_blank_page(width=200, height=200)
-    buf = io.BytesIO()
-    writer.write(buf)
-    return buf.getvalue()
-
-
-def _pptx_bytes(slides: int, *, include_presentation: bool = True) -> bytes:
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w") as zf:
-        if include_presentation:
-            sld_ids = "".join(
-                f'<p:sldId id="{255 + idx}" r:id="rId{idx}"/>'
-                for idx in range(1, slides + 1)
-            )
-            zf.writestr(
-                "ppt/presentation.xml",
-                '<?xml version="1.0" encoding="UTF-8"?>'
-                '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
-                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
-                f"<p:sldIdLst>{sld_ids}</p:sldIdLst></p:presentation>",
-            )
-            rels = "".join(
-                f'<Relationship Id="rId{idx}" '
-                'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" '
-                f'Target="slides/slide{idx}.xml"/>'
-                for idx in range(1, slides + 1)
-            )
-            zf.writestr(
-                "ppt/_rels/presentation.xml.rels",
-                '<?xml version="1.0" encoding="UTF-8"?>'
-                '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-                f"{rels}</Relationships>",
-            )
-        for idx in range(1, slides + 1):
-            zf.writestr(
-                f"ppt/slides/slide{idx}.xml",
-                '<?xml version="1.0" encoding="UTF-8"?>'
-                '<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
-                'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
-                f"<a:t>Slide {idx}</a:t></p:sld>",
-            )
     return buf.getvalue()
 
 
@@ -144,21 +97,12 @@ def _patch_httpx(monkeypatch, handler) -> None:
     monkeypatch.setattr(deepseek_service, "base_url", "http://fake-deepseek.local")
 
 
-def test_rule2_no_ocr_without_a_deepseek_key_and_no_history_image_for_a_text_only_model(
+def test_rule2_no_history_image_for_a_text_only_model(
     isolated_provider_credentials, tmp_path, monkeypatch,
 ):
     chat_requests: list[dict] = []
-    ocr_requests: list[dict] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/tools/ocr"):
-            ocr_requests.append({"url": str(request.url)})
-            return httpx.Response(200, json={
-                "id": "ocr-r2",
-                "page_count": 1,
-                "pages": [{"index": 0, "text": "SHOULD_NOT_BE_CALLED", "finish_reason": "stop"}],
-                "usage": {"input_tokens": 10, "output_tokens": 10, "total_tokens": 20},
-            })
         if request.url.path.endswith("/chat/completions"):
             req_json = json.loads(request.content.decode("utf-8"))
             if req_json.get("stream"):
@@ -181,38 +125,6 @@ def test_rule2_no_ocr_without_a_deepseek_key_and_no_history_image_for_a_text_onl
             base_url="https://api.modular.com/v1",
             default_model="meta-models/Muse-Glimmer-30B",
         )
-        isolated_provider_credentials.delete("deepseek")
-        conv_pdf = _create_conv(client, session_id, vision_provider, "meta-models/Muse-Glimmer-30B")
-        pdf_id = client.post(
-            f"/api/conversations/{conv_pdf}/attachments",
-            params={"session_id": session_id, "worldline": "steins_gate", "name": "paper.pdf"},
-            content=_pdf_bytes(1),
-            headers={"content-type": "application/pdf"},
-        ).json()["id"]
-        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
-            ws.send_json({
-                "type": "auth",
-                "conversation_mode": "history",
-                "conversation_id": conv_pdf,
-                "worldline": "steins_gate",
-                "client": "desktop",
-                "provider_id": vision_provider,
-                "model": "meta-models/Muse-Glimmer-30B",
-                "enable_tts": False,
-            })
-            assert ws.receive_json()["type"] == "session.ready"
-            ws.send_json({
-                "type": "chat.send",
-                "conversation_id": conv_pdf,
-                "content": "读一下这份 PDF",
-                "attachment_ids": [pdf_id],
-            })
-            frames = _ws_recv_until(ws, {"error", "turn.completed"})
-            assert [f["code"] for f in frames if f["type"] == "error"] == ["ocr_not_allowed"]
-        assert ocr_requests == []
-        assert chat_requests == []
-
-        isolated_provider_credentials.set("deepseek", "sk-ds-test")
         conv_img = _create_conv(client, session_id, vision_provider, "meta-models/Muse-Glimmer-30B")
         img_id = client.post(
             f"/api/conversations/{conv_img}/attachments",
@@ -267,134 +179,7 @@ def test_rule2_no_ocr_without_a_deepseek_key_and_no_history_image_for_a_text_onl
             assert not any(isinstance(m.get("content"), list) for m in chat_requests[-1]["messages"])
 
 
-def test_rule3_ocr_called_at_most_once_never_retried_on_followup_and_overpage_still_billed(
-    isolated_provider_credentials, tmp_path, monkeypatch,
-):
-    ocr_requests: list[dict] = []
-    chat_requests: list[dict] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/tools/ocr"):
-            ocr_requests.append({"url": str(request.url)})
-            pages = [{"index": i, "text": f"Page {i + 1}", "finish_reason": "stop"} for i in range(51)]
-            return httpx.Response(200, json={
-                "id": "ocr-over",
-                "purpose": "text_recognition",
-                "page_count": 51,
-                "pages": pages,
-                "usage": {"input_tokens": 500, "output_tokens": 300, "total_tokens": 800},
-            })
-        if request.url.path.endswith("/chat/completions"):
-            req_json = json.loads(request.content.decode("utf-8"))
-            if req_json.get("stream"):
-                chat_requests.append(req_json)
-                chunk = {
-                    "choices": [{"delta": {"content": "[EMO:neutral] わかったわ。"}}],
-                    "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
-                }
-                sse = f"data: {json.dumps(chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n"
-                return httpx.Response(200, content=sse.encode("utf-8"), headers={"content-type": "text/event-stream"})
-            return httpx.Response(200, json={"choices": [{"message": {"content": "好的。"}}]})
-        return httpx.Response(404, json={"error": "unexpected"})
-
-    _patch_httpx(monkeypatch, handler)
-    session_id = "rule3-ocr-once"
-    with _client(tmp_path, monkeypatch) as client:
-        provider_id = _create_custom_profile(
-            client,
-            display_name="Rule3 Compat",
-            base_url="http://fake-deepseek.local/v1",
-            default_model="deepseek-v4-pro",
-        )
-        conv_id = _create_conv(client, session_id, provider_id, "deepseek-v4-pro")
-        pdf_id = client.post(
-            f"/api/conversations/{conv_id}/attachments",
-            params={"session_id": session_id, "worldline": "steins_gate", "name": "three.pdf"},
-            content=_pdf_bytes(3),
-            headers={"content-type": "application/pdf"},
-        ).json()["id"]
-
-        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
-            ws.send_json({
-                "type": "auth",
-                "conversation_mode": "history",
-                "conversation_id": conv_id,
-                "worldline": "steins_gate",
-                "client": "desktop",
-                "provider_id": provider_id,
-                "model": "deepseek-v4-pro",
-                "enable_tts": False,
-            })
-            assert ws.receive_json()["type"] == "session.ready"
-
-            ws.send_json({
-                "type": "chat.send",
-                "conversation_id": conv_id,
-                "content": "读一下这份文件",
-                "attachment_ids": [pdf_id],
-            })
-            first_frames = _ws_recv_until(ws, {"error", "turn.completed"})
-            assert any(f.get("type") == "error" and f.get("code") == "attachment_too_many_pages" for f in first_frames)
-
-            ws.send_json({
-                "type": "chat.send",
-                "conversation_id": conv_id,
-                "content": "换个普通话题聊聊",
-            })
-            followup_frames = _ws_recv_until(ws, {"turn.completed", "error"})
-            assert any(f.get("type") == "turn.completed" for f in followup_frames)
-            assert not any(f.get("type") == "error" for f in followup_frames)
-
-        assert len(ocr_requests) == 1
-        usage = client.get("/api/data/usage", params={"range": "all", "tz": 0}).json()
-        ocr_groups = [g for g in usage["groups"] if g["purpose"] == "ocr"]
-        assert len(ocr_groups) == 1
-        assert ocr_groups[0]["calls"] == 1
-        assert ocr_groups[0]["pages"] == 51
-        assert ocr_groups[0]["estimated_cost"] is None
-
-        isolated_provider_credentials.delete("deepseek")
-        conv_nokey = _create_conv(client, session_id, provider_id, "deepseek-v4-pro")
-        pdf2 = client.post(
-            f"/api/conversations/{conv_nokey}/attachments",
-            params={"session_id": session_id, "worldline": "steins_gate", "name": "later.pdf"},
-            content=_pdf_bytes(2),
-            headers={"content-type": "application/pdf"},
-        ).json()["id"]
-        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
-            ws.send_json({
-                "type": "auth",
-                "conversation_mode": "history",
-                "conversation_id": conv_nokey,
-                "worldline": "steins_gate",
-                "client": "desktop",
-                "provider_id": provider_id,
-                "model": "deepseek-v4-pro",
-                "enable_tts": False,
-            })
-            assert ws.receive_json()["type"] == "session.ready"
-            ws.send_json({
-                "type": "chat.send",
-                "conversation_id": conv_nokey,
-                "content": "看看这份",
-                "attachment_ids": [pdf2],
-            })
-            err_frames = _ws_recv_until(ws, {"error", "turn.completed"})
-            assert any(f.get("type") == "error" for f in err_frames)
-
-            assert client.post("/api/providers/deepseek/credentials", json={"api_key": "sk-ds-added"}).status_code == 200
-            ws.send_json({
-                "type": "chat.send",
-                "conversation_id": conv_nokey,
-                "content": "今天聊点别的",
-            })
-            ok_frames = _ws_recv_until(ws, {"turn.completed", "error"})
-            assert any(f.get("type") == "turn.completed" for f in ok_frames)
-
-        assert len(ocr_requests) == 1
-
-
-def test_rule4_upload_rejects_corrupt_uncountable_and_unsupported_documents_before_ocr(
+def test_rule4_upload_rejects_corrupt_and_unsupported_documents(
     isolated_provider_credentials, tmp_path, monkeypatch,
 ):
     session_id = "rule4-doc-validation"
@@ -409,10 +194,6 @@ def test_rule4_upload_rejects_corrupt_uncountable_and_unsupported_documents_befo
                 headers={"content-type": mime},
             )
 
-        tiny_pdf = upload("broken.pdf", "application/pdf", b"%PDF-1.7")
-        assert tiny_pdf.status_code == 422
-        assert tiny_pdf.json()["detail"]["code"] == "invalid_attachment_content"
-
         no_tree_pdf = upload(
             "notree.pdf",
             "application/pdf",
@@ -421,25 +202,9 @@ def test_rule4_upload_rejects_corrupt_uncountable_and_unsupported_documents_befo
         assert no_tree_pdf.status_code == 422
         assert no_tree_pdf.json()["detail"]["code"] == "invalid_attachment_content"
 
-        over_pdf = upload("over.pdf", "application/pdf", _pdf_bytes(51))
-        assert over_pdf.status_code == 422
-        assert over_pdf.json()["detail"]["code"] == "attachment_too_many_pages"
-
-        ok_pdf = upload("valid.pdf", "application/pdf", _pdf_bytes(3))
-        assert ok_pdf.status_code == 201
-        assert ok_pdf.json()["pages"] == 3
-
-        bad_pptx = upload("empty.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", _pptx_bytes(0))
-        assert bad_pptx.status_code == 422
-        assert bad_pptx.json()["detail"]["code"] == "invalid_attachment_content"
-
-        over_pptx = upload("over.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", _pptx_bytes(51))
-        assert over_pptx.status_code == 422
-        assert over_pptx.json()["detail"]["code"] == "attachment_too_many_pages"
-
-        ok_pptx = upload("deck.pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", _pptx_bytes(4))
-        assert ok_pptx.status_code == 201
-        assert ok_pptx.json()["pages"] == 4
+        no_slides = upload("empty.pptx", PPTX_MIME, pptx_bytes())
+        assert no_slides.status_code == 422
+        assert no_slides.json()["detail"]["code"] == "invalid_attachment_content"
 
         legacy_doc = upload("old.doc", "application/msword", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 32)
         assert legacy_doc.status_code == 415

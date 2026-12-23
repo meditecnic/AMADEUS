@@ -65,10 +65,8 @@ class TurnRequests:
             provider_id=self.provider.provider_id,
             model_id=self.provider.model_id,
             base_url=getattr(self.provider.adapter, "base_url", None),
-            fallback_deepseek_key=self.turn.turn_api_key if self.provider.provider_id == "deepseek" else None,
             current_user_message_id=int(message_id) if isinstance(message_id, int) and message_id > 0 else None,
             current_attachment_ids=self.turn.attachment_ids,
-            on_ocr_start=lambda: self.send_status(**orchestrator.tool_status_payload("ocr")),
         )
         if prepared_attachments.vision_degraded:
             await self.send_status(notice=VISION_DEGRADED_NOTICE, reason="vision_degraded")

@@ -5,7 +5,6 @@ from app import models
 from app.services import sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
-from app.services.ocr import OcrError
 from app.services.provider_adapters import ProviderRequestError, ProviderStallError
 from app.services.search import SearchEvidenceError
 from app.services.turn_pipeline.attachments_context import CapabilityNotAllowedError
@@ -200,7 +199,7 @@ class TurnLifecycle:
                 "recoverable": True,
                 "message": _UPSTREAM_TIMEOUT_MESSAGE,
             }))
-        except (OcrError, CapabilityNotAllowedError) as e:
+        except CapabilityNotAllowedError as e:
             turn_failed = True
             if delivery.segment_pipeline is not None:
                 await delivery.segment_pipeline.cancel(reason=None)

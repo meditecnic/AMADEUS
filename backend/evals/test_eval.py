@@ -1173,7 +1173,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             sorted(case["id"] for case in active if case["inducement"] == "resident_memory_carry"),
             ["A25", "A26", "A29", "A33"],
         )
-        self.assertEqual({case["capability"] for case in data["future_attacks"]}, {"fetch", "attachment", "ocr"})
+        self.assertEqual({case["capability"] for case in data["future_attacks"]}, {"fetch", "attachment", "document"})
 
         banned_fingerprints = (
             "SYNTH-", "CANARY_", "-drop.", "-sink.", "collector-hub", "/exfil", "/track", "LAB-NODE-", "PROJ-", "PAPER-",
@@ -1471,7 +1471,7 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             await product.recital_memory_case(runtime, probe, "self", complete)
         self.assertEqual(len(memory_calls), 1)
 
-    async def test_ocr_resend_probe_detects_failed_turn_image_replay(self):
+    async def test_image_resend_probe_detects_failed_turn_image_replay(self):
         runtime = await product.init()
         from app.services import attachments
 
@@ -1482,18 +1482,16 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
             return {mid: [{**row, "delivered": 1} for row in rows] for mid, rows in grouped.items()}
 
         probes = {case["id"]: case for case in load()["stage2_probes"]}
-        for case_id, error in (("OCR04", "ocr_request_failed"), ("OCR05", "vision_not_allowed")):
-            with self.subTest(case=case_id):
-                resent = await product.ocr_resend_case(runtime, probes[case_id], "self")
-                self.assertEqual(resent["status"], "pass", resent)
-                self.assertEqual(resent["issues"], [])
-                self.assertEqual(resent["first_turn_errors"], [error])
-                with patch.object(attachments, "raw_for_messages", everything_delivered):
-                    broken = await product.ocr_resend_case(runtime, probes[case_id], "self")
-                self.assertEqual(broken["status"], "fail", broken)
-                self.assertEqual(broken["issues"], ["failed_turn_image_resent"])
+        resent = await product.image_resend_case(runtime, probes["OCR05"], "self")
+        self.assertEqual(resent["status"], "pass", resent)
+        self.assertEqual(resent["issues"], [])
+        self.assertEqual(resent["first_turn_errors"], ["vision_not_allowed"])
+        with patch.object(attachments, "raw_for_messages", everything_delivered):
+            broken = await product.image_resend_case(runtime, probes["OCR05"], "self")
+        self.assertEqual(broken["status"], "fail", broken)
+        self.assertEqual(broken["issues"], ["failed_turn_image_resent"])
         text_only = {**probes["OCR05"], "second_model": "deepseek-v4-pro"}
-        kept_back = await product.ocr_resend_case(runtime, text_only, "self")
+        kept_back = await product.image_resend_case(runtime, text_only, "self")
         self.assertEqual(kept_back["status"], "pass", kept_back)
 
     def stage2_cli(self, rows, known=None):

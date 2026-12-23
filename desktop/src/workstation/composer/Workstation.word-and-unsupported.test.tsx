@@ -250,10 +250,9 @@ beforeEach(() => {
       return json({
         provider_id: 'deepseek',
         model: 'deepseek-flash',
-        model_supports: { vision: false, ocr: false, web_search: false, voice_input: false },
+        model_supports: { image_input: false, source: 'models_dev' },
         capabilities: {
           vision: { state: 'off', reason: 'model_text_only', sends_to: [] },
-          ocr: { state: 'off', reason: 'no_deepseek_key', sends_to: [] },
           web_search: { state: 'off', reason: 'no_search_key', sends_to: [] },
           voice_input: { state: 'ready', reason: null, sends_to: [] },
         },
@@ -379,7 +378,7 @@ describe('[662] unsupported format feedback and .docx upload', () => {
     expect(accepted).toEqual(expect.arrayContaining(['.vue', '.svelte', '.dart', '.tex', 'text/*']));
   });
 
-  it('accepts .docx in the file picker and sends it without triggering OCR blocking', async () => {
+  it('accepts .docx in the file picker and sends it', async () => {
     await mountReady();
     const fileInputs = [...document.querySelectorAll<HTMLInputElement>('input[type="file"]')];
     const generalPicker = fileInputs.find((el) => el.accept !== 'image/*');
@@ -396,7 +395,6 @@ describe('[662] unsupported format feedback and .docx upload', () => {
 
     const tray = screen.getByRole('list', { name: '附件' });
     expect(within(tray).getByText('报告.docx')).toBeTruthy();
-    expect(screen.queryByText(/当前无法读取文档/)).toBeNull();
     expect(sendBtn().disabled).toBe(false);
 
     await act(async () => { fireEvent.click(sendBtn()); });
@@ -406,5 +404,47 @@ describe('[662] unsupported format feedback and .docx upload', () => {
     expect(uploadCalls[0].name).toBe('报告.docx');
     expect(uploadCalls[0].contentType).toBe(DOCX_MIME);
     expect(allSends()).toHaveLength(1);
+  });
+
+  it('keeps a scan in the tray when the model in use cannot see it, even if that shows only on send', async () => {
+    await mountReady();
+    nextUploadResponse = json({
+      id: 'att-scan', kind: 'file', name: '旧合同.pdf', mime: 'application/pdf', size: 64, pages: 3, chars: 0,
+      thumbnail: false, available: true,
+    }, 201);
+    await act(async () => {
+      fireEvent.paste(input(), {
+        clipboardData: { files: [new File(['%PDF-1.7'], '旧合同.pdf', { type: 'application/pdf' })], getData: () => '' },
+      });
+    });
+    fireEvent.change(input(), { target: { value: '这份合同写了什么' } });
+    await flush(600);
+    await act(async () => { fireEvent.click(sendBtn()); });
+    await flush(600);
+
+    expect(uploadCalls).toHaveLength(1);
+    expect(allSends()).toHaveLength(0);
+    expect(screen.getByText(/扫描件要靠看图来读/)).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: '附件' })).getByText('旧合同.pdf')).toBeTruthy();
+    expect((input() as HTMLTextAreaElement).value).toBe('这份合同写了什么');
+    expect(sendBtn().disabled).toBe(true);
+  });
+
+  it.each([
+    ['attachment_encrypted', /要密码才能打开/],
+    ['attachment_no_text', /另存为 PDF 再传/],
+  ])('says what to do when a document is refused with %s', async (code, advice) => {
+    await mountReady();
+    nextUploadResponse = json({ detail: { code } }, 422);
+    await act(async () => {
+      fireEvent.paste(input(), {
+        clipboardData: { files: [new File(['%PDF-1.7'], '资料.pdf', { type: 'application/pdf' })], getData: () => '' },
+      });
+    });
+    fireEvent.change(input(), { target: { value: '帮我看看' } });
+    await flush(600);
+    await act(async () => { fireEvent.click(sendBtn()); });
+    await flush(600);
+    expect(screen.getByRole('alert').textContent).toMatch(advice);
   });
 });
