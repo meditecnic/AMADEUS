@@ -288,4 +288,31 @@ test.describe('system pages', () => {
     await page.keyboard.press('Escape');
     await expect(sheet).toHaveCount(0);
   });
+
+  test('voice input: with DeepSeek listening, the model on this machine can still be fetched and takes over', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.openSystemPage(/^连接/);
+    const voice = page.getByRole('region', { name: '语音输入' });
+    const inUse = voice.locator('[aria-current="true"]');
+    await voice.getByRole('button', { name: '本机识别用不了时用 DeepSeek 转写（按秒计费）' }).click();
+    await expect(inUse).toContainText('DeepSeek 转写');
+
+    await voice.getByRole('button', { name: '下载模型' }).click();
+    await expect(voice.getByRole('status')).toContainText('下载中');
+    await expect(inUse).toContainText('本机识别');
+    await expect(inUse).toContainText('录音不出这台电脑');
+  });
+
+  test('a wide window keeps the search fallbacks in rows: name and price on one line, what it sends below', async ({ page, app }) => {
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await app.enter('streaming');
+    await app.openSystemPage(/^连接/);
+    const search = page.getByRole('region', { name: '联网搜索' });
+    const box = async (text: string | RegExp) => (await search.getByText(text, { exact: true }).boundingBox())!;
+    const [name, price, sends] = [await box('DeepSeek 搜索'), await box('按次计费'), await box(/^搜索词和要读的网址会发给 DeepSeek/)];
+    expect(price.width).toBeGreaterThan(price.height);
+    expect(price.x).toBeGreaterThan(name.x + name.width);
+    expect(sends.y).toBeGreaterThanOrEqual(price.y + price.height);
+    expect(sends.x).toBeCloseTo(name.x, 0);
+  });
 });

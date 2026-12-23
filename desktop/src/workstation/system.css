@@ -888,7 +888,7 @@
 .ws2 .ws2-cx-modelgrid .mk { flex: none; margin-left: auto; font-size: 11px; opacity: 0; transition: opacity .15s; }
 .ws2 .ws2-cx-modelgrid label:is(:hover, :focus-within) .mk { opacity: 1; }
 /* to add */
-.ws2-cx-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 0 22px; }
+.ws2-cx-add { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 0 22px; }
 .ws2-cx-add li { border-bottom: 1px solid var(--ws-rule); }
 .ws2 .ws2-cx-entry {
   width: 100%; display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center; column-gap: 12px;
@@ -899,7 +899,9 @@
 .ws2-cx-entry .go.is-taken::before { content: none; }
 .ws2 .ws2-cx-entry:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .03); }
 .ws2-cx-entry:is(:hover, :focus-visible) .go { color: var(--ws-ink); }
-.ws2-cx .ws2-m-foot .ws2-m-acts { gap: 20px; }
+.ws2-cx .ws2-m-foot .ws2-m-acts { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; gap: 10px 20px; }
+.ws2-caps-group .ws2-m-group { white-space: nowrap; }
+.ws2-caps-group .ws2-m-group .aside { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------- a small window on the sheet (ConnectionsPanel's Sheet) ---------- */
 .ws2 .ws2-dialog.ws2-sheet { width: min(520px, calc(100% - 48px)); max-height: calc(100% - 96px); display: flex; flex-direction: column; }

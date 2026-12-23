@@ -136,6 +136,14 @@ class DeepSeek:
         )
 
     def _complete(self, messages, limit, visible, thinking, json_output, temperature, tools, tool_choice):
+        if tools is None and thinking != "disabled" and any(message.get("tool_calls") for message in messages):
+            # The app still names its tools after a search. DeepSeek refuses such a history without the reasoning field.
+            from app.agent_tools import DRAW_SHEET_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
+            from app.services.provider_wire import shape_chat_tools, with_reasoning_content
+
+            messages = with_reasoning_content(messages)
+            tools = shape_chat_tools([WEB_SEARCH_TOOL, WEB_FETCH_TOOL, DRAW_SHEET_TOOL], "deepseek")
+            tool_choice = "none"
         if temperature is None:
             temperature = 0.1 if json_output else 0.75
         payload = thinking_payload({
@@ -166,6 +174,8 @@ class DeepSeek:
                                    headers={"Authorization": "Bearer " + self._key}) as response:
                     response.raise_for_status()
                     text, ttft, usage, finish, tool_calls, reasoning = read_chat_stream(response.iter_lines(), visible, started)
+        except httpx.HTTPStatusError as exc:
+            raise StopRun(f"transport: 服务拒绝了请求（HTTP {exc.response.status_code}），保守预留费用后停止") from None
         except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
             raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
         tier = "peak" if peak or is_peak(utc_now()) else "off_peak"
