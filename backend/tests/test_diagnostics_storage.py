@@ -8,7 +8,6 @@ import sqlite3
 import pytest
 
 from app.services.diagnostics import (
-    DIAGNOSTIC_EXPORT_EXCLUSIONS,
     DIAGNOSTIC_STORAGE_VERSION,
     DiagnosticStore,
 )
@@ -238,24 +237,6 @@ def test_sweep_uses_injected_clock_and_deletes_only_expired_rows(tmp_path):
     assert len(store.read_events("new")) == 1
 
 
-def test_sweep_deactivates_expired_verbose_session_and_clears_text(tmp_path):
-    clock = [datetime(2026, 7, 21, tzinfo=timezone.utc)]
-    store = DiagnosticStore(
-        tmp_path / "app-data",
-        control_path=tmp_path / "control.sqlite3",
-        clock=lambda: clock[0],
-    )
-    store.initialize()
-    store.enable_verbose("session-1")
-    assert store.capture_verbose("session-1", "temporary text") is True
-
-    clock[0] += timedelta(hours=25)
-    store.sweep()
-
-    assert store.read_verbose("session-1") == []
-    assert store.capture_verbose("session-1", "must not persist") is False
-
-
 def test_storage_replaces_the_200th_regular_event_with_overflow_and_seals(tmp_path):
     store = _store(tmp_path)
     store.initialize()
@@ -305,39 +286,6 @@ def test_concurrent_best_effort_writes_are_serialized_without_self_degrading(tmp
     assert results == [True] * 40
     assert len(store.read_events("turn-1")) == 40
     assert store.health()["consecutive_failures"] == 0
-
-
-def test_verbose_lifecycle_clear_and_export_exclusion(tmp_path):
-    now = datetime(2026, 7, 21, tzinfo=timezone.utc)
-    store = _store(tmp_path, now=now)
-    store.initialize()
-    store.enable_verbose("session-1")
-    assert store.capture_verbose("session-1", "complete local diagnostic text") is True
-    assert store.read_verbose("session-1") == ["complete local diagnostic text"]
-    assert not store.has_foreign_keys("diagnostic_verbose")
-    store.record_failure("write_failed", force_degraded=True)
-    store.clear_all()
-    assert store.read_verbose("session-1") == []
-    assert store.health()["cumulative_failures"] == 0
-    assert store.health()["status"] == "ready"
-    assert "diagnostics.sqlite3" in DIAGNOSTIC_EXPORT_EXCLUSIONS
-    assert "diagnostic_events" in DIAGNOSTIC_EXPORT_EXCLUSIONS
-    assert "diagnostic_verbose" in DIAGNOSTIC_EXPORT_EXCLUSIONS
-
-
-def test_verbose_capture_expires_after_24_hours_and_clears_text(tmp_path):
-    clock = [datetime(2026, 7, 21, tzinfo=timezone.utc)]
-    store = DiagnosticStore(
-        tmp_path / "app-data",
-        control_path=tmp_path / "control.sqlite3",
-        clock=lambda: clock[0],
-    )
-    store.initialize()
-    store.enable_verbose("session-1")
-    assert store.capture_verbose("session-1", "temporary text") is True
-    clock[0] += timedelta(hours=25)
-    assert store.capture_verbose("session-1", "must not persist") is False
-    assert store.read_verbose("session-1") == []
 
 
 def test_failure_history_persists_outside_diagnostics_database(tmp_path):

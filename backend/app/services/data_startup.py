@@ -22,6 +22,7 @@ def status_report(list_backups=None) -> dict:
         **current_status(),
         "available": available(),
         "backups": (list_backups or backups.list_backups)(),
+        "backup_attachments_bytes": backups.attachments_bytes(),
         "restore_pending": backups.pending_restore_id(),
     }
 

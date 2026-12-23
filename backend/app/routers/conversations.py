@@ -375,7 +375,7 @@ async def upload_attachment(
     if registry.sealed(wl, session_id, conversation_id):
         raise _conflict("conversation_erasure_pending")
     mime = attachments.normalize_mime(request.headers.get("content-type"))
-    if mime not in attachments.EXTENSIONS:
+    if mime not in attachments.UPLOAD_MIMES:
         raise HTTPException(status_code=415, detail={"code": "unsupported_attachment"})
     try:
         clean_name = attachments.sanitize_name(name)
@@ -411,6 +411,7 @@ async def upload_attachment(
             pages=prepared.pages,
             chars=prepared.chars,
             thumbnail=prepared.thumbnail,
+            cut=prepared.cut,
         )
 
 

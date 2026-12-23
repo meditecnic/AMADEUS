@@ -1,7 +1,9 @@
-"""Reads what is inside PDF, Word and PowerPoint files, on this machine."""
+"""Reads what is inside PDF, Word, PowerPoint and text files, on this machine."""
 
 from __future__ import annotations
 
+import codecs
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import closing
 import ctypes
@@ -64,7 +66,7 @@ class _UnsafeXmlError(ValueError):
     pass
 
 
-_OOXML_ERRORS = (
+OOXML_ERRORS = (
     zipfile.BadZipFile,
     zipfile.LargeZipFile,
     zlib.error,
@@ -104,16 +106,35 @@ class Document:
         return "\n\n".join(f"[第 {number} 页]\n{page}" for number, page in enumerate(self.pages, 1) if page)
 
 
+_OLE_FILE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
+_LOCKED_INSIDE = "EncryptedPackage".encode("utf-16-le")
+
+
+def refuse_locked(data: bytes) -> None:
+    """Office puts a file with a password inside one of its older format."""
+    if data.startswith(_OLE_FILE) and _LOCKED_INSIDE in data:
+        raise AttachmentError(422, "attachment_encrypted", "文件有密码。")
+
+
+def xml_parser() -> expat.XMLParserType:
+    def _forbid(*_args, **_kwargs) -> NoReturn:
+        raise _UnsafeXmlError("XML DTD and entity declarations are forbidden")
+
+    parser = expat.ParserCreate(namespace_separator=" ")
+    parser.StartDoctypeDeclHandler = _forbid
+    parser.EntityDeclHandler = _forbid
+    parser.UnparsedEntityDeclHandler = _forbid
+    parser.ExternalEntityRefHandler = _forbid
+    return parser
+
+
 def _parse_xml_part(
     zf: zipfile.ZipFile, part: str, remaining: int,
 ) -> tuple[ET.Element, int]:
     builder = ET.TreeBuilder()
-    parser = expat.ParserCreate(namespace_separator=" ")
+    parser = xml_parser()
     depth = 0
     elements = 0
-
-    def _forbid(*_args, **_kwargs) -> NoReturn:
-        raise _UnsafeXmlError("XML DTD and entity declarations are forbidden")
 
     @lru_cache(maxsize=256)
     def _qname(name: str) -> str:
@@ -137,10 +158,6 @@ def _parse_xml_part(
         depth -= 1
         builder.end(_qname(name))
 
-    parser.StartDoctypeDeclHandler = _forbid
-    parser.EntityDeclHandler = _forbid
-    parser.UnparsedEntityDeclHandler = _forbid
-    parser.ExternalEntityRefHandler = _forbid
     parser.StartElementHandler = _start
     parser.EndElementHandler = _end
     parser.CharacterDataHandler = builder.data
@@ -239,6 +256,7 @@ def _extract_docx_blocks(container: ET.Element, blocks: list[str]) -> None:
 
 
 def docx_text(data: bytes) -> str:
+    refuse_locked(data)
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             names = _validate_ooxml_archive(zf)
@@ -252,7 +270,7 @@ def docx_text(data: bytes) -> str:
             _extract_docx_blocks(body, blocks)
     except AttachmentError:
         raise
-    except _OOXML_ERRORS as exc:
+    except OOXML_ERRORS as exc:
         raise AttachmentError(422, "invalid_attachment_content", "不是有效的 Word（.docx）文档。") from exc
 
     text = "\n".join(blocks).strip()
@@ -261,11 +279,12 @@ def docx_text(data: bytes) -> str:
     return text
 
 
-def _resolve_pptx_target(target: str) -> str | None:
+def ooxml_target(folder: str, target: str) -> str | None:
+    """The part a relationship points to, from the folder of the part that holds it."""
     cleaned = target.strip().replace("\\", "/")
     if not cleaned:
         return None
-    normalized = posixpath.normpath(cleaned.lstrip("/") if cleaned.startswith("/") else f"ppt/{cleaned}")
+    normalized = posixpath.normpath((cleaned if cleaned.startswith("/") else f"{folder}/{cleaned}").lstrip("/"))
     if normalized in {"", ".", ".."} or normalized.startswith("../") or "/../" in normalized:
         return None
     return normalized
@@ -293,6 +312,7 @@ def _slide_blocks(node: ET.Element, blocks: list[str]) -> None:
 
 
 def _read_pptx(data: bytes) -> Document:
+    refuse_locked(data)
     pages: list[str] = []
     pictured: list[int] = []
     try:
@@ -324,7 +344,7 @@ def _read_pptx(data: bytes) -> Document:
             for number, rid in enumerate(slide_rids, 1):
                 if not rid or rid not in targets:
                     raise AttachmentError(422, "invalid_attachment_content", "PPTX 幻灯片引用不完整。")
-                part = _resolve_pptx_target(targets[rid])
+                part = ooxml_target("ppt", targets[rid])
                 if not part or part not in names:
                     raise AttachmentError(422, "invalid_attachment_content", "PPTX 幻灯片引用不完整。")
                 slide, remaining = _parse_xml_part(zf, part, remaining)
@@ -335,7 +355,7 @@ def _read_pptx(data: bytes) -> Document:
                     pictured.append(number)
     except AttachmentError:
         raise
-    except _OOXML_ERRORS as exc:
+    except OOXML_ERRORS as exc:
         raise AttachmentError(422, "invalid_attachment_content", "不是有效的 PPTX 文件。") from exc
     if not any(pages):
         raise AttachmentError(422, "attachment_no_text", "PPTX 里没有文字。")
@@ -434,6 +454,48 @@ def _check_page_count(pages: int) -> None:
         raise AttachmentError(
             422, "attachment_too_many_pages", f"文档页数超过上限（最多 {MAX_DOCUMENT_PAGES} 页）。",
         )
+
+
+# Where each older encoding keeps its everyday characters: the first bytes, and the lowest second byte.
+_EVERYDAY = {
+    "gb18030": ((*range(0xA1, 0xAA), *range(0xB0, 0xD8)), 0xA1),
+    "cp932": ((*range(0x81, 0x84), *range(0x88, 0x98)), 0x40),
+    "cp950": ((*range(0xA1, 0xC7),), 0x40),
+}
+
+
+def _everyday_share(text: str, encoding: str) -> float:
+    """How much of a text, past plain ASCII, is in everyday use. Text read in the wrong encoding is full of rarities."""
+    first, lowest_second = _EVERYDAY[encoding]
+    written = Counter(char for char in text if char > "\x7f")
+    everyday = 0
+    for char, times in written.items():
+        code = char.encode(encoding)
+        everyday += times * (len(code) == 2 and code[0] in first and code[1] >= lowest_second)
+    return everyday / max(1, written.total())
+
+
+def plain_text(data: bytes) -> str:
+    """The text of a file in UTF-8, in UTF-16 with its mark, or in the encoding of an older Windows."""
+    if data.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        encodings = ["utf-16"]
+    elif b"\x00" in data:
+        raise AttachmentError(422, "invalid_attachment_content", "文本文件包含二进制内容。")
+    else:
+        encodings = ["utf-8-sig", *_EVERYDAY]
+    likely: list[tuple[float, str]] = []
+    for encoding in encodings:
+        try:
+            text = data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+        if encoding not in _EVERYDAY:
+            return text
+        likely.append((_everyday_share(text, encoding), text))
+    share, text = max(likely, key=lambda item: item[0], default=(0.0, ""))
+    if share < 0.7:
+        raise AttachmentError(422, "attachment_unknown_encoding", "看不出文本文件用的编码。")
+    return text
 
 
 READERS = {PDF_MIME: _read_pdf, PPTX_MIME: _read_pptx}

@@ -92,6 +92,7 @@ hf download jinaai/jina-embeddings-v5-text-nano-retrieval onnx/model.onnx onnx/m
 ## 3. 数据、日志和密钥
 
 - **数据目录与迁移**：安装版的数据存在 `%LOCALAPPDATA%\com.amadeus.desktop\data`。卸载时默认保留数据，只有你在卸载界面主动勾了删除应用数据才会删掉。想挪地方的话，可以直接在「**系统 → 数据**」里挑一个新空目录迁过去，迁完重启就行；照旧设用户环境变量 `AMADEUS_DATA_DIR` 再重启也可以（设了这个变量后，应用内迁移会自动关闭）。
+- **换电脑**：新电脑上先装好并打开一次 AMADEUS，关掉，把旧数据目录里的 `backups` 文件夹整个拷进新的数据目录，再打开，到「**系统 → 数据**」恢复其中一份。图片和文件由所有备份共用，放在 `backups/files`，所以别只拷单独一份。密钥不在备份里，要重填。
 - **异常保护**：数据目录找不到或无效时，启动会直接停下提示，不会新建空库覆写。已有数据库若未通过启动自检（`PRAGMA quick_check`），同样不会新建空库，而是进入「数据异常」状态、暂停对话并原样保留原库。升级迁移失败时会自动回退到升级前备份。
 - **日志**：位置见前面的「[安装与常见问题](../README.md#安装与常见问题)」。
 - **密钥**：安装版存在 Windows 凭据管理器中；源码运行默认只放内存，重启后需重填。在 Windows 上跑源码也想持久化保存，可以设 `AMADEUS_CREDENTIAL_BACKEND=windows`（注意这会读写你本机真实的凭据）。
@@ -187,6 +188,7 @@ The desktop window comes from the installer build (`packaging/windows/`); `npm r
 ## Data, logs and keys
 
 - **Data.** The installer stores data in `%LOCALAPPDATA%\com.amadeus.desktop\data`. Uninstalling keeps it unless you choose to delete app data in the uninstaller. To move it, pick a new empty folder in **系统 → 数据** (System → Data) and restart once the move is done; setting the user environment variable `AMADEUS_DATA_DIR` and restarting still works too (while it is set, in-app moving is off).
+- **A new computer.** Install AMADEUS there, open it once and close it. Copy the whole `backups` folder from the old data directory into the new one, open AMADEUS again and restore one of the backups in **系统 → 数据**. All backups share the images and files in `backups/files`, so do not copy a single backup on its own. Keys are not in the backups; enter them again.
 - **When data goes wrong.** If the configured data directory is missing or invalid, startup stops instead of creating an empty database. If existing databases fail the startup check (`PRAGMA quick_check`), the app enters a data-unavailable state: chat and other features pause and the original databases are left untouched. If a migration fails during an upgrade, the app rolls back to the pre-upgrade backup.
 - **Logs.** See [Install and troubleshooting](../README.en.md#install-and-troubleshooting).
 - **Keys.** Installed builds use the Windows Credential Manager; source runs keep keys in memory, so re-enter them after a restart. On Windows, `AMADEUS_CREDENTIAL_BACKEND=windows` persists keys from a source run (this uses your real Windows credentials).

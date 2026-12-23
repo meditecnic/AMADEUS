@@ -10,7 +10,7 @@ import {
   ApiError, authState, checkDataLocation, clearAutomaticBackups, createBackup, dataLocation, dataStatus, deleteBackup, deletePreviousDataLocation,
   diskUsage, exportArchive, formatBytes, formatStamp, formatVersion, moveDataLocation,
   ackRestoreResult, cancelRestore, restoreBackup, setPasscode,
-  type AuthState, type Backup, type ClearedBackups, type DataLocation, type DataLocationCheckResult, type DataLocationIssue,
+  type AuthState, type Backup, type ClearedBackups, type DataLocation, type DataLocationCheckResult, type DataLocationIssue, type DataStatus,
   type DiskCategory, type DiskUsage, type ExportRequest,
 } from './dataApi';
 import { inShell, pickPath, restartApp, revealInFolder, saveBlob, saveFile } from './shell';
@@ -64,6 +64,18 @@ export function clearedText(result: ClearedBackups, before: Backup[]): { text: s
     parts.push(`${result.failed.map((row) => when(row.id)).join('、')} 没删掉（文件正被占用），稍后再试。`);
   }
   return { text: parts.join(''), bad: result.failed.length > 0 };
+}
+
+/** What is not whole about the images and files in a backup, for its row. */
+export function lackingFiles({ attachments }: Backup): string | null {
+  if (!attachments) return '不含图片和文件';
+  return attachments.missing ? `缺 ${attachments.missing} 个图片或文件` : null;
+}
+
+/** The same before it is restored: what will not open afterwards. */
+export function LackingFilesNote({ backup: { attachments } }: { backup: Backup }) {
+  if (!attachments) return <p>这份备份里没有图片和文件：电脑上还在的能打开，已经删掉的回不来。</p>;
+  return attachments.missing ? <p>有 {attachments.missing} 个图片或文件已经找不到了，恢复后打不开。</p> : null;
 }
 
 const ERRORS: Record<string, string> = {
@@ -348,6 +360,7 @@ function PasscodeGroup({ relocated, refreshKey, onRelocating }: { relocated: boo
 
 function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: React.RefObject<HTMLElement | null>; relocated: boolean; refreshKey: number; onRelocating: () => void }) {
   const [backups, setBackups] = useState<Backup[] | null>(null);
+  const [filesBytes, setFilesBytes] = useState(0);
   const [restoreFailed, setRestoreFailed] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
@@ -357,6 +370,10 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
   const [cleared, setCleared] = useState<{ text: string; bad?: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [askError, setAskError] = useState<string | null>(null);
+  const show = (status: DataStatus) => {
+    setBackups(status.backups);
+    setFilesBytes(status.backup_attachments_bytes ?? 0);
+  };
 
   useEffect(() => {
     if (relocated) {
@@ -372,7 +389,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
     let live = true;
     dataStatus().then((status) => {
       if (!live) return;
-      setBackups(status.backups);
+      show(status);
       setLoadError(null);
       if (status.status === 'restore_failed') setRestoreFailed(status.detail ?? '');
       // A restore scheduled earlier (before this page was opened, or before a reload) is still waiting.
@@ -392,7 +409,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
     try {
       const made = await createBackup();
       const status = await dataStatus();
-      setBackups(status.backups);
+      show(status);
       setNote({ text: `已备份（${formatStamp(status.backups.find((row) => row.id === made.id)?.time ?? null)}）。` });
     } catch (failure) {
       if (isDataRelocatingFailure(failure)) onRelocating();
@@ -411,9 +428,9 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
         const result = await clearAutomaticBackups();
         setAsking(null);
         setCleared(clearedText(result, backups ?? []));
-        const status = await dataStatus().catch(() => null);
-        setBackups(status ? status.backups : (rows) => rows?.filter((row) => row.reason === 'manual'
+        setBackups((rows) => rows?.filter((row) => row.reason === 'manual'
           || result.kept.some((kept) => kept.id === row.id) || result.failed.some((failed) => failed.id === row.id)) ?? rows);
+        await dataStatus().then(show, () => undefined);
         return;
       }
       if (asking.kind === 'restore') {
@@ -422,6 +439,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
       } else {
         await deleteBackup(asking.backup.id);
         setBackups((rows) => rows?.filter((row) => row.id !== asking.backup.id) ?? rows);
+        await dataStatus().then(show, () => undefined);
       }
       setAsking(null);
     } catch (failure) {
@@ -461,16 +479,21 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
   const visibleLoadError = relocated ? null : loadError;
   const visibleNote = relocated ? null : note;
   const visibleAsking = relocated ? null : asking;
-  const total = visibleBackups?.reduce((sum, row) => sum + row.size, 0) ?? 0;
+  const total = visibleBackups?.reduce((sum, row) => sum + row.size, filesBytes) ?? 0;
+  const holdsFiles = visibleBackups?.some((row) => row.attachments?.count);
   const automatic = visibleBackups?.filter((row) => row.reason !== 'manual') ?? [];
   const visibleCleared = relocated ? null : cleared;
   return (
     <section className="ws2-m-sec" aria-labelledby="ws2-data-backups">
       <div className="ws2-m-group" id="ws2-data-backups">
         备份
-        {visibleBackups?.length ? <span className="aside">{visibleBackups.length} 份 · {formatBytes(total)}</span> : null}
+        {visibleBackups?.length ? <span className="aside">{visibleBackups.length} 份 · 一共 {formatBytes(total)}</span> : null}
       </div>
-      <p className="ws2-m-note">备份不包含聊天里的图片和文件，请单独保存。</p>
+      <p className="ws2-m-note">
+        {!holdsFiles ? '聊天里的图片和文件也会一起备份。'
+          : filesBytes ? `聊天里的图片和文件也在备份里，几份备份共用一份，占 ${formatBytes(filesBytes)}。`
+            : '聊天里的图片和文件也在备份里，和正在用的是同一份，不另占地方。'}
+      </p>
       {visibleRestoreFailed !== null ? (
         <p className="ws2-m-flag is-bad" role="status">
           上次的恢复没有做完，数据还是恢复前的样子。
@@ -550,12 +573,14 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
                   </button>
                 </span>
                 {!row.can_restore && row.detail ? <span className="detail">{formatBackupDetail(row.detail)}</span> : null}
+                {row.can_restore && lackingFiles(row) ? <span className="detail">{lackingFiles(row)}</span> : null}
               </li>
             );
           })}
         </ol>
       ) : null}
       <p className="ws2-m-note">每周自动备份一次，升级前、恢复前也各备一份；自动的各留最近三份。</p>
+      <p className="ws2-m-note">换电脑时，把数据目录里的 backups 文件夹整个拷到新电脑的数据目录，就能在那边恢复。</p>
       <PresenceModal value={visibleAsking}>
         {(current, { leaving, done }) => (
           <OnSheet anchor={anchor}>
@@ -572,7 +597,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
                 onConfirm={() => { void answer(); }}
                 onCancel={() => setAsking(null)}
               >
-                <p>每周、升级前、恢复前自动做的备份会删掉，里面留着的旧对话和记忆副本也一起没了。</p>
+                <p>每周、升级前、恢复前自动做的备份会删掉，里面留着的旧对话、记忆、图片和文件也一起没了。</p>
                 <p>手动备份不受影响。</p>
                 <p className="ws2-dialog-hint">还原要用的会留着：已安排恢复的那份、升级没做完要用的那份、留着恢复前原始数据的那份。删不掉的会一份份列出来。</p>
               </ConfirmDialog>
@@ -589,6 +614,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
               >
                 <p>{formatStamp(current.backup.time)} · {REASON[current.backup.reason] ?? current.backup.reason} · {formatBytes(current.backup.size)}</p>
                 <p>下次打开 AMADEUS 时，数据会换成这份备份，之后的对话和记忆不再保留。</p>
+                <LackingFilesNote backup={current.backup} />
                 <p className="ws2-dialog-hint">换之前会把现在的数据另备一份（恢复前），需要时可以再恢复回来。</p>
               </ConfirmDialog>
             ) : (

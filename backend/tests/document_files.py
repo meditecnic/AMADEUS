@@ -1,4 +1,4 @@
-"""Small PDF and PowerPoint files made on the spot."""
+"""Small PDF, PowerPoint and Excel files made on the spot."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ from PIL import Image
 
 PDF_MIME = "application/pdf"
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @dataclass(frozen=True)
@@ -88,4 +90,93 @@ def pptx_bytes(*slides: str) -> bytes:
         for index, shapes in enumerate(slides):
             archive.writestr(f"ppt/slides/slide{index}.xml",
                              f"<p:sld {drawing}><p:cSld><p:spTree>{shapes}</p:spTree></p:cSld></p:sld>")
+    return buffer.getvalue()
+
+
+@dataclass(frozen=True)
+class Shown:
+    """A number the workbook shows through a number format, by its code or its built-in number."""
+
+    value: float
+    format: str | int
+
+
+@dataclass(frozen=True)
+class Cell:
+    """The attributes and the content of a cell as they stand in the file."""
+
+    attributes: str
+    content: str
+
+
+def xlsx_bytes(
+    sheets: dict[str, list[list | None] | str], *, hidden: tuple[str, ...] = (), strict: bool = False,
+    since_1904: bool = False,
+) -> bytes:
+    """Rows of texts, numbers, `Shown`, `Cell` or None for an empty cell; None for a row left out. Or the sheet's own XML."""
+    if strict:
+        main = "http://purl.oclc.org/ooxml/spreadsheetml/main"
+        relationships = "http://purl.oclc.org/ooxml/officeDocument/relationships"
+    else:
+        main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+        relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    package = "http://schemas.openxmlformats.org/package/2006/relationships"
+    strings: list[str] = []
+    formats: list[str | int] = [0]
+
+    def cell(at: str, value) -> str:
+        if isinstance(value, Cell):
+            return f'<c r="{at}" {value.attributes}>{value.content}</c>'
+        if isinstance(value, Shown):
+            if value.format not in formats:
+                formats.append(value.format)
+            return f'<c r="{at}" s="{formats.index(value.format)}"><v>{value.value}</v></c>'
+        if isinstance(value, str):
+            if value not in strings:
+                strings.append(value)
+            return f'<c r="{at}" t="s"><v>{strings.index(value)}</v></c>'
+        return f'<c r="{at}"><v>{value}</v></c>'
+
+    bodies = [
+        rows if isinstance(rows, str) else "<sheetData>" + "".join(
+            f'<row r="{number}">' + "".join(
+                cell(f"{chr(65 + column)}{number}", value) for column, value in enumerate(row) if value is not None
+            ) + "</row>"
+            for number, row in enumerate(rows, 1) if row is not None
+        ) + "</sheetData>"
+        for rows in sheets.values()
+    ]
+    listed = "".join(
+        f'<sheet name="{escape(name)}" sheetId="{index}" r:id="rId{index}"{" state=\'hidden\'" if name in hidden else ""}/>'
+        for index, name in enumerate(sheets, 1)
+    )
+    codes = [code for code in formats if isinstance(code, str)]
+    parts = {
+        "_rels/.rels": f'<Relationships xmlns="{package}"><Relationship Id="rId1"'
+                       f' Type="{relationships}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": f'<workbook xmlns="{main}" xmlns:r="{relationships}">'
+                           f'<workbookPr date1904="{int(since_1904)}"/><sheets>{listed}</sheets></workbook>',
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{package}">' + "".join(
+            f'<Relationship Id="rId{index}" Type="{relationships}/worksheet" Target="worksheets/sheet{index}.xml"/>'
+            for index in range(1, len(sheets) + 1)
+        ) + f'<Relationship Id="strings" Type="{relationships}/sharedStrings" Target="sharedStrings.xml"/>'
+            f'<Relationship Id="styles" Type="{relationships}/styles" Target="/xl/styles.xml"/></Relationships>',
+        "xl/sharedStrings.xml": f'<sst xmlns="{main}">' + "".join(
+            f"<si>{text if text.startswith('<') else f'<t>{escape(text)}</t>'}</si>" for text in strings
+        ) + "</sst>",
+        "xl/styles.xml": f'<styleSheet xmlns="{main}"><numFmts>' + "".join(
+            f'<numFmt numFmtId="{164 + index}" formatCode="{escape(code, {chr(34): "&quot;"})}"/>'
+            for index, code in enumerate(codes)
+        ) + '</numFmts><cellStyleXfs><xf numFmtId="14"/></cellStyleXfs><cellXfs>' + "".join(
+            f'<xf numFmtId="{164 + codes.index(code) if isinstance(code, str) else code}"/>' for code in formats
+        ) + "</cellXfs></styleSheet>",
+        **{
+            f"xl/worksheets/sheet{index}.xml": f'<worksheet xmlns="{main}" xmlns:r="{relationships}">{body}</worksheet>'
+            for index, body in enumerate(bodies, 1)
+        },
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in parts.items():
+            archive.writestr(name, content)
     return buffer.getvalue()

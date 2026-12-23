@@ -4,7 +4,7 @@ import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
 import type { CapabilityHint } from '../capabilities';
 import { SUPPORTED_FILE_ACCEPT } from './attachmentApi';
-import { PASTE_CHIP_CHARS, formatChars, formatSize, needsEyes, type Tray, type TrayItem } from './tray';
+import { PASTE_CHIP_CHARS, formatChars, formatCut, formatSize, needsEyes, type Tray, type TrayItem } from './tray';
 import { useTranscriber } from './voice';
 import { VoiceKey, VoiceSetup, VoiceStage, useHandedLineInView, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
 import './composer.css';
@@ -128,6 +128,11 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
               ) : null}
             </p>
           )}
+          {tray.items.map((item) => item.cut && (
+            <p key={item.id} className="ws2-tray-note" role="status">
+              <span>{item.name} 太长：{formatCut(item.cut)}。</span>
+            </p>
+          ))}
           {tray.errorNote && (
             <p className="ws2-tray-note" role="alert">
               <span>{tray.errorNote}</span>
@@ -216,7 +221,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
           <DropdownMenu.Content className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={8} onEscapeKeyDown={keepImeEscape}>
             <DropdownMenu.Item className="ws2-menu-item" disabled={!seesImages} onSelect={() => imageInput.current?.click()}>
               <span className="main">图片…</span>
-              <small>{seesImages ? 'PNG · JPG · WebP' : (preview.visionHint?.text || `「${modelName}」不能看图`)}</small>
+              <small>{seesImages ? 'PNG · JPG · WebP · GIF · BMP' : (preview.visionHint?.text || `「${modelName}」不能看图`)}</small>
             </DropdownMenu.Item>
             {!seesImages && visionModel && (
               <DropdownMenu.Item className="ws2-menu-item is-way" onSelect={() => preview.onSwitchModel(visionModel.id)}>
@@ -226,7 +231,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
             )}
             <DropdownMenu.Item className="ws2-menu-item" onSelect={() => fileInput.current?.click()}>
               <span className="main">文件…</span>
-              <small>PDF · PPTX · DOCX · 文本 · 代码</small>
+              <small>PDF · PPTX · DOCX · XLSX · 文本 · 代码</small>
             </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>

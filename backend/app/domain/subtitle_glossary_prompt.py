@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 import json
+import re
 from typing import Any
 
 # First-batch independent A-preserve / generation constraints (not rewrites).
@@ -123,6 +124,14 @@ user メッセージ上部に「{_CONTEXT_HEADER}」が付く場合は、語気�
 """
 
 
+_BATCH_OUTPUT_RULE = (
+    '複数件の <source id="N">…</source> が与えられた場合、'
+    '各 id に対応する簡体字中国語字幕を JSON オブジェクト {"items": {"N": "字幕"}} のみで返してください'
+    '（前置き・解説・コードブロック禁止）。'
+)
+_FENCE_RE = re.compile(r"^\s*```(?:json)?\s*(.*?)\s*```\s*$", re.DOTALL | re.IGNORECASE)
+
+
 def _compact_line(value: str, *, max_chars: int) -> str:
     collapsed = " ".join(value.split())
     if len(collapsed) <= max_chars:
@@ -208,3 +217,88 @@ def build_translation_messages(
             "content": build_translation_user_source_content(text, context=context),
         },
     ]
+
+
+def build_batch_translation_system_content() -> str:
+    """System message for multi-segment batched JA→ZH subtitle translation."""
+    return f"{_SYSTEM_PROMPT}\n{_BATCH_OUTPUT_RULE}"
+
+
+def build_batch_translation_user_content(
+    items: Sequence[tuple[int, str, str | None]],
+    context: Mapping[str, Any] | None = None,
+) -> str:
+    """User message carrying multiple <source id="N"> blocks under one shared context."""
+    blocks: list[str] = []
+    for item_id, text, emotion in items:
+        emo_attr = (
+            f' emotion="{_compact_line(emotion, max_chars=40)}"'
+            if isinstance(emotion, str) and emotion.strip()
+            else ""
+        )
+        blocks.append(f'<source id="{item_id}"{emo_attr}>\n{text}\n</source>')
+    sources = "\n".join(blocks)
+    compact_context = _normalize_translation_context(context)
+    if not compact_context:
+        return sources
+    serialized = json.dumps(compact_context, ensure_ascii=False).translate(
+        {ord("<"): "\\u003c", ord(">"): "\\u003e"}
+    )
+    return f"{_CONTEXT_HEADER}\n{serialized}\n\n{sources}"
+
+
+def build_batch_translation_messages(
+    items: Sequence[tuple[int, str, str | None]],
+    context: Mapping[str, Any] | None = None,
+) -> list[dict[str, str]]:
+    """Authoritative system+user envelope for batched JA→ZH subtitle translation."""
+    return [
+        {"role": "system", "content": build_batch_translation_system_content()},
+        {
+            "role": "user",
+            "content": build_batch_translation_user_content(items, context=context),
+        },
+    ]
+
+
+def parse_batch_translation_response(
+    raw: str,
+    expected_ids: Sequence[int],
+) -> dict[int, str]:
+    """Parse batched JSON subtitle response, returning only valid non-empty items."""
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    cleaned = raw.strip()
+    fenced = _FENCE_RE.match(cleaned)
+    if fenced:
+        cleaned = fenced.group(1).strip()
+    try:
+        parsed = json.loads(cleaned)
+    except ValueError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start == -1 or end <= start:
+            return {}
+        try:
+            parsed = json.loads(cleaned[start : end + 1])
+        except ValueError:
+            return {}
+    if not isinstance(parsed, Mapping):
+        return {}
+    raw_items = parsed.get("items")
+    container = raw_items if isinstance(raw_items, Mapping) else parsed
+    expected_set = set(expected_ids)
+    results: dict[int, str] = {}
+    for key, value in container.items():
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        if not text:
+            continue
+        try:
+            item_id = int(str(key).strip())
+        except ValueError:
+            continue
+        if item_id in expected_set:
+            results[item_id] = text
+    return results

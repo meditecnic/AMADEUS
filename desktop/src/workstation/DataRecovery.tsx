@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { Atmosphere } from './Atmosphere';
 import { ConfirmDialog } from './ConfirmDialog';
-import { errorText } from './DataPanel';
+import { LackingFilesNote, errorText, lackingFiles } from './DataPanel';
 import { dataLocation, diagnosticsBundle, formatBytes, formatStamp, formatVersion, restoreBackup, type Backup, type DataStatus } from './dataApi';
 import { inShell, ISSUES_URL, openExternal, revealInFolder } from './shell';
 import { Stamp } from './Stamp';
@@ -96,6 +96,7 @@ export function DataRecovery({ status, worldline }: { status: DataStatus; worldl
                         <button type="button" className="ws2-m-link" onClick={() => { setError(null); setAsking(row); }}>恢复</button>
                       )}
                     </span>
+                    {lackingFiles(row) ? <span className="detail">{lackingFiles(row)}</span> : null}
                   </li>
                 ))}
               </ol>
@@ -158,6 +159,7 @@ export function DataRecovery({ status, worldline }: { status: DataStatus; worldl
           >
             <p>{formatStamp(backup.time)} · {REASON[backup.reason] ?? backup.reason} · {formatBytes(backup.size)}</p>
             <p>关掉 AMADEUS 再打开时，数据会换成这份备份。</p>
+            <LackingFilesNote backup={backup} />
             <p className="ws2-dialog-hint">换之前会把现在还读得出的数据另备一份（恢复前）。</p>
           </ConfirmDialog>
         )}

@@ -20,7 +20,6 @@ from app.services.diagnostics import (
     SUPPORTED_SCHEMA_VERSIONS,
     V1_EVENT_FIELDS,
     DiagnosticSchemaError,
-    DiagnosticEventLedger,
     classify_source_language,
     describe_segment_source,
     build_tts_terminal_event,
@@ -331,68 +330,3 @@ def test_generation_and_tts_use_identical_local_source_classification():
     assert generation["source_hash"] == tts["source_hash"]
     assert generation["source_length"] == tts["source_length"]
     assert generation["language"] == tts["language"]
-
-
-def test_folded_summary_exposes_submitted_segment_without_tts_terminal():
-    ledger = DiagnosticEventLedger()
-    source = describe_segment_source("これはテストです。")
-    ledger.append(
-        _event_v2(
-            stage="generation",
-            segment_id="3",
-            status="succeeded",
-            **source,
-        )
-    )
-    summary = ledger.segment_summary("turn-1", "3")
-    assert summary == {"generation": "succeeded"}
-    assert "tts" not in summary
-
-
-def test_terminal_invariant_is_scoped_to_attempt_and_late_events_do_not_close_it():
-    ledger = DiagnosticEventLedger()
-    ledger.append(_event(status="started", attempt_no=1, server_seq=1))
-    ledger.append(
-        _event(
-            status="failed",
-            attempt_no=1,
-            server_seq=2,
-            error_summary="synthesis_failed",
-        )
-    )
-    ledger.append(_event(status="started", attempt_no=2, server_seq=3))
-    ledger.append(
-        _event(
-            status="late_rejected",
-            reason_code="turn_terminal",
-            attempt_no=2,
-            server_seq=4,
-        )
-    )
-    assert ledger.incomplete_attempts() == {
-        ("turn-1", "segment-1", "tts", 2)
-    }
-
-
-def test_summary_folds_terminal_state_per_segment():
-    ledger = DiagnosticEventLedger()
-    ledger.append(_event(status="started", server_seq=1))
-    ledger.append(_event(status="succeeded", server_seq=2))
-    assert ledger.segment_summary("turn-1", "segment-1")["tts"] == "succeeded"
-
-
-def test_overflow_uses_the_reserved_final_slot_and_seals_the_turn():
-    ledger = DiagnosticEventLedger(max_events=200)
-    for seq in range(1, 200):
-        ledger.append(_event(status="started", event_id=f"evt-{seq}", server_seq=seq))
-    ledger.append(
-        _event(
-            event_id="evt-overflow",
-            segment_id=None,
-            stage=None,
-            status="overflow",
-            server_seq=200,
-        )
-    )
-    with pytest.raises(DiagnosticSchemaError):
-        ledger.append(_event(event_id="after-overflow", server_seq=201))

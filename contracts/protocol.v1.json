@@ -281,14 +281,29 @@
     },
     "backup_summary": {
       "type": "object",
-      "required": ["id", "time", "reason", "size", "app_version", "can_restore"],
+      "required": ["id", "time", "reason", "size", "app_version", "can_restore", "attachments"],
       "properties": {
         "id": { "type": "string", "minLength": 1 },
         "time": { "type": ["string", "null"] },
         "reason": { "type": "string" },
-        "size": { "type": "integer", "minimum": 0 },
+        "size": { "type": "integer", "minimum": 0, "description": "Bytes of this backup alone, without the attachments it shares with the others." },
         "app_version": { "type": ["string", "null"] },
         "can_restore": { "type": "boolean" },
+        "attachments": {
+          "description": "The images and files that come back with this backup. null: it was made before backups held them, or its manifest cannot be read.",
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["count", "missing"],
+              "properties": {
+                "count": { "type": "integer", "minimum": 0 },
+                "missing": { "type": "integer", "minimum": 0, "description": "Those of them that neither the backups nor the data folder still hold whole." }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
         "detail": { "type": "string" }
       },
       "additionalProperties": false
@@ -503,6 +518,20 @@
         "size": { "type": "integer", "minimum": 0, "description": "Original upload size in bytes. Legacy DOCX records may report extracted UTF-8 bytes." },
         "pages": { "type": ["integer", "null"], "minimum": 0 },
         "chars": { "type": "integer", "minimum": 0, "description": "Character count of decoded or extracted text. 0 for a scanned document, which only a model that takes images can read." },
+        "cut": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Workbooks only: the sheets too long to be read to their end, each with the number of the last row that was read, or 0 when nothing of it was. Absent when everything was read.",
+          "items": {
+            "type": "object",
+            "required": ["sheet", "row"],
+            "properties": {
+              "sheet": { "type": "string" },
+              "row": { "type": "integer", "minimum": 0 }
+            },
+            "additionalProperties": false
+          }
+        },
         "thumbnail": { "type": "boolean" },
         "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed to a provider the picture was not already addressed to." },
         "available": { "type": "boolean" }
@@ -1741,7 +1770,7 @@
             "content_type": "application/json",
             "schema": {
               "type": "object",
-              "required": ["status", "detail", "available", "backups", "restore_pending"],
+              "required": ["status", "detail", "available", "backups", "backup_attachments_bytes", "restore_pending"],
               "properties": {
                 "status": { "type": "string" },
                 "detail": { "type": ["string", "null"] },
@@ -1749,6 +1778,11 @@
                 "backups": {
                   "type": "array",
                   "items": { "$ref": "#/definitions/backup_summary" }
+                },
+                "backup_attachments_bytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "What the images and files in the backups take on the disk, once for all backups. One still in use in a conversation is the same file and takes nothing more."
                 },
                 "restore_pending": { "type": ["string", "null"] }
               },
@@ -1780,7 +1814,7 @@
             "content_type": "application/json",
             "schema": {
               "type": "object",
-              "required": ["format", "id", "created_at", "app_version", "reason", "files", "unreadable"],
+              "required": ["format", "id", "created_at", "app_version", "reason", "files", "attachments", "unreadable"],
               "properties": {
                 "format": { "type": "integer" },
                 "id": { "type": "string", "minLength": 1 },
@@ -1788,6 +1822,7 @@
                 "app_version": { "type": "string" },
                 "reason": { "type": "string" },
                 "files": { "type": "array", "items": { "type": "object" } },
+                "attachments": { "type": "array", "items": { "type": "object" } },
                 "unreadable": { "type": "array", "items": { "type": "string" } }
               },
               "additionalProperties": false
@@ -3488,9 +3523,12 @@
           "image/png",
           "image/jpeg",
           "image/webp",
+          "image/gif",
+          "image/bmp",
           "application/pdf",
           "application/vnd.openxmlformats-officedocument.presentationml.presentation",
           "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
           "text/plain",
           "text/markdown",
           "text/csv",
@@ -3513,6 +3551,7 @@
           "attachment_empty",
           "attachment_encrypted",
           "attachment_no_text",
+          "attachment_unknown_encoding",
           "invalid_attachment_content",
           "attachment_too_many_pages"
         ]
