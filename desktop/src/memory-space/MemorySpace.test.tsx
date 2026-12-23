@@ -52,7 +52,7 @@ describe('MemorySpace sheet', () => {
     expect(screen.getByTestId('memory-back')).toHaveTextContent('回到对话');
     expect(titleValue('PLATE')).toBe('MEMORY · SG');
     expect(titleValue('SCOPE')).toBe('OKABE · SG');
-    expect(titleValue('SINCE')).toBe(ymd(Date.parse('2026-08-20T12:00:00+08:00')));
+    expect(titleValue('SINCE')).toBe(ymd(Date.parse('2026-08-20T20:31:00+08:00')));
     expect(titleValue('RECORDS')).toBe('21 + 4');
     expect(document.querySelectorAll('.p-star')).toHaveLength(25);
     expect(screen.queryByRole('button', { name: '查找' })).toBeNull();
