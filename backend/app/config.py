@@ -34,6 +34,8 @@ SMALL_WINDOW_INPUT_BUDGET = 32000
 # Past the first size the older part of a conversation becomes a summary, down to the second.
 HISTORY_COMPRESS_TOKENS = int(os.getenv("HISTORY_COMPRESS_TOKENS", "16000"))
 HISTORY_KEEP_TOKENS = 8000
+# How long a model that turned tools down is asked without them before they are offered again.
+TOOLS_REFUSED_SECONDS = 3600
 
 PROMPTS_DIR = backend_dir / "prompts"
 CHARACTERS_DIR = backend_dir / "characters"

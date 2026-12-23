@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -64,7 +65,9 @@ _RESULT_CUT = "…（長いため以下略）"
 MAX_SHEET_BYTES = 32_768
 
 # Models that turned a request down because it offered tools; asked again without them, they answered.
-_WITHOUT_TOOLS: set[tuple[str, str, str]] = set()
+_TOOL_REFUSALS: dict[tuple[str, str, str], tuple[int, float]] = {}
+# One refusal may be the service having a bad moment. Two in a row are believed, for a while.
+_TOOL_REFUSALS_BELIEVED = 2
 # Models of unknown window that turned a long request down.
 _SMALL_WINDOW: set[tuple[str, str, str]] = set()
 
@@ -110,19 +113,29 @@ def _model_key(provider: Any) -> tuple[str, str, str]:
     )
 
 
+def _without_tools(key: tuple[str, str, str]) -> bool:
+    refusals, last = _TOOL_REFUSALS.get(key, (0, 0.0))
+    return refusals >= _TOOL_REFUSALS_BELIEVED and time.monotonic() - last < config.TOOLS_REFUSED_SECONDS
+
+
 def provider_tool_capable(provider: Any) -> bool:
     if provider is None:
         return False
     provider_id, model_id, base_url = key = _model_key(provider)
-    return key not in _WITHOUT_TOOLS and model_catalog.supports_tools(provider_id, model_id, base_url or None)
+    return not _without_tools(key) and model_catalog.supports_tools(provider_id, model_id, base_url or None)
 
 
 def refused_tools(provider_id: str, model_id: str, base_url: str | None) -> bool:
-    return any(key[:2] == (provider_id, model_id) and base_url in (None, key[2]) for key in _WITHOUT_TOOLS)
+    return any(key[:2] == (provider_id, model_id) and base_url in (None, key[2]) and _without_tools(key)
+               for key in _TOOL_REFUSALS)
 
 
-def remember_without_tools(provider: Any) -> None:
-    _WITHOUT_TOOLS.add(_model_key(provider))
+def tools_taken(provider: Any, taken: bool) -> None:
+    key = _model_key(provider)
+    if taken:
+        _TOOL_REFUSALS.pop(key, None)
+    else:
+        _TOOL_REFUSALS[key] = (_TOOL_REFUSALS.get(key, (0, 0.0))[0] + 1, time.monotonic())
 
 
 def may_be_too_long(provider: Any, sent_tokens: int) -> bool:

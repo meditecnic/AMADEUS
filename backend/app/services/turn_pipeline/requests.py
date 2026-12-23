@@ -107,9 +107,13 @@ class TurnRequests:
 
     async def ask(self, emotion, closing):
         try:
-            return await self.stream(emotion, closing)
+            reply = await self.stream(emotion, closing)
         except ProviderRequestError as exc:
             refusal = exc
+        else:
+            if self.tools is not None:
+                orchestrator.tools_taken(self.provider, True)
+            return reply
         long = refusal.status_code in _TOO_LONG and orchestrator.may_be_too_long(
             self.provider, self.turn_record.request_tokens,
         )
@@ -136,7 +140,7 @@ class TurnRequests:
                 if long and not answered:
                     orchestrator.set_small_window(self.provider, False)
             if toolless:
-                orchestrator.remember_without_tools(self.provider)
+                orchestrator.tools_taken(self.provider, False)
             return reply
         raise refusal
 

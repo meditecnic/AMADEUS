@@ -115,8 +115,9 @@ async def test_a_model_that_only_refuses_tools_keeps_the_long_document(relay):
     frames = await relay(session, "1400条は？")
     assert DOCUMENT in relay.sent[-1] and frames[-1]["type"] != "error"
     assert _notices(frames) == []
-    before = len(relay.sent)
     await relay(session, "続けて。")
+    before = len(relay.sent)
+    await relay(session, "もう少し。")
     assert len(relay.sent) == before + 1 and DOCUMENT in relay.sent[-1]
 
 
