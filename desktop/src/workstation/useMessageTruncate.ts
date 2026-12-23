@@ -172,7 +172,7 @@ export function useMessageTruncate({
         verified.deletedTurns !== currentTarget.deletedTurns
         || verified.fromMessageId !== currentTarget.fromMessageId
         || (verified.deletedAttachments ?? 0) !== (currentTarget.deletedAttachments ?? 0)
-        || (verified.keptAttachments ?? 0) !== (currentTarget.keptAttachments ?? 0)
+        || String(verified.keptAttachments ?? []) !== String(currentTarget.keptAttachments ?? [])
       ) {
         if (hasInflightRefresh) hydrateMessageIds?.(rows, true);
         if (edited !== null) failedEditDraftRef.current = edited;
@@ -180,6 +180,7 @@ export function useMessageTruncate({
         setError(formatTruncateError('conversation_changed'));
         return;
       }
+      const kept = verified.keptAttachments ?? [];
       stopAllPlayback();
       if (isPlaying) stopVoice();
 
@@ -191,7 +192,7 @@ export function useMessageTruncate({
           body: JSON.stringify({
             from_message_id: verified.fromMessageId,
             expected_last_message_id: verified.expectedLastMessageId,
-            ...(verified.keptAttachments ? { keep_attachments: true } : {}),
+            ...(kept.length ? { keep_attachments: kept } : {}),
           }),
         },
       );
@@ -207,7 +208,7 @@ export function useMessageTruncate({
         }
         return;
       }
-      const attachments: AttachmentRecord[] = verified.keptAttachments
+      const attachments: AttachmentRecord[] = kept.length
         ? (await response.json().catch(() => null))?.attachments ?? []
         : [];
       failedEditDraftRef.current = null;
@@ -218,9 +219,12 @@ export function useMessageTruncate({
       scheduleConversationRefresh();
 
       if (edited !== null) {
+        const allHere = attachments.length === kept.length;
         const restoreEditDraft = () => preserveEditDraft(
           edited,
-          '已回到这句之前，但消息未能发出，改好的话已留在输入框里。',
+          allHere
+            ? '已回到这句之前，但消息未能发出，改好的话已留在输入框里。'
+            : '已回到这句之前，但附件没有带过来。改好的话已留在输入框里，请重新添加附件再发。',
           attachments,
         );
         const attachmentIds = attachments.map((item) => item.id);
@@ -231,6 +235,7 @@ export function useMessageTruncate({
           && sessionState !== 'unknown'
           && !providerGone
           && !relocating
+          && allHere
           && canRead(attachments)
           && (!canSendChat || canSendChat(edited, attachmentIds))
         );

@@ -2209,7 +2209,7 @@
           "properties": {
             "from_message_id": { "type": "integer", "minimum": 1 },
             "expected_last_message_id": { "type": "integer", "minimum": 1 },
-            "keep_attachments": { "type": "boolean", "description": "The line at from_message_id is sent again: copies of its attachments come back as unsent drafts." }
+            "keep_attachments": { "type": "array", "items": { "type": "string" }, "description": "The line at from_message_id is sent again with these of its attachments: copies come back as unsent drafts. When one cannot be read, nothing is deleted and the answer is attachment_unavailable." }
           },
           "additionalProperties": false
         },
@@ -2229,7 +2229,7 @@
           }
         },
         "error_statuses": [404, 409, 422],
-        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending", "invalid_truncate_point", "conversation_changed"]
+        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending", "invalid_truncate_point", "conversation_changed", "attachment_unavailable"]
       },
       "POST /api/conversations/{conversation_id}/messages/{message_id}/replay": {
         "method": "POST",

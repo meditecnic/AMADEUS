@@ -17,11 +17,13 @@ export interface TruncateTarget {
   deletedTurns: number;
   deletedAttachments?: number;
   /** An edited line takes its own attachments along. */
-  keptAttachments?: number;
+  keptAttachments?: string[];
 }
 
-const heldFiles = (line?: { attachments?: ReadonlyArray<{ available?: boolean }> }) => (
-  line?.attachments?.filter((item) => item.available !== false).length ?? 0
+type WithFiles = { attachments?: ReadonlyArray<{ id?: string; available?: boolean }> };
+
+const heldFiles = (line: WithFiles) => (
+  line.attachments?.filter((item) => item.available !== false).map((item) => item.id ?? '') ?? []
 );
 export interface ReplayStatus {
   messageId: string;
@@ -49,10 +51,10 @@ export function resolveTruncateTarget(messages: readonly Message[], targetId: st
   const deletedTurns = cutSlice
     .filter((msg) => !msg.systemError && msg.role === 'user' && Boolean(msg.dbId || msg.turnId))
     .length;
-  const keptAttachments = mode === 'edit' ? heldFiles(target) : 0;
+  const keptAttachments = mode === 'edit' ? heldFiles(target) : [];
   const deletedAttachments = cutSlice.reduce(
-    (sum, msg) => (!msg.systemError && Boolean(msg.dbId || msg.turnId) ? sum + heldFiles(msg) : sum),
-    -keptAttachments,
+    (sum, msg) => (!msg.systemError && Boolean(msg.dbId || msg.turnId) ? sum + heldFiles(msg).length : sum),
+    -keptAttachments.length,
   );
   return deletedTurns > 0
     ? { mode, message: target, fromMessageId, expectedLastMessageId, deletedTurns, deletedAttachments, keptAttachments }
@@ -61,13 +63,13 @@ export function resolveTruncateTarget(messages: readonly Message[], targetId: st
 
 /** Recompute the truncation point, last id, and deleted turn count directly from persisted history rows. */
 export function resolveTruncateFromHistory(
-  rows: ReadonlyArray<{ id?: number; role: string; attachments?: ReadonlyArray<{ available?: boolean }> }>,
+  rows: ReadonlyArray<{ id?: number; role: string } & WithFiles>,
   target: TruncateTarget,
 ): TruncateTarget | null {
   const targetDbId = target.message.dbId;
   if (!targetDbId) return null;
   const persisted = rows
-    .filter((row): row is { id: number; role: string; attachments?: ReadonlyArray<{ available?: boolean }> } => typeof row.id === 'number' && row.id > 0)
+    .filter((row): row is { id: number; role: string } & WithFiles => typeof row.id === 'number' && row.id > 0)
     .sort((a, b) => a.id - b.id);
   if (!persisted.length) return null;
   const targetRow = persisted.find((row) => row.id === targetDbId);
@@ -79,8 +81,8 @@ export function resolveTruncateFromHistory(
   const expectedLastMessageId = persisted[persisted.length - 1].id;
   const affectedRows = persisted.filter((row) => row.id >= fromRow.id);
   const deletedTurns = affectedRows.filter((row) => row.role === 'user').length;
-  const keptAttachments = target.mode === 'edit' ? heldFiles(fromRow) : 0;
-  const deletedAttachments = affectedRows.reduce((sum, row) => sum + heldFiles(row), -keptAttachments);
+  const keptAttachments = target.mode === 'edit' ? heldFiles(fromRow) : [];
+  const deletedAttachments = affectedRows.reduce((sum, row) => sum + heldFiles(row).length, -keptAttachments.length);
   return deletedTurns > 0
     ? {
         mode: target.mode,
@@ -99,6 +101,7 @@ export function formatTruncateError(code: string | null | undefined, hasQueuedTu
     ? '这段对话有消息在排队，请先撤回排队的消息再试。'
     : '她正在回复这一轮，请先停掉当前回复后再试。';
   if (code === 'conversation_changed') return '对话内容刚刚有更新，请刷新画面确认后再试。';
+  if (code === 'attachment_unavailable') return '有附件读不出来，对话没有动。再按一次会重新核对还能带上哪些。';
   if (code === 'invalid_truncate_point') return '这条消息不能作为回退起点，请刷新对话后再试。';
   return '回退对话没有成功，请稍后再试。';
 }
@@ -236,7 +239,7 @@ export function TruncateConfirmDialog({
   onConfirm: (editedText?: string) => void; onCancel: () => void;
 }) {
   const isEdit = target.mode === 'edit';
-  const { deletedAttachments = 0, keptAttachments = 0 } = target;
+  const { deletedAttachments = 0, keptAttachments = [] } = target;
   const [draft, setDraft] = useState(target.message.content);
   const [localError, setLocalError] = useState<string | null>(null);
   useEffect(() => { setDraft(target.message.content); setLocalError(null); }, [target.mode, target.message.id]);
@@ -253,7 +256,7 @@ export function TruncateConfirmDialog({
       onConfirm={() => {
         if (busy) return;
         const trimmed = draft.trim();
-        if (isEdit && !trimmed && !keptAttachments) { setLocalError('发送内容不能为空。'); return; }
+        if (isEdit && !trimmed && !keptAttachments.length) { setLocalError('发送内容不能为空。'); return; }
         setLocalError(null);
         onConfirm(isEdit ? trimmed : undefined);
       }}
@@ -273,7 +276,7 @@ export function TruncateConfirmDialog({
         <p>将删除之后的 {target.deletedTurns} 轮对话，只保留到这一轮为止。</p>
       )}
       <p>她会忘掉只在这 {target.deletedTurns} 轮里说过的事，相关的手记与摘要也会同步清除。</p>
-      {keptAttachments > 0 && <p>这句带的 {keptAttachments} 个附件会跟着一起重发。</p>}
+      {keptAttachments.length > 0 && <p>这句带的 {keptAttachments.length} 个附件会跟着一起重发。</p>}
       {deletedAttachments > 0 && (
         <p>
           这 {target.deletedTurns} 轮中的 {deletedAttachments} 个附件文件会被永久删除（备份不含附件文件，无法从备份恢复）。

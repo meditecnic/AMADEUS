@@ -301,6 +301,10 @@ async def store(worldline: str, session_id: str, conversation_id: str, *, kind: 
     return describe(row)
 
 
+class AttachmentUnavailable(Exception):
+    """A file that was to be used again cannot be read or written."""
+
+
 async def offer(worldline: str, conversation_id: str, attachment_ids: Sequence[str], provider_id: str | None) -> None:
     """Note whose request carries these pictures, so a turn that ends early can bring them again to the same provider.
     None takes the note back: that provider turned the request down."""
@@ -316,18 +320,27 @@ async def offer(worldline: str, conversation_id: str, attachment_ids: Sequence[s
         await db.close()
 
 
-async def copy_as_drafts(worldline: str, session_id: str, conversation_id: str, message_id: int) -> list[dict]:
-    """The files of a sent line, once more, for a line sent in its place."""
-    copies = []
-    for row in (await raw_for_messages(worldline, conversation_id, [message_id])).get(message_id, []):
-        data = await asyncio.to_thread(read_bytes, row["file_path"])
-        if data is None:
-            continue
-        thumbnail = await asyncio.to_thread(read_bytes, row["thumbnail_path"]) if row["thumbnail_path"] else None
-        copies.append(await store(
-            worldline, session_id, conversation_id, kind=row["kind"], name=row["name"], mime=row["mime"], data=data,
-            pages=row["pages"], chars=row["chars"], thumbnail=thumbnail, original_size=row["size"],
-        ))
+async def copy_as_drafts(
+    worldline: str, session_id: str, conversation_id: str, message_id: int, wanted: Sequence[str],
+) -> list[dict]:
+    """These files of a sent line, once more, for a line sent in its place. All of them, or AttachmentUnavailable."""
+    rows = [row for row in (await raw_for_messages(worldline, conversation_id, [message_id])).get(message_id, [])
+            if row["id"] in wanted]
+    contents = [await asyncio.to_thread(read_bytes, row["file_path"]) for row in rows]
+    if len(rows) < len(set(wanted)) or None in contents:
+        raise AttachmentUnavailable
+    copies: list[dict] = []
+    try:
+        for row, data in zip(rows, contents, strict=True):
+            thumbnail = await asyncio.to_thread(read_bytes, row["thumbnail_path"]) if row["thumbnail_path"] else None
+            copies.append(await store(
+                worldline, session_id, conversation_id, kind=row["kind"], name=row["name"], mime=row["mime"],
+                data=data, pages=row["pages"], chars=row["chars"], thumbnail=thumbnail, original_size=row["size"],
+            ))
+    except OSError as exc:
+        for copy in copies:
+            await discard(worldline, session_id, conversation_id, copy["id"])
+        raise AttachmentUnavailable from exc
     return copies
 
 
