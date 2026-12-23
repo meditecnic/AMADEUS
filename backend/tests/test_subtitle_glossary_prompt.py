@@ -336,6 +336,8 @@ def test_batch_translation_envelope_and_parser():
     messages = build_batch_translation_messages(items, context=ctx)
     assert len(messages) == 2
     assert messages[0]["role"] == "system" and '{"items":' in messages[0]["content"]
+    # Batched lines are held to the rules and examples of single ones.
+    assert messages[0]["content"].startswith(build_translation_messages("一文。")[0]["content"])
     user = messages[1]["content"]
     assert user.count("【参考文脈") == 1
     assert '<source id="1" emotion="intellectual">\n昨日のログを確認したわ。\n</source>' in user
