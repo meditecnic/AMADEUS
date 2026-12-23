@@ -1,4 +1,5 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { SalieriSelect } from '../components/SalieriSelect';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { CapabilityGroup } from './CapabilityHints';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -15,9 +16,11 @@ import {
   OnSheet,
   type ConnectionActions,
   type ConnectionConfirmRequest,
+  type ModelChoice,
 } from './connections/ConnectionSheet';
 import { ConnectWizardSheet } from './connections/ConnectWizardSheet';
 import { SearchFallbackSection } from './connections/SearchFallbackSection';
+import { VoiceSection } from './connections/VoiceSection';
 
 export { normalizeCustomBaseUrl };
 
@@ -36,7 +39,21 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
   const [connecting, setConnecting] = useState<CatalogEntry | null>(null);
   const [confirmTarget, setConfirmTarget] = useState<ConnectionConfirmRequest | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [usedBy, setUsedBy] = useState(0);
+  const [moveTo, setMoveTo] = useState<ModelChoice>();
   const sectionActive = useSystemMenuSectionActive('connections');
+
+  const { countConversations } = props;
+  const leavingId = confirmTarget?.row.id;
+  useEffect(() => {
+    if (!leavingId) return undefined;
+    let current = true;
+    setUsedBy(0);
+    setMoveTo(undefined);
+    countConversations?.(leavingId).then((count) => { if (current) setUsedBy(count); }).catch(() => undefined);
+    return () => { current = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leavingId]);
 
   if (!sectionActive && (catalogOpen !== null || connecting !== null || (confirmTarget !== null && !confirmBusy))) {
     if (catalogOpen !== null) setCatalogOpen(null);
@@ -47,6 +64,14 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
   const rows = providers
     .filter((row) => isProviderConnected(row, activeProviderId))
     .sort((a, b) => Number(b.id === activeProviderId) - Number(a.id === activeProviderId));
+  const choices = rows
+    .filter((row) => row.default_model && row.selector_admission !== 'pending'
+      && (!row.credential_required || row.configured))
+    .map((row): ModelChoice => ({
+      providerId: row.id,
+      modelId: row.default_model,
+      label: `${row.display_name} · ${row.catalog?.find((entry) => entry.id === row.default_model)?.display_name ?? row.default_model}`,
+    }));
   const activeRow = providers.find((row) => row.id === activeProviderId);
   const taken = new Set(rows.map((row) => entryFor(row)?.id).filter(Boolean));
   const addable = CATALOG.filter((entry) => entry.popular && !taken.has(entry.id));
@@ -73,6 +98,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
       ) : effectiveSearch ? (
         <SearchFallbackSection {...effectiveSearch} relocating={props.relocating} onRelocating={props.onRelocating} />
       ) : null}
+      <VoiceSection relocating={props.relocating} />
 
       {sectionActive ? (
         <>
@@ -126,7 +152,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
                   onConfirm={() => {
                     if (confirmBusy) return;
                     setConfirmBusy(true);
-                    void target.run().finally(() => {
+                    void target.run(moveTo).finally(() => {
                       setConfirmBusy(false);
                       setConfirmTarget(null);
                     });
@@ -138,7 +164,27 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
                       ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。'
                       : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}
                   </p>
-                  {target.active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
+                  {usedBy > 0 && choices.some((choice) => choice.providerId !== target.row.id) ? (
+                    <div className="ws2-cx-move">
+                      <p>有 {usedBy} 段对话在用它，以后改用：</p>
+                      <SalieriSelect
+                        aria-label="这些对话以后改用"
+                        className="ws2-cx-select"
+                        triggerClassName="ws2-cx-select-trigger"
+                        value={moveTo?.providerId ?? ''}
+                        disabled={confirmBusy}
+                        options={[
+                          { value: '', label: '先不换，用到时再选' },
+                          ...choices.filter((choice) => choice.providerId !== target.row.id)
+                            .map((choice) => ({ value: choice.providerId, label: choice.label })),
+                        ]}
+                        onChange={(id) => setMoveTo(choices.find((choice) => choice.providerId === id))}
+                      />
+                    </div>
+                  ) : null}
+                  {moveTo ? (
+                    <p className="ws2-dialog-hint">在这些对话里再说话时，之前的内容会发给「{moveTo.label}」。</p>
+                  ) : target.active ? <p className="ws2-dialog-hint">它正在用；之后发消息前要先换一个服务。</p> : null}
                 </ConfirmDialog>
               </OnSheet>
             )}

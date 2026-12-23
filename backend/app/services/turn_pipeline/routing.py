@@ -1,10 +1,12 @@
 import json
 
-from app.services.search import SearchEvidenceError, search_service
+from app.services.search import SearchEvidenceError, SearchResponse, search_service
 
 
 class WebEvidence(str):
-    def __new__(cls, response):
+    response: SearchResponse
+
+    def __new__(cls, response: SearchResponse):
         evidence = super().__new__(cls, response.render())
         evidence.response = response
         return evidence

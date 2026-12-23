@@ -9,8 +9,10 @@ export interface ConnectionConfirmRequest {
   kind: 'remove' | 'clear';
   row: ProviderMetadata;
   active: boolean;
-  run: () => Promise<boolean>;
+  run: (moveTo?: ModelChoice) => Promise<boolean>;
 }
+
+export interface ModelChoice { providerId: string; modelId: string; label: string }
 
 export interface ConnectionActions {
   providers: ProviderMetadata[];
@@ -30,6 +32,9 @@ export interface ConnectionActions {
   ) => Promise<void>;
   onReload: (refreshCapabilities?: boolean) => Promise<unknown>;
   onConfigChanged: (providerId: string) => void;
+  /** How many conversations, on both worldlines, use this connection. */
+  countConversations?: (providerId: string) => Promise<number>;
+  moveConversations?: (fromProviderId: string, to: ModelChoice) => Promise<void>;
 }
 
 export const isCustomProvider = (row: ProviderMetadata) =>

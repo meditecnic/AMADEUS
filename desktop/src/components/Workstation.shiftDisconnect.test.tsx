@@ -474,7 +474,7 @@ describe('Workstation worldline shift WebSocket disconnect recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: /^世界线 STEINS;GATE/ }));
     await flush(50);
     fireEvent.click(screen.getByRole('button', { name: '跃迁至 β' }));
-    await flush(SHIFT_TIMING.cssHold + SHIFT_TIMING.cssExit + 200);
+    await flush(SHIFT_TIMING.cssHold + SHIFT_TIMING.exit + 200);
 
     expect(screen.queryByRole('status', { name: '世界线跃迁：β' })).toBeNull();
     expect(onWorldlineChanged).toHaveBeenCalledWith('beta');

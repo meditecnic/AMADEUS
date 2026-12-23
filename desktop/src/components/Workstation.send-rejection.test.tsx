@@ -400,55 +400,75 @@ describe('preserve draft and attachments on send rejection or pre-acceptance dis
     expect(transcriptText()).not.toContain('请同时看这张图和这份笔记');
   });
 
-  it('restores plain text, image-only, and mixed attachments on WebSocket disconnect before turn.accepted', async () => {
+  it('sends text, a picture or both again by itself when the connection is lost before turn.accepted', async () => {
     await mountInConversation();
+    const picture = () => new File([new Uint8Array([137, 80, 78, 71])], 'only.png', { type: 'image/png' });
+    const sends = () => FakeWebSocket.instances.flatMap((ws) => ws.sent).filter((frame) => frame.type === 'chat.send');
 
-    fireEvent.change(input(), { target: { value: '断连前的纯文本' } });
+    for (const [text, files] of [['断连前的纯文本', []], ['', [picture()]], ['断连前的混合附件', [picture()]]] as const) {
+      const before = sends().length;
+      if (files.length) await attachFiles([...files]);
+      fireEvent.change(input(), { target: { value: text } });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+      await flush(50);
+      expect(sends()).toHaveLength(before + 1);
+
+      await act(async () => { latest().drop(1006); });
+      await flush(20);
+      expect(input()).toHaveValue('');
+      expect(trayNames()).toEqual([]);
+      expect(transcriptText()).toContain(text);
+
+      await flush(1100);
+      await act(async () => { latest().open(); });
+      await flush(50);
+      const [first, again] = sends().slice(before);
+      expect(again).toMatchObject({ ...first });
+      expect(sends()).toHaveLength(before + 2);
+
+      await act(async () => {
+        const reply = { conversation_id: 'conv-a', worldline: 'steins_gate' };
+        latest().emit({ type: 'turn.accepted', task_id: again.send_id, queued: false, repeated: true, ...reply });
+      });
+      await flush(20);
+      expect(input()).toHaveValue('');
+      if (text) expect(transcriptText().split(text)).toHaveLength(2);
+    }
+  });
+
+  it.each([
+    { content: '[EMO:neutral] 届いてるわ。', reason: undefined, expected: '届いてるわ。' },
+    { content: '[EMO:neutral] 届いてるわ。', reason: 'cut', expected: '没说完：服务商那边中途断了。' },
+    { content: '', reason: 'empty', expected: '没有回复：模型没有给出能用的内容' },
+  ])('shows the reply stored after reconnecting ($reason)', async ({ content, reason, expected }) => {
+    await mountInConversation();
+    fireEvent.change(input(), { target: { value: '断线前问的' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
-    await flush(20);
-    expect(input()).toHaveValue('');
-    expect(transcriptText()).toContain('断连前的纯文本');
-
+    await flush(50);
     await act(async () => { latest().drop(1006); });
-    await flush(20);
-    expect(input()).toHaveValue('断连前的纯文本');
-    expect(transcriptText()).not.toContain('断连前的纯文本');
-
     await flush(1100);
     await act(async () => { latest().open(); });
     await flush(50);
+    const again = FakeWebSocket.instances.flatMap((ws) => ws.sent).filter((frame) => frame.type === 'chat.send').at(-1)!;
 
-    fireEvent.change(input(), { target: { value: '' } });
-    const img = new File([new Uint8Array([137, 80, 78, 71])], 'only.png', { type: 'image/png' });
-    await attachFiles([img]);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
-    await flush(50);
-    expect(trayNames()).toEqual([]);
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (req, init) => (String(req).includes('/messages?')
+      ? json([
+        { id: 1, role: 'user', content: '断线前问的', turn_id: again.send_id },
+        { id: 2, role: 'assistant', content, turn_id: again.send_id, ending: reason ? { reason } : undefined },
+      ])
+      : answered(req, init)));
+    await act(async () => {
+      latest().emit({
+        type: 'turn.accepted', task_id: again.send_id, queued: false, repeated: true,
+        conversation_id: 'conv-a', worldline: 'steins_gate',
+      });
+    });
+    await flush(100);
 
-    await act(async () => { latest().drop(1006); });
-    await flush(20);
-    expect(input()).toHaveValue('');
-    expect(trayNames().some((name) => name.includes('only.png'))).toBe(true);
-
-    await flush(1100);
-    await act(async () => { latest().open(); });
-    await flush(50);
-
-    const doc = new File(['abc'], 'spec.txt', { type: 'text/plain' });
-    await attachFiles([doc]);
-    fireEvent.change(input(), { target: { value: '断连前的混合附件' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
-    await flush(50);
-    expect(input()).toHaveValue('');
-    expect(trayNames()).toEqual([]);
-
-    await act(async () => { latest().drop(1006); });
-    await flush(20);
-    expect(input()).toHaveValue('断连前的混合附件');
-    const restored = trayNames();
-    expect(restored.some((name) => name.includes('only.png'))).toBe(true);
-    expect(restored.some((name) => name.includes('spec.txt'))).toBe(true);
-    expect(transcriptText()).not.toContain('断连前的混合附件');
+    expect(transcriptText()).toContain(expected);
+    if (content) expect(transcriptText().split('届いてるわ。')).toHaveLength(2);
+    expect(transcriptText().split('断线前问的')).toHaveLength(2);
   });
 
   it('does NOT restore draft or attachments after turn.accepted on subsequent disconnect or turn error', async () => {

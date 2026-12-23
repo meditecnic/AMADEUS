@@ -470,6 +470,7 @@ function BackupGroup({ anchor, relocated, refreshKey, onRelocating }: { anchor: 
         备份
         {visibleBackups?.length ? <span className="aside">{visibleBackups.length} 份 · {formatBytes(total)}</span> : null}
       </div>
+      <p className="ws2-m-note">备份不包含聊天里的图片和文件，请单独保存。</p>
       {visibleRestoreFailed !== null ? (
         <p className="ws2-m-flag is-bad" role="status">
           上次的恢复没有做完，数据还是恢复前的样子。

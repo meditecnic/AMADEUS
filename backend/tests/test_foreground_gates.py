@@ -14,7 +14,7 @@ from contextlib import ExitStack
 import pytest
 
 from app import db, models
-from app.services import conversation_erasure, foreground
+from app.services import conversation_erasure, foreground, foreground_flows
 from app.services.chat_turn_queue import ChatTurnQueue
 from app.services.conversations import ConversationNotFound, conversation_service
 from foreground_gates import (  # noqa: F401  (env is a fixture)
@@ -489,17 +489,15 @@ def test_a13_draft_send_behind_a_running_box_is_queued_with_its_conversation(env
     assert env.history(x)[0] == ("user", "X の質問")
 
 
-def test_a15_second_compression_sees_rows_added_after_the_first(env):
-    """A15: one conversation compresses again over rows added after its first summary.
-
-    With the default threshold the first compression runs on turn 25 and the
-    second on turn 32, so the case sends 32 turns rather than the design's 30.
-    """
+def test_a15_second_compression_sees_rows_added_after_the_first(env, monkeypatch):
+    """A15: one conversation compresses again over rows added after its first summary."""
+    monkeypatch.setattr("app.config.HISTORY_COMPRESS_TOKENS", 60)
+    monkeypatch.setattr("app.config.HISTORY_KEEP_TOKENS", 30)
     a = env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a, tts=False)
-        for index in range(32):
+        for index in range(12):
             assert send(chat, f"質問{index:02d}")["type"] == "turn.accepted"
             chat.expect("turn.completed", conversation_id=a)
     assert len(env.provider.summaries) >= 2
@@ -536,6 +534,60 @@ def test_a4_failed_switch_before_the_turn_starts_keeps_it_in_front(env):
         assert send(chat, "次の質問", b)["type"] == "turn.accepted"
         chat.expect("turn.completed", conversation_id=b)
     assert [text for role, text in env.history(b) if role == "user"] == ["B の質問", "次の質問"]
+
+
+def test_a_conversation_nobody_chose_a_model_for_uses_the_last_one_and_keeps_it_once_talked_in(env):
+    first = env.listing()[0]["id"]
+    env.conv(BETA, provider_id="deepseek", model_id="deepseek-v4-pro")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        assert auth(chat, first)["model"] == "deepseek-v4-pro"
+        send(chat, "最初の質問", first)
+        chat.expect("turn.completed", conversation_id=first)
+    env.conv(provider_id="deepseek", model_id="deepseek-v4-flash")
+    with ExitStack() as stack:
+        assert auth(env.chat(stack), first)["model"] == "deepseek-v4-pro"
+
+
+def test_a_line_for_another_conversation_is_answered_there_and_leaves_the_front_alone(env):
+    a, b = env.conv(), env.conv()
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        assert send(chat, "B に残した質問", b)["conversation_id"] == b
+        chat.expect("turn.history_saved", conversation_id=b)
+        assert send(chat, "A の質問", a)["conversation_id"] == a
+        chat.expect("turn.completed", conversation_id=a)
+    assert [text for role, text in env.history(b) if role == "user"] == ["B に残した質問"]
+    assert [role for role, _text in env.history(b)] == ["user", "assistant"]
+    assert [text for role, text in env.history(a) if role == "user"] == ["A の質問"]
+
+
+@pytest.mark.parametrize("started", [True, False])
+def test_a_line_sent_again_after_a_lost_connection_is_in_the_conversation_once(env, started):
+    a, b = env.conv(), env.conv()
+    again = {"type": "chat.send", "content": "一度だけの質問", "conversation_id": b, "send_id": "line-1"}
+    with ExitStack() as outer:
+        with ExitStack() as stack:
+            lost = env.chat(stack)
+            auth(lost, a)
+            env.provider.hold("先の質問" if not started else "一度だけの質問")
+            if not started:
+                send(lost, "先の質問", a)
+            lost.send(again)
+            assert lost.expect("turn.accepted", conversation_id=b)["task_id"] == "line-1"
+            if started:
+                deadline = time.monotonic() + 5
+                while not env.history(b) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+        chat = env.chat(outer)
+        auth(chat, a)
+        chat.send(again)
+        settled = chat.expect("turn.accepted", conversation_id=b)
+        assert settled.get("repeated", False) is started
+        if not started:
+            chat.expect("turn.history_saved", conversation_id=b)
+    assert [text for role, text in env.history(b) if role == "user"] == ["一度だけの質問"]
 
 
 def test_a6_completion_ends_the_task_accepted_before_a_failed_switch(env):
@@ -908,11 +960,11 @@ def test_a16_a_completion_that_never_reaches_the_queue_fails_the_check(env):
 
     env.monkeypatch.setattr(ChatTurn, "put", put)
     with pytest.raises(AssertionError, match="never queued its completion"):
-        _writer_fails_behind_a_queued_completion(env)
+        _writer_fails_behind_a_queued_completion(env, wait=0.3)
     assert dropped["done"]
 
 
-def _writer_fails_behind_a_queued_completion(env) -> None:
+def _writer_fails_behind_a_queued_completion(env, *, wait: float = WAIT) -> None:
     from starlette.websockets import WebSocket
 
     a = env.conv()
@@ -924,7 +976,7 @@ def _writer_fails_behind_a_queued_completion(env) -> None:
     async def send_json(self, data, mode="text"):
         if data.get("type") == "segment.ready" and not broken["done"]:
             broken["done"] = True
-            deadline = time.monotonic() + WAIT
+            deadline = time.monotonic() + wait
             while not completion_queued.is_set() and time.monotonic() < deadline:
                 await asyncio.sleep(0.01)
             raise RuntimeError("transport failed")
@@ -943,7 +995,7 @@ def _writer_fails_behind_a_queued_completion(env) -> None:
         chat = env.chat(stack)
         auth(chat, a, tts=False)
         accepted = send(chat, "壊れる送信")
-        assert completion_queued.wait(WAIT), "the turn never queued its completion"
+        assert completion_queued.wait(wait), "the turn never queued its completion"
         assert queued_completions == [accepted["task_id"]]
         assert "turn.completed" not in [f["type"] for f in chat.drain(0.5)]
         assert broken["done"]
@@ -2328,17 +2380,18 @@ def test_c13_a_refused_draft_commit_keeps_the_created_conversation(env, variant)
 
 
 def test_e1_switch_against_a_locked_control_database_fails_within_the_budget(env):
-    """E1 ①: another connection holds the control write lock for 5 s; the switch fails within 3 + 1 s."""
+    """E1 ①: another connection holds the control write lock; the switch fails within the commit budget."""
+    env.monkeypatch.setattr(foreground, "COMMIT_BUDGET_SECONDS", 0.3)
     a, c = env.conv(), env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a)
         before = stored(env)
-        timer = hold_control_lock(5)
+        timer = hold_control_lock(0.7)
         started = time.monotonic()
         switch(chat, c)
-        chat.expect("conversation.switch_error", timeout=6)
-        assert time.monotonic() - started < 4.0
+        chat.expect("conversation.switch_error", timeout=3)
+        assert time.monotonic() - started < 0.65
         timer.join()
         assert stored(env) == before
         assert selected_id(env) == a
@@ -2374,8 +2427,9 @@ def _commit_read(cid: str):
 
 def test_e1_a_locked_history_read_inside_the_commit_answers_within_the_budget(env):
     """U8: the history database is taken exclusively while the commit re-checks B. The switch fails
-    within 3 + 1 s, a worldline switch queued on the same session answers within its own budget,
+    within the commit budget, a worldline switch queued on the same session answers within its own budget,
     another session moves at once, and switching to B again after the lock is gone lands."""
+    env.monkeypatch.setattr(foreground, "COMMIT_BUDGET_SECONDS", 0.3)
     other_owner = f"{env.owner}-other"
     a, b = env.conv(), env.conv()
     other_a = env.client.post("/api/conversations", json={"session_id": other_owner}).json()["id"]
@@ -2387,17 +2441,17 @@ def test_e1_a_locked_history_read_inside_the_commit_answers_within_the_budget(en
         gate = env.gate(conversation_service, "require_owned", _commit_read(b))
         switch(chat, b)
         gate.wait()
-        timer = hold_history_lock(6)
+        timer = hold_history_lock(0.8)
         started = time.monotonic()
         gate.open()
         chat.send({"type": "worldline.switch", "request_id": "line", "target_worldline": BETA})
         other.send({"type": "worldline.switch", "request_id": "other", "target_worldline": BETA})
         other.expect("worldline.switched", request_id="other")
-        assert time.monotonic() - started < 1.0
-        chat.expect("conversation.switch_error", timeout=8)
-        assert time.monotonic() - started < 4.0
-        _line_answer(chat, "line", timeout=8)
-        assert time.monotonic() - started < 4.5
+        assert time.monotonic() - started < 0.5
+        chat.expect("conversation.switch_error", timeout=3)
+        assert time.monotonic() - started < 0.7
+        _line_answer(chat, "line", timeout=3)
+        assert time.monotonic() - started < 1.2
         timer.join()
         chat.send({"type": "worldline.switch", "request_id": "back", "target_worldline": SG})
         chat.expect("worldline.switched", request_id="back")
@@ -2407,7 +2461,9 @@ def test_e1_a_locked_history_read_inside_the_commit_answers_within_the_budget(en
 
 
 def test_e1_switch_behind_a_held_runtime_lock_fails_within_its_wait(env):
-    """E1 ②: the runtime lock is held for 6 s; the switch fails within 5 + 1 s."""
+    """E1 ②: the runtime lock is held; the competing auth fails within the runtime lock wait budget."""
+    env.monkeypatch.setattr(foreground, "RUNTIME_LOCK_SECONDS", 0.3)
+    env.monkeypatch.setattr(foreground_flows, "RUNTIME_LOCK_SECONDS", 0.3)
     a, b, c = env.conv(), env.conv(), env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -2420,8 +2476,9 @@ def test_e1_switch_behind_a_held_runtime_lock_fails_within_its_wait(env):
         started = time.monotonic()
         other.send({"type": "auth", "client": "desktop", "conversation_id": b,
                     "conversation_mode": "history", "worldline": SG})
-        other.expect("error", timeout=7)
-        assert time.monotonic() - started < 6.0
+        other.expect("error", timeout=3)
+        elapsed = time.monotonic() - started
+        assert 0.2 <= elapsed < 0.9
         gate.open()
         chat.expect("session.runtime_updated")
         switch(chat, c)
@@ -2430,6 +2487,7 @@ def test_e1_switch_behind_a_held_runtime_lock_fails_within_its_wait(env):
 
 
 def test_e2_a_locked_control_database_bounds_both_sessions(env):
+    env.monkeypatch.setattr(foreground, "COMMIT_BUDGET_SECONDS", 0.3)
     other_owner = f"{env.owner}-other"
     a, c = env.conv(), env.conv()
     other_a = env.client.post("/api/conversations", json={"session_id": other_owner}).json()["id"]
@@ -2439,22 +2497,25 @@ def test_e2_a_locked_control_database_bounds_both_sessions(env):
         auth(first, a)
         second = env.chat(stack, session_id=other_owner)
         auth(second, other_a)
-        timer = hold_control_lock(5)
+        timer = hold_control_lock(0.8)
         started = time.monotonic()
         switch(first, c)
         switch(second, other_c)
-        first.expect("conversation.switch_error", timeout=6)
-        second.expect("conversation.switch_error", timeout=6)
-        assert time.monotonic() - started < 4.5
+        first.expect("conversation.switch_error", timeout=3)
+        second.expect("conversation.switch_error", timeout=3)
+        assert time.monotonic() - started < 0.75
         timer.join()
     assert selected_id(env) == a
 
 
 def test_e5_runtime_change_waits_for_a_held_commit_instead_of_failing(env):
-    """E5: an HTTP switch holds the locks for 2.5 s and then fails; set_runtime waits and succeeds.
+    """E5: an HTTP switch holds the locks briefly and then fails; set_runtime waits and succeeds.
 
     Every commit a bound connection's set_runtime can meet holds the runtime lock as well: a draft's
     first send, the only commit outside it, runs on the same reader as set_runtime."""
+    env.monkeypatch.setattr(foreground, "COMMIT_BUDGET_SECONDS", 0.6)
+    env.monkeypatch.setattr(foreground, "RUNTIME_LOCK_SECONDS", 1.0)
+    env.monkeypatch.setattr(foreground_flows, "RUNTIME_LOCK_SECONDS", 1.0)
     a = env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -2463,12 +2524,12 @@ def test_e5_runtime_change_waits_for_a_held_commit_instead_of_failing(env):
         gate = env.gate(foreground, "_write_foreground")
         moving = in_thread(http_switch, env, SG)
         gate.wait()
-        threading.Timer(2.5, gate.open).start()
+        threading.Timer(0.25, gate.open).start()
         started = time.monotonic()
         chat.send({"type": "session.set_runtime", "request_id": "r", "model": "deepseek-v4-pro",
                    "reasoning_effort": "high", "worldline": SG, "conversation_id": a})
-        updated = chat.expect("session.runtime_updated", timeout=6)
-        assert time.monotonic() - started >= 2.3, "set_runtime did not wait for the held commit"
+        updated = chat.expect("session.runtime_updated", timeout=3)
+        assert time.monotonic() - started >= 0.2, "set_runtime did not wait for the held commit"
         assert updated["model"] == "deepseek-v4-pro"
         assert not [f for f in chat.frames if f["type"] == "session.runtime_error"]
         assert moving().status_code == 409
@@ -2482,16 +2543,19 @@ def test_e5_runtime_change_waits_for_a_held_commit_instead_of_failing(env):
 
 
 def test_e5_runtime_change_waits_for_another_commit_holding_only_the_commit_lock(env):
-    """E5: a commit outside the runtime lock holds the commit lock for 2.5 s; set_runtime waits and succeeds."""
+    """E5: a commit outside the runtime lock holds the commit lock briefly; set_runtime waits and succeeds."""
     from app.services.conversation_slots import commit_lock
 
+    env.monkeypatch.setattr(foreground, "COMMIT_BUDGET_SECONDS", 0.6)
+    env.monkeypatch.setattr(foreground, "RUNTIME_LOCK_SECONDS", 1.0)
+    env.monkeypatch.setattr(foreground_flows, "RUNTIME_LOCK_SECONDS", 1.0)
     a = env.conv()
     holding = threading.Event()
 
     async def hold_commit_lock():
         async with commit_lock(env.owner):
             holding.set()
-            await asyncio.sleep(2.5)
+            await asyncio.sleep(0.25)
 
     with ExitStack() as stack:
         chat = env.chat(stack)
@@ -2501,8 +2565,8 @@ def test_e5_runtime_change_waits_for_another_commit_holding_only_the_commit_lock
         started = time.monotonic()
         chat.send({"type": "session.set_runtime", "request_id": "r", "model": "deepseek-v4-pro",
                    "reasoning_effort": "high", "worldline": SG, "conversation_id": a})
-        updated = chat.expect("session.runtime_updated", timeout=6)
-        assert time.monotonic() - started >= 2.3, "set_runtime did not wait for the held commit"
+        updated = chat.expect("session.runtime_updated", timeout=3)
+        assert time.monotonic() - started >= 0.2, "set_runtime did not wait for the held commit"
         assert (updated["model"], updated["reasoning_effort"]) == ("deepseek-v4-pro", "high")
         assert not [f for f in chat.frames if f["type"] == "session.runtime_error"]
         chat.send({"type": "session.set_runtime", "request_id": "q", "read_only": True,
@@ -2527,18 +2591,18 @@ def test_e6_delete_answers_at_once_while_the_selection_repair_waits(env):
 
         async def then_lock(*args, **kwargs):
             result = await real(*args, **kwargs)
-            timers.append(hold_control_lock(5))
+            timers.append(hold_control_lock(0.7))
             return result
 
         env.monkeypatch.setattr(erasure, "request_erasure", then_lock)
         started = time.monotonic()
         assert env.client.delete(f"/api/conversations/{a}", params=env.params()).status_code == 204
-        assert time.monotonic() - started < 2.0
+        assert time.monotonic() - started < 0.5
         assert send(chat, "削除直後").get("code") == "send_conversation_mismatch"
         timers[0].join()
     deadline = time.monotonic() + 10
     while selected_id(env) != neighbour and time.monotonic() < deadline:
-        time.sleep(0.2)
+        time.sleep(0.05)
     assert selected_id(env) == neighbour
 
 

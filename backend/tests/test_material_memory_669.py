@@ -323,16 +323,12 @@ def test_undelivered_image_does_not_poison_diary_or_memory_context(
             "type": "chat.send", "conversation_id": conv_id,
             "content": "看看这张图", "attachment_ids": [image_id],
         })
-        saw_error = False
         for _ in range(200):
             event = ws.receive_json()
             validate_ws_frame("/ws/chat", "server_to_client", event)
-            if event.get("type") == "error":
-                assert event["code"] == "vision_not_allowed"
-                saw_error = True
-            if event.get("type") == "turn.history_saved" and saw_error:
+            if event.get("type") == "turn.history_saved":
                 break
-        assert saw_error
+        assert event["ending"] == {"reason": "no_images"}
 
     _talk(app_client, session_id, conv_id, [
         ("对了，我下周搬去大阪。", None),

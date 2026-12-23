@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
-import { Controller, parseReading, type FrameState, type Renderer } from '../worldline-engine';
+import { Controller, parseReading, successEndFrame, type FrameState, type Renderer } from '../worldline-engine';
 import { DIVERGENCE, WORLDLINE_NAME } from './Nixie';
+import { bandFrames } from './shiftBands';
 import { ShiftOverlay } from './ShiftOverlay';
+import { SIGNAL_MS } from './shiftFaults';
+import { ShiftSignal } from './ShiftSignal';
 import { ShiftTransaction } from './shiftTransaction';
 import { ShiftPerformance } from './shiftPerformance';
 import { acquireShiftStage, prewarmShiftStage, scrubStageCanvas, shiftStageAvailable, type ShiftStageLease } from './shiftStage';
@@ -10,21 +13,17 @@ import './WorldlineShift.css';
 
 /** Presentation timings (ms). None of them gates the transaction: publication follows the real lock. */
 export const SHIFT_TIMING = {
-  /** The overlay covers the workstation (the menu underneath closes once covered). */
-  cover: 320,
+  /** The bands have taken the whole workstation (the menu underneath closes once covered). */
+  cover: SIGNAL_MS.depart,
   /** A cold start waits at most this long for the GPU stage, then presents with CSS. */
   coldWait: 2500,
   /** Skip during the GPU show: dip to dark, cut, lift. */
   dipIn: 140,
   dipOut: 260,
-  /** Natural success end: the settled frame holds, then dissolves into the workstation at full brightness. */
-  hold: 260,
-  exit: 720,
-  /** Skipped success (already dark): straight dissolve. */
-  skipExit: 420,
-  /** CSS presentation: time for the tubes to tune before the dissolve. */
+  /** Success: the workstation comes up straight out of the show's white. */
+  exit: 560,
+  /** CSS presentation: time for the tubes to tune before the workstation comes back. */
   cssHold: 1250,
-  cssExit: 520,
   /** Failure: the readable source frame, then the dissolve. */
   failHold: 900,
   failExit: 420,
@@ -49,17 +48,20 @@ const countHintIntro = () => {
   try { localStorage.setItem(SKIP_HINT_STORE, String(hintIntros() + 1)); } catch { /* the hint is best effort */ }
 };
 
-const fade = (el: Element, frames: Keyframe[], duration: number, easing: string) => {
-  if (typeof el.animate === 'function') el.animate(frames, { duration, easing, fill: 'forwards' });
+const fade = (el: Element, duration: number, easing: string) => {
+  if (typeof el.animate === 'function') el.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing, fill: 'forwards' });
 };
 
-export function WorldlineShift({ transaction, onDone, onCovered }: {
+export function WorldlineShift({ transaction, onDone, onCovered, onLanding }: {
   transaction: ShiftTransaction;
   onDone: () => void;
   /** The overlay fully covers the workstation. */
   onCovered?: () => void;
+  /** The target workstation starts to come through. Not called for a failed shift or under reduced motion. */
+  onLanding?: () => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const picture = useRef<HTMLDivElement>(null);
   const skip = useRef<() => void>(() => {});
   const reduce = useReducedMotion();
   const reduced = useRef(reduce);
@@ -69,10 +71,15 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
   done.current = onDone;
   const covered = useRef(onCovered);
   covered.current = onCovered;
+  const landing = useRef(onLanding);
+  landing.current = onLanding;
+  /** Until the bands have taken the workstation; nothing of it is kept under the show. */
+  const [departing, setDeparting] = useState(true);
   const [cssReading, setCssReading] = useState(DIVERGENCE[transaction.from]);
 
   useEffect(() => {
     const el = root.current!;
+    const pic = picture.current!;
     const lease = transaction.attach();
     let active = true;
     const timers: number[] = [];
@@ -93,6 +100,8 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
     const monitor = new ShiftPerformance();
     const origin = parseReading(DIVERGENCE[transaction.from])!;
     const target = parseReading(DIVERGENCE[transaction.to])!;
+    /** The engine's resting picture after the white. The GPU show never gets there: the white opens on the workstation. */
+    const restShot = successEndFrame(target).shot;
     const forceFallback = import.meta.env.DEV && new URLSearchParams(window.location.search).get('force-fallback') === '1';
     const reading = el.querySelector<HTMLElement>('[data-shift-reading]')!;
     const status = el.querySelector<HTMLElement>('[data-shift-status]')!;
@@ -154,7 +163,8 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
     const controller = new Controller({
       render(frame: FrameState) {
         if (!active) return;
-        if (gpu) {
+        const over = !css && frame.shot === restShot;
+        if (gpu && !over) {
           try { gpu.render(frame); }
           catch { drawWithCss('render-error'); return; }
         }
@@ -171,6 +181,8 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
         if (!css && monitor.sample(performance.now(), document.visibilityState !== 'hidden')) {
           drawWithCss('low-fps');
         }
+        // Ends the run here and now (already ended when the user skipped).
+        if (over) controller.skip();
       },
       finish() {},
     }, origin, {
@@ -190,21 +202,27 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
 
     /** Hand back to the workstation without a hard cut. */
     const leave = (failed: boolean, skipped: boolean) => {
-      // Only the overlay itself fades. The stage canvas is shared by every shift, so nothing is ever animated
-      // on it here: an effect left on it would carry into the next show.
-      const finish = (hold: number, duration: number) => later(() => {
+      // Only the overlay's own elements animate. The stage canvas is shared by every shift, so nothing is ever
+      // animated on it here: an effect left on it would carry into the next show.
+      const finish = (hold: number, duration: number, landed = false) => later(() => {
         el.dataset.exit = '';
-        if (duration > 0) fade(el, [{ opacity: 1 }, { opacity: 0 }], duration, 'cubic-bezier(.45, 0, .4, 1)');
+        // Landing, the light goes quickly at first and leaves a tail; a failure eases back.
+        if (duration > 0) fade(el, duration, landed ? 'cubic-bezier(.22, .5, .3, 1)' : 'cubic-bezier(.45, 0, .4, 1)');
+        if (landed) landing.current?.();
         later(() => done.current(), duration);
       }, hold);
+      const land = (hold: number) => finish(hold, SHIFT_TIMING.exit, true);
       if (reduced.current) return finish(SHIFT_TIMING.reducedHold, 0);
       if (failed) return finish(SHIFT_TIMING.failHold, SHIFT_TIMING.failExit);
-      if (css) return skipped ? finish(200, SHIFT_TIMING.skipExit) : finish(SHIFT_TIMING.cssHold, SHIFT_TIMING.cssExit);
-      if (!skipped) return finish(SHIFT_TIMING.hold, SHIFT_TIMING.exit);
-      // Skipped into the result: under the dark veil, then dissolve.
-      if (el.dataset.dip === 'in') return finish(0, SHIFT_TIMING.skipExit);
+      if (css) return land(skipped ? 200 : SHIFT_TIMING.cssHold);
+      if (!skipped) {
+        el.dataset.white = '';
+        return land(0);
+      }
+      // Skipped into the result: out of the dark veil.
+      if (el.dataset.dip === 'in') return land(0);
       el.dataset.dip = 'in';
-      finish(SHIFT_TIMING.dipIn, SHIFT_TIMING.skipExit);
+      land(SHIFT_TIMING.dipIn);
     };
 
     const begin = (withGPU: boolean, reason?: string) => {
@@ -214,7 +232,7 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
         const s = stage;
         gpu = s.renderer;
         css = false;
-        el.prepend(s.canvas);
+        pic.prepend(s.canvas);
         // Whatever an earlier show left on the shared canvas does not carry into this one.
         scrubStageCanvas(s.canvas);
         el.dataset.renderer = 'webgl2';
@@ -305,11 +323,15 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
     el.addEventListener('pointermove', moved);
     if (hintIntros() < SKIP_HINT_INTROS) later(() => { countHintIntro(); hint(SHIFT_TIMING.hintIntroShow); }, SHIFT_TIMING.hintIntro);
     el.dataset.renderer = 'pending';
+    // The show's clock starts on the next frame, as it always has: its opening is what the bands uncover.
+    const take = !reduced.current && typeof pic.animate === 'function'
+      ? pic.animate(bandFrames(SHIFT_TIMING.cover), { duration: SHIFT_TIMING.cover }) : null;
     // StrictMode's discarded setup is cleaned up before this frame, so it never takes the stage.
     raf = requestAnimationFrame(boot);
-    later(() => covered.current?.(), reduced.current ? 0 : SHIFT_TIMING.cover);
+    later(() => { setDeparting(false); covered.current?.(); }, reduced.current ? 0 : SHIFT_TIMING.cover);
     return () => {
       active = false;
+      take?.cancel();
       if (raf) cancelAnimationFrame(raf);
       transaction.detach(lease);
       controller.dispose();
@@ -327,11 +349,14 @@ export function WorldlineShift({ transaction, onDone, onCovered }: {
   useEffect(() => { if (reduce) fallback.current(); }, [reduce]);
 
   return (
-    <div ref={root} className="worldline-shift" data-renderer="pending" role="status" aria-live="polite"
+    <div ref={root} className="worldline-shift" data-to={transaction.to} data-renderer="pending" role="status" aria-live="polite"
       aria-label={`世界线跃迁：${WORLDLINE_NAME[transaction.to]}`} onClick={() => skip.current()}>
-      <ShiftOverlay from={transaction.from} to={transaction.to} reading={cssReading} />
+      {departing && !reduce && <ShiftSignal mode="depart" line={transaction.from} />}
+      <div ref={picture} className="shift-picture">
+        <ShiftOverlay from={transaction.from} to={transaction.to} reading={cssReading} />
+        <div className="shift-veil" aria-hidden="true" />
+      </div>
       <span className="shift-sr" data-shift-reading aria-hidden="true">{DIVERGENCE[transaction.from]}</span>
-      <div className="shift-veil" aria-hidden="true" />
       <p className="shift-status" data-shift-status>SYNC · 等待目标世界线确认</p>
       <button type="button" className="shift-skip" aria-label="跳过跃迁（Esc 或点击画面）"
         onClick={event => { event.stopPropagation(); skip.current(); }}><kbd>Esc</kbd>跳过</button>

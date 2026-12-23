@@ -96,6 +96,40 @@ async def _create_completion(**_kwargs) -> dict:
     }
 
 
+def test_failed_memory_notifies_its_line_and_can_be_retried_from_history(app_client, monkeypatch):
+    monkeypatch.setattr(memory_service, "embedder", _OfflineEmbedder())
+    app_client.portal.call(jobs.stop_background_worker)
+    owner = f"failed-{uuid4().hex[:8]}"
+    job = app_client.portal.call(lambda: _make_job(session=owner))
+    cid = job["conversation_id"]
+    failure = {"job_id": job["job_id"], "identity_mode": "self", "retryable": True}
+
+    async def invalid(**kwargs):
+        return {"observations": "wrong format"}
+
+    async def run():
+        result = await jobs.process_memory_job(job_id=job["job_id"], memory_completion=invalid)
+        assert result["state"] == "failed"
+
+    with app_client.websocket_connect(f"/ws/chat?session_id={owner}") as ws:
+        ws.send_json({"type": "auth", "conversation_id": cid})
+        assert ws.receive_json()["type"] == "session.ready"
+        app_client.portal.call(run)
+        ws.send_json({"type": "unknown-probe"})
+        assert ws.receive_json() == {
+            "type": "memory.failed", "conversation_id": cid, "turn_id": "t1",
+            "source_message_id": job["source_message_id"], "failure": failure,
+        }
+
+    history = f"/api/conversations/{cid}/messages?session_id={owner}"
+    row, = app_client.get(history).json()
+    assert row["memory_failure"] == failure
+    retry = f"/api/memory/jobs/{job['job_id']}/retry?session_id={owner}&identity_mode="
+    assert app_client.post(retry + "okabe").status_code == 403
+    assert app_client.post(retry + "self").json()["state"] == "pending"
+    assert "memory_failure" not in app_client.get(history).json()[0]
+
+
 def test_ws_memory_recorded_is_scoped_to_the_active_conversation(app_client, monkeypatch):
     monkeypatch.setattr(memory_service, "embedder", _OfflineEmbedder())
     session_id = f"events-ws-{uuid4().hex[:8]}"

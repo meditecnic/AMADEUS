@@ -9,7 +9,8 @@ import {
   type WebSearchProviderId,
 } from '../components/SettingsModal';
 import type { UseAmadeusWSReturn } from '../hooks/useAmadeusWS';
-import { refreshCapabilities } from './capabilities';
+import { refreshCapabilities, serviceName } from './capabilities';
+import { countConversations, moveConversations } from './connectApi';
 import type { DataRelocationState } from './DataPanel';
 import type { MenuSection } from './SystemMenu';
 import type { ProviderRuntimeController } from './useProviderRuntime';
@@ -54,6 +55,7 @@ export interface SettingsOverlayProps {
   updateConfig: UseAmadeusWSReturn['updateConfig'];
   reconnect: () => void;
   onAssetPackNotice: (text: string, kind?: 'info' | 'error') => void;
+  onConversationsMoved: () => void;
 }
 
 export function SettingsOverlay({
@@ -92,6 +94,7 @@ export function SettingsOverlay({
   updateConfig,
   reconnect,
   onAssetPackNotice,
+  onConversationsMoved,
 }: SettingsOverlayProps) {
   const relocating = Boolean(relocation);
   const [menuMounted, setMenuMounted] = useState(false);
@@ -272,6 +275,11 @@ export function SettingsOverlay({
         onUse: providerRuntime.changeProvider,
         onAdmit: providerRuntime.admitProvider,
         onReload: providerRuntime.loadProviders,
+        countConversations: (providerId) => countConversations(sessionId, providerId),
+        moveConversations: async (from, to) => {
+          await moveConversations(sessionId, from, to.providerId, to.modelId);
+          onConversationsMoved();
+        },
         onConfigChanged: (providerId) => {
           providerRuntime.bumpConfigVersion(providerId);
           refreshCapabilities(providerId === 'deepseek' ? undefined : providerId);
@@ -294,7 +302,7 @@ export function SettingsOverlay({
       }}
       usage={{
         conversationId: activeConversationId,
-        providerName: (id) => providerRuntime.providers.find((row) => row.id === id)?.display_name ?? id,
+        providerName: (id) => providerRuntime.providers.find((row) => row.id === id)?.display_name ?? serviceName(id),
         relocating,
       }}
       about={{ relocating, onRelocating: () => markDataRelocating() }}
@@ -323,7 +331,7 @@ export function SettingsOverlay({
           sfxVolume={playback.sfxVolume}
           identityMode={defaultIdentityMode}
           selfName={selfName}
-          providerDisplayName={providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}
+          providerDisplayName={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           providerBaseUrl={providerRuntime.activeProvider?.base_url}
           providerDefaultModel={providerRuntime.activeProvider?.default_model}
           credentialRequired={providerRuntime.activeProvider?.credential_required !== false}

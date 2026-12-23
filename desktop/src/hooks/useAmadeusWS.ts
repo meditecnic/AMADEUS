@@ -1,5 +1,5 @@
 import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
-import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import type { Sheet } from '../workstation/stage2/types';
 import type {
   ChatAuth,
@@ -21,13 +21,17 @@ import {
   resolveConversationEmotion,
   type AmadeusEmotion,
 } from '../workstation/emotion';
+import { failedRetryText } from '../workstation/errorCopy';
 import { SEND_REJECTION_CODES, createRequestId, getOrCreateAmadeusSessionId, runtimeFields } from './amadeusWS/session';
 import {
+  hasReply,
   settleMessage,
   settleStreaming,
   truncatedFrom,
   withAbortNotice,
   withDrawnSheets,
+  withEnding,
+  withFailedRetry,
   withHistoryIds,
   withReplyStarted,
   withSegment,
@@ -41,6 +45,8 @@ import type {
   Message,
   HistoryMessageRow,
   ConversationTurnState,
+  LeavingLine,
+  LineElsewhere,
   LookupMiss,
   ReconnectStopReason,
   ReconnectState,
@@ -52,6 +58,7 @@ import type {
 
 export { getOrCreateAmadeusSessionId };
 export type {
+  LeftOut,
   PendingConversationTarget,
   UseAmadeusWSParams,
   WSStatus,
@@ -71,6 +78,9 @@ export const CONVERSATION_SWITCH_TIMEOUT_MS = 15_000;
 // A rejected auth can leave a healthy transport open; short-lived sockets must still consume retries.
 const REJECTED_SESSION_STABLE_MS = 30_000;
 
+const userLine = ({ id, content, attachments }: LeavingLine): Message => ({
+  id, role: 'user', content, ...(attachments.length ? { attachments } : {}),
+});
 const sendFrame = (ws: WebSocket, frame: ChatClientMessage) => ws.send(JSON.stringify(frame));
 
 export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
@@ -82,7 +92,51 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const setSessionReady = (ready: boolean) => {
     sessionStateRef.current = ready ? 'ready' : 'unknown';
     setSessionState(sessionStateRef.current);
+    sendWaiting();
   };
+  // Lines that wait for a connection, and, in the order they went out, the sends the server has not settled yet.
+  // pendingSendRef holds the one on screen as well. Without a conversation yet, it cannot be sent again.
+  const [leavingLines, setLeavingLines] = useState<LeavingLine[]>([]);
+  const hideLine = useCallback((lineId: string) => {
+    setLeavingLines((current) => current.filter((line) => line.id !== lineId));
+  }, []);
+  const waitingLinesRef = useRef<LineElsewhere[]>([]);
+  const unsettledRef = useRef<Array<{ line: LineElsewhere | null; onScreen: boolean }>>([]);
+  const sendWaiting = useCallback(() => {
+    const ws = wsRef.current;
+    if (sessionStateRef.current !== 'ready' || ws?.readyState !== WebSocket.OPEN) return;
+    for (const line of waitingLinesRef.current.splice(0)) {
+      sendFrame(ws, {
+        type: 'chat.send', content: line.content, conversation_id: line.conversationId, worldline: line.worldline,
+        attachment_ids: line.attachmentIds.length ? [...line.attachmentIds] : undefined,
+        voice_preview_id: line.voicePreviewId || undefined, send_id: line.id,
+      });
+      unsettledRef.current.push({ line, onScreen: false });
+    }
+  }, []);
+  /** The connection is gone before the server answered: these go out again, under the same id, on the next one. */
+  const keepUnsettled = useCallback(() => {
+    const cancelled = pendingSendRef.current?.cancelled ? pendingSendRef.current.id : null;
+    const sends = unsettledRef.current.splice(0).filter(({ line }) => line && line.id !== cancelled);
+    waitingLinesRef.current.unshift(...sends.map(({ line }) => line!));
+    const back = sends.filter(({ onScreen }) => onScreen).map(({ line }) => line!);
+    if (back.length) {
+      setMessages((prev) => prev.filter((message) => !back.some((line) => line.id === message.id)));
+      setLeavingLines((current) => [...back, ...current]);
+    }
+    if (back.some((line) => line.id === pendingSendRef.current?.id)) pendingSendRef.current = null;
+  }, []);
+  const giveBackUnsettled = useCallback(() => {
+    for (const { line, onScreen } of unsettledRef.current.splice(0)) {
+      if (!line || onScreen) continue;
+      hideLine(line.id);
+      line.onRejected(true);
+    }
+  }, [hideLine]);
+  const sendElsewhere = useCallback((line: LineElsewhere) => {
+    waitingLinesRef.current.push(line);
+    sendWaiting();
+  }, [sendWaiting]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [isThinking, setIsThinking] = useState(false);
   const [isTurnActive, setIsTurnActive] = useState(false);
@@ -327,6 +381,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsSynthesizing(false);
     voiceStoppedRef.current = false;
     audioDegradedV2Ref.current = null;
+    keepUnsettled();
     pendingSendRef.current = null;
     tasksRef.current.clear();
     watchedTaskRef.current = '';
@@ -466,6 +521,16 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           reconnectCountRef.current = 0;
           connect();
         }, 0);
+      };
+      const noteQueued = (conversationId: string, taskId: string, text: string) => {
+        const previous = conversationTurnsRef.current[conversationId];
+        const current = { ...conversationTurnsRef.current, [conversationId]: {
+          running: previous?.running ?? false,
+          queued: [...(previous?.queued ?? []), taskId],
+          queuedTexts: { ...previous?.queuedTexts, [taskId]: text },
+        } };
+        conversationTurnsRef.current = current;
+        setConversationTurns(current);
       };
       const endTask = (turnId: string) => {
         const task = tasksRef.current.get(turnId);
@@ -750,14 +815,38 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'turn.accepted': {
-            const pending = pendingSendRef.current;
+            const settled = unsettledRef.current.shift();
+            const elsewhere = settled?.onScreen === false ? settled.line : null;
+            if (elsewhere) hideLine(elsewhere.id);
+            const onScreen = msg.conversation_id === activeConversationIdRef.current && msg.worldline === paramsRef.current.worldline
+              && !pendingConversationSwitchRef.current && !pendingWorldlineSwitchRef.current;
+            if (msg.repeated) {
+              if (elsewhere && onScreen) {
+                setMessages((prev) => (prev.some((message) => message.role === 'user' && message.turnId === msg.task_id)
+                  ? prev : [...prev, { ...userLine(elsewhere), turnId: msg.task_id }]));
+              }
+              // Its reply may have been stored after this session was read.
+              if (onScreen) paramsRef.current.onBackgroundHistorySaved?.(msg.conversation_id);
+              else dirtyHistoryRef.current.add(msg.conversation_id);
+              break;
+            }
+            if (elsewhere && !onScreen) {
+              tasksRef.current.set(msg.task_id, {
+                conversationId: msg.conversation_id, worldline: msg.worldline, bubbleId: '', queued: msg.queued === true,
+                started: false, content: elsewhere.content, onRejected: () => elsewhere.onRejected(true),
+              });
+              if (msg.queued === true) noteQueued(msg.conversation_id, msg.task_id, elsewhere.content);
+              break;
+            }
+            const pending = elsewhere ?? pendingSendRef.current;
             if (!pending || typeof msg.task_id !== 'string' || typeof msg.conversation_id !== 'string') break;
-            pendingSendRef.current = null;
+            const pendingSendOnRejected = pendingSendRef.current?.onRejected;
+            if (!elsewhere) pendingSendRef.current = null;
             const queued = msg.queued === true;
             tasksRef.current.set(msg.task_id, {
               conversationId: msg.conversation_id, worldline: msg.worldline, bubbleId: pending.id, queued, started: false,
-              content: pending.content, onRejected: pending.onRejected,
-              ...(pending.cancelled ? { locallyCancelled: true as const } : {}),
+              content: pending.content, onRejected: elsewhere ? () => elsewhere.onRejected(true) : pendingSendOnRejected,
+              ...('cancelled' in pending && pending.cancelled ? { locallyCancelled: true as const } : {}),
             });
             clearWatchdog();
             const draftFirstSend = !activeConversationIdRef.current && !pendingConversationSwitchRef.current
@@ -767,24 +856,17 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               paramsRef.current.onTurnStarted?.(msg.conversation_id);
             }
             if (queued) {
-              const previous = conversationTurnsRef.current[msg.conversation_id];
-              const current = { ...conversationTurnsRef.current, [msg.conversation_id]: {
-                running: previous?.running ?? false,
-                queued: [...(previous?.queued ?? []), msg.task_id],
-                queuedTexts: { ...previous?.queuedTexts, [msg.task_id]: pending.content },
-              } };
-              conversationTurnsRef.current = current;
-              setConversationTurns(current);
+              noteQueued(msg.conversation_id, msg.task_id, pending.content);
               setIsThinking(false);
               setMessages((prev) => prev.filter((message) => message.id !== pending.id));
-              if (pending.cancelled) {
+              if ('cancelled' in pending && pending.cancelled) {
                 sendFrame(ws, { type: 'turn.withdraw', task_id: msg.task_id });
-              } else {
+              } else if ('onAccepted' in pending) {
                 pending.onAccepted?.();
               }
               break;
             }
-            if (pending.cancelled) {
+            if ('cancelled' in pending && pending.cancelled) {
               setIsThinking(false);
               const task = tasksRef.current.get(msg.task_id);
               if (task) restoreUnsentTask(task);
@@ -800,8 +882,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             startWatchdog();
             setIsThinking(true);
             setIsTurnActive(true);
-            setMessages((prev) => withReplyStarted(prev, pending.id, msg.task_id, activeAssistantMessageId));
-            pending.onAccepted?.();
+            setMessages((prev) => withReplyStarted(
+              elsewhere ? [...prev, userLine(elsewhere)] : prev, pending.id, msg.task_id, activeAssistantMessageId,
+            ));
+            if ('onAccepted' in pending) pending.onAccepted?.();
             break;
           }
 
@@ -953,6 +1037,18 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
           }
 
+          case 'memory.failed': {
+            const { failure, source_message_id: source, turn_id: turn } = msg;
+            if (msg.conversation_id !== activeConversationIdRef.current || !Number.isSafeInteger(source) || source < 1
+              || !turn || !failure?.job_id || typeof failure.retryable !== 'boolean'
+              || !['self', 'okabe'].includes(failure.identity_mode)) break;
+            setMessages((prev) => prev.map((message) => (
+              message.role === 'user' && message.turnId === turn && (message.dbId === undefined || message.dbId === source)
+                ? { ...message, memoryFailure: failure } : message
+            )));
+            break;
+          }
+
           case 'memory.recorded': {
             // Arrives seconds after turn.completed, so only the conversation is checked here;
             // a turn id that is no longer on screen finds no line and is dropped.
@@ -987,7 +1083,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               const sheets = Array.isArray(msg.sheets) ? msg.sheets : [];
               // A lookup that failed on the way to one that worked is not worth a note.
               const missed = sheets.some((sheet: Sheet) => sheet.kind === 'sources') ? [] : lookupMisses;
-              setMessages((prev) => withHandover(settleMessage(prev, activeAssistantMessageId), activeAssistantMessageId, sheets, missed));
+              setMessages((prev) => withHandover(
+                withEnding(prev, msg.turn_id, msg.ending), activeAssistantMessageId, sheets, missed,
+              ));
             }
             paramsRef.current.onTurnCompleted?.(activeTurnNeedsHistory);
             break;
@@ -998,10 +1096,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               const replaced = finishReplacement(msg.conversation_id, msg.turn_id);
               endTask(msg.turn_id);
               if (msg.conversation_id === activeConversationIdRef.current) {
-                setMessages((prev) => prev.map((message) =>
-                  message.role === 'assistant' && message.turnId === msg.turn_id && message.streaming
-                    ? { ...message, streaming: false } : message
-                ));
+                setMessages((prev) => withEnding(prev, msg.turn_id, msg.ending));
                 if (replaced) paramsRef.current.onTurnHistorySaved?.(msg.conversation_id, true);
                 else paramsRef.current.onTurnHistorySaved?.(msg.conversation_id);
               }
@@ -1018,7 +1113,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
 
           case 'turn.cancelled': {
-            if (msg.conversation_id !== null) finishReplacement(msg.conversation_id, msg.turn_id);
+            const ending = msg.ending;
+            if (msg.conversation_id !== null && finishReplacement(msg.conversation_id, msg.turn_id)
+              && ending && msg.conversation_id === activeConversationIdRef.current) {
+              setMessages((prev) => withFailedRetry(prev, ending, `SYSTEM ERROR: ${failedRetryText(ending)}`));
+            }
             const task = endTask(msg.turn_id);
             const failed = task !== undefined && msg.reason === 'failed';
             const locallyStopped = task !== undefined && task.locallyCancelled === true && !task.started && msg.reason === 'stopped';
@@ -1087,8 +1186,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'status':
-            if (msg.reason === 'vision_degraded') {
-              paramsRef.current.onVisionDegraded?.();
+            if (msg.reason === 'vision_degraded' || msg.reason === 'history_trimmed') {
+              paramsRef.current.onLeftOut?.(msg.reason);
             } else if (msg.notice) {
               setActiveNotice(msg.notice);
               clearWatchdog();
@@ -1132,6 +1231,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               recoveryRequestId = null;
             }
             if (typeof msg.code === 'string' && SEND_REJECTION_CODES.has(msg.code)) {
+              const settled = unsettledRef.current.shift();
+              if (settled?.line && !settled.onScreen) {
+                hideLine(settled.line.id);
+                settled.line.onRejected(true);
+                break;
+              }
               const rejectedSend = pendingSendRef.current;
               pendingSendRef.current = null;
               clearWatchdog();
@@ -1240,6 +1345,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       if (wsRef.current !== ws) return;
       setSessionReady(false);
       clearConversationTurns();
+      const isTerminalClose = event?.code === 4401 || event?.code === 4403 || event?.code === 4409;
+      if (isTerminalClose) giveBackUnsettled();
+      else keepUnsettled();
       const droppedSend = pendingSendRef.current;
       pendingSendRef.current = null;
       droppedSend?.onRejected?.();
@@ -1253,7 +1361,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       recoverRuntimeRef.current = null;
       activeTurnIdRef.current = '';
       activeGenerationRef.current = -1;
-      const isTerminalClose = event?.code === 4401 || event?.code === 4403 || event?.code === 4409;
       const refundedBudget = rejectedAt !== null && Date.now() - rejectedAt >= REJECTED_SESSION_STABLE_MS;
       const willExhaustRetries = !isTerminalClose && !refundedBudget && reconnectCountRef.current >= RECONNECT_ATTEMPTS;
       const closeErrorCode = event?.code === 4401
@@ -1382,8 +1489,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const sendChat = useCallback((
     content: string,
     onAccepted?: () => void,
-    onRejected?: () => void,
-    options?: { attachmentIds?: readonly string[]; attachments?: Message['attachments']; voicePreviewId?: string | null },
+    onRejected?: (away?: boolean) => void,
+    options?: {
+      attachmentIds?: readonly string[]; attachments?: Message['attachments']; voicePreviewId?: string | null; lineId?: string;
+    },
   ) => {
     const ws = wsRef.current;
     const attachmentIds = options?.attachmentIds?.filter(Boolean) ?? [];
@@ -1391,24 +1500,46 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
     const text = content.trim();
     const conversationId = activeConversationIdRef.current;
+    const id = options?.lineId ?? createRequestId('user');
     sendFrame(ws, {
       type: 'chat.send',
       content: text,
       conversation_id: conversationId || undefined,
       attachment_ids: attachmentIds.length ? attachmentIds : undefined,
       voice_preview_id: options?.voicePreviewId || undefined,
+      send_id: conversationId ? id : undefined,
     });
-    const id = createRequestId('user');
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
+    unsettledRef.current.push({
+      onScreen: true,
+      line: conversationId ? {
+        id, worldline: paramsRef.current.worldline, conversationId, content: text, attachments: options?.attachments ?? [],
+        attachmentIds, voicePreviewId: options?.voicePreviewId ?? null, onRejected: (away) => onRejected?.(away),
+      } : null,
+    });
+    if (options?.lineId) hideLine(options.lineId);
     setMessages((prev) => [
       ...prev,
       { id, role: 'user', content: text, ...(options?.attachments?.length ? { attachments: options.attachments } : {}) },
     ]);
     setIsThinking(true);
     startWatchdog();
-    paramsRef.current.onLocalSend?.(id);
+    if (!options?.lineId) paramsRef.current.onLocalSend?.(id);
     return true;
-  }, [canSendChat]);
+  }, [canSendChat, hideLine]);
+
+  const showLine = useCallback((line: Omit<LeavingLine, 'id'>) => {
+    const id = createRequestId('user');
+    setLeavingLines((current) => [...current, { id, ...line }]);
+    paramsRef.current.onLocalSend?.(id);
+    return id;
+  }, []);
+  const leavingHere = useMemo(() => leavingLines.filter((line) => (
+    line.conversationId === params.conversationId && line.worldline === params.worldline
+  )), [leavingLines, params.conversationId, params.worldline]);
+  const shownMessages = useMemo(() => (
+    leavingHere.length ? [...messages, ...leavingHere.map(userLine)] : messages
+  ), [messages, leavingHere]);
 
   const stopVoice = useCallback(() => {
     voiceStoppedRef.current = true;
@@ -1437,7 +1568,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     // never stays live when the ACK is ignored.
     if (cancelledTurnId) {
       setMessages((prev) => prev.map((message) =>
-        message.role === 'assistant' && message.turnId === cancelledTurnId ? { ...message, streaming: false } : message
+        message.role === 'assistant' && message.turnId === cancelledTurnId
+          ? { ...message, streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
+          : message
       ));
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
@@ -1727,7 +1860,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   return {
     status,
     sessionState,
-    messages,
+    messages: shownMessages,
     isThinking,
     isTurnActive,
     isSynthesizing,
@@ -1740,6 +1873,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     regenerating: regenerating.includes(params.conversationId ?? ''),
     withdrawTurn,
     sendChat,
+    showLine,
+    hideLine,
+    sendElsewhere,
+    lineLeaving: leavingHere.length > 0,
     stopVoice,
     cancelTurn,
     updateConfig,

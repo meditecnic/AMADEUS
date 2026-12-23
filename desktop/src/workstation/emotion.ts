@@ -37,7 +37,7 @@ export function stripHistoryEmotionTags(content: string): string {
 
 export function resolveConversationEmotion(
   wireEmotion: unknown,
-  history?: ReadonlyArray<{ role: 'user' | 'assistant'; emotion?: string; systemError?: boolean }>,
+  history?: ReadonlyArray<{ role: 'user' | 'assistant'; content?: string; emotion?: string; systemError?: boolean }>,
 ): AmadeusEmotion {
   if (typeof wireEmotion === 'string' && ALLOWED_EMOTIONS.has(wireEmotion)) {
     return wireEmotion as AmadeusEmotion;
@@ -45,7 +45,7 @@ export function resolveConversationEmotion(
   if (history) {
     for (let i = history.length - 1; i >= 0; i -= 1) {
       const message = history[i];
-      if (message.role !== 'assistant' || message.systemError) continue;
+      if (message.role !== 'assistant' || message.systemError || message.content === '') continue;
       if (message.emotion && ALLOWED_EMOTIONS.has(message.emotion)) {
         return message.emotion as AmadeusEmotion;
       }

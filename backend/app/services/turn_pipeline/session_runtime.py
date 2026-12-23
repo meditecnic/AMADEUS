@@ -41,7 +41,7 @@ async def foreground_runtime(session: "ChatSession") -> tuple[str, str]:
         record = await conversation_service.require_owned(
             current.conversation_id, session.session_id, current.worldline,
         )
-        return str(record.get("provider_id") or "deepseek"), str(record.get("model_id") or config.DEEPSEEK_MODEL)
+        return await conversation_service.runtime_of(record, session.session_id)
     return current.draft_provider_id or "deepseek", current.draft_model or config.DEEPSEEK_MODEL
 
 
@@ -150,11 +150,11 @@ async def set_runtime(session: "ChatSession", connection_id: str, data: dict) ->
     if running and data.get("provider_id", current_provider).strip() != current_provider:
         return _runtime_error(data, "provider_busy", "请等当前回复结束后再切换供应商。")
     provider, effective_effort, error = resolve_runtime(data, current_provider, current_model, session.reasoning_effort)
-    if error is not None:
-        return error
+    if error is not None or provider is None:
+        return error or _runtime_error(data, "runtime_update_failed", "无法更新会话设置，请稍后再试。")
     worldline, mode, conversation_id = target
     try:
-        if mode == "history" and ("provider_id" in data or "model" in data):
+        if mode == "history" and conversation_id is not None and ("provider_id" in data or "model" in data):
             async with conversation_admission(worldline, session.session_id, conversation_id):
                 await conversation_service.update(
                     conversation_id, session.session_id, worldline,

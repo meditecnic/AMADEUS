@@ -90,6 +90,18 @@ const providers: ProviderMetadata[] = [
 afterEach(cleanup);
 
 describe('ProviderControls', () => {
+  it('keeps a missing connection id out of the model menu', () => {
+    render(<ProviderControls
+      providers={providers} activeProviderId="custom:missing" activeModelId={flashModel.id} models={[flashModel]}
+      disabled={false} loadingModels={false} thinkingValue={null} onProviderChange={vi.fn()} onModelChange={vi.fn()}
+      onThinkingChange={vi.fn()} onRefreshModels={vi.fn()} onConfigureCredential={vi.fn()}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('custom:missing');
+    expect(screen.queryByRole('button', { name: 'custom:missing' })).toBeNull();
+  });
+
   it('renders MiniMax M3 as a switch and M4 as a five-level menu', () => {
     const base = flashModel.thinking_control!;
     const m3: ModelCatalogEntry = {

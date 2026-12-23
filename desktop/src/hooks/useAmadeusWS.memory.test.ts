@@ -82,6 +82,20 @@ describe('useAmadeusWS memory markers', () => {
     try { localStorage.clear(); } catch {}
   });
 
+  it('puts the failure on its user line only and clears it after recording', () => {
+    const { result, socket, unmount } = setup();
+    const failure = { job_id: 'j1', identity_mode: 'self', retryable: true };
+    const frame = { type: 'memory.failed', conversation_id: 'c', turn_id: 't1', source_message_id: 7, failure };
+    act(() => socket.emit({ ...frame, conversation_id: 'other' }));
+    expect(user(result.current.messages)?.memoryFailure).toBeUndefined();
+    act(() => socket.emit(frame));
+    expect(user(result.current.messages)?.memoryFailure).toEqual(failure);
+    expect(assistant(result.current.messages)?.memoryFailure).toBeUndefined();
+    act(() => socket.emit(recorded()));
+    expect(user(result.current.messages)?.memoryFailure).toBeUndefined();
+    unmount();
+  });
+
   it('hangs memory.referenced on the assistant message of the turn', () => {
     const { result, socket, unmount } = setup();
     act(() => socket.emit(referenced()));

@@ -276,6 +276,32 @@ test.describe('drafting', () => {
     await expect(page.getByText('「readings.csv」')).toHaveCount(0);
   });
 
+  test('a line sent with a file still goes to its own conversation when you walk away before the file is up', async ({ page, app }) => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/conversations/*/attachments?*', async (route) => {
+      if (route.request().method() === 'POST') await held;
+      await route.continue();
+    });
+    await app.enter('drafting');
+    await app.composer().fill('这份读数有没有跳变');
+    await attach(page, /^文件/, { name: 'readings.csv', mimeType: 'text/csv', buffer: Buffer.from('time,value\n23:30,1.02\n') });
+    await page.getByRole('button', { name: '发送' }).click();
+    await expect(app.composer()).toHaveValue('');
+    await expect(page.getByRole('list', { name: '附件', exact: true })).toHaveCount(0);
+    await expect(page.getByText('正在发送…')).toBeVisible();
+
+    await app.session('图纸样张').click();
+    await expect(page.getByRole('region', { name: /^图纸 02：/ })).toBeVisible();
+    await expect(page.getByText('正在发送…')).toHaveCount(0);
+    release();
+
+    await app.session('新会话').click();
+    await expect(app.line('这份读数有没有跳变')).toHaveCount(1);
+    await expect(page.getByRole('region', { name: /^图纸 01：/ }).getByRole('table')).toBeVisible();
+    await expect(page.getByText('正在发送…')).toHaveCount(0);
+  });
+
   test('formulas come back set as mathematics, and a flowchart is drawn in the sheet window', async ({ page, app }) => {
     await app.enter('drafting');
     await app.session('图纸样张').click();
@@ -338,6 +364,7 @@ test.describe('drafting', () => {
     await field.press('Backspace');
     await field.pressSequentially('导');
     await expect(field).toHaveValue('帮我查一下最近关于时间晶体的报导');
+    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
     await field.press('Enter');
     // Her reply shows the same words as the search she is running, so look for the line that was sent.
     await expect(app.line(/^OKABE帮我查一下最近关于时间晶体的报导/)).toBeVisible();

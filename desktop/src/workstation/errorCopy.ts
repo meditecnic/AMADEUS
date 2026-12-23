@@ -3,6 +3,7 @@
  * codes themselves stay in the protocol; an unknown one falls back to the backend's own message.
  */
 
+import type { ReplyEnding } from '../protocol.generated';
 import { sanitizeDiagnosticsText } from '../security/sanitizeDiagnostics';
 
 export type RuntimeChangeKind = 'provider' | 'model' | 'thinking';
@@ -93,25 +94,55 @@ export function createErrorText(code?: string): string {
 
 /**
  * A failed turn's line in the log; the socket hook writes it as `SYSTEM ERROR: <the backend's message>`. The backend's
- * own Chinese sentences already say what to do and stand as they are. A technical one (an upstream status, `Server
- * error`, a protocol slip) is said in words, and the original is returned as `detail` for the line's hover tip.
+ * own Chinese sentences already say what to do and stand as they are. A technical one (`Server error`, a protocol
+ * slip) is said in words, and the original is returned as `detail` for the line's hover tip.
  */
 export function turnErrorText(message: string): { text: string; detail?: string } {
   const safe = sanitizeDiagnosticsText(message);
-  const upstream = /request failed with status (\d{3})/.exec(safe);
-  if (upstream) {
-    const status = Number(upstream[1]);
-    const text = status === 401 || status === 403
-      ? '服务商没有接受这个密钥，这一轮没有回复。请到「系统 → 02 连接」检查或更换密钥。'
-      : status === 404
-        ? '服务商那边找不到这个模型，这一轮没有回复。请在下方换一个模型。'
-        : status === 429
-          ? '服务商那边请求太多或额度用完了，这一轮没有回复。稍等一会再发，或换一个模型。'
-          : status >= 500
-            ? '服务商那边暂时出错了，这一轮没有回复。请再发一次；一直这样的话，换一个模型试试。'
-            : '服务商没有接受这次请求，这一轮没有回复。请再发一次；一直这样的话，到「系统 → 02 连接」测一下这个连接。';
-    return { text, detail: safe };
-  }
   if (/[\u3400-\u9fff]/.test(safe) && !/^(server error|http\b)/i.test(safe)) return { text: safe };
   return { text: '这一轮没有完成，请再发一次。一直这样的话，到「系统 → 02 连接」测一下当前连接。', detail: safe };
+}
+
+/** Why a reply stopped, and what to do about it when there is something to do. */
+const ENDINGS: Record<ReplyEnding['reason'], string> = {
+  stopped: '你按了停止',
+  interrupted: '中途断开了连接',
+  length: '到了单次回复的长度上限',
+  cut: '服务商那边中途断了',
+  timeout: '服务商太久没有回应，稍后再试，或换一个模型',
+  unreachable: '连不上服务商，请检查网络或代理',
+  no_key: '这个连接还没有填密钥',
+  key_rejected: '服务商不认这个密钥，请换一个',
+  balance: '服务商账户余额不足，充值后再试，或换一个连接',
+  rate_limited: '服务商嫌请求太频繁，等一会儿再试',
+  too_long: '这段对话超出了模型能读的长度，请新开一段，或换一个能读更长的模型',
+  refused: '服务商的内容审核没有放行，请换个说法，或换一个模型',
+  no_images: '这个模型不收图片，请换一个能看图的模型',
+  model_missing: '服务商那边没有这个模型，请换一个',
+  provider_down: '服务商那边出错了，稍后再试，或换一个模型',
+  provider_error: '服务商没有接受这次请求',
+  attachment: '附件没能读出来',
+  empty: '模型没有给出能用的内容，再试一次，或换一个模型',
+  failed: '应用内部出错了，再试一次',
+};
+
+function endingCause({ reason, detail }: ReplyEnding): { cause: string; detail?: string } {
+  const words = detail ? sanitizeDiagnosticsText(detail) : undefined;
+  if (words && reason === 'attachment') return { cause: words.replace(/。$/, '') };
+  if (words && reason === 'provider_error') return { cause: `${ENDINGS[reason]}，它的原话是「${words}」` };
+  return { cause: ENDINGS[reason], detail: words && `服务商的原话：${words}` };
+}
+
+/** The line at the end of a reply that is not whole, or in the place of one that never came. */
+export function endingText(ending: ReplyEnding, said: boolean): { text: string; detail?: string } {
+  const { cause, detail } = endingCause(ending);
+  if (!said && ending.reason === 'length') {
+    return { text: '没有回复：还没开口就到了长度上限，把思考档调低再试。', detail };
+  }
+  return { text: `${said ? '没说完' : '没有回复'}：${cause}。`, detail };
+}
+
+/** A second try at a reply brought none, and the first one is still there. */
+export function failedRetryText(ending: ReplyEnding): string {
+  return `没能重新生成，原来的回复还在：${endingCause(ending).cause}。`;
 }

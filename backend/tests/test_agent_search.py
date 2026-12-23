@@ -67,5 +67,5 @@ async def test_a_bare_stage_direction_is_neither_shown_nor_spoken():
             responses.append(payload)
             
         segments = [r["ja"] for r in responses if r.get("type") == "segment.ready"]
-        assert segments and "ため息" not in "".join(segments)
-        assert [call.args[0] for call in mock_tts.synthesize_async.await_args_list] == segments
+        assert segments == []
+        mock_tts.synthesize_async.assert_not_awaited()

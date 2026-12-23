@@ -79,6 +79,8 @@ lock left to right, with the last at 7.63 (`T.HOLD0`) for an early result.
 rendered `FrameState.readout.locked` values rather than deriving publication
 from the gate, the displayed string, or `phase === 'ended'`. The final digit
 lock precedes the remaining hold/exit narrative and success end at 10.55.
+The desktop host leaves at `T.WHITE_END` (10.15): the white opens on the
+workstation, and the settled instrument after it is never drawn.
 
 The renderer retains `onLost`/`onRestored`, resize, and idempotent `dispose()`.
 The host owns canvas sizing/listeners and fallback policy. On teardown, dispose

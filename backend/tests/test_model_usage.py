@@ -46,7 +46,7 @@ async def test_every_paid_path_records_exact_provider_usage(kind, method, usage_
         if kind == 'gemini':
             metadata = {'usageMetadata': {'promptTokenCount': 100, 'candidatesTokenCount': 16,
                                          'thoughtsTokenCount': 4, 'cachedContentTokenCount': 25}}
-            payload = {'candidates': [{'content': {'parts': [{'text': '{"ok":true}'}]}}], **metadata}
+            payload = {'candidates': [{'content': {'parts': [{'text': '{"ok":true}'}]}, 'finishReason': 'STOP'}], **metadata}
         elif kind == 'responses':
             metadata = {'usage': {'input_tokens': 100, 'output_tokens': 20,
                                   'input_tokens_details': {'cached_tokens': 25}}}
@@ -164,7 +164,8 @@ async def test_accounting_write_failure_keeps_reply_and_logs_no_content(usage_st
         raise sqlite3.OperationalError('secret-url-and-content')
     monkeypatch.setattr(accounting.sqlite3, 'connect', fail)
     adapter = OpenAIResponsesAdapter(message_builder=lambda *args: [], transport=httpx.MockTransport(
-        lambda req: httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"reply"}\n\n')))
+        lambda req: httpx.Response(200, text='data: {"type":"response.output_text.delta","delta":"reply"}\n\n'
+                                            'data: {"type":"response.completed"}\n\n')))
     assert [c async for c in adapter.get_chat_stream([], api_key='test-credential')] == [{'content': 'reply', 'tool_calls': None}]
     assert 'model_usage_write_failed' in caplog.text
     assert 'secret-url-and-content' not in caplog.text

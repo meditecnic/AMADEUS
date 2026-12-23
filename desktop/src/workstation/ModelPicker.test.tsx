@@ -5,6 +5,34 @@ import { ModelPicker } from './ModelPicker';
 afterEach(cleanup);
 
 describe('ModelPicker', () => {
+  it('hides non-chat models when browsing, keeps the active model visible, and reveals hidden models when searching', () => {
+    const onChange = vi.fn();
+    const onSource = vi.fn();
+    render(<ModelPicker value="gpt-image-1" sourceName="甲" onChange={onChange} onSource={onSource}
+      options={[
+        { value: 'chat', label: '聊天' },
+        { value: 'gpt-image-1', label: '生图' },
+        { value: 'text-embedding-3-small', label: '向量' },
+      ]}
+      otherSources={[{ id: 'b', name: '乙', models: [{ value: 'whisper-1', label: '语音识别' }] }]}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(screen.getByRole('option', { name: '聊天' })).toBeVisible();
+    expect(screen.getByRole('option', { name: '生图' })).toBeVisible();
+    expect(screen.getByRole('option', { name: '生图' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('option', { name: '向量' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '乙' }));
+    expect(screen.queryByRole('option', { name: '语音识别' })).toBeNull();
+
+    const search = screen.getByRole('textbox', { name: '搜索模型' });
+    fireEvent.change(search, { target: { value: 'embedding' } });
+    expect(screen.getByRole('option', { name: '向量' })).toBeVisible();
+    fireEvent.change(search, { target: { value: 'whisper' } });
+    expect(screen.getByRole('option', { name: '语音识别' })).toBeVisible();
+    fireEvent.click(screen.getByRole('option', { name: '语音识别' }));
+    expect(onSource).toHaveBeenCalledWith('b', 'whisper-1');
+  });
+
   it('follows an async provider switch instead of stranding an open picker on the now-keyless previous provider', () => {
     const onSource = vi.fn();
     const onChange = vi.fn();

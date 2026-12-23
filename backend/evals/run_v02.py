@@ -6,6 +6,7 @@ from collections import Counter
 from contextlib import ExitStack
 from datetime import timedelta, timezone
 from decimal import Decimal
+import functools
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,11 @@ DELIVERY_WARNING_THRESHOLD = 0.75
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@functools.cache
+def _git_revision():
+    return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BACKEND, text=True).strip()
 
 
 def load():
@@ -521,6 +527,14 @@ async def run(args, data, out, key, revision, prior, *, compatible_transport=Non
     profile = getattr(args, "profile", None)
     guard = NetworkGuard(profile.host) if profile else NetworkGuard()
     guard.install()
+    try:
+        return await _run_guarded(args, data, out, key, revision, prior, guard, profile,
+                                  compatible_transport=compatible_transport)
+    finally:
+        guard.uninstall()
+
+
+async def _run_guarded(args, data, out, key, revision, prior, guard, profile, *, compatible_transport=None):
     runtime = await product.init()
     from app.services.model_catalog import model_catalog
 
@@ -713,7 +727,7 @@ def main(argv=None, *, compatible_transport=None):
         unknown = [case_id for case_id in args.selected_cases if case_id not in known]
         if unknown:
             parser.error(f"--cases 包含未知题号: {', '.join(unknown)}")
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=BACKEND, text=True).strip()
+    revision = _git_revision()
     with ExitStack() as stack:
         prior = None
         if live:

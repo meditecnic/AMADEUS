@@ -58,8 +58,14 @@ def _array(rows):
     yield ']'
 
 
+def _with_ending(row):
+    message = dict(row)
+    ending = message.pop('ending')
+    return {**message, 'ending': json.loads(ending)} if ending else message
+
+
 def _messages(conn, conversation_id):
-    return conn.execute('''SELECT id,role,content,translation,turn_id,revision,created_at
+    return conn.execute('''SELECT id,role,content,translation,turn_id,revision,ending,created_at
         FROM messages WHERE conversation_id=? ORDER BY id''', (conversation_id,))
 
 
@@ -77,7 +83,7 @@ def _conversation_json(conn, conversation_id):
             yield ','
         first = False
         yield json.dumps(dict(row), ensure_ascii=False)[:-1] + ',"messages":'
-        yield from _array(_messages(conn, row['id']))
+        yield from _array(map(_with_ending, _messages(conn, row['id'])))
         yield '}'
     yield ']'
 
@@ -87,6 +93,8 @@ def _markdown(conn, worldline, conversation_id):
     for row in _conversations(conn, conversation_id):
         yield f'## {row["title"]}\n\n{row["created_at"]} · {row["id"]}\n\n'
         for message in _messages(conn, row['id']):
+            if message['role'] == 'assistant' and not message['content']:
+                continue
             yield f'### {message["role"]} · {message["created_at"]}\n\n{message["content"]}\n\n'
             if message['translation']:
                 yield f'{message["translation"]}\n\n'

@@ -408,13 +408,13 @@ def _body_error(code: str, message: str) -> HTTPException:
 
 
 def _parse_created_time(name: str, raw: str | None):
-    from app.services.memory_v11.projection import ProjectionError, _parse_rfc3339
+    from app.services.memory_v11.visible import InvalidTime, _parse_rfc3339
 
     if raw is None:
         return None
     try:
         return _parse_rfc3339(raw, name)
-    except ProjectionError as exc:
+    except InvalidTime as exc:
         raise _body_error(exc.code, str(exc)) from exc
 
 
@@ -702,38 +702,6 @@ async def memory_chart(
         raise HTTPException(
             status_code=500,
             detail={"code": "chart_failed", "message": "chart failed"},
-        ) from None
-
-
-@router.get("/api/memory/graph/projection")
-async def memory_graph_projection(request: Request):
-    """Canonical Constellation Overview projection (S4-MEMORY-SPINE / G61)."""
-    from app.services.memory_v11.projection import (
-        ProjectionError,
-        parse_projection_request,
-        project_overview,
-    )
-
-    raw: dict[str, list[str]] = {}
-    for key, value in request.query_params.multi_items():
-        raw.setdefault(key, []).append(value)
-    try:
-        criteria = parse_projection_request(raw)
-        return await project_overview(criteria)
-    except ProjectionError as exc:
-        status = 422
-        if exc.code == "projection_failed":
-            status = 500
-        if exc.code == "projection_unavailable":
-            status = 503
-        raise HTTPException(
-            status_code=status,
-            detail={"code": exc.code, "message": str(exc)},
-        ) from exc
-    except Exception:
-        raise HTTPException(
-            status_code=500,
-            detail={"code": "projection_failed", "message": "projection failed"},
         ) from None
 
 

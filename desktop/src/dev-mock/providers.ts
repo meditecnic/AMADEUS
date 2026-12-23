@@ -104,7 +104,9 @@ export function handleProviders(path: string, method: string, body: Record<strin
         return stepFail(422, 'invalid_provider_configuration', 'save');
       }
       const label = typeof body.catalog_id === 'string' ? body.catalog_id : null;
-      row = store.rows.find((r) => r.source === 'user_config' && r.enabled !== false && r.base_url === url && (r.catalog_id ?? null) === label);
+      row = store.rows.find((r) => r.source === 'user_config' && r.enabled !== false && r.base_url === url
+        && (r.catalog_id ?? null) === label && (!body.display_name || r.display_name === String(body.display_name).trim()));
+      if (row?.configured && key) return stepFail(409, 'connection_exists', 'save');
       if (!row) {
         store.versions += 1;
         row = {

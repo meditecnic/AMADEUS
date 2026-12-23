@@ -1,6 +1,12 @@
 import { RelocationRestartBanner, type DataRelocationState } from './DataPanel';
 import { NoticeSlot } from './NoticeSlot';
 import { RestoreNotice } from './RestoreNotice';
+import type { LeftOut } from '../hooks/useAmadeusWS';
+
+const LEFT_OUT: Record<LeftOut, string> = {
+  vision_degraded: '这个模型看不到图片，前面的图这次没带上。',
+  history_trimmed: '这段对话太长了，最早的部分她这次看不到。',
+};
 
 export interface WorkstationNoticesProps {
   isSettingsOpen: boolean;
@@ -22,8 +28,8 @@ export interface WorkstationNoticesProps {
   modelApplyError: string | null;
   onDismissModelApplyError: () => void;
   nextTurnNotice: string | null;
-  visionDegradedNotice: boolean;
-  onDismissVisionDegraded: () => void;
+  leftOut: LeftOut | null;
+  onDismissLeftOut: () => void;
   restoreFailure: { dismiss: () => void } | null;
   onOpenData: () => void;
 }
@@ -48,8 +54,8 @@ export function WorkstationNotices({
   modelApplyError,
   onDismissModelApplyError,
   nextTurnNotice,
-  visionDegradedNotice,
-  onDismissVisionDegraded,
+  leftOut,
+  onDismissLeftOut,
   restoreFailure,
   onOpenData,
 }: WorkstationNoticesProps) {
@@ -71,7 +77,7 @@ export function WorkstationNotices({
         key: 'link',
         node: (
           <div className={`ws2-link-state${linkLost || reconnectStopped ? ' is-lost' : ''}`} role="status">
-            <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
+            <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功，请重新打开 AMADEUS。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
             {(linkLost || reconnectStopped) && (
               <span className="ws2-notice-ways"><button type="button" onClick={onReconnect}>重新连接</button></span>
             )}
@@ -109,13 +115,13 @@ export function WorkstationNotices({
         key: 'next-turn',
         node: <div className="ws2-pending" role="status"><span>{nextTurnNotice}</span></div>,
       },
-      visionDegradedNotice && {
-        key: 'vision-degraded',
+      leftOut && {
+        key: 'left-out',
         node: (
           <div className="ws2-pending" role="status">
-            <span>当前模型不支持看图，历史图片已转为文字占位，对话照常继续。</span>
+            <span>{LEFT_OUT[leftOut]}</span>
             <span className="ws2-pending-actions">
-              <button type="button" onClick={onDismissVisionDegraded}>知道了</button>
+              <button type="button" onClick={onDismissLeftOut}>知道了</button>
             </span>
           </div>
         ),

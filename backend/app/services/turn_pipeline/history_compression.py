@@ -6,12 +6,12 @@ from typing import TYPE_CHECKING
 
 from app import config, models
 from app.db import get_db
+from app.services.history_window import is_long, newest, oldest
 from app.services.llm_interface import SEARCH_EXECUTED_HEADER, content_text
 from app.services.memory_v11.material import material_start, said_with_material
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_MARKER
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
-from app.services.turn_pipeline.language_gate import _language_safe_prompt_history
 from app.services.turn_pipeline.log import logger
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.turn_pipeline.translation import _supported_kwargs
@@ -133,25 +133,6 @@ def _record_compression_outcome(cache: "ContentCache", succeeded: bool, label: s
     )
 
 
-def _compression_trigger_messages() -> int:
-    """Count a full exchange beyond the threshold for the backoff cap."""
-    return 2 * (config.HISTORY_COMPRESS_THRESHOLD + 1)
-
-
-def _cap_history_during_compression_backoff(cache: "ContentCache", label: str) -> None:
-    keep = _compression_trigger_messages()
-    if cache.compressing or len(cache.history) <= 2 * keep:
-        return
-    dropped = len(cache.history) - keep
-    del cache.history[:dropped]
-    logger.warning(
-        "[History Compression] Session %s: backoff active; dropped %d oldest "
-        "cached messages (durable history untouched)",
-        label,
-        dropped,
-    )
-
-
 async def compress_and_update_history(
     slot: "ConversationSlot",
     cache: "ContentCache",
@@ -163,17 +144,30 @@ async def compress_and_update_history(
 ) -> None:
     worldline, session_id, conversation_id = slot.key
     request_epoch = cache.content_epoch
-    keep_count = config.HISTORY_RAW_KEEP_MESSAGES
-    to_compress = cache.history[:-keep_count] if len(cache.history) > keep_count else []
+    old = cache.history[:len(cache.history) - len(newest(cache.history, config.HISTORY_KEEP_TOKENS))]
+    # A conversation that waited long for this goes in pieces, one a turn.
+    to_compress = oldest(old, 2 * config.HISTORY_COMPRESS_TOKENS)
     first_id = to_compress[0].get("id") if to_compress else None
     count = len(to_compress)
 
     def current() -> bool:
         return slot.cache is cache and cache.content_epoch == request_epoch and not slot.sealed
 
-    def trim() -> None:
-        if current() and cache.history[:1] and cache.history[0].get("id") == first_id:
+    async def replace_with(summary: str) -> bool:
+        kept = await models.save_memory_summary(
+            session_id,
+            summary,
+            worldline=worldline,
+            conversation_id=conversation_id,
+            expected_epoch=request_epoch,
+            through_message_id=to_compress[-1].get("id") or 0,
+        )
+        if not kept or not current():
+            return False
+        cache.memory_summary = summary
+        if cache.history[:1] and cache.history[0].get("id") == first_id:
             del cache.history[:count]
+        return True
 
     compression_succeeded = None
     try:
@@ -184,11 +178,9 @@ async def compress_and_update_history(
             if isinstance(material_from, _UnsetType)
             else material_from
         )
-        prompt_history = _language_safe_prompt_history(
-            _external_material_safe_history(to_compress, resolved_material_from)
-        )
+        prompt_history = _external_material_safe_history(to_compress, resolved_material_from)
         if not prompt_history:
-            trim()
+            await replace_with(cache.memory_summary)
             return
         print(f"[History Compression] Session {session_id}: Compressing {count} messages...")
         provider_snapshot.require(ProviderTask.COMPRESSION)
@@ -218,16 +210,7 @@ async def compress_and_update_history(
                 flush=True,
             )
             return
-        persisted = await models.save_memory_summary(
-            session_id,
-            summary,
-            worldline=worldline,
-            conversation_id=conversation_id,
-            expected_epoch=request_epoch,
-        )
-        if persisted and current():
-            cache.memory_summary = summary
-            trim()
+        if await replace_with(summary):
             print(
                 f"[History Compression] Session {session_id}: "
                 f"compression successful ({len(summary)} chars)"
@@ -266,7 +249,7 @@ async def schedule_history_compression(
     cache = slot.cache
     if cache is None or cache.compressing:
         return
-    if len(cache.history) <= 2 * config.HISTORY_COMPRESS_THRESHOLD:
+    if not is_long(cache.history):
         return
     credential = hashlib.sha256(f"{provider.provider_id}\0{turn_state.api_key or ''}".encode()).hexdigest()
     if cache.compression_credential != credential:
@@ -274,7 +257,6 @@ async def schedule_history_compression(
         cache.compression_failures = cache.compression_skip_turns = 0
     if cache.compression_skip_turns > 0:
         cache.compression_skip_turns -= 1
-        _cap_history_during_compression_backoff(cache, slot.key[1])
         return
     worldline, session_id, conversation_id = slot.key
     try:

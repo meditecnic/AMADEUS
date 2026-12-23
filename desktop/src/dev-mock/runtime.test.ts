@@ -226,7 +226,7 @@ describe('dev mock protocol', () => {
     socket.close();
   });
 
-  it('refuses a line sent for another conversation, as the backend does, and keeps the current one going', () => {
+  it('refuses a line sent for a conversation that is gone, as the backend does, and keeps the current one going', () => {
     vi.useFakeTimers();
     const mock = createMockRuntime();
     const send = vi.fn();
@@ -240,7 +240,7 @@ describe('dev mock protocol', () => {
     send.mockClear();
     socket.receive({ type: 'chat.send', content: 'sent after a switch', conversation_id: 'mock-conv-elsewhere' });
     vi.runAllTimers();
-    expect(frames()).toEqual([expect.objectContaining({ type: 'error', code: 'send_conversation_mismatch', recoverable: true })]);
+    expect(frames()).toEqual([expect.objectContaining({ type: 'error', code: 'send_conversation_not_found', recoverable: true })]);
 
     send.mockClear();
     socket.receive({ type: 'chat.send', content: 'same conversation', conversation_id: current });

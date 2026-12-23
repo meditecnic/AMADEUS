@@ -58,6 +58,14 @@ function SecondReader({ capabilities, onOpen }: { capabilities: Capabilities; on
 const row = (label: string) => rows().find((item) => item.textContent?.startsWith(label))!;
 
 describe('CapabilityGroup', () => {
+  it('names a custom destination on the capability row', async () => {
+    answers['custom:relay/m'] = { vision: entry('ready', null, ['custom:relay']) };
+    render(<CapabilityGroup providerId="custom:relay" modelId="m" providerName="备用接入" modelName="m" />);
+    await screen.findByRole('list', { name: '能力' });
+    expect(row('看图')).toHaveTextContent('发往 备用接入');
+    expect(row('看图')).not.toHaveTextContent('custom:');
+  });
+
   it('says what each ability does for the model in use: ready, via whom, or why it is off', async () => {
     render(<div className="ws2"><CapabilityGroup providerId="deepseek" modelId="deepseek-chat" providerName="DeepSeek" modelName="DeepSeek Chat" /></div>);
     await screen.findByRole('list', { name: '能力' });

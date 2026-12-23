@@ -468,6 +468,26 @@ async def test_auto_title_uses_turn_provider_and_never_overwrites_manual_title(
     assert adapter.complete_json.await_args.kwargs["model"] == "title-model"
 
 
+@pytest.mark.asyncio
+async def test_title_stays_with_the_first_turn_even_when_replies_overlap(isolated_store):
+    row = await conversation_service.create("okabe", "steins_gate")
+    scope = (row["id"], "okabe", "steins_gate")
+    adapter = AsyncMock()
+    adapter.complete_json.side_effect = [{"title": "星图"}, {"title": "天气"}, {"title": "日历"}]
+    provider = ProviderSnapshot(
+        provider_id="fake", model_id="title-model", adapter=adapter,
+        capabilities=ProviderCapabilities(tasks=frozenset({ProviderTask.TITLE}), structured_output=True),
+    )
+    options = dict(assistant_text="", api_key="test", provider_snapshot=provider)
+    await asyncio.gather(
+        conversation_service.schedule_auto_title(*scope, user_text="看星图", **options),
+        conversation_service.schedule_auto_title(*scope, user_text="看天气", **options),
+    )
+    record = await conversation_service.generate_auto_title(*scope, user_text="看日历", **options)
+    assert record["title"] == "星图"
+    assert adapter.complete_json.await_count == 1
+
+
 def _create_v1_history(path):
     path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(path)

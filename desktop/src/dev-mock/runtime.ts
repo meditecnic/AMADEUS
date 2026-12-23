@@ -15,8 +15,9 @@ import {
 } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
-import { scenarios, selectScenario, type Scenario } from './scenarios';
+import { brokenReplies, scenarios, selectScenario, type Scenario } from './scenarios';
 import { createDraftingStore, type Script } from './drafting';
+import type { ReplyEnding } from '../protocol.generated';
 import type { Sheet } from '../workstation/stage2/types';
 import { createVoiceInput, type VoiceInputOptions } from './voice';
 import { draftingGemini, draftingSearch, draftingSeed } from './drafting-fixture';
@@ -32,6 +33,7 @@ type HistoryMessage = {
   translation?: string;
   attachments?: MockAttachment[];
   sheets?: Sheet[];
+  ending?: ReplyEnding;
 };
 type Conversation = {
   id: string; title: string; title_source: string; is_default: boolean; is_pinned: boolean;
@@ -54,6 +56,8 @@ type MockTurn = {
   script?: Script;
   /** When the sheets of the script are all drawn. */
   drawn?: boolean;
+  /** Her reply as far as it is said. */
+  reply?: HistoryMessage;
 };
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -347,15 +351,48 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     const rows = conversations(name, client, session, worldline);
     if (path === '/api/conversations') {
       const sealed = state(name, client).sealedConversations;
-      if (method === 'GET') return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
+      if (method === 'GET') {
+        const query = url.searchParams.get('query')?.trim().toLowerCase();
+        if (!query) return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
+        return ok(rows.flatMap(row => {
+          if (sealed.has(row.id)) return [];
+          const hit = [...row.messages].reverse()
+            .filter(msg => ['user', 'assistant'].includes(msg.role))
+            .flatMap(msg => [msg.content, msg.translation])
+            .find(text => text?.toLowerCase().includes(query));
+          if (!hit) return row.title.toLowerCase().includes(query) ? [summary(row)] : [];
+          const pos = hit.toLowerCase().indexOf(query);
+          const start = Math.max(0, pos - 10);
+          const end = pos + Math.min(48, query.length) + 20;
+          const excerpt = (start ? '…' : '') + hit.slice(start, end) + (end < hit.length ? '…' : '');
+          return [{ ...summary(row), match_snippet: excerpt }];
+        }));
+      }
       if (method === 'POST') {
         const conversation = makeConversation(body.identity_mode === 'self' ? 'self' : 'okabe');
         conversation.provider_id = String(body.provider_id ?? 'deepseek');
         conversation.model_id = String(body.model_id ?? model.id);
+        if (body.reuse_empty && !body.title) {
+          const existing = rows.find(row => row.identity_mode === conversation.identity_mode
+            && row.provider_id === conversation.provider_id && row.model_id === conversation.model_id
+            && row.title_source === 'auto' && row.title === '新会话' && !row.is_pinned && !row.messages.length
+            && !clientState.attachments.get(row.id)?.length && !sealed.has(row.id) && !clientState.busyConversations.has(row.id));
+          if (existing) return ok(summary(existing), 201);
+        }
         rows.unshift(conversation);
         return ok(summary(conversation), 201);
       }
       return fail(405, 'method_not_allowed');
+    }
+    const usingProvider = (providerId: unknown) => (['steins_gate', 'beta'] as const)
+      .flatMap((line) => conversations(name, client, session, line)).filter(row => row.provider_id === providerId);
+    if (path === '/api/conversations/count' && method === 'GET') {
+      return ok({ count: usingProvider(url.searchParams.get('provider_id')).length });
+    }
+    if (path === '/api/conversations/move-runtime' && method === 'POST') {
+      const using = usingProvider(body.from_provider_id);
+      for (const row of using) Object.assign(row, { provider_id: String(body.provider_id), model_id: String(body.model_id ?? model.id) });
+      return ok({ moved: using.length });
     }
     const replayMatch = path.match(/^\/api\/conversations\/([^/]+)\/messages\/(\d+)\/replay$/);
     if (replayMatch && method === 'POST') {
@@ -614,6 +651,25 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       return true;
     }
 
+    /** The reply ends where it is, or was never begun, and is kept with the reason. */
+    function leaveUnfinished(turn: MockTurn, ending: ReplyEnding, sheets: Sheet[] = []) {
+      const { conversation } = turn;
+      if (turn.replacing) {
+        if (ending.reason !== 'stopped' && !turn.replacing.content) turn.replacing.ending = ending;
+        emit({ type: 'turn.cancelled', ...scope(turn), ...(ending.reason === 'stopped' ? { reason: 'stopped' } : { reason: 'failed', ending }) });
+      } else {
+        const row = { ...turn.reply!, ...withSheets(sheets), id: ++state(name, client).nextMessageId, ending };
+        conversation.messages.push(row);
+        conversation.last_active_at = new Date().toISOString();
+        if (row.content && ending.reason !== 'stopped' && !turn.hidden) {
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: 1, ending, ...withSheets(sheets) });
+        } else {
+          emit({ type: 'turn.history_saved', ...scope(turn), ending });
+        }
+      }
+      remove(turn);
+    }
+
     function start(turn: MockTurn) {
       turn.generation = generation;
       turn.hidden = worldline !== turn.worldline || conversationId !== turn.conversation.id;
@@ -624,7 +680,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       const boundAttachments = turn.attachmentIds?.length
         ? bindMockAttachments(clientState, turn.conversation.id, turn.attachmentIds, userId)
         : [];
-      const assistant: HistoryMessage = { turn_id: original ? original.turn_id : turn.id, role: 'assistant', content: '', translation: '' };
+      const assistant: HistoryMessage = turn.reply = { turn_id: original ? original.turn_id : turn.id, role: 'assistant', content: '', translation: '' };
       if (!original) turn.conversation.messages.push({
         id: userId,
         turn_id: turn.id,
@@ -667,7 +723,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
         });
       }
-      sentences.forEach((sentence, segmentId) => {
+      const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
+      (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
         elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
@@ -681,6 +738,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       const memory = mockMemoryForTurn(turn.content, turn.worldline);
       schedule(elapsed + scenario.dialogue.completionDelayMs, () => {
         if (!running()) return;
+        if (broken) { leaveUnfinished(turn, broken.ending); return; }
         assistant.id = ++clientState.nextMessageId;
         const sheets = lookup?.sheet ? [lookup.sheet as Sheet] : turn.script?.sheets ?? [];
         Object.assign(assistant, withSheets(sheets));
@@ -970,21 +1028,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           remove(pending);
           return;
         }
-        if (turn.replacing) {
-          emit({ type: 'turn.cancelled', ...scope(turn), reason: 'stopped' });
-          remove(turn);
-          return;
-        }
         const { drafting } = state(name, client);
-        turn.conversation.messages.push({
-          ...withSheets(turn.script ? drafting.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)).filter((sheet) => sheet.kind === 'text') : []),
-          id: ++state(name, client).nextMessageId, turn_id: turn.id, role: 'assistant',
-          content: '[EMO:disappointed] この質問は途中で止まった。もう一度送って。',
-          translation: '这一问中断了，没有收到回复。请再发一次。',
-        });
-        turn.conversation.last_active_at = new Date().toISOString();
-        emit({ type: 'turn.history_saved', ...scope(turn) });
-        remove(turn);
+        const drawn = turn.script && !turn.replacing ? drafting.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)) : [];
+        leaveUnfinished(turn, { reason: 'stopped' }, drawn.filter((sheet) => sheet.kind === 'text'));
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);
@@ -1008,11 +1054,13 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
         const wanted = typeof frame.conversation_id === 'string' ? frame.conversation_id : null;
         const removed = conversationId !== null && !currentRows().some(row => row.id === conversationId);
-        if (removed && wanted === conversationId) {
+        const sendWorldline = wanted !== null && frame.worldline !== undefined ? worldlineOf(frame.worldline) : worldline;
+        const targetRows = conversations(name, client, session, sendWorldline);
+        if (wanted !== null && !targetRows.some(row => row.id === wanted)) {
           emit({ type: 'error', code: 'send_conversation_not_found', recoverable: true, message: '请求的会话不存在或不属于当前世界线。' });
           return;
         }
-        if (removed || (wanted !== null ? wanted !== conversationId : !confirmed)) {
+        if (wanted === null && (removed || !confirmed)) {
           emit({ type: 'error', code: 'send_conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
           return;
         }
@@ -1020,7 +1068,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           emit({ type: 'error', code: 'send_too_long', recoverable: true, message: '消息太长了，请分几次发（上限 8000 字）。' });
           return;
         }
-        if (conversationId && state(name, client).sealedConversations.has(conversationId)) {
+        const targetId = wanted ?? conversationId;
+        if (targetId && state(name, client).sealedConversations.has(targetId)) {
           emit({ type: 'error', code: 'send_erasure_pending', recoverable: true, message: '这个会话正在清除，请稍后再试。' });
           return;
         }
@@ -1028,7 +1077,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           emit({ type: 'error', code: 'send_failed', message: scenario.chatError, recoverable: true });
           return;
         }
-        let conversation = currentRows().find(row => row.id === conversationId);
+        let conversation = targetRows.find(row => row.id === targetId);
         if (!conversation) {
           if (attachmentIds.length) {
             emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效或未绑定到当前会话。' });
@@ -1040,6 +1089,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           currentRows().unshift(conversation);
           conversationId = conversation.id;
         }
+        const sendId = wanted !== null && typeof frame.send_id === 'string' ? frame.send_id : null;
+        if (sendId !== null && (conversation.messages.some((row) => row.turn_id === sendId)
+          || [...lanes.values()].some((lane) => lane.some((item) => item.id === sendId)))) {
+          emit({
+            type: 'turn.accepted', task_id: sendId, conversation_id: conversation.id, worldline: sendWorldline,
+            queued: false, repeated: true,
+          });
+          return;
+        }
         if (attachmentIds.length) {
           const available = state(name, client).attachments.get(conversation.id) ?? [];
           const allUnbound = attachmentIds.every((id) => available.some((row) => row.id === id && row.messageId === undefined));
@@ -1049,8 +1107,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           }
         }
         const turn: MockTurn = {
-          id: `mock-turn-${++counter}`,
-          worldline,
+          id: sendId ?? `mock-turn-${++counter}`,
+          worldline: sendWorldline,
           conversation,
           content: trimmed,
           ...(attachmentIds.length ? { attachmentIds } : {}),
@@ -1067,7 +1125,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           });
         }
         lane.push(turn);
-        emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
+        emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline: sendWorldline, queued });
         if (queued) {
           publish(turn);
         } else if (scenario.startDelayTrigger && turn.content.includes(scenario.startDelayTrigger) && (scenario.startDelayMs ?? 0) > 0) {

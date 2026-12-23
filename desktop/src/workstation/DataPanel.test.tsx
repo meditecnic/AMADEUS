@@ -143,6 +143,12 @@ describe('DataPanel clearing automatic backups', () => {
 });
 
 describe('DataPanel', () => {
+  it('makes the attachment exclusion visible before making a backup', async () => {
+    mount();
+    const button = await screen.findByRole('button', { name: '立即备份' });
+    expect(button.closest('section')).toHaveTextContent('备份不包含聊天里的图片和文件，请单独保存。');
+  });
+
   it('says in one line that remembered content goes to the chosen model provider (moved here from the archive floor)', async () => {
     mount();
     const note = await screen.findByTestId('data-memory-disclosure');

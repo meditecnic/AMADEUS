@@ -229,6 +229,10 @@ describe('ArchiveView list and reading', () => {
     expect(module.snapshot().editor?.baseVersion).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: '放弃草稿' }));
     fireEvent.click(screen.getByTestId('archive-delete-record'));
+    const dialog = screen.getByRole('alertdialog', { name: '删除确认' });
+    expect(Array.from(dialog.querySelectorAll('button'), button => button.textContent)).toEqual(['取消', '删除']);
+    expect(dialog).not.toHaveTextContent('后端');
+    expect(dialog).toHaveTextContent('无法撤销');
     expect(screen.getByTestId('archive-delete-confirm')).toHaveTextContent('喜欢黑咖啡');
     expect(screen.getByTestId('archive-delete-confirm')).toHaveTextContent(BACKUP_RESIDUE_NOTE);
     expect(module.snapshot().deleteFlow?.expectedVersion).toBe(1);

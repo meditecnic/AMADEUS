@@ -1492,6 +1492,8 @@ def test_regenerate_restart_recovers_one_complete_version(tmp_path, monkeypatch,
         uid, old = seed_exchange(client, owner, cid, "元の入力", "OLD_REPLY_CANARY")
         with closing(sqlite3.connect(_db_file(SG, "history"))) as conn, conn:
             conn.execute("ALTER TABLE staged_replies DROP COLUMN image_ids")
+            conn.execute("ALTER TABLE staged_replies DROP COLUMN ending")
+            conn.execute("ALTER TABLE messages DROP COLUMN ending")
             conn.execute("INSERT INTO staged_replies VALUES('v17:test',?,?,'NEW_REPLY_CANARY','译文',?)",
                          (uid, old, '[{"kind":"sources","title":"new sheet"}]'))
         if cut != "staged":

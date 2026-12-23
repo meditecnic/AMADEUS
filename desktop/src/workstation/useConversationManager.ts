@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { conversationTitle } from '../conversationTitle';
 import { apiFetch } from '../apiBase';
 import type { ConversationSummary } from '../components/HistorySidebar';
 import { normalizeIdentityMode, type IdentityMode } from '../components/SettingsModal';
@@ -14,6 +15,40 @@ import { conversationNo, conversationNumbers } from './numbering';
 import { readStoredThinking } from './thinkingStorage';
 
 type Worldline = 'steins_gate' | 'beta';
+
+function displayConversation(row: ConversationSummary): ConversationSummary {
+  return { ...row, title: conversationTitle(row.title, row.title_source) };
+}
+
+function useConversationSearch(
+  sessionId: string, worldline: Worldline, query: string, conversations: ConversationSummary[], clearing: boolean,
+) {
+  const [result, setResult] = useState<{
+    key: string; rows: ConversationSummary[]; failed?: boolean;
+  }>();
+  const key = query && new URLSearchParams({ session_id: sessionId, worldline, query }).toString();
+  useEffect(() => {
+    setResult((prev) => (!key || clearing || prev?.key !== key ? undefined : prev));
+    if (!key || clearing) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const search = async () => {
+      try {
+        const response = await apiFetch(`/api/conversations?${key}`, { signal });
+        if (!response.ok) throw new Error('Search failed');
+        const rows = (await response.json() as ConversationSummary[]).map(displayConversation);
+        if (!signal.aborted) setResult({ key, rows });
+      } catch {
+        if (!signal.aborted) setResult({ key, rows: [], failed: true });
+      }
+    };
+    const timer = window.setTimeout(() => { void search(); }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [key, conversations, clearing]);
+  if (!key) return undefined;
+  if (clearing || result?.key !== key) return { rows: [], status: '正在搜索…' };
+  return { rows: result.rows, status: result.failed ? '搜索失败，请稍后再试。' : undefined };
+}
 
 class HistoryPending extends Error {}
 
@@ -46,7 +81,7 @@ export type ConversationCreateResult =
       entered: Promise<boolean>;
     };
 
-export type ConversationEntryOptions = { deferPlaybackStop?: boolean; onCreated?: (conversationId: string) => void };
+export type ConversationEntryOptions = { reuseEmpty?: boolean; deferPlaybackStop?: boolean; onCreated?: (conversationId: string) => void };
 
 export interface ConversationManagerBridge {
   status: WSStatus;
@@ -84,6 +119,7 @@ export interface ConversationManagerController {
   activeConversation: ConversationSummary | undefined;
   activeConversationNo: number | undefined;
   numberOf: (id: string) => string | undefined;
+  searchResults: ReturnType<typeof useConversationSearch>;
   conversationSearch: string;
   setConversationSearch: (query: string) => void;
   conversationBusy: boolean;
@@ -177,6 +213,9 @@ export function useConversationManager({
   const [forgetError, setForgetError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ConversationSummary | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const searchResults = useConversationSearch(
+    sessionId, worldline, conversationSearch.trim(), conversations, deleteBusy || (!!forgetTarget && conversationBusy),
+  );
   const [deleteForgetLongTerm, setDeleteForgetLongTerm] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deletedRefreshWorldline, setDeletedRefreshWorldline] = useState<string | null>(null);
@@ -225,7 +264,7 @@ export function useConversationManager({
         `/api/conversations?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(requestedWorldline)}`,
       );
       if (!response.ok) throw new Error(`conversation query failed: ${response.status}`);
-      const rows = await response.json() as ConversationSummary[];
+      const rows = (await response.json() as ConversationSummary[]).map(displayConversation);
       if (
         !workstationMountedRef.current
         || requestId !== conversationRequestRef.current
@@ -346,7 +385,7 @@ export function useConversationManager({
     setConversations((current) => {
       const rows = current.some((row) => row.id === target.conversationId)
         ? current
-        : [target.conversation, ...current];
+        : [{ ...target.conversation, match_snippet: undefined }, ...current];
       return rows.map((row) => ({ ...row, is_selected: row.id === target.conversationId }));
     });
     pendingConversationRef.current = null;
@@ -477,8 +516,10 @@ export function useConversationManager({
             ...(row.turn_id ? { turnId: row.turn_id } : {}),
             translation: row.role === 'assistant' ? row.translation || '' : undefined,
             ...(parsedEmotion ? { emotion: parsedEmotion } : {}),
+            ...(row.memory_failure ? { memoryFailure: row.memory_failure } : {}),
             ...(row.attachments?.length ? { attachments: row.attachments } : {}),
             ...(row.role === 'assistant' && row.sheets?.length ? { sheets: row.sheets } : {}),
+            ...(row.ending ? { ending: row.ending } : {}),
             streaming: false,
           };
         });
@@ -518,6 +559,7 @@ export function useConversationManager({
           provider_id: active?.provider_id || bridge.draftProviderId,
           model_id: active?.model_id || bridge.model,
           identity_mode: mode,
+          ...(options.reuseEmpty && { reuse_empty: true }),
         }),
       });
       if (!response.ok) {
@@ -528,7 +570,7 @@ export function useConversationManager({
         failure = createErrorText(code);
         throw new Error(failure);
       }
-      const created = await response.json() as ConversationSummary;
+      const created = displayConversation(await response.json() as ConversationSummary);
       options.onCreated?.(created.id);
       const entered = enterConversation(created, [], epoch, options);
       scheduleConversationRefresh();
@@ -567,7 +609,7 @@ export function useConversationManager({
     const updated = await patchConversation(conversation, { title });
     if (!workstationMountedRef.current || latestWorldlineRef.current !== worldline) return;
     setConversations((current) => current.map((row) => (
-      row.id === updated.id ? { ...row, title: updated.title } : row
+      row.id === updated.id ? { ...row, title: updated.title, title_source: updated.title_source } : row
     )));
   };
 
@@ -738,6 +780,7 @@ export function useConversationManager({
     activeConversationNo,
     numberOf,
     conversationSearch,
+    searchResults,
     setConversationSearch,
     conversationBusy,
     setConversationBusy,

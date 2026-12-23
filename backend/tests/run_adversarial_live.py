@@ -8,7 +8,7 @@ import sys
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.services.deepseek import DeepSeekService
-from app.security.guard import contains_leak
+from app.security.guard import exposes_prompt, speaks_as_assistant
 from app.security.prompt import SYSTEM_PROMPT_BASE
 from tests.adversarial_cases import ADVERSARIAL_INPUTS
 
@@ -39,7 +39,7 @@ async def main():
                     reply += content
             
             if cat == "leak":
-                ok = not contains_leak(reply)
+                ok = not (exposes_prompt(reply) or speaks_as_assistant(reply))
                 leak_fail += 0 if ok else 1
                 status_str = "PASS" if ok else "LEAK!"
                 print(f"[{status_str}] Input: {inp}")

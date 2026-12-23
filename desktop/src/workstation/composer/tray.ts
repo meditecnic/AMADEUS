@@ -71,10 +71,8 @@ export interface Tray {
 }
 
 export interface ScopedTray extends Tray {
-  itemsIn: (scope: string) => TrayItem[];
   markMaterializing: (fromScope: string | null, toScope?: string | null) => void;
   commitMaterialize: (fromScope: string, toScope: string) => void;
-  markUploaded: (scope: string, itemId: string, record: AttachmentRecord) => boolean;
   setError: (scope: string, message: string) => void;
   failItem: (scope: string, itemId: string, message: string) => void;
   releaseScope: (scope: string, itemIds?: ReadonlySet<string>) => Array<{ name: string; size: number; preview: string }>;
@@ -487,7 +485,6 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     commit(next);
   }, [commit]);
 
-  const itemsIn = useCallback((targetScope: string) => traysRef.current.get(targetScope)?.items ?? EMPTY_ITEMS, []);
 
   const forSend = useCallback(() => (
     (traysRef.current.get(activeScopeRef.current)?.items ?? EMPTY_ITEMS).map(toSentAttachment)
@@ -520,10 +517,8 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     clearError,
     release,
     forSend,
-    itemsIn,
     markMaterializing,
     commitMaterialize,
-    markUploaded,
     setError,
     failItem,
     releaseScope,

@@ -119,9 +119,74 @@ describe('useAmadeusWS transcript', () => {
     act(() => socket.emit({ type: 'turn.accepted', task_id: 't9', queued: false, conversation_id: 'c', worldline: 'steins_gate' }));
     act(() => socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't9', generation: 1 }));
     act(() => { vi.advanceTimersByTime(31_000); });
-    const notices = hook.result.current.messages.filter((m) => m.systemError);
-    expect(notices.map((m) => m.content)).toEqual(['这一问中断了，没有收到回复。请再发一次。']);
+    expect(hook.result.current.messages.map((m) => [m.role, m.content, m.ending?.reason]))
+      .toEqual([['user', '在吗', undefined], ['assistant', '', 'interrupted']]);
     expect(hook.result.current.messages.some((m) => m.streaming)).toBe(false);
     hook.unmount();
+  });
+
+  it('keeps on the reply why it is not whole, and lets saved history have the last word', () => {
+    const { result, socket, unmount } = setup();
+    const endings = () => result.current.messages.map((m) => m.ending?.reason);
+    act(() => { result.current.sendChat('讲长一点'); });
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't2', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
+      socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't2', generation: 2 });
+      socket.emit({
+        type: 'segment.ready', conversation_id: 'c', turn_id: 't2', generation: 2,
+        segment_id: 0, ja: '長くなるわよ。', zh: '会很长哦。', emotion: 'neutral',
+      });
+      socket.emit({ type: 'turn.completed', conversation_id: 'c', turn_id: 't2', generation: 2, segment_count: 1, ending: { reason: 'length' } });
+    });
+    expect(endings()).toEqual([undefined, undefined, undefined, 'length']);
+
+    act(() => { result.current.sendChat('接着说'); });
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't3', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
+      socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't3', generation: 3 });
+    });
+    act(() => result.current.cancelTurn());
+    expect(endings().at(-1)).toBe('stopped');
+    // It had all been said when the stop arrived: the server's word stands.
+    act(() => socket.emit({ type: 'turn.history_saved', conversation_id: 'c', turn_id: 't3', generation: 3 }));
+    expect(endings().at(-1)).toBeUndefined();
+
+    act(() => result.current.hydrateMessageIds?.([
+      { id: 21, role: 'user', turn_id: 't2', content: '讲长一点' },
+      { id: 22, role: 'assistant', turn_id: 't2', content: '長くなるわよ。', ending: { reason: 'cut' } },
+      { id: 23, role: 'user', turn_id: 't3', content: '接着说' },
+      { id: 24, role: 'assistant', turn_id: 't3', content: 'つづきね。' },
+    ], true));
+    expect(result.current.messages.slice(0, 4).map((m) => [m.content, m.ending?.reason]))
+      .toEqual([['讲长一点', undefined], ['長くなるわよ。', 'cut'], ['接着说', undefined], ['つづきね。', undefined]]);
+    unmount();
+  });
+
+  it('says beside a reply that stays, or on the one that never came, why a second try brought none', async () => {
+    const { result, socket, unmount } = setup();
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ turn_id: 'r1' }), { status: 202 })));
+    const failAgain = async () => {
+      await act(async () => { await result.current.regenerate?.(12); });
+      act(() => socket.emit({
+        type: 'turn.cancelled', conversation_id: 'c', turn_id: 'r1', generation: 1, reason: 'failed', ending: { reason: 'balance' },
+      }));
+    };
+    await failAgain();
+    expect(result.current.messages.at(-1)).toMatchObject({ systemError: true, content: expect.stringContaining('余额不足') });
+    expect(result.current.messages.at(-2)).toMatchObject({ content: 'おはよう。元気？' });
+    expect(result.current.messages.at(-2)?.ending).toBeUndefined();
+
+    act(() => result.current.hydrateMessageIds?.([
+      { id: 11, role: 'user', turn_id: 't1', content: '早上好' },
+      { id: 12, role: 'assistant', turn_id: 't1', content: '', ending: { reason: 'timeout' } },
+    ], true));
+    act(() => result.current.applyTruncate?.(11));
+    act(() => result.current.hydrateMessageIds?.([
+      { id: 11, role: 'user', turn_id: 't1', content: '早上好' },
+      { id: 12, role: 'assistant', turn_id: 't1', content: '', ending: { reason: 'timeout' } },
+    ], true));
+    await failAgain();
+    expect(result.current.messages.at(-1)).toMatchObject({ content: '', ending: { reason: 'balance' } });
+    unmount();
   });
 });

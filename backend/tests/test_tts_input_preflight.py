@@ -104,12 +104,8 @@ def test_valid_japanese_still_passes_preflight():
 
 
 def test_bare_ellipsis_is_soft_skip_not_hard_language_fail_shape():
-    from app.domain.segments import should_hard_reject_tts_source
-
     prepared = prepare_tts_text("……")
     assert prepared.error is AudioErrorCode.ACTION_ONLY
-    assert should_hard_reject_tts_source("……") is False
-    assert should_hard_reject_tts_source(REAL_LOG_COLLAPSE) is True
 
 
 def test_chinese_only_rejected_in_default_japanese_mode():

@@ -44,7 +44,7 @@ export interface CapabilityHint {
 const SERVICE: Record<string, string> = {
   deepseek: 'DeepSeek', tavily: 'Tavily', firecrawl: 'Firecrawl', tinyfish: 'TinyFish', exa: 'Exa', gemini_native: 'Gemini',
 };
-export const serviceName = (id: string) => SERVICE[id] ?? id;
+export const serviceName = (id: string) => SERVICE[id] ?? (id.startsWith('custom:') ? '自定义接入' : id);
 
 const OFF_REASON: Record<string, string> = {
   not_open: '还没开放',
@@ -58,7 +58,7 @@ const OFF_REASON: Record<string, string> = {
 };
 const offText = (reason: string | null) => (reason ? OFF_REASON[reason] ?? `用不了（${reason}）` : '用不了');
 
-export function capabilityHint(name: CapabilityName, entry: CapabilityEntry | undefined, failed = false): CapabilityHint {
+export function capabilityHint(name: CapabilityName, entry: CapabilityEntry | undefined, failed = false, recipient?: (id: string) => string): CapabilityHint {
   const label = CAPABILITY_LABEL[name];
   if (!entry) {
     return {
@@ -67,7 +67,7 @@ export function capabilityHint(name: CapabilityName, entry: CapabilityEntry | un
       sendsTo: [],
     };
   }
-  const sendsTo = entry.sends_to.map(serviceName);
+  const sendsTo = entry.sends_to.map(recipient ?? serviceName);
   const names = sendsTo.join('、');
   if (entry.state === 'off' || entry.state === 'unavailable') {
     return { name, label, usable: false, tone: 'off', text: offText(entry.reason), sendsTo: [] };
@@ -187,7 +187,7 @@ export interface Capabilities {
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const snapshot = () => version;
 
-export function useCapabilities(providerId: string | null | undefined, model: string | null | undefined): Capabilities {
+export function useCapabilities(providerId: string | null | undefined, model: string | null | undefined, providerName?: string): Capabilities {
   const key = providerId && model ? keyOf(providerId, model) : null;
   useSyncExternalStore(subscribe, snapshot, snapshot);
   const slot = key ? slots.get(key) ?? EMPTY : EMPTY;
@@ -201,7 +201,10 @@ export function useCapabilities(providerId: string | null | undefined, model: st
     ? slot.manifest
     : null;
   const failed = Boolean(key && !stale && slot.failed);
-  const hint = useCallback((name: CapabilityName) => capabilityHint(name, manifest?.capabilities[name], failed), [manifest, failed]);
+  const hint = useCallback((name: CapabilityName) => capabilityHint(
+    name, manifest?.capabilities[name], failed,
+    (id) => id === providerId && providerName ? providerName : serviceName(id),
+  ), [manifest, failed, providerId, providerName]);
   const refresh = useCallback(() => {
     refreshCapabilities(providerId ?? undefined);
   }, [providerId]);

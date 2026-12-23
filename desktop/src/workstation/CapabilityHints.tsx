@@ -21,7 +21,7 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName }
   providerName: string;
   modelName: string;
 }) {
-  const capabilities = useCapabilities(providerId, modelId);
+  const capabilities = useCapabilities(providerId, modelId, providerName);
   const refreshKey = useSystemMenuRefreshKey('connections');
   useEffect(() => { if (refreshKey) revalidateCapabilities(); }, [refreshKey]);
   const hints = CAPABILITY_NAMES.map(capabilities.hint);

@@ -37,8 +37,7 @@ EXEMPTION_REJECTED = (
     ids=("product-list", "two-names", "paired-names", "new-names", "new-pairs", "24-letter-names"),
 )
 def test_title_case_names_publish_without_language_recovery(text):
-    assert language_publication.is_ui_publishable_segment(text)
-    assert not language_publication.is_high_confidence_foreign_prose(text)
+    assert not language_publication.has_foreign_wording(text)
     assert segments.is_plausible_japanese_tts_source(text)
     assert segments.prepare_tts_text(text).error is None
 
@@ -49,8 +48,7 @@ def test_title_case_names_publish_without_language_recovery(text):
     ids=("title-case-prose", "japanese-prefix", "lowercase-prose", "german-prose"),
 )
 def test_space_joined_foreign_prose_is_still_rejected(text):
-    assert language_publication.is_high_confidence_foreign_prose(text)
-    assert not language_publication.is_ui_publishable_segment(text)
+    assert language_publication.has_foreign_wording(text)
     assert not segments.is_plausible_japanese_tts_source(text)
     assert segments.prepare_tts_text(text).error is not None
 
@@ -61,7 +59,6 @@ def test_space_joined_foreign_prose_is_still_rejected(text):
     ids=("no-kana", "25-letter-names", "lowercase", "three-spaced-words", "kana-in-bounded-embed"),
 )
 def test_name_exemption_requires_outer_kana_title_case_and_bounded_length(text):
-    assert language_publication.is_high_confidence_foreign_prose(text)
-    assert not language_publication.is_ui_publishable_segment(text)
+    assert language_publication.has_foreign_wording(text)
     assert not segments.is_plausible_japanese_tts_source(text)
     assert segments.prepare_tts_text(text).error is not None

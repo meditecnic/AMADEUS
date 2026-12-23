@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Tip } from './Tip';
 import { openExternal } from './shell';
-import { routeLookup, hasAllowance } from './stage2/searchPool';
+import { DEEPSEEK_SENDS, KEYLESS_SENDS, hasAllowance, routeLookup } from './stage2/searchPool';
 import type { SearchPool, SearchPoolChange, SearchService, SearchServiceId } from './stage2/types';
 import './searchPool.css';
 
@@ -41,6 +41,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
   const [said, setSaid] = useState('');
   const whyId = useId();
   const deepseekId = useId();
+  const noSourceId = useId();
   const rows = useRef(new Map<SearchServiceId, HTMLLIElement>());
   const grips = useRef(new Map<SearchServiceId, HTMLButtonElement>());
   const refocus = useRef<SearchServiceId | null>(null);
@@ -54,6 +55,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
   const route = routeLookup({ ...pool, order });
   const nextId = route.kind === 'service' ? route.service.id : route.kind === 'keyless' ? 'tavily' : null;
   const keyless = route.kind === 'keyless';
+  const noSource = pool.enabled && route.kind === 'none';
   const locked = busy || Boolean(relocating);
 
   const run = async (change: SearchPoolChange, done?: string) => {
@@ -138,8 +140,9 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
       <div className="ws2-m-group" id="ws2-cx-search">
         联网搜索
         <span className="aside">
-          <button type="button" className={`ws2-led${pool.enabled ? ' on' : ''}`} aria-pressed={pool.enabled} aria-label="联网搜索"
-            disabled={locked} onClick={() => { void run({ enabled: !pool.enabled }); }}><i />开启</button>
+          <button type="button" className={`ws2-led${pool.enabled && !noSource ? ' on' : ''}`} aria-pressed={pool.enabled} aria-label="联网搜索"
+            aria-describedby={noSource ? noSourceId : undefined}
+            disabled={locked} onClick={() => { void run({ enabled: !pool.enabled }); }}><i />{noSource ? '还不能用' : '开启'}</button>
         </span>
       </div>
 
@@ -220,31 +223,37 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
         <div className={`ws2-sp-link is-keyless${pool.enabled && keyless ? ' is-next' : ''}${pool.keyless_fallback ? '' : ' is-skipped'}`}
           aria-current={pool.enabled && keyless ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />
-          <b>Tavily 免密钥</b>
-          <Tip label="一个密钥都没填时才用；有频率限制"><span className="ws2-sp-tag" tabIndex={-1}>限频</span></Tip>
+          <span className="what">
+            <b>Tavily 免密钥</b>
+            <Tip label="一个密钥都没填时才用；有频率限制"><span className="ws2-sp-tag" tabIndex={-1}>限频</span></Tip>
+          </span>
           <button type="button" className={`ws2-led${pool.keyless_fallback ? ' on' : ''}`} aria-pressed={pool.keyless_fallback}
             aria-label="没有密钥时用 Tavily 免密钥搜索" aria-describedby={whyId} disabled={locked || !pool.enabled}
             onClick={() => { void run({ keyless_fallback: !pool.keyless_fallback }); }}><i />开启</button>
-          <p className="ws2-sp-why" id={whyId}>搜索词会发给 Tavily，Tavily 可能保留这些搜索词，用于改进服务和训练模型。</p>
+          <p className="ws2-sp-why" id={whyId}>{KEYLESS_SENDS}</p>
         </div>
         {pool.deepseek_fallback !== undefined ? (
           <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'deepseek' ? ' is-next' : ''}${pool.deepseek_fallback ? '' : ' is-skipped'}`}
             aria-current={pool.enabled && route.kind === 'deepseek' ? 'true' : undefined}>
             <i className="node" aria-hidden="true" />
-            <b>DeepSeek 搜索</b>
-            <Tip label="免费额度都用完后才会用；每次查询由 DeepSeek 计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            <span className="what">
+              <b>DeepSeek 搜索</b>
+              <Tip label="免费额度都用完后才会用；每次查询由 DeepSeek 计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            </span>
             <button type="button" className={`ws2-led${pool.deepseek_fallback ? ' on' : ''}`} aria-pressed={pool.deepseek_fallback}
               aria-label="免费额度用完后用 DeepSeek 搜索（按次计费）" aria-describedby={deepseekId} disabled={locked || !pool.enabled}
               onClick={() => { void run({ deepseek_fallback: !pool.deepseek_fallback }); }}><i />开启</button>
-            <p className="ws2-sp-why" id={deepseekId}>搜索词和要读的网址会发给 DeepSeek，用你的 DeepSeek 密钥按次计费。</p>
+            <p className="ws2-sp-why" id={deepseekId}>{DEEPSEEK_SENDS}</p>
           </div>
         ) : null}
         {pool.paid_open !== false ? (
           <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'paid' ? ' is-next' : ''}${pool.paid_fallback ? '' : ' is-skipped'}`}
             aria-current={pool.enabled && route.kind === 'paid' ? 'true' : undefined}>
             <i className="node" aria-hidden="true" />
-            <b>模型自带搜索</b>
-            <Tip label="免费额度都用完后才会用；每次查询由模型服务商计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            <span className="what">
+              <b>模型自带搜索</b>
+              <Tip label="免费额度都用完后才会用；每次查询由模型服务商计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            </span>
             <button type="button" className={`ws2-led${pool.paid_fallback ? ' on' : ''}`} aria-pressed={pool.paid_fallback}
               aria-label="免费额度用完后用模型自带搜索（按次计费）" disabled={locked || !pool.enabled}
               onClick={() => { void run({ paid_fallback: !pool.paid_fallback }); }}><i />开启</button>
@@ -252,7 +261,8 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
         ) : null}
         <div className={`ws2-sp-link is-end${route.kind === 'none' ? ' is-next' : ''}`} aria-current={route.kind === 'none' ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />
-          <b>不联网</b>
+          <span className="what"><b>不联网</b></span>
+          {noSource ? <p className="ws2-sp-why" id={noSourceId}>现在没有能用的搜索服务。填一个密钥，或打开上面的一项。</p> : null}
         </div>
       </div>
 
