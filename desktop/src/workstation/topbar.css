@@ -25,6 +25,12 @@
 .ws2-title .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--ws-serif-cjk); font-size: 15px; letter-spacing: .08em; color: var(--ws-ink); }
 .ws2-title .t::before { content: '「'; color: var(--ws-ink-3); }
 .ws2-title .t::after { content: '」'; color: var(--ws-ink-3); }
+/* Below 1240px the list is only a rail, so the wordmark's cell need not match it: the room goes to the title, which
+ * a narrow window otherwise squeezes down to its bracket. */
+@media (max-width: 1239px) {
+  .ws2-wordmark { width: auto; }
+  .ws2-date { padding: 0 12px; }
+}
 
 /* MEMORY and SYSTEM, one pair (TitleStrip.tsx): a drawn glyph and a word. Pointing turns the glyph a little; the key
  * whose page is open is ringed in pencil, and its tip says how to go back (the key again, or Esc). */
