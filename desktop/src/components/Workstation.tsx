@@ -1056,7 +1056,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
             }
             void conv.selectConversation(conversation);
           }}
-          onNew={() => { if (!relocating) void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }); }}
+          onNew={() => {
+            if (relocating) return;
+            const here = conv.activeConversationId;
+            void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }).then(async (made) => {
+              // Already on the unused one: the note stirs and the cursor waits in the line, or the button looks dead.
+              if (made.status !== 'created' || made.conversation.id !== here || !await made.entered) return;
+              document.querySelector('.ws2-empty-card')?.animate?.(
+                [{ rotate: '0deg' }, { rotate: '1.6deg' }, { rotate: '-1deg' }, { rotate: '0deg' }],
+                { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 420, easing: 'ease-in-out' },
+              );
+              // The field takes the cursor only once it is drawn open again.
+              requestAnimationFrame(() => composerHandleRef.current?.fieldElement()?.focus({ preventScroll: true }));
+            });
+          }}
           onRename={(conversation, title) => conv.renameConversation(conversation, title)}
           onTogglePin={conv.toggleConversationPin}
           onDelete={(conversation) => { conv.requestDeleteConversation(conversation); }}
