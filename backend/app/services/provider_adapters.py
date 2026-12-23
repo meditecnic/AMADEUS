@@ -26,6 +26,31 @@ _HTTP_CLIENT_TYPE = httpx.AsyncClient
 _model_http_clients: dict[asyncio.AbstractEventLoop, WeakKeyDictionary[object, httpx.AsyncClient]] = {}
 
 
+_plain_json_models: set[tuple[str, str]] = set()
+
+
+async def post_completion(client, url: str, *, model: str, json: dict, **options) -> httpx.Response:
+    """Retry only an explicit rejection of the JSON option, once per request."""
+    config = json.get("generationConfig", json)
+    field = next((k for k in ("response_format", "responseMimeType", "text") if k in config), None)
+    key = (url, model)
+    if field and key in _plain_json_models:
+        config.pop(field)
+        field = None
+    response = await client.post(url, json=json, **options)
+    if field and response.status_code in (400, 422):
+        detail = response.text.lower()
+        if any(term in detail for term in (
+            "response_format", "json_object", "json mode", "json_mode", "text.format",
+            "responsemimetype", "response_mime_type", "application/json",
+        )):
+            config.pop(field)
+            response = await client.post(url, json=json, **options)
+            if response.status_code == 200:
+                _plain_json_models.add(key)
+    return response
+
+
 @asynccontextmanager
 async def model_http_client(owner, client_type, *, timeout, transport=None):
     # Injected transports and evaluation wrappers own their request lifecycle.
@@ -307,8 +332,9 @@ class OpenAICompatibleAdapter(LLMInterface):
         if response_format is not None and (metadata is None or metadata.structured_output is not False):
             payload["response_format"] = response_format
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
-            response = await client.post(
-                f"{self.base_url}/chat/completions",
+            response = await post_completion(
+                client,
+                f"{self.base_url}/chat/completions", model=effective_model,
                 headers=self._headers(api_key),
                 json=payload,
                 **request_options,
@@ -673,8 +699,9 @@ class OpenAIResponsesAdapter(LLMInterface):
         if json_mode:
             payload["text"] = {"format": {"type": "json_object"}}
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
-            response = await client.post(
-                f"{self.base_url}/responses",
+            response = await post_completion(
+                client,
+                f"{self.base_url}/responses", model=effective_model,
                 headers=self._headers(api_key),
                 json=payload,
                 **request_options,
@@ -938,8 +965,9 @@ class GeminiAdapter(LLMInterface):
         if json_mode:
             config["responseMimeType"] = "application/json"
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
-            response = await client.post(
-                f"{self.base_url}/models/{effective_model}:generateContent",
+            response = await post_completion(
+                client,
+                f"{self.base_url}/models/{effective_model}:generateContent", model=effective_model,
                 headers=self._headers(api_key),
                 json={
                     "systemInstruction": system_instruction,
