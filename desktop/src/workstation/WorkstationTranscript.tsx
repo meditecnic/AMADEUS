@@ -168,7 +168,7 @@ export const UserLine = memo(function UserLine({
 export const KurisuLine = memo(function KurisuLine({
   message, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
   act, actDetail, activityBusy, voicing, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
-  onTruncateRequest, onOpenMemory, keep, voiceOn, onKeep,
+  onTruncateRequest, onOpenMemory, keep, voiceOn, onKeep, speakingJa,
 }: {
   message: Message;
   replay: ReplayStatus | null;
@@ -200,8 +200,11 @@ export const KurisuLine = memo(function KurisuLine({
   /** Her voice is on; without it only a line already kept or playing carries the voice marks. */
   voiceOn: boolean;
   onKeep: (message: Message) => void;
+  /** The sentence being heard, for a line without sentence alignment. */
+  speakingJa?: string;
 }) {
   const ownReplay = replay?.messageId === message.id ? replay : null;
+  const marked = Boolean(message.dbId && !message.streaming && (voiceOn || keep !== 'open' || ownReplay));
   return (
     <article className={`ws2-line ws2-line-kurisu${arriving ? ' ws2-arrive' : ''}`} data-message-id={message.id}>
       <header>
@@ -229,14 +232,16 @@ export const KurisuLine = memo(function KurisuLine({
         translationScope={message.translationScope}
         speakingId={speakingId}
         arriving={sentences}
-        tail={message.dbId && !message.streaming && (voiceOn || keep !== 'open' || ownReplay) ? (
+        speakingJa={speakingJa}
+        tail={marked ? (
           <VoiceMarks
             replay={ownReplay}
+            speaking={canStopVoice}
             keep={keep}
             disabled={disabled}
             onKeep={() => onKeep(message)}
             onPlay={() => onReplay(message)}
-            onStop={onStopReplay}
+            onStop={ownReplay ? onStopReplay : onStopVoice}
           />
         ) : null}
       />
@@ -263,7 +268,7 @@ export const KurisuLine = memo(function KurisuLine({
       {voicing && (
         <div className="ws2-voicing">正在合成语音…</div>
       )}
-      {canStopVoice && (
+      {canStopVoice && !marked && (
         <div className="ws2-actions is-latest" role="group" aria-label="Current response controls">
           <button type="button" onClick={onStopVoice}>停止本句</button>
         </div>

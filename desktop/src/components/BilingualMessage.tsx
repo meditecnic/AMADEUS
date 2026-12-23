@@ -17,10 +17,18 @@ interface BilingualMessageProps {
   layout?: 'pairs' | 'paragraph';
   /** Sentence currently heard (paragraph layout): lit in both languages while her voice plays it. */
   speakingId?: number | null;
+  /** The sentence being heard in a line that has no sentence alignment (history): lit where it stands in the Japanese. */
+  speakingJa?: string;
   /** Paragraph layout: sentences first seen live; presentation only, ignored for whole-turn repairs. */
   arriving?: { ja: ReadonlySet<number>; zh: ReadonlySet<number> };
   /** Paragraph layout: marks that follow the last Japanese word. */
   tail?: ReactNode;
+}
+
+function heardIn(ja: string, heard: string | undefined): ReactNode {
+  const at = heard ? ja.indexOf(heard) : -1;
+  if (!heard || at < 0) return ja;
+  return <>{ja.slice(0, at)}<span className="s speaking">{heard}</span>{ja.slice(at + heard.length)}</>;
 }
 
 export function BilingualMessage({
@@ -31,6 +39,7 @@ export function BilingualMessage({
   translationScope,
   layout = 'pairs',
   speakingId = null,
+  speakingJa,
   arriving,
   tail,
 }: BilingualMessageProps) {
@@ -77,7 +86,7 @@ export function BilingualMessage({
         <p className={anyZh ? 'japanese-sub' : 'japanese-raw'} lang="ja">
           {rows.map(segment => (
             <span key={segment.id} {...bind(segment.id, 'ja')}>
-              {segment.ja}
+              {heardIn(segment.ja, linked ? undefined : speakingJa)}
               {!streaming && segment.ja?.trim() && !segment.zh?.trim() && !segment.translationError && (
                 <span className="translation-missing" lang="zh-CN">未译</span>
               )}

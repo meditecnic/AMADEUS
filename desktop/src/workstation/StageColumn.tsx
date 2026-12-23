@@ -1,6 +1,6 @@
 import type { ComponentProps } from 'react';
 import AvatarViewer from '../components/AvatarViewer';
-import { PRESENCE_LABELS, PresenceIndicator, type PresenceState } from './PresenceIndicator';
+import { PRESENCE_LABELS, PresenceIndicator, type Elsewhere, type PresenceState } from './PresenceIndicator';
 import { Stamp } from './Stamp';
 import { VoiceScope } from './VoiceScope';
 
@@ -14,6 +14,7 @@ export interface StagePreview {
 
 export function StageColumn({
   presence,
+  elsewhere,
   inert,
   offline,
   emotion,
@@ -30,6 +31,7 @@ export function StageColumn({
   onStopLine,
 }: {
   presence: PresenceState;
+  elsewhere?: Elsewhere | null;
   inert: boolean;
   offline: boolean;
   emotion: AvatarProps['emotion'];
@@ -131,12 +133,13 @@ export function StageColumn({
         {/* Her caption in the frame's lower-right corner: her name, how she is now, and the line that is her voice. */}
         <div className="ws2-plate" data-presence={presence}>
           <div className="ws2-plate-name" aria-hidden="true" lang="ja">牧瀬紅莉栖</div>
-          <PresenceIndicator state={presence} />
+          <PresenceIndicator state={presence} elsewhere={elsewhere} />
           <VoiceScope
             state={presence}
             volume={voiceVolume}
             muted={voiceMuted}
             speaking={speaking}
+            stoppable={speaking || Boolean(elsewhere)}
             onVolume={onVoiceVolume}
             onToggleMute={onToggleMute}
             onStop={onScopeStop}

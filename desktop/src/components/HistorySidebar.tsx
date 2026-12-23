@@ -8,6 +8,7 @@ import { SessionMenuItems, TextFieldMenu, keepImeEscape } from '../workstation/m
 import { Lens, NewNode, PencilRing } from '../workstation/TitleStrip';
 import { conversationNo, conversationNumbers } from '../workstation/numbering';
 import { useSeenConversations } from '../workstation/seenConversations';
+import { VoiceNode } from '../workstation/VoiceNode';
 import type { ConversationTurnState } from '../hooks/useAmadeusWS';
 import {
   type IdentityMode,
@@ -39,6 +40,8 @@ type RowProps = {
   /** a reply landed after you last had it open (seenConversations.ts) */
   isNew: boolean;
   activity: string;
+  /** she is speaking here while another conversation is open */
+  speaking: boolean;
   active: boolean;
   editing: boolean;
   actions: RowActions;
@@ -61,6 +64,8 @@ interface HistorySidebarProps {
   /** The number a new conversation would get, written beside the button when you point at it. */
   nextNo?: number;
   conversationTurns?: Readonly<Record<string, ConversationTurnState>>;
+  /** The conversation she is speaking in, when it is not the open one. */
+  speakingId?: string;
   activeId: string | null;
   searchQuery: string;
   searchResults?: { rows: ConversationSummary[]; status?: string };
@@ -99,7 +104,8 @@ const PIN_TRAVEL = 0.32;
 /** The rail shows this many conversations as nodes; the rest are counted under them. */
 const RAIL_NODES = 8;
 
-function activityLabel(turn?: ConversationTurnState) {
+function activityLabel(turn: ConversationTurnState | undefined, speaking: boolean) {
+  if (speaking) return '说话中';
   if (turn?.running && turn.queued.length) return '回复中 · 排队';
   if (turn?.running) return '回复中';
   return turn?.queued.length ? '排队' : '';
@@ -272,7 +278,7 @@ function RenameField({ conversation, onCommit, onDone }: {
 
 /** One row. Memoised on its own data, so the many renders of a conversation switch leave the list alone. */
 const ConversationRow = memo(function ConversationRow({
-  conversation, index, no, isNew, activity, active, editing, actions, onSelect, onRename, onRenameDone,
+  conversation, index, no, isNew, activity, speaking, active, editing, actions, onSelect, onRename, onRenameDone,
 }: RowProps) {
   // Pinning carries the whole row to its new place, over the ones it passes.
   const wasPinned = useRef(conversation.is_pinned);
@@ -292,8 +298,9 @@ const ConversationRow = memo(function ConversationRow({
         data-conversation-id={conversation.id}
         data-reduced-fade={travelling ? 'in' : undefined}
         style={{ '--i': index } as React.CSSProperties}
-        className={`conversation-item${active ? ' active' : ''}${conversation.is_pinned ? ' pinned' : ''}${editing ? ' editing' : ''}${travelling ? ' travelling' : ''}`}
+        className={`conversation-item${active ? ' active' : ''}${conversation.is_pinned ? ' pinned' : ''}${editing ? ' editing' : ''}${travelling ? ' travelling' : ''}${speaking ? ' speaking' : ''}`}
       >
+        {speaking && <VoiceNode />}
         {/* The selection plate travels between rows instead of repainting in place (see the sidebar's travel effect). */}
         {active && <span className="conversation-active-plate" aria-hidden="true" />}
         {editing ? (
@@ -341,7 +348,7 @@ const ConversationRow = memo(function ConversationRow({
       </motion.article>
     </RowContextMenu>
   );
-}, (a, b) => a.index === b.index && a.no === b.no && a.isNew === b.isNew && a.activity === b.activity
+}, (a, b) => a.index === b.index && a.no === b.no && a.isNew === b.isNew && a.activity === b.activity && a.speaking === b.speaking
   && a.active === b.active && a.editing === b.editing
   && a.actions === b.actions && a.onSelect === b.onSelect && a.onRename === b.onRename && a.onRenameDone === b.onRenameDone
   && sameRow(a.conversation, b.conversation));
@@ -352,6 +359,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   conversations,
   nextNo,
   conversationTurns,
+  speakingId,
   activeId,
   searchQuery,
   searchResults,
@@ -503,19 +511,20 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
             </button>
           </Tip>
           {visible.slice(0, RAIL_NODES).map((conversation, index) => {
-            const activity = activityLabel(conversationTurns?.[conversation.id]);
+            const speaking = conversation.id === speakingId;
+            const activity = activityLabel(conversationTurns?.[conversation.id], speaking);
             const label = [conversation.title, activity, isNew(conversation) && '有新回复'].filter(Boolean).join(' · ');
             return (
               <Tip key={conversation.id} label={`${conversationNo(numbers.get(conversation.id) ?? 0)}　${label}`} side="right">
                 <button
                   type="button"
                   style={{ '--i': index } as React.CSSProperties}
-                  className={`history-sidebar-icon${conversation.id === shownActiveId ? ' active' : ''}${conversation.is_pinned ? ' pinned' : ''}${isNew(conversation) ? ' is-new' : ''}`}
+                  className={`history-sidebar-icon${conversation.id === shownActiveId ? ' active' : ''}${conversation.is_pinned ? ' pinned' : ''}${isNew(conversation) ? ' is-new' : ''}${speaking ? ' speaking' : ''}`}
                   aria-label={label}
                   onClick={() => select(conversation)}
                 >
                   {conversation.id === shownActiveId && <PencilRing seed={conversation.id} rx={8.5} ry={8} />}
-                  {activity && (
+                  {speaking ? <VoiceNode /> : activity && (
                     <span className="conversation-rail-activity" data-running={conversationTurns?.[conversation.id]?.running} />
                   )}
                 </button>
@@ -592,7 +601,8 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                   index={index}
                   no={numbers.get(conversation.id) ?? 0}
                   isNew={isNew(conversation)}
-                  activity={activityLabel(conversationTurns?.[conversation.id])}
+                  activity={activityLabel(conversationTurns?.[conversation.id], conversation.id === speakingId)}
+                  speaking={conversation.id === speakingId}
                   active={conversation.id === shownActiveId}
                   editing={conversation.id === editingId}
                   actions={actions}

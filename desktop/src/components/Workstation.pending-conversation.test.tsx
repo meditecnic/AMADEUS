@@ -1686,7 +1686,7 @@ it('stops the voice of A from B even between two sentences', async () => {
     latest().emit(audio);
   });
   await clickHistory('new');
-  expect(screen.getByText('其他会话正在说话')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: `在「${oldRow.title}」里说话` })).toBeInTheDocument();
   playback.playing = false;
   act(() => vi.mocked(audioPlayer.playBase64).mock.calls[0][2]?.());
   fireEvent.click(screen.getByRole('button', { name: '停止本句' }));

@@ -103,6 +103,13 @@
 .ws2 .conversation-item.pinned::before { border-radius: 0; rotate: 45deg; width: 6px; height: 6px; left: 11.5px; top: 13px; }
 .ws2 .conversation-item.pinned:not(.active)::before { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .7); }
 .ws2 .conversation-item.pinned:not(.active):is(:hover, [data-state='open'], :has(.conversation-more[data-state='open']))::before { box-shadow: inset 0 0 0 1px var(--ws-accent); }
+/* She is speaking there while you are here: the node is her voice. */
+.ws2-voice-node { position: absolute; left: 14.5px; top: 9px; display: flex; align-items: center; gap: 1.5px; width: 10.5px; height: 14px; margin-left: -5px; pointer-events: none; }
+.ws2 .conversation-item > .ws2-voice-node { position: absolute; }
+.ws2-voice-node i { width: 1.5px; height: 100%; background: var(--ws-accent); transform: scaleY(calc(.16 + var(--v, .4) * var(--k))); }
+.ws2-voice-node i:nth-child(1) { --k: .45; } .ws2-voice-node i:nth-child(2) { --k: .84; } .ws2-voice-node i:nth-child(3) { --k: .62; } .ws2-voice-node i:nth-child(4) { --k: .34; }
+.ws2 .conversation-item.speaking::before, .ws2 .history-sidebar-icon.speaking:not(.add)::before { opacity: 0; }
+.ws2 .history-sidebar-icon .ws2-voice-node { left: 50%; top: calc(50% - 7px); }
 /* A row on its way to another place passes over the others on its own ground. */
 .ws2 .conversation-item.travelling { z-index: 2; background: linear-gradient(90deg, transparent 25px, var(--row-lift) 25px); --row-lift: #1b2125; }
 .ws2[data-wl='beta'] .conversation-item.travelling { --row-lift: #121b18; }

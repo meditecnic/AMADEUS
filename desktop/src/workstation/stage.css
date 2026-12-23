@@ -67,6 +67,11 @@
 .ws2-presence, .ws2-plate .ws2-scope-val { grid-area: 1 / 2; justify-self: end; transition: opacity var(--dur-quick) var(--ease-press); }
 .ws2-presence { margin-right: -.18em; font-size: 12px; line-height: 1; letter-spacing: .18em; white-space: nowrap; color: var(--ws-ink-2); }
 .ws2-presence[data-presence='offline'] { color: var(--ws-bad); }
+/* She is speaking in another conversation: over her name, where; pressing it goes there. */
+.ws2-presence.is-elsewhere { grid-area: 1 / 1 / 2 / -1; position: absolute; left: 0; bottom: calc(100% + 9px); justify-self: start; max-width: 100%; margin: 0; line-height: 1.5; letter-spacing: .06em; animation: ws2-presence-in var(--dur-base) var(--ease-main) backwards; }
+.ws2 .is-elsewhere button { display: flex; max-width: 100%; padding: 0 0 2px; border: 0; border-bottom: 1px solid var(--ws-line-2); background: none; color: var(--ws-ink); font: inherit; letter-spacing: inherit; cursor: pointer; transition: border-color .15s; }
+.ws2 .is-elsewhere button:is(:hover, :focus-visible) { border-color: var(--ws-accent); outline: none; }
+.is-elsewhere button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ws2-presence-label { animation: ws2-presence-in var(--dur-base) var(--ease-main) backwards; }
 @keyframes ws2-presence-in { from { opacity: .35; } }
 
@@ -88,11 +93,11 @@
 @keyframes ws2-line-seek { to { stroke-dashoffset: -9; } }
 .ws2-plate .ws2-scope-val { opacity: 0; pointer-events: none; font-family: var(--ws-mono); font-size: 12px; letter-spacing: .08em; color: var(--ws-ink); }
 .ws2-plate:is(:hover, :has(.ws2-scope-body:focus-visible), :has(.ws2-num:focus)) .ws2-scope-val { opacity: 1; pointer-events: auto; }
-.ws2-plate:is(:hover, :has(.ws2-scope-body:focus-visible), :has(.ws2-num:focus)) .ws2-presence { opacity: 0; }
+.ws2-plate:is(:hover, :has(.ws2-scope-body:focus-visible), :has(.ws2-num:focus)) .ws2-presence:not(.is-elsewhere) { opacity: 0; }
 .ws2-scope-stop { grid-area: 1 / 3; display: grid; place-items: center; width: 22px; height: 22px; margin: -6px -4px -6px 10px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .6); animation: ws2-body-in .2s ease-out; }
 .ws2-scope-stop i { width: 7px; height: 7px; background: var(--ws-accent); }
 .ws2-scope-stop:hover { background: rgba(var(--ws-accent-rgb), .12); }
 .ws2 .avatar-stage::before { content: ''; position: absolute; right: 0; bottom: 0; width: 70%; height: 34%; z-index: 2; pointer-events: none; background: radial-gradient(120% 100% at 100% 100%, rgba(0, 0, 0, .55), transparent 70%); }
 @media (prefers-reduced-motion: reduce) {
-  .ws2-presence-label, .ws2-scope .base { animation: none !important; }
+  .ws2-presence, .ws2-presence-label, .ws2-scope .base { animation: none !important; }
 }

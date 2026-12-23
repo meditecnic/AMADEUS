@@ -89,10 +89,11 @@ describe('WorkstationTranscript', () => {
 
   it('says a replay is running and stops it, or this line, from her reply', () => {
     const props = kurisu({ replay: { messageId: 'a1', phase: 'playing', source: 'synthesized' }, canStopVoice: true });
-    render(<KurisuLine {...props} />);
+    const { rerender } = render(<KurisuLine {...props} />);
     expect(screen.getByTestId('replay-status-bar')).toHaveTextContent('正在重播（补合成）');
     fireEvent.click(screen.getByRole('button', { name: '停止' }));
     expect(props.onStopReplay).toHaveBeenCalledTimes(1);
+    rerender(<KurisuLine {...props} replay={null} />);
     fireEvent.click(screen.getByRole('button', { name: '停止本句' }));
     expect(props.onStopVoice).toHaveBeenCalledTimes(1);
   });
