@@ -156,7 +156,7 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             elif (not preview_pending and work_queue.empty()
                   and len(buffer) - preview_size >= int(sample_rate * channels * 2 * 2.5)
                   and speech_service.local_usable()):
-                if last_speech_at is None and not speech_service.pcm_has_speech(buffer[preview_size:]):
+                if last_speech_at is None and not speech_service.pcm_has_speech(bytes(buffer[preview_size:])):
                     preview_size = len(buffer)
                     continue
                 preview_pending = True
