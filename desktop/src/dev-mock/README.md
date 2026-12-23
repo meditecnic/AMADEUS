@@ -57,15 +57,6 @@ second of sound is answered with the next piece of a scripted line (Chinese, Eng
 the mic's second press hands over the rest. Each client has its own state, so one journey's download never reaches
 another.
 
-For the silent status fixture, open `http://localhost:1420/__mock/status`.
-Its controls render the same `PresenceIndicator`, stage matrix classes and
-`ThinkingMark` used by Workstation, including speaking, voicing, connecting,
-thinking and offline, in SG/β. This route and its entry
-are dev-only. It neither loads Workstation nor changes playback/network state,
-and proves presentation only, never real TTS/audio playback. The cloud pass can
-extend that shared presenter and keep this fixture as its preview consumer.
-No production fault switch or audio frame is added.
-
 The long fixture is generated deterministically in `workstation-fixture.ts`.
 It applies only to `workstation-long`; default streaming and M3 shift fixtures
 retain their data/timing. Connection lifecycle timers are separate from turn

@@ -9,10 +9,8 @@ export default async function globalSetup(config: FullConfig) {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage();
-    for (const path of ['/?scenario=memory', '/__mock/status']) {
-      await page.goto(baseURL + path);
-      await page.waitForLoadState('networkidle');
-    }
+    await page.goto(baseURL + '/?scenario=memory');
+    await page.waitForLoadState('networkidle');
   } finally {
     await browser.close();
   }

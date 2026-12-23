@@ -120,21 +120,6 @@ describe('dev mock REST contracts', () => {
     expect(server.listenerCount('upgrade')).toBe(0);
     close(); // Cleanup is safe on both closeBundle and HTTP close.
   });
-
-  it('serves the silent preview through the dev plugin and transforms its React entry', async () => {
-    const server = createServer();
-    const use = vi.fn();
-    const transformIndexHtml = vi.fn(async (_path, html) => html);
-    const plugin = devMockPlugin();
-    (plugin.configureServer as (server: unknown) => void)({ httpServer: server, middlewares: { use }, transformIndexHtml });
-    const response = { setHeader: vi.fn(), end: vi.fn() };
-    const next = vi.fn();
-    await use.mock.calls[0][0]({ url: '/__mock/status' }, response, next);
-    expect(transformIndexHtml).toHaveBeenCalledWith('/__mock/status', expect.stringContaining('/src/dev-mock/status-preview.tsx'));
-    expect(response.end).toHaveBeenCalledWith(expect.stringContaining('Silent status preview'));
-    expect(next).not.toHaveBeenCalled();
-    (plugin.closeBundle as () => void)();
-  });
 });
 
 describe('dev mock protocol', () => {
