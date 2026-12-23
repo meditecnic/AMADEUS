@@ -353,12 +353,13 @@ export function platePoint(theta: number, phi: number, radius: number, thetaFit:
   return { x: Math.sin(rad(phi)) * theta * k, y: Math.cos(rad(phi)) * theta * k };
 }
 
-/** Plate centre and radius inside a sheet, leaving the right lane to the reading surface. */
+/** Plate centre and radius inside a sheet, leaving the right lane to the reading surface and, in a short window,
+ * room under the plate for its lowest topic names and the legend. */
 export function plateGeometry(width: number, height: number): { cx: number; cy: number; radius: number } {
   return {
     cx: Math.round((width - 400) / 2 + 56),
     cy: Math.round(height / 2 + 22),
-    radius: Math.max(80, Math.min((width - 400) * 0.4, height * 0.375)),
+    radius: Math.max(80, Math.min((width - 400) * 0.4, height * 0.375, height / 2 - 112)),
   };
 }
 

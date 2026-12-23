@@ -519,6 +519,17 @@ test.describe('look and motion in the real browser', () => {
     }
   });
 
+  test('at the smallest window the app allows, the header still shows a short conversation title whole', async ({ page, app }) => {
+    await page.setViewportSize({ width: 1080, height: 640 });
+    await app.enter('drafting');
+    await page.getByRole('button', { name: '展开会话列表' }).first().click();
+    await app.session('图纸样张').click();
+    await expect(page.getByRole('button', { name: '图纸 2 张' })).toBeVisible();
+    const title = page.getByText('图纸样张', { exact: true });
+    await expect(title).toBeVisible();
+    expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
   for (const [width, height, shown] of [[1440, 900, true], [1366, 768, true], [1039, 700, false], [1200, 619, false]] as const) {
     test(`login at ${width}×${height}: the verse lines are ${shown ? 'shown' : 'hidden'}`, async ({ page, app }) => {
       await page.setViewportSize({ width, height });

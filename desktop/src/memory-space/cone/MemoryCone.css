@@ -41,7 +41,7 @@
 .m-display button[aria-pressed="true"] { background: rgba(var(--m-ink-rgb), .12); color: var(--m-ink); }
 .m-display button + button { border-left: 1px solid var(--m-line2); }
 
-.m-fallback { position: absolute; left: 44px; top: 124px; z-index: 5; display: flex; align-items: center; gap: 14px; margin: 0; padding: 7px 12px 8px;
+.m-fallback { position: absolute; left: 44px; top: 80px; z-index: 5; display: flex; align-items: center; gap: 14px; margin: 0; padding: 7px 12px 8px;
   border: 1px solid var(--m-line2); background: var(--m-paper); color: var(--m-ink2); font: 12px/1.4 var(--m-f-body); }
 .m-fallback button { padding: 3px 9px 4px; border: 1px solid var(--m-acc); color: var(--m-acc); font: 11px/1 var(--m-f-body); letter-spacing: .1em; }
 .m-fallback button:hover { background: rgba(var(--m-acc-rgb), .12); }

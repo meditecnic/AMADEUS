@@ -83,7 +83,10 @@
 .ws2 .ws2-md-table { border-collapse: collapse; min-width: 100%; font-family: var(--ws-sans); font-size: 12.5px; line-height: 1.5; color: var(--ws-ink-2); }
 .ws2 .ws2-md-table :is(th, td) { padding: 6px 14px 6px 0; text-align: left; vertical-align: top; border-bottom: 1px solid var(--ws-line); }
 .ws2 .ws2-md-table :is(th, td):first-child { padding-left: 2px; }
-.ws2 .ws2-md-table :is(th, td) { max-width: 26em; white-space: normal; min-width: 4em; }
+/* In a narrow column the table scrolls sideways. Left to wrap anywhere, Chinese headings and figures with a unit are
+ * squeezed to a character or two a line instead. */
+.ws2 .ws2-md-table :is(th, td) { max-width: 26em; white-space: normal; min-width: 4em; word-break: keep-all; overflow-wrap: break-word; }
+.ws2 .ws2-md-table thead th, .ws2 .ws2-md-table td[style*='right'] { white-space: nowrap; }
 .ws2 .ws2-md-table thead th { padding-top: 8px; font-weight: 400; font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-3); border-bottom-color: var(--sheet-edge); }
 .ws2 .ws2-md-table tbody th { font-weight: 500; color: var(--ws-ink); }
 .ws2 .ws2-md-table :is(th, td)[style*='right'] { text-align: right; }
