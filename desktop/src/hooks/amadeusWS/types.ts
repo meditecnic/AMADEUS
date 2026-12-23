@@ -40,7 +40,7 @@ export interface UseAmadeusWSParams {
   identityMode?: IdentityMode;
   /** Slice B: app-level self-mode call name (empty = unset); resent on every auth. */
   selfName?: string;
-  onAudioChunk?: (sentenceId: number, base64Data: string) => void;
+  onAudioChunk?: (sentenceId: number, base64Data: string, source?: { conversationId: string; turnId: string; ja?: string }) => void;
   onAudioDegraded?: (reason: string) => void;
   onSessionReady?: (details: {
     conversationMode?: 'draft' | 'history';
@@ -217,6 +217,7 @@ export interface UseAmadeusWSReturn {
    *  Unlike isThinking it stays true while sentences stream in. Optional so existing test doubles keep compiling. */
   isTurnActive?: boolean;
   isSynthesizing: boolean;
+  pendingSpeech?: { conversationId: string; turnId: string } | null;
   activeTool: string | null;
   /** What the lookup under way sends out: the search words, or the address of the page. */
   activeQuery: string | null;

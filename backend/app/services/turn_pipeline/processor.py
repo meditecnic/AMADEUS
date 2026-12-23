@@ -149,7 +149,7 @@ class TurnDelivery:
                     user_msg, turn_provider, turn_identity_mode, start_turn_deadline):
         from app.services.voice_cache import TurnAudioRecorder
 
-        turn_audio = TurnAudioRecorder(foreground=session.turn is None or not session.turn.hidden)
+        turn_audio = TurnAudioRecorder(foreground=session.turn is None or session.turn.audible)
         self.turn_audio = turn_audio
 
         async def emit_segment_event(event: dict):
@@ -168,7 +168,7 @@ class TurnDelivery:
             delivered = await send_queue.put((epoch, payload))
             if payload["type"] == "turn.completed":
                 self.completion_delivered = delivered is not False
-            if delivered is not False:
+            if delivered is not False or payload["type"] == "segment.audio_error":
                 turn_audio.on_event(event)
             elif payload["type"] in _TERMINAL_TYPES:
                 diagnostic_runtime.release_turn_observer(turn_id, session.revision)
@@ -226,7 +226,7 @@ class TurnDelivery:
             )
 
         async def synthesize_segment(text: str, emotion: str) -> bytes:
-            if session.turn is not None and session.turn.hidden:
+            if session.turn is not None and not session.turn.audible:
                 raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
             if not session.enable_tts:
                 raise TTSServiceError(AudioErrorCode.USER_DISABLED)
@@ -539,7 +539,7 @@ class TurnState:
         session, delivery = self.session, self.delivery
         if (delivery.turn_audio is not None and delivery.segment_pipeline is not None
                 and self.conversation_id is not None and self.assistant_message_id is not None
-                and (session.turn is None or not session.turn.hidden)):
+                and (session.turn is None or session.turn.visible_generation is not None)):
             staged_segments = delivery.turn_audio.complete_segments(
                 voice_stopped=bool(
                     delivery.segment_pipeline.voice_stopped

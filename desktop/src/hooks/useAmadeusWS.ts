@@ -161,6 +161,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     onRejected?: () => void;
     cancelled?: true;
   } | null>(null);
+  const speechRef = useRef<{ turn_id: string; generation: number; conversation_id: string } | null>(null);
+  const [pendingSpeech, setPendingSpeech] = useState<{ conversationId: string; turnId: string } | null>(null);
+  const clearSpeech = useCallback(() => {
+    speechRef.current = null;
+    setPendingSpeech(null);
+  }, []);
   const activeTurnIdRef = useRef<string>('');
   const tasksRef = useRef(new Map<string, {
     conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
@@ -379,6 +385,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
+    clearSpeech();
     voiceStoppedRef.current = false;
     audioDegradedV2Ref.current = null;
     keepUnsettled();
@@ -415,7 +422,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setActiveTool(null);
     setActiveNotice(null);
     if (!pendingWorldline) setMessages(settleStreaming);
-  }, [rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests]);
+  }, [clearSpeech, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests]);
 
   const connect = useCallback(() => {
     if (!canConnectRef.current) return;
@@ -533,6 +540,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         setConversationTurns(current);
       };
       const endTask = (turnId: string) => {
+        if (speechRef.current?.turn_id === turnId) clearSpeech();
         const task = tasksRef.current.get(turnId);
         tasksRef.current.delete(turnId);
         if (watchedTaskRef.current === turnId) {
@@ -815,6 +823,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'turn.accepted': {
+            if (!msg.repeated) clearSpeech();
             const settled = unsettledRef.current.shift();
             const elsewhere = settled?.onScreen === false ? settled.line : null;
             if (elsewhere) hideLine(elsewhere.id);
@@ -916,6 +925,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (pendingWorldlineSwitchRef.current) break;
             if (paramsRef.current.pendingConversation
               && confirmedConversationEpochRef.current !== paramsRef.current.pendingConversation.requestEpoch) break;
+            speechRef.current = msg;
+            setPendingSpeech(null);
             const task = tasksRef.current.get(msg.turn_id);
             if (task) task.started = true;
             watchedTaskRef.current = msg.turn_id;
@@ -963,12 +974,16 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'segment.audio':
             if (
-              msg.turn_id === activeTurnIdRef.current &&
-              msg.generation === activeGenerationRef.current &&
+              msg.turn_id === speechRef.current?.turn_id &&
+              msg.generation === speechRef.current.generation &&
+              msg.conversation_id === speechRef.current.conversation_id &&
               !voiceStoppedRef.current &&
               paramsRef.current.onAudioChunk && msg.data
             ) {
-              paramsRef.current.onAudioChunk(msg.segment_id, msg.data);
+              setPendingSpeech({ conversationId: msg.conversation_id, turnId: msg.turn_id });
+              paramsRef.current.onAudioChunk(msg.segment_id, msg.data, {
+                conversationId: msg.conversation_id, turnId: msg.turn_id, ja: msg.ja,
+              });
             }
             break;
 
@@ -1343,6 +1358,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
     ws.onclose = (event) => {
       if (wsRef.current !== ws) return;
+      clearSpeech();
       setSessionReady(false);
       clearConversationTurns();
       const isTerminalClose = event?.code === 4401 || event?.code === 4403 || event?.code === 4409;
@@ -1462,7 +1478,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     };
     };
     openSocket();
-  }, [disconnect, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, sendRuntimeFrame]);
+  }, [clearSpeech, disconnect, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, sendRuntimeFrame]);
 
   /** A deliberate reconnect (user action or a conversation change) starts a fresh set of attempts. */
   const reconnect = useCallback(() => {
@@ -1542,11 +1558,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   ), [messages, leavingHere]);
 
   const stopVoice = useCallback(() => {
+    clearSpeech();
     voiceStoppedRef.current = true;
     setIsSynthesizing(false);
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
     sendFrame(wsRef.current, { type: 'voice.stop' });
-  }, []);
+  }, [clearSpeech]);
 
   const cancelTurn = useCallback(() => {
     if (pendingSendRef.current) pendingSendRef.current.cancelled = true;
@@ -1563,6 +1580,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
+    clearSpeech();
     voiceStoppedRef.current = true;
     // Keep partial content, but end streaming immediately so the bubble
     // never stays live when the ACK is ignored.
@@ -1575,7 +1593,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
     sendFrame(wsRef.current, { type: 'turn.cancel' });
-  }, []);
+  }, [clearSpeech]);
 
   const updateConfig = useCallback((patch: Partial<Omit<UseAmadeusWSParams, 'onAudioChunk'>>) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
@@ -1805,6 +1823,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     activeTurnIdRef.current = '';
     activeGenerationRef.current = -1;
     activeConversationIdRef.current = null;
+    clearSpeech();
     voiceStoppedRef.current = true;
     clearConversationSwitchTimeout();
     pendingConversationSwitchRef.current = null;
@@ -1839,7 +1858,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       reasoning_effort: reasoningEffort ?? null,
     });
     return true;
-  }, []);
+  }, [clearSpeech]);
 
   // Connect on mount (or once enabled), disconnect on unmount. A workstation drawn ahead under the login terminal
   // stays disconnected until the login unlocks it.
@@ -1864,6 +1883,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     isThinking,
     isTurnActive,
     isSynthesizing,
+    pendingSpeech,
     activeTool,
     activeQuery,
     activeNotice,

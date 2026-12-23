@@ -26,6 +26,7 @@ const heldFiles = (line: WithFiles) => (
   line.attachments?.filter((item) => item.available !== false).map((item) => item.id ?? '') ?? []
 );
 export interface ReplayStatus {
+  conversationId?: string;
   messageId: string;
   phase: 'loading' | 'playing';
   source?: 'original' | 'synthesized';

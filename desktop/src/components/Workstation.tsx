@@ -225,7 +225,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     cancelTurn: () => undefined,
     invalidatePendingRuntime: () => undefined,
     stopAllPlayback: () => undefined,
-    stopPlayerOnly: () => undefined,
     cancelPendingScroll: () => undefined,
     clearLocalSend: () => undefined,
     onDraftConversationDeleted: () => undefined,
@@ -267,7 +266,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     code: string;
   } | null>(null);
   const [menuSection, setMenuSection] = useState<MenuSection>('worldline');
-  const turnBusyRef = useRef({ turnActive: false, isSynthesizing: false });
   const playback = useWorkstationPlayback({
     locked,
     relocating,
@@ -275,7 +273,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     sessionId,
     assetPackRevision,
     activeConversationIdRef,
-    turnBusyRef,
     flagIfRelocating,
     pushMessageNotice,
   });
@@ -455,6 +452,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     isThinking,
     isTurnActive,
     isSynthesizing,
+    pendingSpeech,
     activeTool,
     activeQuery,
     activeNotice,
@@ -643,7 +641,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // Test doubles that only report isThinking still lock through it.
   wsBridgeRef.current = { reconnect, setRuntime, clearConversationEntryErrors };
   const turnActive = Boolean(isTurnActive || isThinking);
-  turnBusyRef.current = { turnActive, isSynthesizing };
 
   useEffect(() => {
     if (previousWorldlineRef.current === worldline) return;
@@ -718,8 +715,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     resetToDraft,
     hydrateMessageIds,
     invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
+    speakingConversationId: playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId,
     stopAllPlayback: playback.stopAllPlayback,
-    stopPlayerOnly: playback.stopPlayerOnly,
     cancelPendingScroll: () => transcriptRef.current?.cancelPendingScroll(),
     clearLocalSend: () => transcriptRef.current?.clearLocalSend(),
     onDraftConversationDeleted: (deletedScope, wasActive) => {
@@ -1119,6 +1116,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           replayStatus={playback.replayStatus}
           isPlaying={playback.isPlaying}
           speakingId={playback.speakingId}
+          speakingSource={playback.speakingSource ?? (pendingSpeech?.conversationId !== activeConversationId ? pendingSpeech : null)}
           onRegenerate={!submitBlocked && regenerate ? (message) => {
             if (!message.dbId) return;
             playback.stopAllPlayback();
@@ -1131,7 +1129,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             if (sendChat('接着说')) transcriptRef.current?.scrollToLatest();
             else pushMessageNotice({ kind: 'error', text: '现在发不出去，请稍后再试。' });
           } : undefined}
-          onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
+          onReplay={(targetMsg) => { stopVoice(); void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}
           onTruncateRequest={truncate.request}
@@ -1209,7 +1207,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           stopMode={stopMode}
           isPlaying={playback.isPlaying}
           hasActiveOrPendingPlayback={playback.hasActiveOrPendingPlayback}
-          stopPlayerOnly={playback.stopPlayerOnly}
+          stopPlayerOnly={playback.stopAllPlayback}
           stopVoice={stopVoice}
           playSendSfx={() => playback.playSfx('send')}
           canSendChat={canSendChat}

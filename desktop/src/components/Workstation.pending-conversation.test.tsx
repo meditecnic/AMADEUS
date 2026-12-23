@@ -1237,7 +1237,7 @@ it('a self first line whose transport closes after confirmation waits on screen 
   expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
 });
 
-it('dispatch67 item 2: history entry still stops playback when its HTTP response stages the target', async () => {
+it('history entry keeps playback when its HTTP response stages the target', async () => {
   rows = [newRow, oldRow];
   playback.playing = true;
   await startOld(false);
@@ -1246,18 +1246,18 @@ it('dispatch67 item 2: history entry still stops playback when its HTTP response
   heldHistory.set('new', new Promise<void>(resolve => { release = resolve; }));
   vi.mocked(audioPlayer.stopAll).mockClear();
   await clickHistory('new');
-  expect(audioPlayer.stopAll).toHaveBeenCalledTimes(1); // Initial history selection.
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
   vi.mocked(audioPlayer.stopAll).mockClear();
 
   await act(async () => release());
   await flush(100);
-  expect(audioPlayer.stopAll).toHaveBeenCalledTimes(1); // enterConversation still stops on ordinary entry.
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
   expect(active()).toBe('new');
   expect(targetSwitches()).toHaveLength(1);
   expect(screen.getByText('旧对话内容')).toBeInTheDocument(); // No ACK yet.
 });
 
-it('dispatch67 item 2: the self new-conversation button still stops playback before confirmation', async () => {
+it('the self new-conversation button keeps playback before confirmation', async () => {
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1267,7 +1267,7 @@ it('dispatch67 item 2: the self new-conversation button still stops playback bef
   vi.mocked(audioPlayer.stopAll).mockClear();
   fireEvent.click(newButton());
   await flush(300);
-  expect(audioPlayer.stopAll).toHaveBeenCalledTimes(1);
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
   expect(active()).toBe('new');
   expect(targetSwitches()).toHaveLength(1);
   expect(screen.getByLabelText('输入消息')).toBeDisabled();
@@ -1671,4 +1671,26 @@ it('recovers from conversation switch timeout without busy deadlock', async () =
   expect(realignedSocket.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
 
   await verifyActionableAfterSwitchFailure(onWorldlineChange);
+});
+
+it('stops the voice of A from B even between two sentences', async () => {
+  rows = [oldRow, newRow];
+  await startOld(false);
+  sendText('说两句');
+  const turn = { conversation_id: 'old', turn_id: 'reply', generation: 2 };
+  const audio = { type: 'segment.audio', ...turn, segment_id: 0, ja: 'まだ。', data: 'YWJj' };
+  playback.playing = true;
+  vi.mocked(audioPlayer.playBase64).mockClear();
+  act(() => {
+    latest().emit({ type: 'turn.started', ...turn });
+    latest().emit(audio);
+  });
+  await clickHistory('new');
+  expect(screen.getByText('其他会话正在说话')).toBeInTheDocument();
+  playback.playing = false;
+  act(() => vi.mocked(audioPlayer.playBase64).mock.calls[0][2]?.());
+  fireEvent.click(screen.getByRole('button', { name: '停止本句' }));
+  expect(sentTypes(latest())).toContain('voice.stop');
+  act(() => latest().emit({ ...audio, segment_id: 1 }));
+  expect(audioPlayer.playBase64).toHaveBeenCalledOnce();
 });

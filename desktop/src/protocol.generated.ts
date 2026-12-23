@@ -318,6 +318,7 @@ export interface ChatSegmentReady {
 
 export interface ChatSegmentAudio {
   type: 'segment.audio';
+  ja?: string;
   conversation_id: string;
   turn_id: string;
   generation: number;

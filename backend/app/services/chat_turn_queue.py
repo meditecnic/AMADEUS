@@ -115,6 +115,14 @@ class ChatTurn:
         current = self.queue.view.current
         return current.generation != self.visible_generation or current.owner != self.owner
 
+    @property
+    def audible(self) -> bool:
+        return (
+            self.queue is not None and self.visible_generation is not None
+            and self.queue.owner == self.owner and self.queue.view.worldline == self.worldline
+            and not self.voice_stopped and not self.cancelled
+        )
+
     async def put(self, message: tuple[int, dict]) -> bool:
         _, frame = message
         if self.replacement and frame["type"].startswith("segment."):
@@ -122,7 +130,9 @@ class ChatTurn:
         terminal = frame["type"] in TERMINAL_TYPES
         if terminal and (self.ended or self.ending is not None or frame["type"] == "turn.cancelled"):
             return False
-        if self.hidden or getattr(self.outbox, "closed", False):
+        if getattr(self.outbox, "closed", False) or (
+            self.hidden and not (frame["type"] == "segment.audio" and self.audible)
+        ):
             return False
         if frame["type"] not in ("segment.audio", "turn.completed"):
             self.outbox.put_nowait((*message, self, None))
@@ -337,6 +347,7 @@ class ChatTurnQueue:
         preview = voice_previews.take(view.session_id, voice_preview_id) if voice_preview_id else None
         if preview is not None and preview.worldline == worldline:
             turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
+        await self.stop_speech(except_conversation=conversation_id)
         return self.register(turn)
 
     async def settled_elsewhere(self, send_id: str, owner: str) -> bool:
@@ -421,14 +432,22 @@ class ChatTurnQueue:
                 self.remove(turn)
         return True
 
-    async def hide_lost(self, generation: int) -> None:
+    async def stop_speech(self, *, lost_only: bool = False, except_conversation: str | None = None) -> None:
+        for turn in self.turns():
+            if turn.conversation_id == except_conversation:
+                continue
+            if turn.ended or turn.visible_generation is None or turn.voice_stopped or (lost_only and turn.audible):
+                continue
+            turn.voice_stopped = True
+            if turn.state is not None:
+                await turn.state.stop_voice()
 
+    async def hide_lost(self, generation: int) -> None:
+        await self.stop_speech(lost_only=True)
         for turn in self.turns():
             if (turn.visible_generation == generation and turn.hidden and turn.task is not None
                     and not turn.ended):
                 self.publish(turn)
-                if turn.state is not None:
-                    await turn.state.stop_voice()
 
     async def snapshot(self, turn: ChatTurn, record: ConversationRecord) -> SessionState:
         from app.services.turn_pipeline.session_state import render_system_prompt, turn_state

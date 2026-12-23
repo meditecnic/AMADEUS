@@ -624,7 +624,30 @@ def test_runtime_scope_guard_rejects_mismatched_conversation_and_worldline(chat)
         assert ok_draft["model"] == runtime(ws, worldline=BETA, conversation_id=None)[1] == "deepseek-v4-pro"
 
 
-def test_background_saves_reply_and_followups_without_audio(chat):
+@pytest.mark.parametrize("action", ["voice.stop", "chat.send"])
+def test_interrupt_speech_from_another_conversation(chat, action):
+    client, owner, provider, voice, *_ = chat
+    a, b = conv(client, owner), conv(client, owner)
+    gate = provider.gate("第一問")
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, a, tts=True)
+        turn = submit(ws, "第一問")
+        assert gate.started.wait(5)
+        select(ws, b)
+        if action == "voice.stop":
+            ws.send_json({"type": action})
+            receive(ws, "status", state="voice_stopped")
+        else:
+            submit(ws, "第二問", queued=True)
+        gate.finish.set()
+        frames = receive(ws, "turn.history_saved", conversation_id=a, turn_id=turn["turn_id"])
+        assert not any(f["type"] == "segment.audio" and f["conversation_id"] == a for f in frames)
+        assert history(client, owner, a)[-1]["content"].endswith(REPLY)
+        if action == "voice.stop":
+            voice.assert_not_awaited()
+
+
+def test_switch_preserves_speech_cache_and_followups(chat):
     client, owner, provider, voice, title, extraction = chat
     a, b = conv(client, owner), conv(client, owner)
     gate = provider.gate("第一問")
@@ -635,14 +658,15 @@ def test_background_saves_reply_and_followups_without_audio(chat):
         select(ws, b)
         gate.finish.set()
         frames = receive(ws, "turn.history_saved", conversation_id=a, turn_id=turn["turn_id"])
-        assert not any(frame["type"] == "segment.audio" for frame in frames)
+        assert any(frame["type"] == "segment.audio" and frame["conversation_id"] == a for frame in frames)
+        assert not any(frame["type"] == "segment.ready" for frame in frames)
         receive(ws, "conversation.turn_state", conversation_id=a, running=False)
         rows = history(client, owner, a)
         assert [row["role"] for row in rows] == ["user", "assistant"]
         assert rows[-1]["content"].endswith(REPLY)
         assert rows[-1]["turn_id"] == turn["turn_id"] and rows[-1]["id"] > rows[0]["id"]
-        voice.assert_not_awaited()
-        assert not (voice_cache.voice_cache_root() / a).exists()
+        voice.assert_awaited()
+        assert list(voice_cache.message_cache_dir(a, rows[-1]["id"]).glob("*.wav"))
         assert extraction.await_args.kwargs["conversation_id"] == a
         assert title.call_args.args[:3] == (a, owner, SG)
 
