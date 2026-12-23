@@ -113,7 +113,7 @@ def renderer_messages(case):
 
     return [
         {"role": "system", "content": JAPANESE_RENDERER_SYSTEM_PROMPT},
-        *build_japanese_renderer_history(case["draft"], strict=False,
+        *build_japanese_renderer_history(case["draft"],
                                          register="polite" if case["identity"] == "self" else "plain",
                                          partial=case["id"] == "H02"),
     ]

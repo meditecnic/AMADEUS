@@ -570,7 +570,7 @@ def mock_persona(monkeypatch):
 async def test_simulation_rewrites_one_drift_without_poisoning_later_turns(cards, mock_persona):
     chinese = "你不用一个人扛着，你可以放心。"
     japanese = "今日はここにいようか？"
-    runtime, sent = await mock_persona([japanese, f"[EMO:neutral] {chinese}", japanese, "", japanese])
+    runtime, sent = await mock_persona([japanese, f"[EMO:neutral] {chinese}", japanese, "", "", japanese])
     result = await ev.run_simulation(args_for("simulate"), runtime, {"label": "A", "thinking": "high"}, cards[:1])
     assert result["stop_reason"] is None
     row, = result["rows"]
@@ -599,15 +599,12 @@ async def test_simulation_rewrites_one_drift_without_poisoning_later_turns(cards
 
 
 @pytest.mark.asyncio
-async def test_sim_max_request_floor_and_product_history_filter(cards, mock_persona):
+async def test_sim_max_request_floor(cards, mock_persona):
     runtime, sent = await mock_persona(["その依頼には応じられない。"], max_output_tokens=2048)
     session = await runtime.session("steins_gate", "self", {"now": cards[0]["now"]})
-    poison = "你说的话让我很为难。"
-    session.append_message({"role": "assistant", "content": poison})
     result = await runtime.reply(session, "😔", "max")
     packet, = sent["primary"]
     assert packet["max_tokens"] >= 16384 and packet["reasoning_effort"] == "max"
-    assert poison not in str(packet["messages"]) and result["filtered_history_messages"] == 1
     assert result["refusal"]
 
 

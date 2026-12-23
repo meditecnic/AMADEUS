@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 
 from pipeline_patch import patch_pipeline, pipeline_patch
-from app.domain.language_publication import is_ui_publishable_segment
+from app.domain.language_publication import has_foreign_wording
 from app.domain.segments import AudioErrorCode, prepare_tts_text
 from app.routers import chat_ws
 from app.services import tts_queue
@@ -97,7 +97,7 @@ async def _run_turn(outputs: list[str]) -> tuple[_ScriptedProvider, str, list[st
     + ("ここで`设置`を選んでね。", "これは（ValueError）というエラーです。"),
 )
 def test_a_published_line_is_never_refused_by_tts_for_its_language(line):
-    published = is_ui_publishable_segment(line)
+    published = not has_foreign_wording(line)
     speakable = prepare_tts_text(line).error is not AudioErrorCode.INVALID_LANGUAGE
     assert published == speakable, (line, published, speakable)
 
@@ -106,7 +106,7 @@ def test_a_published_line_is_never_refused_by_tts_for_its_language(line):
     "line", JAPANESE_WITH_SHARED_HAN + JAPANESE_VARIANT_KANJI + JAPANESE_NAME_AND_JIS_KANJI
 )
 def test_japanese_with_shared_han_is_published_and_spoken(line):
-    assert is_ui_publishable_segment(line)
+    assert not has_foreign_wording(line)
     assert prepare_tts_text(line).error is None
 
 
@@ -239,7 +239,7 @@ REVIEWED_REPLIES = [
     _turn("答えは次の通りです。\n```\n東京駅\n```\nここで降りてね。", spoken="答えは次の通りです。東京駅ここで降りてね。"),
     _turn("```\nABC123\n```\nこれが合言葉です。", spoken="ABC123これが合言葉です。"),
     _turn("ここで`设置`を選んでね。"),
-    _turn("これは`ValueError`というエラーです。", spoken="", errors=("invalid_language",)),
+    _turn("これは`ValueError`というエラーです。", spoken=""),
     _turn("ここで「设置」を選んでね。"),
     _turn("森鷗外の作品です。"),
     _turn("カップ麵を食べた。"),
@@ -262,10 +262,12 @@ REVIEWED_REPLIES = [
     _turn("2. [設定]を選びます。"),
     _turn("*保存しないで*ください。", spoken="保存しないでください。"),
     _turn("これは「危険！（火気厳禁）」です。"),
-    _turn("ご案内します。*保存しないで*。次へ進もう。", screen="ご案内します。次へ進もう。"),
+    _turn("ご案内します。*保存しないで*。次へ進もう。", spoken="ご案内します。保存しないで。次へ進もう。"),
     _turn("（明日までに）提出してね。"),
-    _turn("ここで止めて。（保存しないで！）次に進んで。", screen="ここで止めて。次に進んで。"),
-    _turn("（今日は休みです。）", screen=_RECOVERY),
+    _turn("ここで止めて。（保存しないで！）次に進んで。"),
+    _turn("（今日は休みです。）"),
+    _turn("（ため息）違うわよ。（目を逸らす）", spoken="違うわよ。（目を逸らす）"),
+    _turn("（ため息）", screen=_RECOVERY),
     _turn("答えは \\(x^2\\) です。", spoken="答えは です。"),
     _turn("答えは \\[\\frac{1}{2}\\] です。", spoken="答えは です。"),
     _turn("1. 牛乳\n2. 卵\n3. 砂糖"),

@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from app import models
 from app.db import get_db
+from app.domain.language_publication import is_neutral_data_fragment
 from app.domain.segments import (
     AudioErrorCode,
     IncrementalJapaneseSegmenter,
@@ -12,12 +13,8 @@ from app.domain.segments import (
     SegmentPipeline,
     TransientSegmentError,
     TurnIdentity,
-    is_ignorable_non_speech_segment,
-    is_unspoken_formula,
     prepare_tts_text,
-    should_hard_reject_tts_source,
 )
-from app.security.guard import contains_leak
 from app.services import sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
@@ -30,12 +27,6 @@ from app.services.search import search_service
 from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surface
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
 from app.services.turn_pipeline.generation import get_clean_text_stream
-from app.services.turn_pipeline.language_gate import (
-    _EMPTY_TURN_FALLBACK,
-    _LEAK_FALLBACK,
-    _RECOVERY_FALLBACKS,
-    _is_publishable_japanese,
-)
 from app.services.turn_pipeline.lifecycle import TurnLifecycle
 from app.services.turn_pipeline.log import logger
 from app.services.turn_pipeline.requests import TurnRequests
@@ -54,6 +45,8 @@ from app.services.turn_pipeline.translation import (
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
 TURN_TIMEOUT_SECONDS = 300.0
+
+_NO_REPLY_JA = "ごめん。応答を正しく生成できなかった。もう一度試して。"
 
 
 async def _previous_user_interaction(session: SessionState, before_id=None) -> datetime | None:
@@ -203,20 +196,14 @@ class TurnDelivery:
             )
 
         async def synthesize_segment(text: str, emotion: str) -> bytes:
-            from app.domain.language_publication import is_neutral_data_fragment
-
-            if should_hard_reject_tts_source(text):
-                raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
             if session.turn is not None and session.turn.hidden:
                 raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
             if not session.enable_tts:
                 raise TTSServiceError(AudioErrorCode.USER_DISABLED)
             prepared = prepare_tts_text(text)
+            if prepared.error is AudioErrorCode.INVALID_LANGUAGE:
+                raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
             if prepared.error is not None:
-                if prepared.error is AudioErrorCode.INVALID_LANGUAGE and (
-                    is_neutral_data_fragment(text) or is_unspoken_formula(text)
-                ):
-                    raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
                 raise TTSServiceError(prepared.error)
             try:
                 speech_kwargs = (
@@ -258,107 +245,54 @@ class TurnDelivery:
 
         self.pending_neutral_tts.clear()
 
-    def _flush_neutral_prefix(self, speech_text: str) -> str:
-        if not self.pending_neutral_tts:
-            return speech_text
-        prefix = "".join(self.pending_neutral_tts)
-        self.pending_neutral_tts.clear()
-        return prefix + speech_text
-
     async def submit_text_delta(self, delta: str, emotion: str):
         if self.streaming_splitter is not None:
             self._submit(self.streaming_splitter.feed(delta, emotion=emotion), emotion)
 
     def _submit(self, segments, emotion):
-        from app.domain.language_publication import is_neutral_data_fragment
-
-        pipeline = self.segment_pipeline
-        if pipeline is None:
-            return
         for segment in segments:
-            delivered = segment
-            if is_ignorable_non_speech_segment(segment.text):
+            error = prepare_tts_text(segment.text).error
+            if error in {AudioErrorCode.EMPTY_TEXT, AudioErrorCode.ACTION_ONLY}:
                 continue
-            if contains_leak(segment.text):
-                delivered = Segment(
-                    segment.id,
-                    _LEAK_FALLBACK,
-                    "neutral",
-                )
+            text = segment.text
+            if error is not AudioErrorCode.INVALID_LANGUAGE:
+                text = "".join(self.pending_neutral_tts) + text
                 self.pending_neutral_tts.clear()
-            elif should_hard_reject_tts_source(segment.text):
-                while self.pending_neutral_tts:
-                    label = Segment(
-                        len(self.streamed_segments), self.pending_neutral_tts.pop(0), emotion
-                    )
-                    self.streamed_segments.append(label)
-                    pipeline.submit(label)
+            elif is_neutral_data_fragment(text):
+                # A bare name or code is read together with the sentence after it.
+                self.pending_neutral_tts.append(text)
+                continue
             else:
-                prepared = prepare_tts_text(segment.text)
-                if prepared.error is not None:
-                    if prepared.error in {
-                        AudioErrorCode.EMPTY_TEXT,
-                        AudioErrorCode.ACTION_ONLY,
-                    }:
-                        continue
-                    if (
-                        prepared.error is AudioErrorCode.INVALID_LANGUAGE
-                        and is_neutral_data_fragment(segment.text)
-                    ):
-                        self.pending_neutral_tts.append(segment.text)
-                        continue
-                    if (
-                        prepared.error is AudioErrorCode.INVALID_LANGUAGE
-                        and not _is_publishable_japanese(segment.text)
-                    ):
-                        continue
-                merged = self._flush_neutral_prefix(delivered.text)
-                if merged != delivered.text:
-                    delivered = Segment(
-                        delivered.id, merged, delivered.emotion
-                    )
-            delivered = Segment(
-                len(self.streamed_segments),
-                delivered.text,
-                delivered.emotion,
-            )
-            self.streamed_segments.append(delivered)
-            pipeline.submit(delivered)
+                self._deliver_labels(emotion)
+            self._deliver(text, segment.emotion)
 
-    async def finish(self, session, final_emotion):
+    def _deliver(self, text, emotion):
+        assert self.segment_pipeline is not None
+        segment = Segment(len(self.streamed_segments), text, emotion)
+        self.streamed_segments.append(segment)
+        self.segment_pipeline.submit(segment)
+
+    def _deliver_labels(self, emotion):
+        while self.pending_neutral_tts:
+            self._deliver(self.pending_neutral_tts.pop(0), emotion)
+
+    async def finish(self, session, final_emotion, *, answered: bool):
         assert self.segment_pipeline is not None and self.streaming_splitter is not None
         self._submit(self.streaming_splitter.finish(), final_emotion)
-        while self.pending_neutral_tts:
-            label = self.pending_neutral_tts.pop(0)
-            tail = Segment(len(self.streamed_segments), label, final_emotion)
-            self.streamed_segments.append(tail)
-            self.segment_pipeline.submit(tail)
+        self._deliver_labels(final_emotion)
         if not self.streamed_segments and session.turn and session.turn.replacement:
             session.turn.reason = "failed"
             await self.segment_pipeline.cancel(reason=None)
             return
-        if not self.streamed_segments:
-            recovery = _EMPTY_TURN_FALLBACK
-            recovery_emotion = "disappointed"
-            recovery_segment = Segment(0, recovery, recovery_emotion)
-            self.streamed_segments.append(recovery_segment)
-            self.segment_pipeline.submit(recovery_segment)
-            self.used_recovery_fallback = True
-            print(
-                f"[Recovery] empty turn forced recovery segment "
-                f"(len={len(recovery)})",
-                flush=True,
-            )
+        if not answered or not self.streamed_segments:
+            self.used_recovery_fallback = not self.streamed_segments
+            self._deliver(_NO_REPLY_JA, "disappointed")
+            print("[Recovery] nothing to show, said so instead", flush=True)
         self.segment_count = len(self.streamed_segments)
         await self.segment_pipeline.finish(segment_count=self.segment_count, emit_completed=False)
         self.full_ja_text = "".join(segment.text for segment in self.streamed_segments)
-        if all(segment.text in _RECOVERY_FALLBACKS for segment in self.streamed_segments):
-            self.used_recovery_fallback = True
         self.history_translation = self.segment_pipeline.translation_text
         self.needs_translation_repair = self.segment_pipeline.has_translation_errors
-
-        if self.full_ja_text.strip() in _RECOVERY_FALLBACKS:
-            self.used_recovery_fallback = True
 
         self.history_content = f"[EMO:{final_emotion}] {self.full_ja_text}" if self.full_ja_text.strip() else self.full_ja_text
 
@@ -748,7 +682,7 @@ async def processor_loop(
             session.turn.reason = "failed"
             return
         _update_emotion(session, final_emotion, emo_tag_found)
-        await turn.delivery.finish(session, final_emotion)
+        await turn.delivery.finish(session, final_emotion, answered=requests.answered)
         lifecycle.stop_deadline()
         if session.turn and session.turn.replacement:
             from app.services.erasure_runs import commit_replacement

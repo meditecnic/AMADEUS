@@ -118,6 +118,7 @@ class TurnRequests:
             self.called.extend(await self.run_calls(message["tool_calls"]))
             rounds += 1
             await self.send_status()
+        self.answered = bool(text.strip())
         return said, emotion, tagged
 
     async def ask(self, emotion, closing):

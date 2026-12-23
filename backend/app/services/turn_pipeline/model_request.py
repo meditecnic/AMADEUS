@@ -80,7 +80,7 @@ def turn_tail_message(session, history: list, tools: list | None = None) -> dict
 
 
 async def fit_request(
-    session, history: list, source_history: list, memory_summary: str, tools: list | None, attempt: int,
+    session, history: list, memory_summary: str, tools: list | None, attempt: int,
     *, provider, snapshot: ProviderSnapshot | None,
 ) -> tuple[str, list]:
     """The system prompt and the messages of this attempt, oldest turns dropped until they fit."""
@@ -116,8 +116,7 @@ async def fit_request(
     record = getattr(session, "turn_execution", None)
     if record is not None:
         stored_old, _ = split_current_turn(session.history)
-        source_old, _ = split_current_turn(source_history)
-        dropped += max(0, len(stored_old) - len(source_old))
+        dropped += max(0, len(stored_old) - len(old))
         record.dropped_history_messages = max(record.dropped_history_messages, dropped)
     total = request_envelope_tokens(messages, prompt, memory_summary, builder)
     logger.info("[RequestBudget] session=%s dropped=%d tokens=%d budget=%d source=%s",
