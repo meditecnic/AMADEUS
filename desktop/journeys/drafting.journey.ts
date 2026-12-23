@@ -1,5 +1,5 @@
 import { writeFileSync } from 'node:fs';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './support/fixtures';
 
 /*
@@ -399,5 +399,23 @@ test.describe('drafting', () => {
     await mic.click();
     await expect(field).toHaveValue(`${draft}帮我查一下最近关于时间晶体的报道`);
     expect(await field.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+  });
+
+  test('at 1920 wide on 150% scaling a sheet\'s table keeps headings and figures on one line and scrolls to the rest', async ({ page, app }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await app.enter('drafting');
+    await app.session('图纸样张').click();
+    const table = page.getByRole('table', { name: '四台候选显示器对比' });
+    const lines = (cell: Locator) => cell.evaluate((el) => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size;
+    });
+    for (const name of ['刷新率', '功耗（实测）', '参考价']) expect(await lines(table.getByRole('columnheader', { name }))).toBe(1);
+    expect(await lines(table.getByRole('cell', { name: '170 Hz' }))).toBe(1);
+    const last = table.getByRole('columnheader', { name: '参考价' });
+    await last.scrollIntoViewIfNeeded();
+    // a scrolled cell can land a fraction of a pixel past the edge
+    await expect(last).toBeInViewport({ ratio: 0.98 });
   });
 });
