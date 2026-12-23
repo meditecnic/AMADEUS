@@ -504,6 +504,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const voiceScope: VoiceScope = {
       sessionId,
       worldline,
+      setupBlocked: overlayBlocked || typingBlocked,
       draftKey: draft.draftScopeKey,
       onText: (text, previewId, spokenIn) => {
         if (previewId) draft.voicePreviewsRef.current.set(spokenIn, previewId);

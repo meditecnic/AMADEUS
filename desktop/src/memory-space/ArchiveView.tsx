@@ -950,22 +950,22 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                     <p>
                       {deleteFlow.shown.kind === 'diary'
                         ? '正文会永久删除，无法撤销；她从下一轮起不会再想起这件事，也不会为这段对话重新写一篇。'
-                        : '删除由后端执行内容清除，没有撤销。'}
+                        : '删除后无法撤销。'}
                     </p>
                     <p>{BACKUP_RESIDUE_NOTE}</p>
-                    <button
-                      type="button"
-                      data-testid={deleteFlow.leaving ? undefined : 'archive-delete-confirm-button'}
-                      onClick={() => module.dispatch({ type: 'confirm-delete' })}
-                    >
-                      确认删除
-                    </button>
                     <button
                       type="button"
                       data-testid={deleteFlow.leaving ? undefined : 'archive-delete-cancel'}
                       onClick={() => module.dispatch({ type: 'cancel-delete' })}
                     >
                       取消
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={deleteFlow.leaving ? undefined : 'archive-delete-confirm-button'}
+                      onClick={() => module.dispatch({ type: 'confirm-delete' })}
+                    >
+                      删除
                     </button>
                   </>
                 ) : null}

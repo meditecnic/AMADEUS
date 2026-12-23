@@ -513,7 +513,7 @@ describe('Workstation S4-DS dark-only chrome', () => {
 
     state = socket('ERROR', { attempt: 5, max: 5, exhausted: true }, lines);
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(await screen.findByText('自动重连没有成功。')).toBeInTheDocument();
+    expect(await screen.findByText('自动重连没有成功，请重新打开 AMADEUS。')).toBeInTheDocument();
     expect(screen.getByText('未连接 · 重连失败')).toBeInTheDocument();
     const before = wsSpies.reconnect.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
@@ -522,7 +522,7 @@ describe('Workstation S4-DS dark-only chrome', () => {
     // With nothing in the log yet, the empty card carries the same state and the same way out.
     state = socket('ERROR', { attempt: 5, max: 5, exhausted: true }, []);
     view.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    expect(await screen.findByText('自动重连 5 次都没有接通。请确认后端服务已启动，再重新连接。')).toBeInTheDocument();
+    expect(await screen.findByText('自动重连 5 次都没有接通，请重新打开 AMADEUS。')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: '暂时无法接通' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重新连接' })).toBeInTheDocument();
   });

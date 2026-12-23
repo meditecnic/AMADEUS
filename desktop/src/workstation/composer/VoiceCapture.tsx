@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Tip } from '../Tip';
 import { refreshCapabilities, type CapabilityHint } from '../capabilities';
 import { useReducedMotion } from '../../design-system/useReducedMotion';
@@ -15,6 +15,7 @@ export interface VoiceScope {
   draftKey: string;
   /** A line goes to the draft it was spoken in, which may no longer be the one on screen. */
   onText: (text: string, previewId: string | null, draftKey: string) => void;
+  setupBlocked?: boolean;
   beforeListen?: () => void;
   capability?: CapabilityHint;
 }
@@ -182,24 +183,45 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
     });
   };
 
+  const setupVersion = useRef(0);
+  const closeSetup = useCallback(() => {
+    setupVersion.current += 1;
+    setSetup(null);
+    setNotice(null);
+  }, []);
+  const setupBlocked = scope?.setupBlocked;
+  useEffect(() => {
+    if (!setup) return;
+    if (setupBlocked) { closeSetup(); return; }
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      event.preventDefault();
+      closeSetup();
+    };
+    window.addEventListener('keydown', dismiss);
+    return () => window.removeEventListener('keydown', dismiss);
+  }, [setup, setupBlocked, closeSetup]);
+
   const download = async () => {
     if (!transcriber) return;
+    const version = setupVersion.current;
     try {
       const next = await transcriber.download();
-      if (next) setSetup(next);
+      if (next && version === setupVersion.current) setSetup(next);
       refreshCapabilities();
     } catch (err) {
-      if (err instanceof VoiceSettingsError) { setSetup(null); setNotice(err.message); }
+      if (version === setupVersion.current && err instanceof VoiceSettingsError) { setSetup(null); setNotice(err.message); }
     }
   };
   const setFallback = async (enabled: boolean) => {
     if (!transcriber) return;
+    const version = setupVersion.current;
     try {
       const next = await transcriber.setFallback(enabled);
-      if (next) setSetup(next);
+      if (next && version === setupVersion.current) setSetup(next);
       refreshCapabilities();
     } catch (err) {
-      if (err instanceof VoiceSettingsError) { setSetup(null); setNotice(err.message); }
+      if (version === setupVersion.current && err instanceof VoiceSettingsError) { setSetup(null); setNotice(err.message); }
     }
   };
 
@@ -219,7 +241,7 @@ export function useVoiceCapture(transcriber: Transcriber | null, scope: VoiceSco
   return {
     phase, words, seconds, handed, attach, land, start, finish,
     setup, notice, download, setFallback,
-    closeSetup: () => { setSetup(null); setNotice(null); },
+    closeSetup,
     dismissNotice: () => setNotice(null),
     available: Boolean(transcriber && scope),
     capability: scope?.capability ?? null,
