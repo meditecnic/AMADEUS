@@ -363,7 +363,7 @@ let modelHandler: (() => Promise<Response> | Response) | null;
 let openaiConfigured = false;
 let listHandler: ((url: string) => Promise<Response> | Response) | null;
 let postCount: number;
-let voiceInputHandler: (method: string, url: string, body?: Record<string, unknown>) => Response;
+let voiceInputHandler: (method: string, url: string, body?: Record<string, unknown>) => Response | Promise<Response>;
 
 const voiceSettings = (model: Record<string, unknown> = {}, fallback: Record<string, unknown> = {}) => ({
   local_model: {
@@ -2284,6 +2284,43 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     expect(chat.sent.filter((f) => f.type === 'turn.cancel')).toHaveLength(cancelsBefore + 1);
     expect(voiceSockets()).toHaveLength(1);
     expect(mic()).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it.each(['Escape', 'settings', 'disconnect'])('dismisses voice setup on %s', async (action) => {
+    voiceInputHandler = () => json(voiceSettings({ state: 'absent' }));
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    const dialog = screen.getByRole('dialog', { name: '语音识别设置' });
+    if (action === 'Escape') {
+      fireEvent.keyDown(window, { key: 'Escape', isComposing: true });
+      expect(dialog).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: 'Escape' });
+    } else if (action === 'settings') {
+      fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
+    } else {
+      act(() => latest().close(1006));
+    }
+    await flush(50);
+    expect(dialog).not.toBeInTheDocument();
+    expect(microphone.asked).toBe(0);
+  });
+
+  it('keeps voice setup closed when a download request returns after dismissal', async () => {
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => { finish = resolve; });
+    voiceInputHandler = (method) => method === 'POST'
+      ? pending.then(() => json(voiceSettings({ state: 'downloading' }), 202))
+      : json(voiceSettings({ state: 'absent' }));
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    const dialog = screen.getByRole('dialog', { name: '语音识别设置' });
+    fireEvent.click(within(dialog).getByRole('button', { name: '下载模型' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭' }));
+    await act(async () => { finish(); });
+    await flush(50);
+    expect(screen.queryByRole('dialog', { name: '语音识别设置' })).toBeNull();
   });
 
   it('without the model or the fallback the mic opens the setup instead of listening; the download shows its progress', async () => {
