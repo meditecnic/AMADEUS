@@ -143,12 +143,12 @@ async def test_replaced_cache_skips_the_request_and_leaves_backoff(isolated_stor
 
 
 # ---------------------------------------------------------------------------
-# Turns: requests are spaced out, the cache is capped, success resets
+# Turns: requests are spaced out, nothing is lost meanwhile, success resets
 # ---------------------------------------------------------------------------
 
 
-async def test_turns_back_off_after_failures_cap_history_and_resume_after_success(
-    isolated_store, monkeypatch, caplog
+async def test_turns_back_off_after_failures_keep_history_and_resume_after_success(
+    isolated_store, monkeypatch
 ):
     # About three exchanges trigger it, two are kept.
     monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 40)
@@ -172,19 +172,18 @@ async def test_turns_back_off_after_failures_cap_history_and_resume_after_succes
     state.identity_mode = "self"
     provider = _snapshot(Compressor())
     sizes = []
-    with caplog.at_level(logging.WARNING):
-        for turn in range(1, 13):
-            current_turn["n"] = turn
-            if turn == 7:
-                outcomes["result"] = GOOD_SUMMARY  # provider recovers
-            await models.save_message(owner, "user", f"質問です{turn}", SG, conversation_id=conversation_id)
-            await models.save_message(
-                owner, "assistant", f"[EMO:neutral] 答えです{turn}。", SG, conversation_id=conversation_id,
-            )
-            await schedule_history_compression(slot, provider, state)
-            if state.background_tasks:
-                await asyncio.wait_for(asyncio.gather(*list(state.background_tasks)), 5)
-            sizes.append(tokens(slot.cache.history))
+    for turn in range(1, 13):
+        current_turn["n"] = turn
+        if turn == 7:
+            outcomes["result"] = GOOD_SUMMARY  # provider recovers
+        await models.save_message(owner, "user", f"質問です{turn}", SG, conversation_id=conversation_id)
+        await models.save_message(
+            owner, "assistant", f"[EMO:neutral] 答えです{turn}。", SG, conversation_id=conversation_id,
+        )
+        await schedule_history_compression(slot, provider, state)
+        if state.background_tasks:
+            await asyncio.wait_for(asyncio.gather(*list(state.background_tasks)), 5)
+        sizes.append(tokens(slot.cache.history))
 
     # Failures on turns 1, 3, 6 back off 1, 2, then 4 eligible turns; the
     # recovered provider is retried on turn 11 and, with the backoff reset,
@@ -193,8 +192,8 @@ async def test_turns_back_off_after_failures_cap_history_and_resume_after_succes
     assert (slot.cache.compression_failures, slot.cache.compression_skip_turns) == (0, 0)
     assert slot.cache.memory_summary == GOOD_SUMMARY
     assert await models.get_latest_summary(owner, worldline=SG, conversation_id=conversation_id) == GOOD_SUMMARY
-    assert max(sizes) <= 2 * config.HISTORY_COMPRESS_TOKENS
-    assert any("dropped" in r.getMessage() and "oldest" in r.getMessage() for r in caplog.records)
+    assert sizes[:10] == sorted(sizes[:10]), "nothing is dropped while there is no summary"
+    assert sizes[-1] <= config.HISTORY_COMPRESS_TOKENS
 
 
 # ---------------------------------------------------------------------------

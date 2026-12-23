@@ -20,10 +20,20 @@ def newest(rows: list[dict], budget: int) -> list[dict]:
     return rows[min(start, last_question):]
 
 
-async def word_for_word(session_id: str, worldline: str, conversation_id: str | None) -> list[dict]:
-    """What a conversation starts with after a restart; anything older is in its summary."""
-    rows = await models.get_messages_after(session_id, worldline, conversation_id or "", 0)
-    return newest(rows, config.HISTORY_COMPRESS_TOKENS)
+def oldest(rows: list[dict], budget: int) -> list[dict]:
+    """The oldest whole exchanges up to about this size, at least one."""
+    end = 0
+    left = budget
+    while end < len(rows) and (left > 0 or rows[end].get("role") != "user"):
+        left -= tokens(rows[end:end + 1])
+        end += 1
+    return rows[:end]
+
+
+async def stored(session_id: str, worldline: str, conversation_id: str | None) -> tuple[list[dict], str]:
+    """What a conversation starts with after a restart: its summary, and every message after that."""
+    summary, reach = await models.get_summary_and_reach(session_id, worldline, conversation_id)
+    return await models.get_messages_after(session_id, worldline, conversation_id or "", reach), summary
 
 
 def is_long(rows: list[dict]) -> bool:

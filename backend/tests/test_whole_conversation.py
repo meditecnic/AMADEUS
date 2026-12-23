@@ -16,10 +16,13 @@ from app.services.provider_registry import (
     ProviderCapabilities,
     ProviderDefinition,
     ProviderRegistry,
+    ProviderSnapshot,
     ProviderTask,
 )
 from app.services.provider_runtime import deepseek_service
+from app.services.turn_pipeline.history_compression import schedule_history_compression
 from app.services.turn_pipeline.processor import processor_loop
+from app.services.turn_pipeline.session_state import SessionState
 from foreground_gates import create_selected
 from pipeline_patch import patch_pipeline
 from test_request_budget import isolated_store, new_session, suppress_auto_title  # noqa: F401
@@ -146,6 +149,53 @@ async def test_a_short_request_that_is_refused_says_nothing_about_length(relay):
     session.history = _with_document()
     await relay(session, "1400条は？")
     assert DOCUMENT in relay.sent[-1]
+
+
+async def _long_conversation() -> tuple[str, str]:
+    owner = f"long-{uuid4()}"
+    conversation = str((await create_selected(owner, SG))["id"])
+    for number in range(6):
+        await models.save_message(owner, "user", f"{number}番目" + "実験記録" * 950, SG, conversation_id=conversation)
+        await models.save_message(owner, "assistant", f"[EMO:neutral] {number}番目の答えよ。", SG,
+                                  conversation_id=conversation)
+    return owner, conversation
+
+
+async def _opened_again(owner, conversation):
+    registry.clear()
+    return (await refresh_cache(SG, owner, conversation)).cache
+
+
+async def test_a_long_conversation_without_a_summary_is_all_there_after_a_restart(isolated_store):  # noqa: F811
+    owner, conversation = await _long_conversation()
+    cache = await _opened_again(owner, conversation)
+    assert len(cache.history) == 12 and cache.memory_summary == ""
+
+
+@pytest.mark.parametrize("answer", ["それまでの要約", "NO_WORKING_CONTEXT"])
+async def test_a_restart_goes_on_right_after_what_the_summary_covers(isolated_store, answer):  # noqa: F811
+    summarised: list[dict] = []
+
+    class Summariser:
+        async def compress_history(self, history, old_summary="", **kwargs):
+            summarised.extend(history)
+            return answer
+
+    owner, conversation = await _long_conversation()
+    slot = await refresh_cache(SG, owner, conversation)
+    session = SessionState(owner)
+    session.identity_mode = "self"
+    await schedule_history_compression(slot, ProviderSnapshot(
+        provider_id="test", model_id="test-compression", adapter=Summariser(),
+        capabilities=ProviderCapabilities(tasks=frozenset({ProviderTask.COMPRESSION})),
+    ), session)
+    await asyncio.gather(*session.background_tasks)
+    before = list(slot.cache.history)
+    cache = await _opened_again(owner, conversation)
+    assert cache.history == before
+    assert [row["id"] for row in summarised + cache.history] == [
+        row["id"] for row in await models.get_messages_after(owner, SG, conversation, 0)
+    ]
 
 
 async def test_a_hundred_short_turns_are_all_kept(isolated_store):  # noqa: F811

@@ -251,25 +251,19 @@ async def seal(worldline: str, session_id: str, conversation_id: str, reason: st
 
 async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
     from app import models
-    from app.services.history_window import word_for_word
+    from app.services.history_window import stored
 
     epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
     slot = registry.slot(worldline, session_id, conversation_id)
     cache = slot.cache
-    summary = await models.get_latest_summary(
-        session_id, worldline=worldline, conversation_id=conversation_id,
-    ) or ""
     if cache is None or cache.content_epoch != epoch:
-        if epoch and not summary and await models.has_replaced_reply(session_id, worldline, conversation_id):
-            history = await models.get_messages_after(session_id, worldline, conversation_id, 0)
-        else:
-            history = await word_for_word(session_id, worldline, conversation_id)
-        cache = ContentCache(epoch, history, summary)
+        cache = ContentCache(epoch, *await stored(session_id, worldline, conversation_id))
     else:
         cache.append(await models.get_messages_after(
             session_id, worldline, conversation_id, cache.tail_id,
         ))
-        cache.memory_summary = summary
+        cache.memory_summary, reach = await models.get_summary_and_reach(session_id, worldline, conversation_id)
+        cache.history = [row for row in cache.history if (row.get("id") or reach + 1) > reach]
     registry.use_cache(slot, cache)
     slot.content_epoch = epoch
     return slot
