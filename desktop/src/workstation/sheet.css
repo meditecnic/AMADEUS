@@ -65,6 +65,13 @@
 .ds-plate .tk { stroke: rgba(226, 232, 235, .22); }
 .ds-plate .tk.fine { stroke: rgba(226, 232, 235, .1); }
 .ds-plate .num { stroke: none; fill: rgba(226, 232, 235, .3); font-family: 'EB Garamond', Georgia, serif; font-size: 34px; letter-spacing: .04em; }
+/* At some window sizes (1536×864 among them) IX reaches the reading column: it moves in along its own spoke, just clear of the words. */
+.ws2 .ds-plate .num.is-nine {
+  --talk: calc(100vw - var(--ws-side) - var(--ws-stage));
+  --words-end: calc(100vw - var(--ws-stage) - max((var(--talk) - 720px) / 2, clamp(20px, 2.6vw, 40px)));
+  --nine-start: calc(50vw + 183 * max(100vw / 1920, 100vh / 1080));
+  translate: clamp(0px, (var(--words-end) + 6px - var(--nine-start)) * 1.3, 48px) 0;
+}
 .ds-plate .hand { fill: rgba(226, 232, 235, .1); stroke: rgba(226, 232, 235, .36); }
 .ds-plate .hand.sec { fill: none; stroke: color-mix(in srgb, var(--ws-accent) 70%, transparent); }
 .ds-plate .hub { fill: rgba(226, 232, 235, .55); stroke: none; }

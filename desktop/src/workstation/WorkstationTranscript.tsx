@@ -90,10 +90,22 @@ export function EmptyNote({
   );
 }
 
-export function ErrorLine({ message }: { message: Message }) {
+export interface WaysOut {
+  onReconnect: () => void;
+  onOpenConnections: (at: 'key' | 'list') => void;
+}
+
+/** `waysOut`: nothing can be said until the line is up again, and this is the last thing on the page. */
+export function ErrorLine({ message, waysOut }: { message: Message; waysOut?: WaysOut }) {
   return (
     <article className="ws2-line ws2-line-error">
       <p className="system-error-content" role="alert"><ErrorText content={message.content} /></p>
+      {waysOut && (
+        <div className="ws2-ending">
+          <button type="button" onClick={waysOut.onReconnect}>重新连接</button>
+          <button type="button" onClick={() => waysOut.onOpenConnections('list')}>打开连接</button>
+        </div>
+      )}
     </article>
   );
 }

@@ -82,7 +82,7 @@ const VERSE = [
   'It is funnier that exceeds the speed of light than fish start living in the land.',
   'It can be said that this is an final ultimatum from the god to the people who can fight.',
 ];
-const MENU = ['01世界线WORLDLINE', '02连接CONNECTIONS', '03声音SOUND', '04角色与对话CHARACTER', '05数据DATA', '06用量USAGE', '07关于ABOUT', '返回对话ESC'];
+const MENU = ['01世界线', '02连接', '03声音', '04角色与对话', '05数据', '06用量', '07关于', '返回对话ESC'];
 
 test.describe('look and motion in the real browser', () => {
   for (const worldline of ['steins_gate', 'beta'] as const) test(`${worldline}, reduced motion: nothing moves in space; every change is an opacity fade of at most 120 ms`, async ({ page, app }) => {
@@ -92,9 +92,9 @@ test.describe('look and motion in the real browser', () => {
     await motion.take();
     const seen: Motion[] = [];
 
-    await app.openSystemPage('连接 CONNECTIONS');
+    await app.openSystemPage('连接');
     await page.getByRole('button', { name: /^Mock DeepSeek/ }).click();
-    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: '数据 DATA' }).click();
+    await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: '数据' }).click();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('navigation', { name: '系统菜单' })).toHaveCount(0);
     await page.getByRole('button', { name: `会话操作 ${session}` }).click();
@@ -190,9 +190,9 @@ test.describe('look and motion in the real browser', () => {
         await app.enter('streaming', { worldline });
         await motion.take();
         await page.getByRole('button', { name: /^系统设置/ }).click();
-        const item = page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: '世界线 WORLDLINE' });
+        const item = page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: '世界线' });
         await expect(item).toBeVisible();
-        // The eight menu entries ("01世界线WORLDLINE" … "返回对话ESC") each fade in; collect them as they start.
+        // The eight menu entries ("01世界线" … "返回对话ESC") each fade in; collect them as they start.
         const entries: Motion[] = [];
         await expect.poll(async () => {
           entries.push(...(await motion.take()).filter((m) => m.name === 'opacity' && MENU.includes(m.text)));
@@ -295,16 +295,12 @@ test.describe('look and motion in the real browser', () => {
     test('a toast is at least as wide as a sentence', async ({ page, app, console }) => {
       const toast = await failedSwitch(page, app, console);
       await expect(toast).toHaveCount(1);
-      // Only the width is the known defect: the sentence must be there once, visible and measurable first.
       const sentence = toast.getByText('没能打开这段对话，请稍后重试。', { exact: true });
       await expect(sentence).toHaveCount(1);
       await expect(sentence).toBeVisible();
       const measured = await sentence.boundingBox();
       expect(measured).not.toBeNull();
       expect(measured!.width).toBeGreaterThan(0);
-      // Known defect this journey found: the toast column is 300 px, but the toast shrinks to about 240 px and breaks
-      // its one sentence over two lines. Remove this line once the layout is fixed.
-      test.fail(true, 'toast wraps a one-line sentence at 1240×1008');
       expect(measured!.height).toBeLessThan(30);
     });
   });

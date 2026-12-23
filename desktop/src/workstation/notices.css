@@ -12,7 +12,7 @@
 }
 .ws2[data-wl='beta'] .ws2-stamp { --ink: #e3542a; }
 .ws2-stamp-word { font-family: var(--ws-serif-cjk); font-weight: 700; font-size: var(--stamp-word, 26px); line-height: 1; letter-spacing: .3em; margin-right: -.3em; }
-.ws2-stamp-sub { font-family: var(--ws-mono); font-size: 9.5px; line-height: 1; letter-spacing: .4em; margin-right: -.4em; }
+.ws2-stamp-sub { font-family: var(--ws-mono); font-size: 10px; line-height: 1; letter-spacing: .4em; margin-right: -.4em; }
 @keyframes ws2-stamp-in { from { opacity: 0; scale: 1.25; } 70% { opacity: .9; scale: .97; } to { opacity: .78; scale: 1; } }
 .ws2-link-stamp { left: 34px; top: 118px; z-index: 2; }
 @media (prefers-reduced-motion: reduce) { .ws2-stamp { animation: none; } }
@@ -29,7 +29,7 @@
   right: calc(var(--ws-stage) - 6px); padding: 0 30px 26px;
   /* Never narrower than a sentence: at 1240 wide with the list open the space left of the stage is only ~43px,
    * so the floor wins and the notice may cover the date for a moment, never the brand or the composer. */
-  max-width: max(min(300px, calc(100vw - 32px)), calc(100vw - var(--ws-side) - var(--ws-stage) - 300px));
+  max-width: max(min(360px, calc(100vw - 32px)), calc(100vw - var(--ws-side) - var(--ws-stage) - 300px));
   /* Up to seven channels can stand at once: the stack stops above the composer's band and scrolls past that. */
   max-height: calc(100vh - 8px - 26px - 240px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
 }

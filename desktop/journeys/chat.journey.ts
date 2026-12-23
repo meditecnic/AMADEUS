@@ -165,8 +165,25 @@ test.describe('chat', () => {
     await app.open('offline');
     await app.submitLogin();
     await expect(page.getByRole('status').filter({ hasText: '未连接 · 会话被拒绝' })).toBeVisible();
-    await expect(page.getByRole('alert').first()).toHaveText(/模拟通道离线。/);
+    // Trying again meets the same failure: it is still said once, and the ways out stand under it.
+    const failure = page.getByRole('alert').filter({ hasText: '模拟通道离线。' });
+    await expect(failure).toHaveCount(1);
+    await page.getByRole('button', { name: '重新连接' }).click();
+    await expect(page.getByRole('status').filter({ hasText: '未连接 · 会话被拒绝' })).toBeVisible();
+    await expect(failure).toHaveCount(1);
     await expect(app.composer()).toBeDisabled();
+    await page.getByRole('button', { name: '打开连接' }).click();
+    await expect(page.getByRole('heading', { name: '连接' })).toBeVisible();
+  });
+
+  test('streaming: Enter while she replies keeps the line and says what it waits for', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.send('第一句');
+    await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toBeVisible();
+    await app.composer().fill('第二句');
+    await app.composer().press('Enter');
+    await expect(page.getByText('她还在回复。等她说完再发，或按 Esc 停下。')).toBeVisible();
+    await expect(app.composer()).toHaveValue('第二句');
   });
 
   test('error: a failed session list offers a retry, and a failed send shows a recoverable error', async ({ page, app, console }) => {

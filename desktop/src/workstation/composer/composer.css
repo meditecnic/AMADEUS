@@ -134,7 +134,7 @@
 .ws2 .ws2-c2 .ws2-chip-thumb { flex: none; display: block; width: 22px; height: 22px; object-fit: cover; background: var(--ws-line); filter: grayscale(.2) contrast(1.05); }
 .ws2 .ws2-c2 .ws2-chip-ext {
   flex: none; display: grid; place-items: center; min-width: 26px; height: 18px; padding: 0 3px;
-  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
 .ws2 .ws2-c2 .ws2-chip-ext.is-paste { font-family: var(--ws-serif); font-size: 13px; }
 .ws2 .ws2-c2 .ws2-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-ink); outline: none; }

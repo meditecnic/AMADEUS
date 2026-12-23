@@ -78,7 +78,7 @@
 .ws2 .ws2-menu-item.danger { color: var(--ws-danger-ink); }
 .ws2 .ws2-menu-item.danger[data-highlighted] { color: var(--ws-danger-ink); background-color: color-mix(in srgb, var(--ws-danger-ink) 9%, transparent); }
 .ws2 .ws2-menu-item.danger::before { background: var(--ws-danger-ink); }
-.ws2 .ws2-menu-key { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .08em; color: var(--ws-ink-3); }
+.ws2 .ws2-menu-key { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3); }
 .ws2 .ws2-menu-item[data-highlighted] .ws2-menu-key { color: var(--ws-ink-2); }
 /* a break between kinds of act is a double rule, as on a title block */
 .ws2 .ws2-menu-sep { height: 4px; margin: 0; border-top: 1px solid var(--slip-rule); border-bottom: 1px solid var(--slip-rule); background: none; }
@@ -123,7 +123,7 @@
 /* a group's head: its mark in the margin, its name in small capitals */
 .ws2 .ws2-picker-group {
   flex: none; display: flex; align-items: center; gap: 13px; min-height: 26px; padding: 0 12px 0 4px; border-bottom: 1px solid var(--slip-rule);
-  font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .2em; text-transform: uppercase; color: var(--ws-ink-3);
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .2em; text-transform: uppercase; color: var(--ws-ink-3);
 }
 .ws2 .ws2-picker-group:not(:has(.ws2-pmark)) { padding-left: 34px; }
 .ws2 .ws2-picker-list { flex: none; list-style: none; margin: 0; padding: 0; outline: none; }

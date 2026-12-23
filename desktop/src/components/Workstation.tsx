@@ -1062,13 +1062,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
           searchResults={conv.searchResults}
           searchQuery={conv.conversationSearch}
           onSearchChange={conv.setConversationSearch}
+          onPick={(conversation, byPointer) => composerHandleRef.current?.turnTo(conversation.id, byPointer)}
           onSelect={(conversation) => {
-            if (relocating) return;
+            const turned = () => composerHandleRef.current?.turned(conversation.id);
+            if (relocating) { turned(); return; }
             if (window.innerWidth < 1240) {
               setIsHistoryCollapsed(true);
-              sideToggleRef.current?.focus({ preventScroll: true });
+              if (document.activeElement !== composerHandleRef.current?.fieldElement()) sideToggleRef.current?.focus({ preventScroll: true });
             }
-            void conv.selectConversation(conversation);
+            void conv.selectConversation(conversation).finally(turned);
           }}
           onNew={() => {
             if (relocating) return;

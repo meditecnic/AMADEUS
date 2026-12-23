@@ -226,3 +226,9 @@ export function truncatedFrom(messages: Message[], fromDbId: number): Message[] 
   const cutIndex = messages.findIndex((message) => message.dbId !== undefined && message.dbId >= fromDbId);
   return cutIndex >= 0 ? messages.slice(0, cutIndex) : messages;
 }
+
+/** The same failure straight after itself (a retry that met it again) is still one failure, said once. */
+export function withError(messages: Message[], error: Message): Message[] {
+  const last = messages[messages.length - 1];
+  return last?.systemError && last.content === error.content ? messages : [...messages, error];
+}

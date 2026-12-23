@@ -45,7 +45,7 @@ type RowProps = {
   active: boolean;
   editing: boolean;
   actions: RowActions;
-  onSelect: (conversation: ConversationSummary) => void;
+  onSelect: (conversation: ConversationSummary, byPointer?: boolean) => void;
   onRename: (conversation: ConversationSummary, title: string) => Promise<void> | void;
   onRenameDone: (refocus: boolean) => void;
 };
@@ -70,6 +70,8 @@ interface HistorySidebarProps {
   searchQuery: string;
   searchResults?: { rows: ConversationSummary[]; status?: string };
   onSearchChange: (query: string) => void;
+  /** At the click itself, before `onSelect` starts the work of opening it. */
+  onPick?: (conversation: ConversationSummary, byPointer: boolean) => void;
   onSelect: (conversation: ConversationSummary) => void;
   onNew: () => void;
   /** Inline rename commits here; a rejection keeps the row in edit with an error. */
@@ -314,7 +316,7 @@ const ConversationRow = memo(function ConversationRow({
             <button
               type="button"
               className="conversation-select"
-              onClick={() => onSelect(conversation)}
+              onClick={(event) => onSelect(conversation, event.detail > 0)}
             >
               {/* the slot's head, as the original's save screen sets it: its number, a dot leader, who you are, when */}
               <span className="conversation-slot">
@@ -364,6 +366,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   searchQuery,
   searchResults,
   onSearchChange,
+  onPick,
   onSelect,
   onNew,
   onRename,
@@ -392,8 +395,8 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   // The row a click asked for. The plate goes there at once; the transcript follows when the switch lands.
   const [pendingId, setPendingId] = useState<string | null>(null);
   const shownActiveId = pendingId ?? activeId;
-  const latest = useRef({ onSelect, onRename, onTogglePin, onDelete, onForget, busy, activeId });
-  latest.current = { onSelect, onRename, onTogglePin, onDelete, onForget, busy, activeId };
+  const latest = useRef({ onSelect, onPick, onRename, onTogglePin, onDelete, onForget, busy, activeId });
+  latest.current = { onSelect, onPick, onRename, onTogglePin, onDelete, onForget, busy, activeId };
   // Stable across renders, so memoised rows stay put while the workstation works through a switch.
   const actions = useMemo<RowActions>(() => ({
     // A menu asked for rename: start editing only after it has closed, so its focus return cannot steal the field.
@@ -414,11 +417,12 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   const queuedSelect = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-  const select = useCallback((conversation: ConversationSummary) => {
+  const select = useCallback((conversation: ConversationSummary, byPointer = false) => {
     const { busy: switching, activeId: current, onSelect: request } = latest.current;
     if (switching || queuedSelect.current) return;
     if (conversation.id === current) { request(conversation); return; }
     setPendingId(conversation.id);
+    latest.current.onPick?.(conversation, byPointer);
     queuedSelect.current = true;
     requestAnimationFrame(() => {
       window.setTimeout(() => {
@@ -521,7 +525,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                   style={{ '--i': index } as React.CSSProperties}
                   className={`history-sidebar-icon${conversation.id === shownActiveId ? ' active' : ''}${conversation.is_pinned ? ' pinned' : ''}${isNew(conversation) ? ' is-new' : ''}${speaking ? ' speaking' : ''}`}
                   aria-label={label}
-                  onClick={() => select(conversation)}
+                  onClick={(event) => select(conversation, event.detail > 0)}
                 >
                   {conversation.id === shownActiveId && <PencilRing seed={conversation.id} rx={8.5} ry={8} />}
                   {speaking ? <VoiceNode /> : activity && (
