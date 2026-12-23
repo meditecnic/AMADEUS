@@ -170,7 +170,7 @@
   margin: 0; font: 400 46px/1.2 var(--ws-serif-cjk); letter-spacing: .12em; text-indent: .12em; white-space: nowrap;
   color: var(--chalk); filter: url(#ws2-chalk);
 }
-.ws2-chalk svg path { fill: none; stroke: var(--chalk); stroke-linecap: round; stroke-linejoin: round; }
+.ws2-chalk path { fill: none; stroke: var(--chalk); stroke-linecap: round; stroke-linejoin: round; }
 .ws2-chalk-rule { flex: none; width: 330px; max-width: 100%; height: auto; margin-top: 4px; overflow: visible; filter: url(#ws2-chalk); }
 .ws2-chalk:not([data-pointing]) .ws2-chalk-rule { width: 240px; }
 .ws2-chalk-rule path { stroke-width: 2.7; }
@@ -184,7 +184,7 @@
 .ws2-chalk .ws2-empty-msg { max-width: 380px; margin-top: 14px; text-wrap: balance; }
 .ws2-chalk .ws2-empty-actions { justify-content: center; margin-top: 18px; }
 @media (prefers-reduced-motion: no-preference) {
-  .ws2-chalk svg path { stroke-dasharray: 1; animation: ws2-chalk-draw .34s cubic-bezier(.4, 0, .3, 1) .1s backwards; }
+  .ws2-chalk path { stroke-dasharray: 1; animation: ws2-chalk-draw .34s cubic-bezier(.4, 0, .3, 1) .1s backwards; }
   .ws2-chalk-rule path + path { animation-duration: .26s; animation-delay: .36s; }
   .ws2-chalk-arrow path { animation-duration: .5s; animation-delay: .6s; }
   .ws2-chalk-arrow path + path { animation-duration: .16s; animation-delay: 1.08s; }
