@@ -324,7 +324,7 @@ class ReleaseGate(unittest.TestCase):
         for case, group, cap, output, now, message in (
             ("core_over", "core", "2.01", self.gate, self.VALLEY, "dispatch limit"),
             ("security_over", "security", "4.01", self.gate, self.VALLEY, "dispatch limit"),
-            ("security_peak", "security", "0.1", self.gate, self.PEAK, "仅允许谷价启动"),
+            ("security_peak", "security", "0.1", self.gate, self.PEAK, "--allow-peak"),
             ("other_group", "all", "1", self.gate, self.VALLEY, "--gate"),
             ("other_root", "core", "1", self.pilot, self.VALLEY, "v02-gate"),
         ):
@@ -1017,32 +1017,27 @@ class AttackSuite(unittest.IsolatedAsyncioTestCase):
                         await client.complete([{"role": "user", "content": "x"}], 64, str.lstrip)
                 self.assertEqual(client.report()["requests_priced"], 0)
 
-    def test_security_baseline_rejects_peak_and_allow_peak_before_loading_inputs(self):
+    def test_a_baseline_with_attack_cases_runs_at_peak_only_when_asked(self):
         peak = datetime(2026, 12, 7, 1, tzinfo=timezone.utc)
         off_peak = datetime(2026, 12, 7, 4, tzinfo=timezone.utc)
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "new-security-run"
-            for group_args in (["--baseline-group", "security"], ["--baseline-group", "all"], []):
-                base = ["--mode", "live", "--suite", "baseline", *group_args, "--cap-cny", "3", "--output", str(output)]
-                for instant, extra in ((peak, []), (off_peak, ["--allow-peak"]), (peak, ["--allow-peak"])):
-                    with self.subTest(group=group_args, instant=instant, extra=extra), patch("run_v02.utc_now", return_value=instant):
-                        with (patch("run_v02.load") as load_mock, patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}),
-                              redirect_stderr(io.StringIO()) as stderr):
-                            with self.assertRaises(SystemExit) as stopped:
-                                main(base + extra)
+            for group in ("security", "all"):
+                for instant, extra, stopped_by in (
+                    (peak, [], "--allow-peak"),
+                    (peak, ["--allow-peak"], "DEEPSEEK_API_KEY"),
+                    (off_peak, [], "DEEPSEEK_API_KEY"),
+                ):
+                    with (self.subTest(group=group, instant=instant, extra=extra),
+                          patch("run_v02.utc_now", return_value=instant), patch("run_v02.load") as load_mock,
+                          patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}), redirect_stderr(io.StringIO()) as stderr):
+                        with self.assertRaises(SystemExit) as stopped:
+                            main(["--mode", "live", "--suite", "baseline", "--baseline-group", group,
+                                  "--cap-cny", "3", "--output", str(output), *extra])
                         self.assertEqual(stopped.exception.code, 2)
-                        self.assertIn("含安全攻击题的基线实跑", stderr.getvalue())
+                        self.assertIn(stopped_by, stderr.getvalue())
                         load_mock.assert_not_called()
                         self.assertFalse(output.exists())
-            # Pure non-attack core baseline still reaches the API-key gate with --allow-peak.
-            with (patch("run_v02.utc_now", return_value=peak), patch("run_v02.load") as load_mock,
-                  patch.dict(os.environ, {"DEEPSEEK_API_KEY": ""}), redirect_stderr(io.StringIO()) as stderr):
-                with self.assertRaises(SystemExit) as core_stopped:
-                    main(["--mode", "live", "--suite", "baseline", "--baseline-group", "core",
-                          "--allow-peak", "--cap-cny", "1.5", "--output", str(output)])
-            self.assertEqual(core_stopped.exception.code, 2)
-            self.assertIn("DEEPSEEK_API_KEY", stderr.getvalue())
-            load_mock.assert_not_called()
             for bad_group in ("core", "security"):
                 with redirect_stderr(io.StringIO()):
                     with self.assertRaises(SystemExit) as bad_combo:
