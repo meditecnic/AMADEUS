@@ -467,7 +467,6 @@ def test_an_endpoint_that_takes_no_tools_still_answers(app_client, web, monkeypa
     monkeypatch.setattr(internet, "handle", answer)
     assert web_search()["reason"] != "model_no_tools"
     _completed(_turn(app_client, "现在呢？", model=model))
-    monkeypatch.undo()
     assert "tools" in internet.chat[-1]
     assert web_search()["reason"] != "model_no_tools"
 
