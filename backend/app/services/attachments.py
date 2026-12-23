@@ -46,12 +46,13 @@ EXTENSIONS = {
     "application/json": ".json",
 }
 UPLOAD_MIMES = EXTENSIONS.keys() | CONVERTED_MIMES
-_PIL_FORMAT_BY_MIME = {
-    "image/png": "PNG",
-    "image/jpeg": "JPEG",
-    "image/webp": "WEBP",
-    "image/gif": "GIF",
-    "image/bmp": "BMP",
+_PIL_FORMATS_BY_MIME = {
+    "image/png": {"PNG"},
+    # MPO: a JPEG with more pictures after it, as some phones save a photo.
+    "image/jpeg": {"JPEG", "MPO"},
+    "image/webp": {"WEBP"},
+    "image/gif": {"GIF"},
+    "image/bmp": {"BMP"},
 }
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -140,7 +141,7 @@ def _read_picture(data: bytes, expected_mime: str) -> Image.Image:
     try:
         with Image.open(io.BytesIO(data)) as raw:
             actual_format = (raw.format or "").upper()
-            if actual_format != _PIL_FORMAT_BY_MIME.get(expected_mime):
+            if actual_format not in _PIL_FORMATS_BY_MIME.get(expected_mime, ()):
                 raise AttachmentError(422, "invalid_attachment_content", "图片内容与声明的类型不一致。")
             raw.load()
             return ImageOps.exif_transpose(raw).copy()

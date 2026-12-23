@@ -382,6 +382,26 @@ def test_a_gif_and_a_bmp_reach_the_model_as_a_picture_it_can_take(open_desk, nam
     assert picture.convert("RGB").getpixel((20, 15)) == (200, 30, 30)
 
 
+def test_a_phone_photo_with_a_second_picture_inside_is_taken_as_the_jpeg_it_is(open_desk):
+    photo, turned = io.BytesIO(), Image.Exif()
+    turned[0x0112] = 6
+    Image.new("RGB", (40, 30), (200, 30, 30)).save(
+        photo, format="MPO", save_all=True, append_images=[Image.new("RGB", (20, 15), (30, 30, 200))], exif=turned,
+    )
+    with open_desk(SEES) as desk:
+        sent = desk.upload("IMG_0321.jpg", "image/jpeg", photo.getvalue())
+        assert (sent["kind"], sent["mime"], sent["thumbnail"]) == ("image", "image/jpeg", True)
+        thumbnail = desk.client.get(
+            f"/api/conversations/{desk.conversation}/attachments/{sent['id']}/thumbnail",
+            params={"session_id": SESSION, "worldline": "steins_gate"},
+        )
+        desk.say("这是什么", sent)
+        [(_, picture)] = _pictures(desk.sent())
+    red, _, blue = picture.convert("RGB").getpixel((20, 15))
+    assert picture.size == (40, 30) and red > 150 > blue
+    assert Image.open(io.BytesIO(thumbnail.content)).size == (30, 40)
+
+
 def test_a_picture_that_is_not_what_it_says_is_refused(open_desk):
     desk = open_desk(SEES)
     png = io.BytesIO()
