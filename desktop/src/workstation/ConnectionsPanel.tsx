@@ -18,6 +18,7 @@ import {
 } from './connections/ConnectionSheet';
 import { ConnectWizardSheet } from './connections/ConnectWizardSheet';
 import { SearchFallbackSection } from './connections/SearchFallbackSection';
+import { VoiceSection } from './connections/VoiceSection';
 
 export { normalizeCustomBaseUrl };
 
@@ -73,6 +74,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
       ) : effectiveSearch ? (
         <SearchFallbackSection {...effectiveSearch} relocating={props.relocating} onRelocating={props.onRelocating} />
       ) : null}
+      <VoiceSection relocating={props.relocating} />
 
       {sectionActive ? (
         <>

@@ -221,8 +221,10 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
         <div className={`ws2-sp-link is-keyless${pool.enabled && keyless ? ' is-next' : ''}${pool.keyless_fallback ? '' : ' is-skipped'}`}
           aria-current={pool.enabled && keyless ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />
-          <b>Tavily 免密钥</b>
-          <Tip label="一个密钥都没填时才用；有频率限制"><span className="ws2-sp-tag" tabIndex={-1}>限频</span></Tip>
+          <span className="what">
+            <b>Tavily 免密钥</b>
+            <Tip label="一个密钥都没填时才用；有频率限制"><span className="ws2-sp-tag" tabIndex={-1}>限频</span></Tip>
+          </span>
           <button type="button" className={`ws2-led${pool.keyless_fallback ? ' on' : ''}`} aria-pressed={pool.keyless_fallback}
             aria-label="没有密钥时用 Tavily 免密钥搜索" aria-describedby={whyId} disabled={locked || !pool.enabled}
             onClick={() => { void run({ keyless_fallback: !pool.keyless_fallback }); }}><i />开启</button>
@@ -232,8 +234,10 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
           <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'deepseek' ? ' is-next' : ''}${pool.deepseek_fallback ? '' : ' is-skipped'}`}
             aria-current={pool.enabled && route.kind === 'deepseek' ? 'true' : undefined}>
             <i className="node" aria-hidden="true" />
-            <b>DeepSeek 搜索</b>
-            <Tip label="免费额度都用完后才会用；每次查询由 DeepSeek 计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            <span className="what">
+              <b>DeepSeek 搜索</b>
+              <Tip label="免费额度都用完后才会用；每次查询由 DeepSeek 计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            </span>
             <button type="button" className={`ws2-led${pool.deepseek_fallback ? ' on' : ''}`} aria-pressed={pool.deepseek_fallback}
               aria-label="免费额度用完后用 DeepSeek 搜索（按次计费）" aria-describedby={deepseekId} disabled={locked || !pool.enabled}
               onClick={() => { void run({ deepseek_fallback: !pool.deepseek_fallback }); }}><i />开启</button>
@@ -244,8 +248,10 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
           <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'paid' ? ' is-next' : ''}${pool.paid_fallback ? '' : ' is-skipped'}`}
             aria-current={pool.enabled && route.kind === 'paid' ? 'true' : undefined}>
             <i className="node" aria-hidden="true" />
-            <b>模型自带搜索</b>
-            <Tip label="免费额度都用完后才会用；每次查询由模型服务商计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            <span className="what">
+              <b>模型自带搜索</b>
+              <Tip label="免费额度都用完后才会用；每次查询由模型服务商计费"><span className="ws2-sp-cost" tabIndex={-1}>按次计费</span></Tip>
+            </span>
             <button type="button" className={`ws2-led${pool.paid_fallback ? ' on' : ''}`} aria-pressed={pool.paid_fallback}
               aria-label="免费额度用完后用模型自带搜索（按次计费）" disabled={locked || !pool.enabled}
               onClick={() => { void run({ paid_fallback: !pool.paid_fallback }); }}><i />开启</button>
@@ -253,7 +259,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
         ) : null}
         <div className={`ws2-sp-link is-end${route.kind === 'none' ? ' is-next' : ''}`} aria-current={route.kind === 'none' ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />
-          <b>不联网</b>
+          <span className="what"><b>不联网</b></span>
         </div>
       </div>
 
