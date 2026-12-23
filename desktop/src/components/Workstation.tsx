@@ -30,7 +30,7 @@ import { type DataRelocationState } from '../workstation/DataPanel';
 import { useRestoreFailure } from '../workstation/RestoreNotice';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
-import { StageColumn, type StagePreview } from '../workstation/StageColumn';
+import { StageColumn } from '../workstation/StageColumn';
 import { conversationNo, nextConversationNumber } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
 import { useKeptVoices } from '../workstation/keptVoices';
@@ -845,12 +845,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     : awaitingWorldline || sessionPending ? 'connecting'
     : 'down';
   const lastAssistantId = [...visibleMessages].reverse().find((msg) => msg.role === 'assistant' && !msg.systemError)?.id;
-  const stagePreview = (): StagePreview => {
+  const saying = () => {
+    if (isThinking || !(turnActive || playback.isPlaying || isSynthesizing)) return '';
     const latest = visibleMessages.find((msg) => msg.id === lastAssistantId);
-    const text = latest
-      ? ((latest.segments || []).map((segment) => segment.zh).join('') || latest.translation || latest.content)
-      : '';
-    return { text, thinking: isThinking, voicing: playback.isPlaying || isSynthesizing };
+    return (latest?.segments ?? []).map((segment) => segment.zh).join('') || latest?.translation || latest?.content || '';
   };
   const activeConversationTurns = activeConversationId ? conversationTurns?.[activeConversationId] : undefined;
   const queuedTurns = activeConversationTurns?.queued ?? [];
@@ -1270,8 +1268,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onScopeStop={() => { playback.playSfx('ui'); handleStopVoice(); }}
         packInstalled={packInstalled}
         onInstallPack={() => openMenu('character')}
-        preview={isSettingsOpen ? stagePreview() : null}
-        onStopLine={handleStopVoice}
+        saying={isSettingsOpen ? saying() : ''}
       />
 
       {/* A sheet out in its own window (non-modal, floating over the conversation; the stage stays clear). */}

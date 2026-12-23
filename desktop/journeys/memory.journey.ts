@@ -181,7 +181,7 @@ test.describe('memory space', () => {
     await expect(page.getByText('还没有存下的语音。')).toBeVisible();
     await leaveMemory(page);
 
-    // The ribbon takes the line back as easily as it kept it.
+    // Pressed again, the ribbon comes off; pressed once more it is back on, the same recording.
     const line = ribbon('最初的前提原样保留。');
     await line.click();
     await expect(line).toHaveAttribute('aria-pressed', 'true');
