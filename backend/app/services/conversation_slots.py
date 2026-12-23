@@ -249,7 +249,9 @@ async def seal(worldline: str, session_id: str, conversation_id: str, reason: st
     return slot
 
 
-async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
+async def _refresh_cache(
+    worldline: str, session_id: str, conversation_id: str
+) -> tuple[ConversationSlot, ContentCache]:
     from app import config, models
 
     epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
@@ -274,11 +276,16 @@ async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -
         cache.memory_summary = summary
     registry.use_cache(slot, cache)
     slot.content_epoch = epoch
+    return slot, cache
+
+
+async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
+    slot, _ = await _refresh_cache(worldline, session_id, conversation_id)
     return slot
 
 
 async def load_turn_state(state, worldline: str, conversation_id: str) -> None:
-    cache = (await refresh_cache(worldline, state.session_id, conversation_id)).cache
+    _, cache = await _refresh_cache(worldline, state.session_id, conversation_id)
     state.history = copy.deepcopy(cache.history)
     state.memory_summary = cache.memory_summary
     state.content_epoch = cache.content_epoch
@@ -296,7 +303,7 @@ def keep_turn_emotion(slot: ConversationSlot, state) -> None:
 
 
 async def reset_window(worldline: str, session_id: str, conversation_id: str) -> None:
-    cache = (await refresh_cache(worldline, session_id, conversation_id)).cache
+    _, cache = await _refresh_cache(worldline, session_id, conversation_id)
     cache.history = []
     cache.no_emo_tags = 0
     cache.fallback_emotion = None

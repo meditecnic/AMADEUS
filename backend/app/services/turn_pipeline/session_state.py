@@ -3,7 +3,7 @@ import copy
 import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from app import config
 from app import models
@@ -11,8 +11,18 @@ from app.domain.segments import SegmentPipeline
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
 
 if TYPE_CHECKING:
+    from app.services.conversation_slots import SlotEntry
     from app.services.prompt_compiler import CompiledPrompt
+    from app.services.provider_registry import ProviderSnapshot
     from app.services.turn_tool_orchestrator import TurnExecutionRecord
+
+
+class TurnSendQueue(Protocol):
+    async def put(self, item: tuple[int, dict], /) -> object: ...
+
+
+class _HasClientType(Protocol):
+    client_type: str
 
 
 _DELIVERY_TYPES = frozenset(
@@ -37,18 +47,18 @@ class SessionState:
 
     def __init__(self, session_id: str):
         self.session_id = session_id
-        self.conversation_id = None
+        self.conversation_id: str | None = None
         self._history = []
         self.memory_summary = ""
 
         self.temperature = 0.75
         self.provider_id = "deepseek"
         self.model = config.DEEPSEEK_MODEL
-        self.reasoning_effort = None
-        self.system_prompt = None
-        self.base_system_prompt = None
-        self.api_key = None
-        self.sovits_url = None
+        self.reasoning_effort: str | None = None
+        self.system_prompt: str | None = None
+        self.base_system_prompt: str | None = None
+        self.api_key: str | None = None
+        self.sovits_url: str | None = None
         self.enable_tts = True
         self.worldline = "steins_gate"
         # Q20-A / Q21: conversation-scoped; never inferred. Default okabe until load.
@@ -61,19 +71,19 @@ class SessionState:
         self.client_type = "mobile"
         self.conversation_mode = "history"
         
-        self.active_task = None
+        self.active_task: asyncio.Task[None] | None = None
         self.is_busy = False
         
         self.current_epoch = 0
         self.revision = 0
-        self.active_turn_id = None
-        self.voice_stopped_turn_id = None
+        self.active_turn_id: str | None = None
+        self.voice_stopped_turn_id: str | None = None
         self.active_streams = set()
         self.active_segment_pipeline: SegmentPipeline | None = None
         self.background_tasks = set()
         self.turn: ChatTurn | None = None
-        self.slot_entry = None
-        self.turn_provider = None
+        self.slot_entry: SlotEntry | None = None
+        self.turn_provider: ProviderSnapshot | None = None
         self.turn_now_local: datetime | None = None
         self.turn_previous_user_at: datetime | None = None
         self.turn_compiled_prompt: CompiledPrompt | None = None
@@ -236,7 +246,7 @@ DESKTOP_ALLOWED_EMOTIONS = {
 ALLOWED_EMOTIONS = DESKTOP_ALLOWED_EMOTIONS
 
 
-def get_session_allowed_emotions(session: "SessionState") -> set:
+def get_session_allowed_emotions(session: _HasClientType) -> set[str]:
     if session.client_type in ("desktop", "voice"):
         return DESKTOP_ALLOWED_EMOTIONS
     return MOBILE_ALLOWED_EMOTIONS

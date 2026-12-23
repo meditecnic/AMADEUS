@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import logging
 from uuid import uuid4
 from anyio import CancelScope
@@ -68,7 +68,7 @@ def _current_content(turn) -> bool:
 
 
 def _drain_receipts(send_queue: asyncio.Queue) -> None:
-    send_queue.closed = True
+    send_queue.__dict__["closed"] = True
     while True:
         try:
             item = send_queue.get_nowait()
@@ -119,7 +119,7 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
                     eligible = False
                     if observer is not None:
                         observer.delivery(payload, "failed", "websocket_disconnected")
-                    if payload_type in _TERMINAL_TYPES and turn_id is not None:
+                    if payload_type in _TERMINAL_TYPES and isinstance(turn_id, str) and isinstance(generation, int):
                         diagnostic_runtime.release_turn_observer(turn_id, generation)
                     raise
                 except Exception:
@@ -128,13 +128,13 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
                     # diagnostics, then re-raise it unchanged.
                     if observer is not None:
                         observer.delivery(payload, "failed", "transport_failed")
-                    if payload_type in _TERMINAL_TYPES and turn_id is not None:
+                    if payload_type in _TERMINAL_TYPES and isinstance(turn_id, str) and isinstance(generation, int):
                         diagnostic_runtime.release_turn_observer(turn_id, generation)
                     raise
                 else:
                     if observer is not None:
                         observer.delivery(payload, "succeeded")
-                    if payload_type in _TERMINAL_TYPES and turn_id is not None:
+                    if payload_type in _TERMINAL_TYPES and isinstance(turn_id, str) and isinstance(generation, int):
                         diagnostic_runtime.release_turn_observer(turn_id, generation)
                 finally:
                     if delivered is not None and not delivered.done():
@@ -197,7 +197,8 @@ class ChatConnection:
             async with runtime_locked(session):
                 claim = await prepare_claim(session, data, self.runtime_scope)
                 new, replaced = await commit_claim(session, self.connection_id, self.websocket, claim)
-                if (claim.row_update is not None and session.current.owner == self.connection_id
+                if (claim.row_update is not None and new.conversation_id is not None
+                        and session.current.owner == self.connection_id
                         and session.current.generation == new.generation):
                     try:
                         async with conversation_admission(new.worldline, session.session_id, new.conversation_id):
@@ -409,7 +410,7 @@ class ChatConnection:
                     provider_id, model = await foreground_runtime(session)
                 except ConversationNotFound:
                     provider_id = model = None
-                if provider_id is not None:
+                if provider_id is not None and model is not None:
                     effort = normalize_effort(provider_id, model, data.get("reasoning_effort"))
                     if await update_runtime(session, self.connection_id, reasoning_effort=effort):
                         queued_effort(session, binding.worldline, binding.conversation_id, effort)
@@ -431,6 +432,8 @@ class ChatConnection:
             return
         if binding.mode == "draft":
             await update_runtime(session, self.connection_id, draft_model=requested)
+            return
+        if binding.conversation_id is None:
             return
         try:
             async with conversation_admission(binding.worldline, session.session_id, binding.conversation_id):
@@ -457,7 +460,7 @@ class ChatConnection:
         pending = session.turn_queue.pending_start() if active is None else None
         if pending is not None:
             pending.voice_stopped = True
-        elif active is not None:
+        elif active is not None and active.state is not None:
             await active.state.stop_voice()
         self.reply({
             "type": "status",
@@ -499,7 +502,8 @@ class ChatConnection:
         binding = manager.binding(self.connection_id)
         wanted = data.get("conversation_id")
         if wanted is not None:
-            if binding is None or binding.mode != "history" or wanted != binding.conversation_id:
+            if (binding is None or binding.mode != "history"
+                    or binding.conversation_id is None or wanted != binding.conversation_id):
                 worldline = binding.worldline if binding is not None else session.worldline
                 try:
                     await conversation_service.require_owned(str(wanted), session.session_id, worldline)
@@ -518,7 +522,7 @@ class ChatConnection:
         if binding is None:
             self.reply(SEND_MISMATCH)
             return
-        if binding.mode == "history":
+        if binding.mode == "history" and binding.conversation_id is not None:
             await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=False,
                                attachment_ids=attachment_ids, voice_preview_id=preview_id)
             return
@@ -701,7 +705,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                     continue
                 active = turn_queue.active()
                 pending = turn_queue.cancel_pending_start() if active is None else None
-                if active is not None and active.state.active_segment_pipeline is not None:
+                if active is not None and active.state is not None and active.state.active_segment_pipeline is not None:
                     await active.state.active_segment_pipeline.cancel(reason="user_turn_cancel")
                 if pending is not None:
                     pending.end()
