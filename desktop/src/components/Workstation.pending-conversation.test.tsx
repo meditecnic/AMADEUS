@@ -1237,7 +1237,7 @@ it('a self first line whose transport closes after confirmation waits on screen 
   expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
 });
 
-it('dispatch67 item 2: history entry still stops playback when its HTTP response stages the target', async () => {
+it('history entry keeps playback when its HTTP response stages the target', async () => {
   rows = [newRow, oldRow];
   playback.playing = true;
   await startOld(false);
@@ -1246,18 +1246,18 @@ it('dispatch67 item 2: history entry still stops playback when its HTTP response
   heldHistory.set('new', new Promise<void>(resolve => { release = resolve; }));
   vi.mocked(audioPlayer.stopAll).mockClear();
   await clickHistory('new');
-  expect(audioPlayer.stopAll).toHaveBeenCalledTimes(1); // Initial history selection.
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
   vi.mocked(audioPlayer.stopAll).mockClear();
 
   await act(async () => release());
   await flush(100);
-  expect(audioPlayer.stopAll).toHaveBeenCalledTimes(1); // enterConversation still stops on ordinary entry.
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
   expect(active()).toBe('new');
   expect(targetSwitches()).toHaveLength(1);
   expect(screen.getByText('旧对话内容')).toBeInTheDocument(); // No ACK yet.
 });
 
-it('dispatch67 item 2: the self new-conversation button still stops playback before confirmation', async () => {
+it('the self new-conversation button keeps playback before confirmation', async () => {
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1267,7 +1267,7 @@ it('dispatch67 item 2: the self new-conversation button still stops playback bef
   vi.mocked(audioPlayer.stopAll).mockClear();
   fireEvent.click(newButton());
   await flush(300);
-  expect(audioPlayer.stopAll).toHaveBeenCalledTimes(1);
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
   expect(active()).toBe('new');
   expect(targetSwitches()).toHaveLength(1);
   expect(screen.getByLabelText('输入消息')).toBeDisabled();
