@@ -1,7 +1,6 @@
 /*
  * What v0.2 Stage 2 carries beside a turn: the drafting sheets she hands over and the sources of a lookup
- * (contracts/protocol.v1.json, definitions `sheet` and `source_item`), what you attached, and, on the dev-mock's side
- * channel (dev-mock/stage2.ts), what each model of the prototype can do.
+ * (contracts/protocol.v1.json, definitions `sheet` and `source_item`), and what you attached.
  */
 
 import type { SheetSources, SheetText } from '../../protocol.generated';
@@ -36,37 +35,13 @@ export interface SentAttachment {
 
 export interface TurnExtras {
   attachments: SentAttachment[];
-  /** The turn was allowed to look things up. */
-  web: boolean;
-}
-
-/** Web lookup for a model: ready, done by another service (named), or not available. */
-export type WebAbility = 'ready' | 'via' | 'unsupported';
-
-export interface ModelAbilities {
-  vision: boolean;
-  web: WebAbility;
-  /** With web = 'via': who does the lookup. */
-  via?: string;
-}
-
-export interface Stage2State {
-  enabled: boolean;
-  /** By model id; a model missing here is treated as text-only, no lookup. */
-  abilities: Record<string, ModelAbilities>;
-}
-
-export interface ComposeRequest {
-  attachments: SentAttachment[];
-  web: boolean;
 }
 
 /*
  * The lookup pool: several search services with free allowances, tried in the order you set. Each one's
  * allowance renews by the day or the month; one that has run out is passed over until it renews. When every free
  * allowance is spent, her model's own search may take over (it costs per lookup, so only if you allow it); with no key
- * at all, Tavily's keyless mode stands in at a limited rate. Draft fields for the Stage 2 contract
- * (design/20261209-511-stage2-asks.md §1.4), fed here by the dev-mock only.
+ * at all, Tavily's keyless mode stands in at a limited rate.
  */
 
 export type SearchServiceId = 'tinyfish' | 'exa' | 'tavily' | 'firecrawl';
@@ -111,14 +86,3 @@ export type SearchPoolChange =
   | { keyless_fallback: boolean }
   | { deepseek_fallback: boolean }
   | { key: { id: SearchServiceId; value: string | null } };
-
-/** The prototype's side channel. Production has none: every Stage 2 control stays out of the page. */
-export interface Stage2Source {
-  state(): Promise<Stage2State>;
-  /** Sent just before chat.send: what goes with the next line. */
-  compose(request: ComposeRequest): Promise<boolean>;
-  turns(conversationId: string): Promise<Record<string, TurnExtras>>;
-  /** The lookup pool, and a change to it (answered with the pool as it now stands, or null if refused). */
-  searchPool?(): Promise<SearchPool | null>;
-  updateSearchPool?(change: SearchPoolChange): Promise<SearchPool | null>;
-}

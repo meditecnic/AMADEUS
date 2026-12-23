@@ -49,6 +49,7 @@ async def _erase(*args, **kwargs):
 class ConversationCreate(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
     worldline: str = "steins_gate"
+    reuse_empty: bool = False
     title: str | None = Field(default=None, max_length=200)
     provider_id: str | None = None
     model_id: str | None = Field(default=None, max_length=200)
@@ -65,6 +66,13 @@ class ConversationPatch(BaseModel):
     identity_mode: str | None = Field(default=None, max_length=32)
 
 
+class RuntimeMove(BaseModel):
+    session_id: str = Field(min_length=1, max_length=200)
+    from_provider_id: str = Field(min_length=1, max_length=200)
+    provider_id: str = Field(min_length=1, max_length=200)
+    model_id: str | None = Field(default=None, max_length=200)
+
+
 class ConversationForget(BaseModel):
     forget_long_term: bool = False
 
@@ -72,6 +80,8 @@ class ConversationForget(BaseModel):
 class ConversationTruncate(BaseModel):
     from_message_id: int = Field(gt=0, strict=True)
     expected_last_message_id: int = Field(gt=0, strict=True)
+    # The first line taken back is sent again: these of its attachments come back as drafts for it.
+    keep_attachments: list[str] = []
 
 
 def _not_found(exc: ConversationNotFound) -> HTTPException:
@@ -114,8 +124,11 @@ async def list_conversations(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_conversation(request: ConversationCreate):
     wl = normalize_worldline(request.worldline)
-    provider_id = request.provider_id or "deepseek"
-    provider = await _provider(provider_id, request.model_id)
+    provider_id, model_id = request.provider_id, request.model_id
+    if not provider_id:
+        provider_id, recent_model = await conversation_service.runtime_of(None, request.session_id)
+        model_id = model_id or recent_model
+    provider = await _provider(provider_id, model_id)
     try:
         identity_mode = normalize_identity_mode(request.identity_mode)
     except ValueError as exc:
@@ -129,8 +142,23 @@ async def create_conversation(request: ConversationCreate):
         title=request.title,
         provider_id=provider_id,
         model_id=provider.model_id,
+        reuse_empty=request.reuse_empty,
         identity_mode=identity_mode,
     )
+
+
+@router.get("/count")
+async def count_conversations(session_id: str, provider_id: str):
+    return {"count": await conversation_service.count_using(session_id, provider_id)}
+
+
+@router.post("/move-runtime")
+async def move_runtime(request: RuntimeMove):
+    provider = await _provider(request.provider_id, request.model_id)
+    moved = await conversation_service.move_runtime(
+        request.session_id, request.from_provider_id, provider.provider_id, provider.model_id,
+    )
+    return {"moved": moved}
 
 
 @router.get("/{conversation_id}")
@@ -172,9 +200,7 @@ async def patch_conversation(
     if "title" in changes and not str(changes["title"] or "").strip():
         raise HTTPException(status_code=422, detail={"code": "invalid_title"})
     if "provider_id" in changes or "model_id" in changes:
-        provider_id = str(
-            changes.get("provider_id") or current.get("provider_id") or "deepseek"
-        )
+        provider_id = str(changes.get("provider_id") or (await conversation_service.runtime_of(current, session_id))[0])
         provider = await _provider(provider_id, changes.get("model_id"))
         changes["provider_id"] = provider_id
         changes["model_id"] = provider.model_id
@@ -220,12 +246,18 @@ async def get_conversation_messages(
 ):
     wl = normalize_worldline(worldline)
     try:
-        await conversation_service.require_owned(conversation_id, session_id, wl)
+        record = await conversation_service.require_owned(conversation_id, session_id, wl)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
 
     async def read_history():
         rows = await models.get_session_messages(session_id, worldline=wl, conversation_id=conversation_id)
+        from app.services.memory_v11.events import failed_by_message
+
+        failures = await failed_by_message(session_id, wl, record["identity_mode"], conversation_id)
+        for row in rows:
+            if row["role"] == "user" and row["id"] in failures:
+                row["memory_failure"] = failures[row["id"]]
         return rows, await sheets.for_conversation(wl, conversation_id)
 
     slot = registry.slot(wl, session_id, conversation_id)
@@ -266,21 +298,34 @@ async def forget_conversation(
 async def truncate_conversation(
     conversation_id: str, request: ConversationTruncate, session_id: str, worldline: str = "steins_gate",
 ):
+    from app.services import attachments
+
     wl = normalize_worldline(worldline)
     stored = {}
 
     async def work(record, progress):
         stored["record"] = record
-        return await request_erasure(
-            session_id=session_id, identity_mode=record["identity_mode"], worldline=wl,
-            conversation_id=conversation_id, action="forget", forget_long_term=True,
-            cutoff=(request.from_message_id, request.expected_last_message_id), progress=progress,
-        )
+        kept = await attachments.copy_as_drafts(
+            wl, session_id, conversation_id, request.from_message_id, request.keep_attachments,
+        ) if request.keep_attachments else []
+        try:
+            counts = await request_erasure(
+                session_id=session_id, identity_mode=record["identity_mode"], worldline=wl,
+                conversation_id=conversation_id, action="forget", forget_long_term=True,
+                cutoff=(request.from_message_id, request.expected_last_message_id), progress=progress,
+            )
+        except TruncateError:
+            for item in kept:
+                await attachments.discard(wl, session_id, conversation_id, item["id"])
+            raise
+        return {**counts, "attachments": kept}
 
     try:
         counts = await _erase(conversation_id, session_id, wl, work, require_idle=True)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
+    except attachments.AttachmentUnavailable as exc:
+        raise HTTPException(409, detail={"code": "attachment_unavailable"}) from exc
     except TruncateError as exc:
         code = str(exc)
         raise HTTPException(422 if code == "invalid_truncate_point" else 409, detail={"code": code}) from exc
@@ -426,7 +471,7 @@ async def attachment_thumbnail(
 
 @router.post("/{conversation_id}/regenerate", status_code=status.HTTP_202_ACCEPTED)
 async def regenerate_reply(conversation_id: str, request: RegenerateRequest, session_id: str, worldline: str = "steins_gate"):
-    from app.services import attachments
+    from app.services import attachments, sheets
     from app.services.chat_turn_queue import ChatTurn, Replacement
 
     wl = normalize_worldline(worldline)
@@ -448,6 +493,8 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
         files = (await attachments.raw_for_messages(wl, conversation_id, [user["id"]])).get(user["id"], [])
         if any(not attachments.describe(file)["available"] for file in files):
             raise _conflict("stale_message")
+        had_reply = bool(rows[1]["content"]
+                         or (await sheets.for_conversation(wl, conversation_id)).get(request.message_id))
         epoch = await models.get_conversation_content_epoch(session_id, wl, conversation_id)
         session = sessions.get(session_id)
         if not session:
@@ -464,7 +511,8 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
             raise _conflict("turn_busy")
         identity = normalize_identity_mode(record["identity_mode"])
         target = Replacement(user["id"], request.message_id, epoch, record.get("provider_id"),
-                             record.get("model_id"), tuple(file["id"] for file in files))
+                             record.get("model_id"), tuple(file["id"] for file in files),
+                             had_reply=had_reply)
         turn = queue.register(ChatTurn(
             str(uuid4()), owner, wl, identity, conversation_id, user["content"], outbox,
             queued=False, revision=binding.generation,

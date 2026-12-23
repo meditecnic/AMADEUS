@@ -23,6 +23,19 @@ import urllib.request
 
 USER_TEXT = "这是冻结包的本地验收消息。"
 REPLY = "パッケージの動作を確認しました。"
+PDF_TEXT = "Readable"
+PDF_DRAWING = f"BT /F1 12 Tf 20 60 Td ({PDF_TEXT}) Tj ET"
+PDF = f"""%PDF-1.7
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Count 1 /Kids [3 0 R] >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 5 0 R /Resources << /Font << /F1 4 0 R >> >> >> endobj
+4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+5 0 obj << /Length {len(PDF_DRAWING)} >> stream
+{PDF_DRAWING}
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF
+""".encode()
 CREATE_NO_WINDOW = 0x08000000
 EXPECTED_LISTEN_ADDRESS = "127.0.0.1"
 
@@ -343,6 +356,20 @@ async def chat(port: int, events_path: Path, token: str) -> list[dict]:
     return events
 
 
+def verify_pdf_reading(port: int, events: list[dict], token: str) -> None:
+    """The bundled PDFium library loads and reads a page."""
+    conversation = next(event["conversation_id"] for event in events if event.get("type") == "turn.accepted")
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/conversations/{conversation}/attachments?session_id=frozen-smoke&name=smoke.pdf",
+        data=PDF, headers={"Authorization": f"Bearer {token}", "Content-Type": "application/pdf"},
+    )
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(request, timeout=20) as response:
+        record = json.load(response)
+    if (record.get("pages"), record.get("chars")) != (1, len(PDF_TEXT)):
+        raise AssertionError(f"PDF text was not read: {record}")
+
+
 async def verify_missing_token(port: int) -> None:
     import websockets
     from websockets.exceptions import ConnectionClosed
@@ -416,6 +443,7 @@ def run_case(exe: Path, root: Path, provider_port: int, mode: str, timeout: floa
             write_json(root / "listeners.json", listeners)
             asyncio.run(verify_missing_token(port))
             events = asyncio.run(chat(port, root / "events.json", token))
+            verify_pdf_reading(port, events, token)
             history = verify_history(root / "data")
             write_json(root / "history.json", history)
             update_children(process.pid, tracked)

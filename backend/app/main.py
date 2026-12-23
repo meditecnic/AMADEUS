@@ -103,7 +103,7 @@ async def lifespan(app: FastAPI):
     soul_engine.load_profiles()
     await asyncio.to_thread(diagnostic_runtime.start)
     print("[Database] SQLite initialized.")
-    print(f"History Compress Threshold: {config.HISTORY_COMPRESS_THRESHOLD} rounds")
+    print(f"History Compress Threshold: {config.HISTORY_COMPRESS_TOKENS} tokens")
     
     # Defer TTS/search HTTP client creation and GPT-SoVITS loopback probing off the
     # startup critical path; clients initialize lazily on first use and the sidecar

@@ -103,9 +103,9 @@ async def test_lifespan_shutdown_cancels_open_chat_and_slow_turn(monkeypatch, fa
         assert not session.turn_queue.turns()
         await asyncio.wait_for(data_relocation.drain(asyncio.current_task()), 1)
         assert not (asyncio.all_tasks() - before), 'shutdown left background tasks alive'
-        rows = await models.get_recent_messages(
+        rows = await models.get_session_messages(
             session_id, worldline=session.worldline, conversation_id=session.conversation_id)
-        assert 'この質問は途中で止まった。もう一度送って。' in str(rows)
+        assert rows[-1]['role'] == 'assistant' and rows[-1]['ending'] == {'reason': 'interrupted'}
     finally:
         # Also clean a deliberately reintroduced shielding bug during mutation checks.
         remaining = [task for task in {connection, *handler_tasks} if task is not None and not task.done()]

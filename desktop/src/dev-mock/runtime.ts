@@ -2,6 +2,7 @@ import { mockMemoryForTurn } from './chatMemory';
 import { createAssetPackStore, handleAssetPack, type AssetPackRequestMeta } from './assetPackMock';
 import {
   bindMockAttachments,
+  copyMockAttachments,
   eraseMockAttachments,
   handleAttachments,
   type MockAttachment,
@@ -14,11 +15,12 @@ import {
 } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
-import { scenarios, selectScenario, type Scenario } from './scenarios';
-import { createStage2Store, type Script } from './stage2';
+import { brokenReplies, scenarios, selectScenario, type Scenario } from './scenarios';
+import { createDraftingStore, type Script } from './drafting';
+import type { ReplyEnding } from '../protocol.generated';
 import type { Sheet } from '../workstation/stage2/types';
 import { createVoiceInput, type VoiceInputOptions } from './voice';
-import { draftingGemini, draftingSeed } from './drafting-fixture';
+import { draftingGemini, draftingSearch, draftingSeed } from './drafting-fixture';
 
 export type Frame = Record<string, unknown>;
 const RECORDED_DELAY_MS = 1500;
@@ -31,6 +33,7 @@ type HistoryMessage = {
   translation?: string;
   attachments?: MockAttachment[];
   sheets?: Sheet[];
+  ending?: ReplyEnding;
 };
 type Conversation = {
   id: string; title: string; title_source: string; is_default: boolean; is_pinned: boolean;
@@ -49,10 +52,12 @@ type MockTurn = {
   cancelled?: boolean;
   hidden?: boolean;
   reported?: boolean;
-  /** drafting: her reply, picked when the line arrived (dev-mock/stage2.ts). */
+  /** drafting: her reply, picked when the line arrived (drafting.ts). */
   script?: Script;
   /** When the sheets of the script are all drawn. */
   drawn?: boolean;
+  /** Her reply as far as it is said. */
+  reply?: HistoryMessage;
 };
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -116,7 +121,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     replayCache: Map<string, 'original' | 'synthesized'>;
     attachments: Map<string, StoredMockAttachment[]>;
     nextMessageId: number;
-    stage2: ReturnType<typeof createStage2Store>;
+    drafting: ReturnType<typeof createDraftingStore>;
     voice: ReturnType<typeof createVoiceInput>;
   }>();
   const manifestFor = (current: { search: typeof searchSettings; voice: ReturnType<typeof createVoiceInput> }, providerId: string, modelId: string) => {
@@ -126,12 +131,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
   };
   let counter = 0;
 
-  const searchReady = () => {
-    const ready = structuredClone(searchSettings);
-    ready.providers.tavily.configured = true;
-    ready.configured = true;
-    return ready;
-  };
   function state(name: string, client: string) {
     const key = JSON.stringify([client, name]);
     let current = clients.get(key);
@@ -140,9 +139,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         memory: createMemoryStore(scenarios[name].memory),
         conversations: new Map(),
         selectedConversations: new Map(),
-        // The drafting scenario starts with a search service set up, so she can decide to look things up.
-        search: scenarios[name].stage2 ? searchReady() : structuredClone(searchSettings),
-        providers: createProviderStore(scenarios[name].stage2 ? { gemini: draftingGemini } : undefined),
+        search: scenarios[name].drafting ? draftingSearch() : structuredClone(searchSettings),
+        providers: createProviderStore(scenarios[name].drafting ? { gemini: draftingGemini } : undefined),
         assetPack: createAssetPackStore(options.assetPackMovable ?? true),
         // The passcode lives with the client, so setting one on the system page holds at the next login
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),
@@ -153,7 +151,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         replayCache: new Map(),
         attachments: new Map(),
         nextMessageId: 100,
-        stage2: createStage2Store(scenarios[name].stage2 ? draftingSeed : {}),
+        drafting: createDraftingStore(scenarios[name].drafting ? draftingSeed : {}),
         voice: createVoiceInput(Date.now, options.voice),
       };
       clients.set(key, current);
@@ -176,7 +174,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         messages: structuredClone(row.messages).map((msg: HistoryMessage) => ({
           ...msg,
           id: msg.id ?? ++clientState.nextMessageId,
-          ...(msg.role === 'assistant' ? withSheets(clientState.stage2.sheetsOf(row.id, msg.turn_id)) : {}),
+          ...(msg.role === 'assistant' ? withSheets(clientState.drafting.sheetsOf(row.id, msg.turn_id)) : {}),
         })),
       }));
       scopes.set(key, rows);
@@ -353,15 +351,48 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     const rows = conversations(name, client, session, worldline);
     if (path === '/api/conversations') {
       const sealed = state(name, client).sealedConversations;
-      if (method === 'GET') return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
+      if (method === 'GET') {
+        const query = url.searchParams.get('query')?.trim().toLowerCase();
+        if (!query) return ok(rows.filter(row => sealed.get(row.id) !== 'delete').map(summary));
+        return ok(rows.flatMap(row => {
+          if (sealed.has(row.id)) return [];
+          const hit = [...row.messages].reverse()
+            .filter(msg => ['user', 'assistant'].includes(msg.role))
+            .flatMap(msg => [msg.content, msg.translation])
+            .find(text => text?.toLowerCase().includes(query));
+          if (!hit) return row.title.toLowerCase().includes(query) ? [summary(row)] : [];
+          const pos = hit.toLowerCase().indexOf(query);
+          const start = Math.max(0, pos - 10);
+          const end = pos + Math.min(48, query.length) + 20;
+          const excerpt = (start ? '…' : '') + hit.slice(start, end) + (end < hit.length ? '…' : '');
+          return [{ ...summary(row), match_snippet: excerpt }];
+        }));
+      }
       if (method === 'POST') {
         const conversation = makeConversation(body.identity_mode === 'self' ? 'self' : 'okabe');
         conversation.provider_id = String(body.provider_id ?? 'deepseek');
         conversation.model_id = String(body.model_id ?? model.id);
+        if (body.reuse_empty && !body.title) {
+          const existing = rows.find(row => row.identity_mode === conversation.identity_mode
+            && row.provider_id === conversation.provider_id && row.model_id === conversation.model_id
+            && row.title_source === 'auto' && row.title === '新会话' && !row.is_pinned && !row.messages.length
+            && !clientState.attachments.get(row.id)?.length && !sealed.has(row.id) && !clientState.busyConversations.has(row.id));
+          if (existing) return ok(summary(existing), 201);
+        }
         rows.unshift(conversation);
         return ok(summary(conversation), 201);
       }
       return fail(405, 'method_not_allowed');
+    }
+    const usingProvider = (providerId: unknown) => (['steins_gate', 'beta'] as const)
+      .flatMap((line) => conversations(name, client, session, line)).filter(row => row.provider_id === providerId);
+    if (path === '/api/conversations/count' && method === 'GET') {
+      return ok({ count: usingProvider(url.searchParams.get('provider_id')).length });
+    }
+    if (path === '/api/conversations/move-runtime' && method === 'POST') {
+      const using = usingProvider(body.from_provider_id);
+      for (const row of using) Object.assign(row, { provider_id: String(body.provider_id), model_id: String(body.model_id ?? model.id) });
+      return ok({ moved: using.length });
     }
     const replayMatch = path.match(/^\/api\/conversations\/([^/]+)\/messages\/(\d+)\/replay$/);
     if (replayMatch && method === 'POST') {
@@ -426,6 +457,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       if (lastId !== expectedLastId) return fail(409, 'conversation_changed');
       const cutIndex = conversation.messages.findIndex((msg) => msg.id === fromId);
       if (cutIndex < 0 || conversation.messages[cutIndex].role !== 'user') return fail(422, 'invalid_truncate_point');
+      const attachments = copyMockAttachments(clientState, conversation.id, fromId, (body.keep_attachments ?? []) as string[]);
       const removed = conversation.messages.splice(cutIndex);
       const removedIds = new Set<number>();
       removed.forEach((msg) => {
@@ -435,7 +467,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
       });
       eraseMockAttachments(clientState, conversation.id, removedIds);
-      return ok({ messages_deleted: removed.length, summaries_deleted: 0, core_facts_deleted: 0, episodic_deleted: 0 });
+      return ok({ messages_deleted: removed.length, summaries_deleted: 0, core_facts_deleted: 0, episodic_deleted: 0, attachments });
     }
     const eraseConversationDiaries = (conversationId: string) => {
       for (const mode of ['self', 'okabe'] as const) {
@@ -619,6 +651,25 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       return true;
     }
 
+    /** The reply ends where it is, or was never begun, and is kept with the reason. */
+    function leaveUnfinished(turn: MockTurn, ending: ReplyEnding, sheets: Sheet[] = []) {
+      const { conversation } = turn;
+      if (turn.replacing) {
+        if (ending.reason !== 'stopped' && !turn.replacing.content) turn.replacing.ending = ending;
+        emit({ type: 'turn.cancelled', ...scope(turn), ...(ending.reason === 'stopped' ? { reason: 'stopped' } : { reason: 'failed', ending }) });
+      } else {
+        const row = { ...turn.reply!, ...withSheets(sheets), id: ++state(name, client).nextMessageId, ending };
+        conversation.messages.push(row);
+        conversation.last_active_at = new Date().toISOString();
+        if (row.content && ending.reason !== 'stopped' && !turn.hidden) {
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: 1, ending, ...withSheets(sheets) });
+        } else {
+          emit({ type: 'turn.history_saved', ...scope(turn), ending });
+        }
+      }
+      remove(turn);
+    }
+
     function start(turn: MockTurn) {
       turn.generation = generation;
       turn.hidden = worldline !== turn.worldline || conversationId !== turn.conversation.id;
@@ -629,7 +680,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       const boundAttachments = turn.attachmentIds?.length
         ? bindMockAttachments(clientState, turn.conversation.id, turn.attachmentIds, userId)
         : [];
-      const assistant: HistoryMessage = { turn_id: original ? original.turn_id : turn.id, role: 'assistant', content: '', translation: '' };
+      const assistant: HistoryMessage = turn.reply = { turn_id: original ? original.turn_id : turn.id, role: 'assistant', content: '', translation: '' };
       if (!original) turn.conversation.messages.push({
         id: userId,
         turn_id: turn.id,
@@ -672,7 +723,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
         });
       }
-      sentences.forEach((sentence, segmentId) => {
+      const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
+      (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
         elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
@@ -686,6 +738,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       const memory = mockMemoryForTurn(turn.content, turn.worldline);
       schedule(elapsed + scenario.dialogue.completionDelayMs, () => {
         if (!running()) return;
+        if (broken) { leaveUnfinished(turn, broken.ending); return; }
         assistant.id = ++clientState.nextMessageId;
         const sheets = lookup?.sheet ? [lookup.sheet as Sheet] : turn.script?.sheets ?? [];
         Object.assign(assistant, withSheets(sheets));
@@ -732,7 +785,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           || (typeof frame.model === 'string' && frame.model.trim() ? frame.model.trim() : model.id);
         // The drafting scenario's mock connection only knows its own three models: a placeholder the page
         // starts with (a real DeepSeek knows it) would leave the composer without the model's thinking steps.
-        if (scenario.stage2 && selectedProviderId === 'deepseek' && scenario.models
+        if (scenario.drafting && selectedProviderId === 'deepseek' && scenario.models
           && !scenario.models.some((row) => row.id === selectedModel)) selectedModel = model.id;
         selectedReasoningEffort = normalizeReasoningEffort(
           selectedProviderId,
@@ -975,21 +1028,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           remove(pending);
           return;
         }
-        if (turn.replacing) {
-          emit({ type: 'turn.cancelled', ...scope(turn), reason: 'stopped' });
-          remove(turn);
-          return;
-        }
-        const { stage2 } = state(name, client);
-        turn.conversation.messages.push({
-          ...withSheets(turn.script ? stage2.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)).filter((sheet) => sheet.kind === 'text') : []),
-          id: ++state(name, client).nextMessageId, turn_id: turn.id, role: 'assistant',
-          content: '[EMO:disappointed] この質問は途中で止まった。もう一度送って。',
-          translation: '这一问中断了，没有收到回复。请再发一次。',
-        });
-        turn.conversation.last_active_at = new Date().toISOString();
-        emit({ type: 'turn.history_saved', ...scope(turn) });
-        remove(turn);
+        const { drafting } = state(name, client);
+        const drawn = turn.script && !turn.replacing ? drafting.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)) : [];
+        leaveUnfinished(turn, { reason: 'stopped' }, drawn.filter((sheet) => sheet.kind === 'text'));
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);
@@ -1013,11 +1054,13 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
         const wanted = typeof frame.conversation_id === 'string' ? frame.conversation_id : null;
         const removed = conversationId !== null && !currentRows().some(row => row.id === conversationId);
-        if (removed && wanted === conversationId) {
+        const sendWorldline = wanted !== null && frame.worldline !== undefined ? worldlineOf(frame.worldline) : worldline;
+        const targetRows = conversations(name, client, session, sendWorldline);
+        if (wanted !== null && !targetRows.some(row => row.id === wanted)) {
           emit({ type: 'error', code: 'send_conversation_not_found', recoverable: true, message: '请求的会话不存在或不属于当前世界线。' });
           return;
         }
-        if (removed || (wanted !== null ? wanted !== conversationId : !confirmed)) {
+        if (wanted === null && (removed || !confirmed)) {
           emit({ type: 'error', code: 'send_conversation_mismatch', recoverable: true, message: '这条消息属于另一个会话，没有发出。' });
           return;
         }
@@ -1025,7 +1068,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           emit({ type: 'error', code: 'send_too_long', recoverable: true, message: '消息太长了，请分几次发（上限 8000 字）。' });
           return;
         }
-        if (conversationId && state(name, client).sealedConversations.has(conversationId)) {
+        const targetId = wanted ?? conversationId;
+        if (targetId && state(name, client).sealedConversations.has(targetId)) {
           emit({ type: 'error', code: 'send_erasure_pending', recoverable: true, message: '这个会话正在清除，请稍后再试。' });
           return;
         }
@@ -1033,7 +1077,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           emit({ type: 'error', code: 'send_failed', message: scenario.chatError, recoverable: true });
           return;
         }
-        let conversation = currentRows().find(row => row.id === conversationId);
+        let conversation = targetRows.find(row => row.id === targetId);
         if (!conversation) {
           if (attachmentIds.length) {
             emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效或未绑定到当前会话。' });
@@ -1045,6 +1089,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           currentRows().unshift(conversation);
           conversationId = conversation.id;
         }
+        const sendId = wanted !== null && typeof frame.send_id === 'string' ? frame.send_id : null;
+        if (sendId !== null && (conversation.messages.some((row) => row.turn_id === sendId)
+          || [...lanes.values()].some((lane) => lane.some((item) => item.id === sendId)))) {
+          emit({
+            type: 'turn.accepted', task_id: sendId, conversation_id: conversation.id, worldline: sendWorldline,
+            queued: false, repeated: true,
+          });
+          return;
+        }
         if (attachmentIds.length) {
           const available = state(name, client).attachments.get(conversation.id) ?? [];
           const allUnbound = attachmentIds.every((id) => available.some((row) => row.id === id && row.messageId === undefined));
@@ -1054,8 +1107,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           }
         }
         const turn: MockTurn = {
-          id: `mock-turn-${++counter}`,
-          worldline,
+          id: sendId ?? `mock-turn-${++counter}`,
+          worldline: sendWorldline,
           conversation,
           content: trimmed,
           ...(attachmentIds.length ? { attachmentIds } : {}),
@@ -1064,9 +1117,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         const lane = lanes.get(boxOf(turn)) ?? [];
         lanes.set(boxOf(turn), lane);
         const queued = turn.queued = lane.length > 0;
-        if (scenario.stage2) turn.script = state(name, client).stage2.begin(conversation.id, turn.id, turn.content);
+        if (scenario.drafting) {
+          const { attachments, drafting, search } = state(name, client);
+          turn.script = drafting.begin(conversation.id, turn.id, {
+            content: turn.content, modelId: conversation.model_id, search,
+            attachments: (attachments.get(conversation.id) ?? []).filter((row) => attachmentIds.includes(row.id)),
+          });
+        }
         lane.push(turn);
-        emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline, queued });
+        emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline: sendWorldline, queued });
         if (queued) {
           publish(turn);
         } else if (scenario.startDelayTrigger && turn.content.includes(scenario.startDelayTrigger) && (scenario.startDelayMs ?? 0) > 0) {
@@ -1087,15 +1146,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     return { receive, close };
   }
 
-  /** The prototype's side channel (dev-mock/stage2.ts): never /api, never a contract frame. */
-  function stage2(url: URL, method: string, body: unknown, client = 'default', cookies = ''): Reply {
-    const name = selectScenario(url, cookies);
-    return state(name, client).stage2.handle(url, method, body, Boolean(scenarios[name].stage2));
-  }
-
   function listenVoice(url: URL, send: (frame: Frame) => void, close: () => void, client = 'default', cookies = '') {
     return state(selectScenario(url, cookies), client).voice.listen(url, send, close);
   }
 
-  return { rest, stage2, connect, listenVoice, dispose() { clients.clear(); } };
+  return { rest, connect, listenVoice, dispose() { clients.clear(); } };
 }

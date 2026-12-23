@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -27,6 +28,7 @@ from app.services.memory_v11.recall import (
 )
 from app.services.model_catalog import model_catalog
 from app.services.provider_registry import ProviderSnapshot
+from app.services.public_model_catalog import current_catalog
 
 
 # After web search / tool evidence, models often mirror Chinese user input or
@@ -63,13 +65,18 @@ _RESULT_CUT = "…（長いため以下略）"
 MAX_SHEET_BYTES = 32_768
 
 # Models that turned a request down because it offered tools; asked again without them, they answered.
-_WITHOUT_TOOLS: set[tuple[str, str, str]] = set()
+_TOOL_REFUSALS: dict[tuple[str, str, str], tuple[int, float]] = {}
+# One refusal may be the service having a bad moment. Two in a row are believed, for a while.
+_TOOL_REFUSALS_BELIEVED = 2
+# Models of unknown window that turned a long request down.
+_SMALL_WINDOW: set[tuple[str, str, str]] = set()
 
 
 @dataclass(slots=True)
 class TurnExecutionRecord:
     snapshot: TurnScopeSnapshot
     dropped_history_messages: int = 0
+    request_tokens: int = 0
     # Stable facts already in this turn's prompt; recall_memory leaves them out.
     injected_fact_ids: tuple[str, ...] = ()
     recalls: list[RecallResult] = field(default_factory=list)
@@ -106,19 +113,41 @@ def _model_key(provider: Any) -> tuple[str, str, str]:
     )
 
 
+def _without_tools(key: tuple[str, str, str]) -> bool:
+    refusals, last = _TOOL_REFUSALS.get(key, (0, 0.0))
+    return refusals >= _TOOL_REFUSALS_BELIEVED and time.monotonic() - last < config.TOOLS_REFUSED_SECONDS
+
+
 def provider_tool_capable(provider: Any) -> bool:
     if provider is None:
         return False
     provider_id, model_id, base_url = key = _model_key(provider)
-    return key not in _WITHOUT_TOOLS and model_catalog.supports_tools(provider_id, model_id, base_url or None)
+    return not _without_tools(key) and model_catalog.supports_tools(provider_id, model_id, base_url or None)
 
 
 def refused_tools(provider_id: str, model_id: str, base_url: str | None) -> bool:
-    return any(key[:2] == (provider_id, model_id) and base_url in (None, key[2]) for key in _WITHOUT_TOOLS)
+    return any(key[:2] == (provider_id, model_id) and base_url in (None, key[2]) and _without_tools(key)
+               for key in _TOOL_REFUSALS)
 
 
-def remember_without_tools(provider: Any) -> None:
-    _WITHOUT_TOOLS.add(_model_key(provider))
+def tools_taken(provider: Any, taken: bool) -> None:
+    key = _model_key(provider)
+    if taken:
+        _TOOL_REFUSALS.pop(key, None)
+    else:
+        _TOOL_REFUSALS[key] = (_TOOL_REFUSALS.get(key, (0, 0.0))[0] + 1, time.monotonic())
+
+
+def may_be_too_long(provider: Any, sent_tokens: int) -> bool:
+    """A refused request may have been too long only when it was long and nobody knows the model's window."""
+    return (
+        not _known_window(provider) and _model_key(provider) not in _SMALL_WINDOW
+        and sent_tokens > config.SMALL_WINDOW_INPUT_BUDGET
+    )
+
+
+def set_small_window(provider: Any, small: bool) -> None:
+    (_SMALL_WINDOW.add if small else _SMALL_WINDOW.discard)(_model_key(provider))
 
 
 def turn_tools(provider: Any, *, web: bool, recall: bool) -> list | None:
@@ -279,13 +308,22 @@ def split_current_turn(history: list) -> tuple[list, list]:
     return history[:current], history[current:]
 
 
-def effective_request_budget(provider_snapshot: ProviderSnapshot | None = None) -> tuple[int, str]:
+def _known_window(provider_snapshot: ProviderSnapshot | None) -> int | None:
     window = provider_snapshot.context_window if provider_snapshot is not None else None
-    if type(window) is not int or window <= 0:
-        return min(config.REQUEST_INPUT_BUDGET, config.UNKNOWN_WINDOW_INPUT_BUDGET), "config"
+    return window if type(window) is int and window > 0 else None
+
+
+def effective_request_budget(provider_snapshot: ProviderSnapshot | None = None) -> tuple[int, str]:
+    window, source = _known_window(provider_snapshot), "context_window"
+    if window is None and provider_snapshot is not None:
+        if _model_key(provider_snapshot) in _SMALL_WINDOW:
+            return min(config.REQUEST_INPUT_BUDGET, config.SMALL_WINDOW_INPUT_BUDGET), "refused"
+        window, source = current_catalog().window_by_name(provider_snapshot.model_id), "model_name"
+    if provider_snapshot is None or window is None:
+        return config.REQUEST_INPUT_BUDGET, "config"
     # Many models list an output limit as large as the whole window; a reply never needs that much of it.
     reserve = min(provider_snapshot.max_output_tokens or 4096, window // 4)
-    return max(2048, min(config.REQUEST_INPUT_BUDGET, window - reserve - 1024)), "context_window"
+    return max(2048, min(config.REQUEST_INPUT_BUDGET, window - reserve - 1024)), source
 
 
 def trim_request_history(

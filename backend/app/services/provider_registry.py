@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Awaitable, Callable, Protocol
@@ -42,6 +42,23 @@ class ProviderAdapter(Protocol):
         isolated: bool = False,
         max_output_tokens: int | None = None,
     ) -> AsyncGenerator[dict, None]: ...
+
+    async def translate_to_zh(
+        self,
+        text: str,
+        api_key: str | None = None,
+        model: str | None = None,
+        context: Mapping[str, object] | None = None,
+    ) -> str: ...
+
+    async def compress_history(
+        self,
+        history: list,
+        api_key: str | None = None,
+        old_summary: str = "",
+        model: str | None = None,
+        identity_mode: str = "okabe",
+    ) -> str: ...
 
 
 @dataclass(frozen=True, slots=True)

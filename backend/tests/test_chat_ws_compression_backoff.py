@@ -10,6 +10,7 @@ from app import config, models
 from app.db import init_db, reset_initialization_cache
 from app.services.turn_pipeline.session_state import SessionState
 from app.services.conversation_slots import ContentCache, refresh_cache, registry
+from app.services.history_window import tokens
 from app.services.provider_registry import (
     ProviderCapabilities,
     ProviderSnapshot,
@@ -29,6 +30,7 @@ GOOD_SUMMARY = "比較中、候補Bの確認待ち"
 async def isolated_store(tmp_path, monkeypatch):
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "HISTORY_KEEP_TOKENS", 100)
     reset_initialization_cache()
     registry.clear()
     await init_db()
@@ -126,7 +128,8 @@ async def test_failures_grow_backoff_to_cap_and_success_resets_it(isolated_store
     assert cache.memory_summary == GOOD_SUMMARY
     assert cache.compressing is False
     assert adapter.calls == 7
-    assert cache.history == _history(25)[-36:]
+    assert 0 < len(cache.history) < 50 and cache.history[0]["role"] == "user"
+    assert cache.history == _history(25)[-len(cache.history):]
 
 
 async def test_replaced_cache_skips_the_request_and_leaves_backoff(isolated_store):
@@ -140,15 +143,16 @@ async def test_replaced_cache_skips_the_request_and_leaves_backoff(isolated_stor
 
 
 # ---------------------------------------------------------------------------
-# Turns: requests are spaced out, the cache is capped, success resets
+# Turns: requests are spaced out, nothing is lost meanwhile, success resets
 # ---------------------------------------------------------------------------
 
 
-async def test_turns_back_off_after_failures_cap_history_and_resume_after_success(
-    isolated_store, monkeypatch, caplog
+async def test_turns_back_off_after_failures_keep_history_and_resume_after_success(
+    isolated_store, monkeypatch
 ):
-    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 3)  # trigger = 8 rows
-    monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 6)
+    # About three exchanges trigger it, two are kept.
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 40)
+    monkeypatch.setattr(config, "HISTORY_KEEP_TOKENS", 30)
 
     outcomes = {"result": ""}  # "" = provider gave no working context (failure)
     requested_on: list[int] = []
@@ -167,20 +171,19 @@ async def test_turns_back_off_after_failures_cap_history_and_resume_after_succes
     state.api_key = "test-provider-credential"
     state.identity_mode = "self"
     provider = _snapshot(Compressor())
-    lengths = []
-    with caplog.at_level(logging.WARNING):
-        for turn in range(1, 13):
-            current_turn["n"] = turn
-            if turn == 7:
-                outcomes["result"] = GOOD_SUMMARY  # provider recovers
-            await models.save_message(owner, "user", f"質問です{turn}", SG, conversation_id=conversation_id)
-            await models.save_message(
-                owner, "assistant", f"[EMO:neutral] 答えです{turn}。", SG, conversation_id=conversation_id,
-            )
-            await schedule_history_compression(slot, provider, state)
-            if state.background_tasks:
-                await asyncio.wait_for(asyncio.gather(*list(state.background_tasks)), 5)
-            lengths.append(len(slot.cache.history))
+    sizes = []
+    for turn in range(1, 13):
+        current_turn["n"] = turn
+        if turn == 7:
+            outcomes["result"] = GOOD_SUMMARY  # provider recovers
+        await models.save_message(owner, "user", f"質問です{turn}", SG, conversation_id=conversation_id)
+        await models.save_message(
+            owner, "assistant", f"[EMO:neutral] 答えです{turn}。", SG, conversation_id=conversation_id,
+        )
+        await schedule_history_compression(slot, provider, state)
+        if state.background_tasks:
+            await asyncio.wait_for(asyncio.gather(*list(state.background_tasks)), 5)
+        sizes.append(tokens(slot.cache.history))
 
     # Failures on turns 1, 3, 6 back off 1, 2, then 4 eligible turns; the
     # recovered provider is retried on turn 11 and, with the backoff reset,
@@ -189,10 +192,8 @@ async def test_turns_back_off_after_failures_cap_history_and_resume_after_succes
     assert (slot.cache.compression_failures, slot.cache.compression_skip_turns) == (0, 0)
     assert slot.cache.memory_summary == GOOD_SUMMARY
     assert await models.get_latest_summary(owner, worldline=SG, conversation_id=conversation_id) == GOOD_SUMMARY
-    # Turn 7 exceeded 2 * trigger (20 > 16) while backing off -> trimmed to 8.
-    assert lengths[6] == 8
-    assert max(lengths) <= 18
-    assert any("dropped" in r.getMessage() and "oldest" in r.getMessage() for r in caplog.records)
+    assert sizes[:10] == sorted(sizes[:10]), "nothing is dropped while there is no summary"
+    assert sizes[-1] <= config.HISTORY_COMPRESS_TOKENS
 
 
 # ---------------------------------------------------------------------------

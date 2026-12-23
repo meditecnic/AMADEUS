@@ -1,3 +1,4 @@
+import { conversationTitle } from '../conversationTitle';
 import { apiFetch } from '../apiBase';
 import type { IdentityMode, Worldline } from './types';
 
@@ -683,7 +684,7 @@ export async function fetchConversationTitles(
       if (!raw || typeof raw !== 'object') continue;
       const row = raw as Record<string, unknown>;
       if (isString(row.id) && row.id && isString(row.title) && row.title.trim()) {
-        map[row.id] = row.title.trim();
+        map[row.id] = conversationTitle(row.title.trim(), row.title_source);
       }
     }
     return map;

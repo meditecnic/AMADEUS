@@ -1,16 +1,15 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Tip } from './Tip';
 import { openExternal } from './shell';
-import { routeLookup, hasAllowance } from './stage2/searchPool';
+import { DEEPSEEK_SENDS, KEYLESS_SENDS, hasAllowance, routeLookup } from './stage2/searchPool';
 import type { SearchPool, SearchPoolChange, SearchService, SearchServiceId } from './stage2/types';
 import './searchPool.css';
 
 /*
- * 02 连接 · 联网搜索, as the Stage 2 prototype: the services she looks things up with, in the order
+ * 02 连接 · 联网搜索: the services she looks things up with, in the order
  * she tries them. Read top to bottom it is the whole route of a lookup — each service while its free allowance lasts,
  * then the model's own search if you let it charge, then none — and the row that will take the next lookup is marked
- * as the connection in use is above it. Drag a row by its grip (or arrow keys on the grip) to change the order. A build
- * feeds it from GET /api/search/settings (searchSettings.ts); the dev-mock drafting scenario from its side channel.
+ * as the connection in use is above it. Drag a row by its grip (or arrow keys on the grip) to change the order.
  */
 
 export interface SearchPoolPreview {
@@ -42,6 +41,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
   const [said, setSaid] = useState('');
   const whyId = useId();
   const deepseekId = useId();
+  const noSourceId = useId();
   const rows = useRef(new Map<SearchServiceId, HTMLLIElement>());
   const grips = useRef(new Map<SearchServiceId, HTMLButtonElement>());
   const refocus = useRef<SearchServiceId | null>(null);
@@ -55,6 +55,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
   const route = routeLookup({ ...pool, order });
   const nextId = route.kind === 'service' ? route.service.id : route.kind === 'keyless' ? 'tavily' : null;
   const keyless = route.kind === 'keyless';
+  const noSource = pool.enabled && route.kind === 'none';
   const locked = busy || Boolean(relocating);
 
   const run = async (change: SearchPoolChange, done?: string) => {
@@ -139,8 +140,9 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
       <div className="ws2-m-group" id="ws2-cx-search">
         联网搜索
         <span className="aside">
-          <button type="button" className={`ws2-led${pool.enabled ? ' on' : ''}`} aria-pressed={pool.enabled} aria-label="联网搜索"
-            disabled={locked} onClick={() => { void run({ enabled: !pool.enabled }); }}><i />开启</button>
+          <button type="button" className={`ws2-led${pool.enabled && !noSource ? ' on' : ''}`} aria-pressed={pool.enabled} aria-label="联网搜索"
+            aria-describedby={noSource ? noSourceId : undefined}
+            disabled={locked} onClick={() => { void run({ enabled: !pool.enabled }); }}><i />{noSource ? '还不能用' : '开启'}</button>
         </span>
       </div>
 
@@ -228,7 +230,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
           <button type="button" className={`ws2-led${pool.keyless_fallback ? ' on' : ''}`} aria-pressed={pool.keyless_fallback}
             aria-label="没有密钥时用 Tavily 免密钥搜索" aria-describedby={whyId} disabled={locked || !pool.enabled}
             onClick={() => { void run({ keyless_fallback: !pool.keyless_fallback }); }}><i />开启</button>
-          <p className="ws2-sp-why" id={whyId}>搜索词会发给 Tavily，Tavily 可能保留这些搜索词，用于改进服务和训练模型。</p>
+          <p className="ws2-sp-why" id={whyId}>{KEYLESS_SENDS}</p>
         </div>
         {pool.deepseek_fallback !== undefined ? (
           <div className={`ws2-sp-link is-paid${pool.enabled && route.kind === 'deepseek' ? ' is-next' : ''}${pool.deepseek_fallback ? '' : ' is-skipped'}`}
@@ -241,7 +243,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
             <button type="button" className={`ws2-led${pool.deepseek_fallback ? ' on' : ''}`} aria-pressed={pool.deepseek_fallback}
               aria-label="免费额度用完后用 DeepSeek 搜索（按次计费）" aria-describedby={deepseekId} disabled={locked || !pool.enabled}
               onClick={() => { void run({ deepseek_fallback: !pool.deepseek_fallback }); }}><i />开启</button>
-            <p className="ws2-sp-why" id={deepseekId}>搜索词和要读的网址会发给 DeepSeek，用你的 DeepSeek 密钥按次计费。</p>
+            <p className="ws2-sp-why" id={deepseekId}>{DEEPSEEK_SENDS}</p>
           </div>
         ) : null}
         {pool.paid_open !== false ? (
@@ -260,6 +262,7 @@ export function SearchPoolGroup({ pool, update, relocating }: SearchPoolPreview 
         <div className={`ws2-sp-link is-end${route.kind === 'none' ? ' is-next' : ''}`} aria-current={route.kind === 'none' ? 'true' : undefined}>
           <i className="node" aria-hidden="true" />
           <span className="what"><b>不联网</b></span>
+          {noSource ? <p className="ws2-sp-why" id={noSourceId}>现在没有能用的搜索服务。填一个密钥，或打开上面的一项。</p> : null}
         </div>
       </div>
 

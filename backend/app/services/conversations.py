@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import uuid
 from datetime import datetime, timezone
+from collections.abc import Mapping
 from itertools import chain, repeat
 from typing import NotRequired, TypedDict
 
+from app import config
 from app.db import (
     DEFAULT_IDENTITY_MODE,
     DEFAULT_DB_BUDGET_SECONDS,
@@ -20,12 +23,14 @@ from app.db import (
     normalize_worldline,
 )
 from app.services.conversation_admission import conversation_admission
+from app.domain.emotion_tags import EMO_TAG
 from app.services.conversation_erasure import ErasureProgress, history_erasure_cursor
 
 
 logger = logging.getLogger(__name__)
 DEFAULT_CONVERSATION_TITLE = "Default Conversation"
 NEW_CONVERSATION_TITLE = "New Conversation"
+RECENT_RUNTIME_SECONDS = 0.1
 
 
 class ConversationNotFound(LookupError):
@@ -51,6 +56,7 @@ class ConversationRecord(TypedDict):
     updated_at: str
     last_active_at: str
     worldline: Worldline
+    match_snippet: NotRequired[str]
     is_selected: NotRequired[bool]
 
 
@@ -85,7 +91,7 @@ _REPAIR_MAX_DELAY = 30.0
 
 class ConversationService:
     def __init__(self) -> None:
-        self._title_tasks: set[asyncio.Task] = set()
+        self._title_tasks: dict[tuple[str, str, str, int | None], asyncio.Task] = {}
         self._repairs: set[asyncio.Task] = set()
 
     async def create(
@@ -93,6 +99,7 @@ class ConversationService:
         session_id: str,
         worldline: str,
         *,
+        reuse_empty: bool = False,
         title: str | None = None,
         provider_id: str | None = None,
         model_id: str | None = None,
@@ -105,6 +112,26 @@ class ConversationService:
         title_source = "manual" if title and title.strip() else "auto"
         db = await get_db(wl, "history")
         try:
+            if reuse_empty and title_source == "auto":
+                from app.services.conversation_slots import registry
+
+                # Serialize the lookup and insert so overlapping clicks share the same empty row.
+                await db.execute("BEGIN IMMEDIATE")
+                candidates = await (await db.execute(
+                    """SELECT * FROM conversations c
+                       WHERE session_id=? AND identity_mode=? AND provider_id IS ? AND model_id IS ?
+                         AND title_source='auto' AND title=? AND is_pinned=0
+                         AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=c.id)
+                         AND NOT EXISTS (SELECT 1 FROM attachments WHERE conversation_id=c.id)
+                       ORDER BY last_active_at DESC, created_at DESC""",
+                    (session_id, mode, provider_id, model_id, NEW_CONVERSATION_TITLE),
+                )).fetchall()
+                for row in candidates:
+                    key = (wl, session_id, str(row["id"]))
+                    if not registry.sealed(*key) and not registry.busy(*key):
+                        await db.commit()
+                        return _record(row, wl)
+
             await db.execute(
                 """INSERT INTO conversations(
                        id,session_id,title,title_source,is_default,is_pinned,
@@ -124,6 +151,65 @@ class ConversationService:
         finally:
             await db.close()
         return await self.require_owned(conversation_id, session_id, wl)
+
+    async def runtime_of(self, record: Mapping[str, object] | None, session_id: str) -> tuple[str, str]:
+        """The model a conversation talks to: its own, else the one the person used last in either world line."""
+        if record is not None and record.get("provider_id"):
+            return str(record["provider_id"]), str(record.get("model_id") or config.DEEPSEEK_MODEL)
+        from app.services.model_catalog import ModelUnavailableError
+        from app.services.provider_runtime import provider_registry
+
+        used: list[tuple[str, str, str]] = []
+        for worldline in ("steins_gate", "beta"):
+            try:
+                db = await get_db(worldline, "history", budget=RECENT_RUNTIME_SECONDS)
+                try:
+                    rows = await (await db.execute(
+                        """SELECT MAX(last_active_at),provider_id,model_id FROM conversations
+                           WHERE session_id=? AND provider_id IS NOT NULL AND model_id IS NOT NULL
+                           GROUP BY provider_id,model_id""", (session_id,),
+                    )).fetchall()
+                finally:
+                    await db.close()
+            except sqlite3.OperationalError:
+                continue  # A switch must not wait for the other world line's database.
+            used.extend((str(row[0]), str(row[1]), str(row[2])) for row in rows)
+        for _at, provider_id, model_id in sorted(used, reverse=True):
+            try:
+                provider_registry.snapshot(provider_id, model_id)
+            except (KeyError, ModelUnavailableError):
+                continue
+            return provider_id, model_id
+        return "deepseek", config.DEEPSEEK_MODEL
+
+    async def count_using(self, session_id: str, provider_id: str) -> int:
+        """The conversations `move_runtime` would move."""
+        count = 0
+        for worldline in ("steins_gate", "beta"):
+            db = await get_db(worldline, "history")
+            try:
+                row = await (await db.execute(
+                    "SELECT COUNT(*) FROM conversations WHERE session_id=? AND provider_id=?", (session_id, provider_id),
+                )).fetchone()
+                count += int(row[0]) if row else 0
+            finally:
+                await db.close()
+        return count
+
+    async def move_runtime(self, session_id: str, from_provider_id: str, provider_id: str, model_id: str) -> int:
+        moved = 0
+        for worldline in ("steins_gate", "beta"):
+            db = await get_db(worldline, "history")
+            try:
+                cursor = await db.execute(
+                    "UPDATE conversations SET provider_id=?,model_id=?,updated_at=? WHERE session_id=? AND provider_id=?",
+                    (provider_id, model_id, _utc_now(), session_id, from_provider_id),
+                )
+                await db.commit()
+                moved += cursor.rowcount
+            finally:
+                await db.close()
+        return moved
 
     async def get_or_create_default(self, session_id: str, worldline: str) -> ConversationRecord:
         wl = normalize_worldline(worldline)
@@ -233,23 +319,53 @@ class ConversationService:
         await self.get_selected(session_id, wl)
         db = await get_db(wl, "history")
         try:
-            where = "session_id=?"
-            values: list[object] = [session_id]
-            if query and query.strip():
-                where += " AND lower(title) LIKE lower(?)"
-                values.append(f"%{query.strip()}%")
-            rows = await (
-                await db.execute(
-                    f"""SELECT * FROM conversations WHERE {where}
-                        ORDER BY is_pinned DESC, last_active_at DESC, created_at DESC
-                        LIMIT 200""",
-                    values,
-                )
-            ).fetchall()
             from app.services.conversation_slots import registry
 
-            return [_record(row, wl) for row in rows
-                    if not registry.deleting(wl, session_id, str(row["id"]))]
+            term = (query or "").strip()
+            if not term:
+                rows = await (await db.execute(
+                    """SELECT * FROM conversations WHERE session_id=?
+                       ORDER BY is_pinned DESC, last_active_at DESC, created_at DESC LIMIT 200""",
+                    (session_id,),
+                )).fetchall()
+                return [_record(row, wl) for row in rows
+                        if not registry.deleting(wl, session_id, str(row["id"]))]
+
+            needle = term.lower()
+
+            def excerpt(role: str, content: str, translation: str | None) -> str | None:
+                if role == "assistant":
+                    content = EMO_TAG.sub("", content).strip()
+                for text in (content, translation):
+                    if not text or (pos := text.lower().find(needle)) < 0:
+                        continue
+                    start = max(0, pos - 10)
+                    end = pos + min(len(term), 48) + 20
+                    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+                return None
+
+            await db.create_function("excerpt", 3, excerpt, deterministic=True)
+            rows = await (await db.execute(
+                """SELECT c.*, (
+                       SELECT excerpt(role, content, translation) AS snippet FROM messages
+                       WHERE conversation_id=c.id AND session_id=c.session_id
+                         AND role IN ('user','assistant') AND snippet IS NOT NULL
+                       ORDER BY id DESC LIMIT 1
+                   ) AS hit
+                   FROM conversations c
+                   WHERE c.session_id=:session AND (instr(lower(c.title), lower(:term)) > 0 OR hit IS NOT NULL)
+                   ORDER BY c.is_pinned DESC, c.last_active_at DESC, c.created_at DESC LIMIT 200""",
+                {"session": session_id, "term": term},
+            )).fetchall()
+            matches = []
+            for row in rows:
+                if registry.sealed(wl, session_id, str(row["id"])):
+                    continue
+                record = _record(row, wl)
+                if row["hit"] is not None:
+                    record["match_snippet"] = row["hit"]
+                matches.append(record)
+            return matches
         finally:
             await db.close()
 
@@ -258,7 +374,7 @@ class ConversationService:
         conversation_id: str,
         session_id: str,
         worldline: str,
-        changes: dict[str, object],
+        changes: Mapping[str, object],
     ) -> ConversationRecord:
         wl = normalize_worldline(worldline)
         await self.require_owned(conversation_id, session_id, wl)
@@ -325,8 +441,9 @@ class ConversationService:
                 try:
                     await db.execute(
                         """UPDATE conversations SET title=?,updated_at=?
-                           WHERE id=? AND session_id=? AND title_source='auto'""",
-                        (clean, _utc_now(), conversation_id, session_id),
+                           WHERE id=? AND session_id=? AND title_source='auto' AND title IN (?,?)""",
+                        (clean, _utc_now(), conversation_id, session_id,
+                         NEW_CONVERSATION_TITLE, DEFAULT_CONVERSATION_TITLE),
                     )
                     await db.commit()
                 finally:
@@ -346,7 +463,7 @@ class ConversationService:
         expected_erasure: int | None = None,
     ) -> ConversationRecord:
         record = await self.require_owned(conversation_id, session_id, worldline)
-        if record["title_source"] == "manual":
+        if record["title_source"] != "auto" or record["title"] not in (NEW_CONVERSATION_TITLE, DEFAULT_CONVERSATION_TITLE):
             return record
         if expected_erasure is None:
             expected_erasure = await history_erasure_cursor(worldline, session_id, conversation_id)
@@ -407,7 +524,7 @@ class ConversationService:
         if not rows:
             return
         try:
-            provider = provider_registry.snapshot(record["provider_id"] or "deepseek", record["model_id"])
+            provider = provider_registry.snapshot(*await self.runtime_of(record, session_id))
         except (KeyError, ModelUnavailableError):
             return
         key = credential_store.get(provider.provider_id)
@@ -420,12 +537,15 @@ class ConversationService:
             expected_erasure=await history_erasure_cursor(worldline, session_id, cid),
         )
 
-    def schedule_auto_title(self, *args, **kwargs) -> asyncio.Task:
-        task = asyncio.create_task(self.generate_auto_title(*args, **kwargs))
-        self._title_tasks.add(task)
+    def schedule_auto_title(self, conversation_id: str, session_id: str, worldline: str, **kwargs) -> asyncio.Task:
+        key = (conversation_id, session_id, worldline, kwargs.get("expected_erasure"))
+        if key in self._title_tasks:
+            return self._title_tasks[key]
+        task = asyncio.create_task(self.generate_auto_title(conversation_id, session_id, worldline, **kwargs))
+        self._title_tasks[key] = task
 
         def finished(completed: asyncio.Task) -> None:
-            self._title_tasks.discard(completed)
+            self._title_tasks.pop(key, None)
             try:
                 completed.result()
             except asyncio.CancelledError:
@@ -437,7 +557,7 @@ class ConversationService:
         return task
 
     async def close(self) -> None:
-        tasks = [*self._title_tasks, *self._repairs]
+        tasks = [*self._title_tasks.values(), *self._repairs]
         for task in tasks:
             if not task.done():
                 task.cancel()

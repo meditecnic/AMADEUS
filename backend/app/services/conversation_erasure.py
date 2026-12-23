@@ -89,24 +89,27 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
         point = cutoff[0] if cutoff else 0
         scope = (session_id, conversation_id)
         await history.execute('BEGIN')
-        rows = await (await history.execute(
+        rows = list(await (await history.execute(
             'SELECT id,role FROM messages WHERE session_id=? AND conversation_id=? AND id>=? ORDER BY id',
             (*scope, point),
-        )).fetchall()
+        )).fetchall())
         history_ids = {int(row['id']) for row in rows}
+        last_retained_id: int | None = None
         if cutoff:
             last_retained = await (await history.execute(
                 'SELECT MAX(id) FROM messages WHERE session_id=? AND conversation_id=? AND id<?',
                 (*scope, point),
             )).fetchone()
-            if (rows[-1]['id'] if rows else last_retained[0]) != cutoff[1]:
+            last_retained_id = last_retained[0] if last_retained is not None else None
+            if (rows[-1]['id'] if rows else last_retained_id) != cutoff[1]:
                 raise TruncateError('conversation_changed')
             if not rows or rows[0]['id'] != point or rows[0]['role'] != 'user':
                 raise TruncateError('invalid_truncate_point')
     finally:
         await history.close()
 
-    request = dict(request_id=_ATOMIC_REQUEST_PREFIX + str(uuid.uuid4()), session_id=session_id,
+    request_id = _ATOMIC_REQUEST_PREFIX + str(uuid.uuid4())
+    request = dict(request_id=request_id, session_id=session_id,
                    identity_mode=identity_mode, conversation_id=conversation_id,
                    action=action, forget_long_term=int(forget_long_term),
                    state='pending', created_at=datetime.now(timezone.utc).isoformat(),
@@ -115,13 +118,13 @@ async def request_erasure(*, session_id: str, identity_mode: str, worldline: str
         progress.attempting(request)
     try:
         if cutoff:
-            request['last_retained_message_id'] = last_retained[0]
+            request['last_retained_message_id'] = last_retained_id
             request['source_message_ids'] = json.dumps(sorted(history_ids))
             counts = await _commit_erasure_memory(request, worldline)
         else:
             counts = await _commit_erasure_memory(request, worldline, history_ids=history_ids)
     except Exception:
-        recorded = await _request_recorded(worldline, request['request_id'])
+        recorded = await _request_recorded(worldline, request_id)
         if recorded is False:
             if progress is not None:
                 progress.not_stored()
@@ -138,7 +141,8 @@ async def replace_reply(turn, handed_over, progress):
     session = turn.session
     target = session.turn.replacement
     worldline = turn.turn_worldline
-    request = dict(request_id=_ATOMIC_REQUEST_PREFIX + str(uuid.uuid4()), session_id=session.session_id,
+    request_id = _ATOMIC_REQUEST_PREFIX + str(uuid.uuid4())
+    request = dict(request_id=request_id, session_id=session.session_id,
                    identity_mode=turn.turn_identity_mode, conversation_id=turn.conversation_id,
                    action="regenerate", forget_long_term=0, source_message_ids=json.dumps([target.reply_id]),
                    state="pending", created_at=datetime.now(timezone.utc).isoformat(), cutoff_message_id=None)
@@ -153,11 +157,12 @@ async def replace_reply(turn, handed_over, progress):
         if [row[0] for row in rows] != [target.reply_id, target.user_id]:
             raise TruncateError("stale_message")
         await db.execute(
-            """INSERT INTO staged_replies(request_id,user_id,reply_id,content,translation,sheets,image_ids)
-               VALUES(?,?,?,?,?,?,?)""",
+            """INSERT INTO staged_replies(request_id,user_id,reply_id,content,translation,sheets,image_ids,ending)
+               VALUES(?,?,?,?,?,?,?,?)""",
             (request["request_id"], target.user_id, target.reply_id, turn.delivery.history_content,
              turn.delivery.history_translation or None, json.dumps(handed_over),
-             json.dumps(turn.current_image_ids)),
+             json.dumps(turn.offered_image_ids),
+             turn.delivery.ending.as_json() if turn.delivery.ending else None),
         )
         await db.commit()
     finally:
@@ -174,8 +179,8 @@ async def replace_reply(turn, handed_over, progress):
         finally:
             await memory.close()
     except Exception:
-        if await _request_recorded(worldline, request["request_id"]) is False:
-            await discard_orphans(worldline, request["request_id"])
+        if await _request_recorded(worldline, request_id) is False:
+            await discard_orphans(worldline, request_id)
             progress.not_stored()
         raise
     progress.recorded(request)
@@ -226,7 +231,7 @@ async def history_erasure_cursor(worldline: str, session_id: str, conversation_i
                WHERE session_id=? AND conversation_id=?""",
             (session_id, conversation_id),
         )).fetchone()
-        return int(row[0])
+        return int(row[0]) if row is not None else 0
     finally:
         await db.close()
 
@@ -486,7 +491,8 @@ async def _commit_erasure_memory(request, worldline, *, history_ids: set[int] | 
                 # Sustained writes require a fresh plan held stable through commit.
                 await db.execute('BEGIN IMMEDIATE')
             else:
-                revision = (await (await db.execute('PRAGMA data_version')).fetchone())[0]
+                revision_row = await (await db.execute('PRAGMA data_version')).fetchone()
+                revision = revision_row[0] if revision_row is not None else None
                 await db.execute('BEGIN')
             if ids is None:
                 ids = (await _whole_conversation_sources(db, request, history_ids) if history_ids is not None
@@ -516,7 +522,8 @@ async def _commit_erasure_memory(request, worldline, *, history_ids: set[int] | 
                 break
             # Evidence can change without advancing a fact's version.
             await db.execute('BEGIN IMMEDIATE')
-            if (await (await db.execute('PRAGMA data_version')).fetchone())[0] == revision:
+            check_row = await (await db.execute('PRAGMA data_version')).fetchone()
+            if (check_row[0] if check_row is not None else None) == revision:
                 break
             await db.rollback()
 
@@ -630,19 +637,19 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
             if not staged or messages.rowcount != 1:
                 raise ErasurePending(request)
             inserted = await db.execute(
-                '''INSERT INTO messages(session_id,conversation_id,role,content,translation,turn_id,revision)
-                   SELECT session_id,conversation_id,'assistant',?,?,turn_id,revision FROM messages
+                '''INSERT INTO messages(session_id,conversation_id,role,content,translation,turn_id,revision,ending)
+                   SELECT session_id,conversation_id,'assistant',?,?,turn_id,revision,? FROM messages
                    WHERE id=? AND role='user' AND session_id=? AND conversation_id=?''',
-                (staged["content"], staged["translation"], staged["user_id"],
+                (staged["content"], staged["translation"], staged["ending"], staged["user_id"],
                  request["session_id"], request["conversation_id"]),
             )
             if inserted.rowcount != 1:
                 raise ErasurePending(request)
             await db.execute(
                 """UPDATE attachments SET delivered=1
-                   WHERE session_id=? AND conversation_id=? AND message_id=? AND kind='image'
-                     AND id IN (SELECT value FROM json_each(?))""",
-                (request["session_id"], request["conversation_id"], staged["user_id"], staged["image_ids"]),
+                   WHERE session_id=? AND conversation_id=? AND kind='image'
+                     AND message_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))""",
+                (request["session_id"], request["conversation_id"], staged["image_ids"]),
             )
             await insert_sheets(db, request["session_id"], request["conversation_id"],
                                 inserted.lastrowid, json.loads(staged["sheets"]))

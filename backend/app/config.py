@@ -27,11 +27,15 @@ if not re.fullmatch(r"\d+", _frontend_port, flags=re.ASCII) or not 1 <= int(_fro
     raise ValueError("AMADEUS_FRONTEND_PORT must be an integer between 1 and 65535")
 FRONTEND_PORT = int(_frontend_port)
 ASSETS_DIR = Path(os.getenv("ASSETS_DIR", str(backend_dir.parent / "desktop" / "public" / "assets")))
-# The most one request may carry when the model's window is known to hold it: a 50-page document and the talk about it.
+# The most one request may carry: a 50-page document and the talk about it. A model whose window is not
+# known gets the smaller one only after it has refused a request above it.
 REQUEST_INPUT_BUDGET = int(os.getenv("REQUEST_INPUT_BUDGET", "128000"))
-UNKNOWN_WINDOW_INPUT_BUDGET = 32000
-HISTORY_COMPRESS_THRESHOLD = int(os.getenv("HISTORY_COMPRESS_THRESHOLD", "24"))
-HISTORY_RAW_KEEP_MESSAGES = 36
+SMALL_WINDOW_INPUT_BUDGET = 32000
+# Past the first size the older part of a conversation becomes a summary, down to the second.
+HISTORY_COMPRESS_TOKENS = int(os.getenv("HISTORY_COMPRESS_TOKENS", "16000"))
+HISTORY_KEEP_TOKENS = 8000
+# How long a model that turned tools down is asked without them before they are offered again.
+TOOLS_REFUSED_SECONDS = 3600
 
 PROMPTS_DIR = backend_dir / "prompts"
 CHARACTERS_DIR = backend_dir / "characters"

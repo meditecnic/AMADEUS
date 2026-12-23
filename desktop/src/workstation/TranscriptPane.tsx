@@ -11,12 +11,14 @@ import {
 import { animate } from 'motion/react';
 import { useScrollPinning } from '../hooks/useScrollPinning';
 import type { Message, WSStatus } from '../hooks/useAmadeusWS';
+import { hasReply } from '../hooks/amadeusWS/transcript';
 import type { MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
 import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
 import { SelectionCopyMenu } from './menus';
 import { TranscriptMessages, copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
+import { NoReplyLine, type EndingActions } from './ReplyEndNote';
 import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
 import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from './WorkstationTranscript';
 
@@ -82,7 +84,6 @@ export interface TranscriptPaneProps {
   presentationMessages: readonly Message[];
   visibleMessages: readonly Message[];
   messages: readonly Message[];
-  stage2Turns: Readonly<Record<string, TurnExtras>>;
   pinnedSheetId: string | undefined;
   canPinSheet: boolean;
   onPinSheet: (sheet: TextSheet, from: HTMLElement) => void;
@@ -102,6 +103,8 @@ export interface TranscriptPaneProps {
   isPlaying: boolean;
   speakingId: number | null;
   onRegenerate?: (message: Message) => void;
+  /** Asks her to go on from where a reply broke off; absent while nothing can be sent. */
+  onContinue?: () => void;
   onReplay: (message: Message) => void;
   onStopReplay: () => void;
   onStopVoice: () => void;
@@ -109,6 +112,7 @@ export interface TranscriptPaneProps {
   onOpenMemory: (request: MemoryOpenRequest) => void;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   queuedTurns: readonly string[];
+  lineLeaving: boolean;
   queuedTexts: Readonly<Record<string, string>> | undefined;
   onWithdrawTurn: (taskId: string, text: string | undefined) => void;
   regenerating?: boolean;
@@ -139,7 +143,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     presentationMessages,
     visibleMessages,
     messages,
-    stage2Turns,
     pinnedSheetId,
     canPinSheet,
     onPinSheet,
@@ -158,13 +161,16 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     replayStatus,
     isPlaying,
     speakingId,
-    onRegenerate, onReplay,
+    onRegenerate,
+    onContinue,
+    onReplay,
     onStopReplay,
     onStopVoice,
     onTruncateRequest,
     onOpenMemory,
     pushMessageNotice,
     queuedTurns,
+    lineLeaving,
     queuedTexts,
     onWithdrawTurn,
     regenerating,
@@ -284,6 +290,8 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
 
   const steady = {
     regenerate: useSteady((message: Message) => onRegenerate?.(message)),
+    goOn: useSteady(() => onContinue?.()),
+    openConnections: useSteady(onOpenConnections),
     replay: useSteady(onReplay),
     stopReplay: useSteady(onStopReplay),
     stopVoice: useSteady(onStopVoice),
@@ -292,6 +300,13 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     pin: useSteady(onPinSheet),
   };
   const copyLine = useSteady(handleCopyMessage);
+  const canContinue = Boolean(onContinue);
+  const canRetry = Boolean(onRegenerate);
+  const endingActions = useMemo<EndingActions>(() => ({
+    ...(canContinue ? { onContinue: steady.goOn } : {}),
+    ...(canRetry ? { onRetry: steady.regenerate } : {}),
+    onOpenConnections: steady.openConnections,
+  }), [canContinue, canRetry, steady.goOn, steady.regenerate, steady.openConnections]);
   const thumbnailScope = useMemo(
     () => (activeConversationId ? { conversationId: activeConversationId, sessionId, worldline } : undefined),
     [activeConversationId, sessionId, worldline],
@@ -301,15 +316,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     (found, msg) => (msg.role === 'user' && !msg.systemError ? msg.id : found),
     null,
   );
+  const lastLineId = [...visibleMessages].reverse().find((msg) => !msg.systemError)?.id;
   const extrasOf = (msg: Message): TurnExtras | undefined => {
-    const recorded = msg.turnId ? stage2Turns[msg.turnId] : undefined;
-    if (msg.attachments?.length) {
-      return {
-        attachments: msg.attachments,
-        web: recorded?.web ?? false,
-      };
-    }
-    if (recorded) return recorded;
+    if (msg.attachments?.length) return { attachments: msg.attachments };
     const now = sentNowRef.current;
     return now && msg.id === lastUserLineId && msg.content === now.content ? now.extras : undefined;
   };
@@ -327,13 +336,13 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
         : reconnecting
           ? `> 连接中断，正在自动重连（${retryCount}）。`
           : linkLost
-            ? `> 自动重连 ${retryMax} 次都没有接通。请确认后端服务已启动，再重新连接。`
+            ? `> 自动重连 ${retryMax} 次都没有接通，请重新打开 AMADEUS。`
             : sessionConnecting
               ? '> 正在建立与 Amadeus 核心的连接，请稍候...'
               : status === 'CLOSED'
                 ? '> 会话连接已关闭，系统将尝试重新连接。'
                 : status === 'ERROR'
-                  ? '> 暂时无法连接，请检查后端服务与密钥。'
+                  ? '> 暂时无法连接，请重新打开 AMADEUS。'
                   : '> Amadeus 系统连接已建立。等待用户输入...';
 
   return (
@@ -373,6 +382,13 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                 {visibleMessages.map((msg) => (
                   msg.systemError ? (
                     <ErrorLine key={msg.id} message={msg} />
+                  ) : msg.ending && !hasReply(msg) ? (
+                    <NoReplyLine
+                      key={msg.id}
+                      message={msg}
+                      ending={msg.ending}
+                      actions={msg.id === lastLineId ? endingActions : undefined}
+                    />
                   ) : msg.role === 'user' ? (
                     <UserLine
                       key={msg.id}
@@ -405,6 +421,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
                       canStopVoice={msg.id === lastAssistantId && !showRunningNotice
                         && (isSynthesizing || (isPlaying && replayStatus?.phase !== 'playing'))}
+                      endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}
                       onPin={steady.pin}
                       onRegenerate={onRegenerate ? steady.regenerate : undefined}
                       onReplay={steady.replay}
@@ -430,6 +447,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               />
             );
           })}
+          {lineLeaving && (
+            <div className="ws2-replay-bar ws2-turn-notice"><span role="status">正在发送…</span></div>
+          )}
           {(regenerating || showRunningNotice) && (
             <div className="ws2-replay-bar ws2-turn-notice">
               <span role="status">{regenerating ? '正在重新生成…' : '她还在回复。'}</span>

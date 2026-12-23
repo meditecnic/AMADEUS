@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import Any, Callable, Iterable, Sequence
+from typing import Any, Callable, Iterable, Sequence, TypeVar
 
 from app import config
 from app.db import DEFAULT_IDENTITY_MODE, normalize_identity_mode, normalize_worldline
@@ -21,6 +21,7 @@ from app.services.persona_bible import persona_bible
 from app.services.soul_engine import EmotionVector, soul_engine
 
 logger = logging.getLogger(__name__)
+_ItemT = TypeVar("_ItemT")
 
 # --- Slice B: self-mode user call name (application-level config, not memory) ---
 
@@ -653,8 +654,8 @@ class PromptCompiler:
 
     def _render_whole_items(
         self,
-        items: list[RetrievedMemory],
-        format_fn: Callable[[list[RetrievedMemory]], str],
+        items: Sequence[_ItemT],
+        format_fn: Callable[[list[_ItemT]], str],
         budget: int,
     ) -> str:
         """Render a memory section by dropping whole tail items until it fits.

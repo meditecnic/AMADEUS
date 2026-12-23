@@ -9,7 +9,7 @@ import aiosqlite
 
 from app.db import DatabaseKind, _resolve_path
 from app.services.memory_v11.contracts import MemoryValidationError
-from app.services.memory_v11.projection import (
+from app.services.memory_v11.visible import (
     _is_expired,
     _is_unavailable_store_error,
     _parse_row_time,

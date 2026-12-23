@@ -1,5 +1,5 @@
 import { ALLOWED_EMOTIONS, parseLeadingEmotion, stripHistoryEmotionTags } from '../../workstation/emotion';
-import type { ChatSegmentReady } from '../../protocol.generated';
+import type { ChatSegmentReady, ReplyEnding } from '../../protocol.generated';
 import type { Sheet, TextSheet } from '../../workstation/stage2/types';
 import type { HistoryMessageRow, LookupMiss, Message } from './types';
 
@@ -35,23 +35,37 @@ export function withHandover(messages: Message[], id: string, sheets: Sheet[], m
   } : message));
 }
 
-/** Settles whatever was streaming and, unless this turn already has a reply or the notice, says it was cut off. */
+/** The reply of this turn is over, and `ending` says why when it is not whole. */
+export function withEnding(messages: Message[], turnId: string, ending: ReplyEnding | undefined): Message[] {
+  return messages.map((message) => (message.role === 'assistant' && message.turnId === turnId
+    ? { ...settled(message), ending } : message));
+}
+
+export function hasReply(message: Message): boolean {
+  return Boolean(message.content.trim() || message.segments?.length || message.sheets?.length);
+}
+
+/** A second try at the last reply brought none: one without words now has this reason, any other stays as it was. */
+export function withFailedRetry(messages: Message[], ending: ReplyEnding, notice: string): Message[] {
+  const reply = [...messages].reverse().find((message) => message.role === 'assistant' && !message.systemError);
+  if (reply && !hasReply(reply)) {
+    return messages.map((message) => (message === reply ? { ...message, ending } : message));
+  }
+  return [...messages, { id: `err_${Date.now()}`, role: 'assistant', content: notice, systemError: true }];
+}
+
+/** The link is gone. A reply that was streaming ends here; a question without even that gets a line that says so. */
 export function withAbortNotice(messages: Message[]): Message[] {
   const lastUserIndex = messages.reduce(
     (last, message, index) => message.role === 'user' ? index : last,
     -1,
   );
   const currentTurnMessages = messages.slice(lastUserIndex + 1);
-  const hasReply = currentTurnMessages.some((message) => (
-    message.role === 'assistant'
-    && !message.systemError
-    && (
-      Boolean(message.content && message.content.trim())
-      || Boolean(message.segments && message.segments.length)
-    )
-  ));
-  const settled = settleStreaming(messages);
-  if (hasReply || currentTurnMessages.some((message) => message.systemError && message.content === ABORT_NOTICE)) {
+  const settled = settleStreaming(messages).map((message, index) => (
+    messages[index].streaming && message.role === 'assistant' && !message.ending
+      ? { ...message, ending: { reason: 'interrupted' as const } } : message));
+  if (currentTurnMessages.some((message) => message.role === 'assistant'
+    && (!message.systemError || message.content === ABORT_NOTICE))) {
     return settled;
   }
   return [
@@ -159,11 +173,12 @@ export function withHistoryIds(
     const sheets = !message.sheets && row.sheets?.length ? { sheets: row.sheets } : {};
     const attachments = row.attachments?.length ? row.attachments : message.attachments;
     if (message.content === content) {
-      return { ...message, dbId: row.id, ...sheets, ...(attachments ? { attachments } : {}) };
+      return { ...message, dbId: row.id, ending: row.ending, ...sheets, ...(attachments ? { attachments } : {}) };
     }
     return {
       ...message,
       dbId: row.id,
+      ending: row.ending,
       content,
       translation: row.translation ?? undefined,
       segments: undefined,
@@ -177,10 +192,13 @@ export function withHistoryIds(
     const durable: Message[] = [];
     for (const row of rows) {
       if (typeof row.id !== 'number' || row.id <= 0 || (row.role !== 'user' && row.role !== 'assistant')) continue;
-      const existing = byId.get(row.id);
+      const known = byId.get(row.id);
+      const existing = known && known.ending !== row.ending ? { ...known, ending: row.ending } : known;
+      const failure = row.memory_failure ? { memoryFailure: row.memory_failure } : {};
       durable.push(existing
-        ? (row.attachments?.length ? { ...existing, attachments: row.attachments } : existing)
+        ? { ...existing, memoryFailure: row.memory_failure, ...(row.attachments?.length ? { attachments: row.attachments } : {}) }
         : {
+          ...failure,
           id: `history_${row.id}`,
           dbId: row.id,
           role: row.role,
@@ -190,6 +208,7 @@ export function withHistoryIds(
           emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
           ...(row.attachments?.length ? { attachments: row.attachments } : {}),
           ...(row.sheets?.length ? { sheets: row.sheets } : {}),
+          ...(row.ending ? { ending: row.ending } : {}),
         });
       byId.delete(row.id);
     }

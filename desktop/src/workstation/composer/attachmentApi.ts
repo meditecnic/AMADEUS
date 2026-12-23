@@ -25,23 +25,8 @@ export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordproc
 const DOC_EXT_MIME: Record<string, string> = {
   pdf: 'application/pdf',
   pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-};
-
-const LOCAL_DOC_EXT_MIME: Record<string, string> = {
   docx: DOCX_MIME,
 };
-
-const OCR_MIMES = new Set(Object.values(DOC_EXT_MIME));
-
-export function isOcrMime(mime: string | null | undefined): boolean {
-  if (!mime) return false;
-  return OCR_MIMES.has(mime.split(';', 1)[0].trim().toLowerCase());
-}
-
-export function isOcrItem(item: { kind: string; mime?: string | null; name: string }): boolean {
-  if (item.kind !== 'file') return false;
-  return isOcrMime(item.mime || resolveUploadMime({ name: item.name, type: '' }));
-}
 
 const TEXT_EXT_MIME: Record<string, string> = {
   txt: 'text/plain',
@@ -132,13 +117,11 @@ const TEXT_EXT_MIME: Record<string, string> = {
 const SUPPORTED_MIMES = new Set([
   ...Object.values(IMAGE_EXT_MIME),
   ...Object.values(DOC_EXT_MIME),
-  ...Object.values(LOCAL_DOC_EXT_MIME),
   ...Object.values(TEXT_EXT_MIME),
 ]);
 
 export const SUPPORTED_FILE_ACCEPT = [
   ...Object.keys(DOC_EXT_MIME).map((ext) => `.${ext}`),
-  ...Object.keys(LOCAL_DOC_EXT_MIME).map((ext) => `.${ext}`),
   DOCX_MIME,
   ...Object.keys(TEXT_EXT_MIME).map((ext) => `.${ext}`),
   'text/*',
@@ -157,7 +140,6 @@ export function resolveUploadMime(file: Pick<File, 'name' | 'type'>): string {
   const ext = dot > 0 && dot < file.name.length - 1 ? file.name.slice(dot + 1).toLowerCase() : '';
   if (ext && IMAGE_EXT_MIME[ext]) return IMAGE_EXT_MIME[ext];
   if (ext && DOC_EXT_MIME[ext]) return DOC_EXT_MIME[ext];
-  if (ext && LOCAL_DOC_EXT_MIME[ext]) return LOCAL_DOC_EXT_MIME[ext];
   if (ext && TEXT_EXT_MIME[ext]) return TEXT_EXT_MIME[ext];
   if (rawType.startsWith('text/')) return 'text/plain';
   return rawType || 'application/octet-stream';
@@ -167,6 +149,8 @@ const REJECTED_UPLOAD_CODES = new Set([
   'unsupported_attachment',
   'invalid_attachment_content',
   'attachment_empty',
+  'attachment_encrypted',
+  'attachment_no_text',
   'attachment_too_large',
   'attachment_too_many_pages',
   'invalid_attachment_name',
@@ -183,6 +167,8 @@ const ERROR_COPY: Record<string, string> = {
   attachment_too_many_pages: '文档页数超过了上限。',
   unsupported_attachment: UNSUPPORTED_ATTACHMENT_COPY,
   attachment_empty: '不能附加空文件。',
+  attachment_encrypted: '这份文件要密码才能打开，去掉密码再传。',
+  attachment_no_text: '里面没有能读出来的文字。要是字都在图片上，另存为 PDF 再传，能看图的模型就能读。',
   invalid_attachment_content: '文件内容损坏或格式不匹配。',
   invalid_attachment_name: '文件名无效。',
   conversation_busy: '当前对话正忙，请稍后再试。',

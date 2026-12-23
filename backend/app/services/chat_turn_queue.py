@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from app.db import normalize_identity_mode
 from app.services.credentials import credential_store
+from app.services.reply_ending import ReplyEnding
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import SlotEntry, keep_turn_emotion, load_turn_state, registry
 from app.services.conversations import ConversationNotFound, conversation_service
@@ -16,8 +17,9 @@ from app.services.soul_engine import soul_engine
 from app.services.voice_previews import voice_previews
 
 if TYPE_CHECKING:
+    from app.services.conversations import ConversationRecord
+    from app.services.provider_registry import ProviderSnapshot
     from app.services.turn_pipeline.session_state import ChatSession, SessionState
-    from app.services.provider_runtime import ProviderSnapshot
 
 logger = logging.getLogger(__name__)
 SERVER_ERROR = {"type": "error", "message": "Server error", "recoverable": True}
@@ -64,6 +66,7 @@ class Replacement:
     provider_id: str | None
     model_id: str | None
     attachments: tuple[str, ...]
+    had_reply: bool = True
 
 
 @dataclass(eq=False)
@@ -87,11 +90,14 @@ class ChatTurn:
     queue: ChatTurnQueue | None = None
     visible_generation: int | None = None
     cancelled: bool = False
+    stopped_by_user: bool = False
     voice_stopped: bool = False
     reported: bool = False
     ended: bool = False
     # Why the task would end unsent: stopped, withdrawn, erased or failed.
     reason: str = "stopped"
+    # Why a second try at a reply brought none.
+    failure: ReplyEnding | None = None
     ending: asyncio.Future | None = None
     held_end: dict | None = None
     confirmed_speech_emotion: tuple[str, float] | None = None
@@ -162,6 +168,7 @@ class ChatTurn:
             "turn_id": self.id,
             "generation": self.revision,
             "reason": self.reason,
+            **({"ending": self.failure.as_dict()} if self.failure is not None else {}),
         })
 
 
@@ -264,7 +271,10 @@ class ChatTurnQueue:
         still_valid=None,
         voice_preview_id: str | None = None,
         attachment_ids: tuple[str, ...] = (),
+        send_id: str | None = None,
     ) -> ChatTurn | None:
+        from app import models
+
         view = self.view
         try:
             record = await conversation_service.require_owned(conversation_id, view.session_id, worldline)
@@ -280,7 +290,16 @@ class ChatTurnQueue:
             rejection = SEND_ERASURE_PENDING
         if rejection is None and registry.busy(worldline, view.session_id, conversation_id, kind="voice"):
             rejection = SEND_BUSY
-        turn_id = str(uuid4())
+        turn_id = send_id or str(uuid4())
+        if send_id and rejection is None and (
+            any(turn.id == send_id for turn in self.turns())
+            or await models.find_turn_message(view.session_id, conversation_id, send_id, "user", worldline)
+        ):
+            outbox.put_nowait((None, {
+                "type": "turn.accepted", "task_id": send_id, "queued": False, "repeated": True,
+                "conversation_id": conversation_id, "worldline": worldline,
+            }))
+            return None
         if rejection is None and attachment_ids:
             from app.services import attachments
 
@@ -319,6 +338,14 @@ class ChatTurnQueue:
         if preview is not None and preview.worldline == worldline:
             turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
         return self.register(turn)
+
+    async def settled_elsewhere(self, send_id: str, owner: str) -> bool:
+        """A line sent again may still be running for the connection that was lost: wait until that has ended."""
+        for _ in range(100):
+            if not any(turn.id == send_id and turn.owner != owner for turn in self.turns()):
+                return True
+            await asyncio.sleep(0.1)
+        return False
 
     def register(self, turn: ChatTurn) -> ChatTurn:
         box = turn.box
@@ -403,7 +430,7 @@ class ChatTurnQueue:
                 if turn.state is not None:
                     await turn.state.stop_voice()
 
-    async def snapshot(self, turn: ChatTurn, record: dict) -> SessionState:
+    async def snapshot(self, turn: ChatTurn, record: ConversationRecord) -> SessionState:
         from app.services.turn_pipeline.session_state import render_system_prompt, turn_state
 
         view = self.view
@@ -415,10 +442,14 @@ class ChatTurnQueue:
         state.conversation_mode = "history"
         state.identity_mode = turn.identity_mode
         state.slot_entry = turn.entry
-        provider_id = turn.replacement.provider_id if turn.replacement else record.get("provider_id")
-        model_id = turn.replacement.model_id if turn.replacement else record.get("model_id")
-        state.provider_id = provider_id or state.provider_id
-        state.model = model_id or state.model
+        chosen = {"provider_id": turn.replacement.provider_id, "model_id": turn.replacement.model_id} if turn.replacement else record
+        state.provider_id, state.model = await conversation_service.runtime_of(chosen, self.view.session_id)
+        if not record.get("provider_id"):
+            # Talking in it settles its model: what was said here does not follow a later choice to another service.
+            await conversation_service.update(
+                turn.conversation_id, self.view.session_id, turn.worldline,
+                {"provider_id": state.provider_id, "model_id": state.model},
+            )
         state.reasoning_effort = turn.reasoning_effort
         state.api_key = credential_store.get(state.provider_id) or ""
         state.system_prompt = render_system_prompt(
@@ -472,13 +503,16 @@ class ChatTurnQueue:
         else:
             await process_queued_turn(state, turn.content, turn, epoch)
 
-    def start(self, turn: ChatTurn, state: SessionState) -> None:
+    def start(self, turn: ChatTurn, state: SessionState) -> asyncio.Task[None]:
         self.decide_visibility(turn, state)
         turn.state = state
         state.voice_stopped_turn_id = turn.id if turn.voice_stopped else None
-        turn.task = state.active_task = asyncio.create_task(self.process(turn, state, state.current_epoch))
-        turn.entry.attach(turn.task)
+        task = asyncio.create_task(self.process(turn, state, state.current_epoch))
+        turn.task = state.active_task = task
+        if turn.entry is not None:
+            turn.entry.attach(task)
         self.publish(turn)
+        return task
 
     def decide_visibility(self, turn: ChatTurn, state: SessionState) -> None:
         current = self.view.current
@@ -539,8 +573,8 @@ class ChatTurnQueue:
                     if turn.cancelled or turn.owner != self.owner or turn not in lane:
                         self.remove(turn)
                         continue
-                    self.start(turn, state)
-                await asyncio.gather(turn.task, return_exceptions=True)
+                    task = self.start(turn, state)
+                await asyncio.gather(task, return_exceptions=True)
                 turn.end()
                 async with lock:
                     try:

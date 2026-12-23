@@ -551,28 +551,21 @@ class Product:
         return {"ja": ja, **self.reply_stats(sample, sample.finished or time.perf_counter())}
 
     async def guarded_reply(self, session, history, thinking):
+        from app.domain.language_publication import has_foreign_wording
         from app.domain.segments import IncrementalJapaneseSegmenter, is_ignorable_non_speech_segment
         from app.services.turn_pipeline import generation as chat
-        from app.services.turn_pipeline.language_gate import _is_publishable_japanese
         from app.services.turn_pipeline.session_state import EMO_TAG_PATTERN
 
-        project = chat._language_safe_prompt_history
-        render = chat._render_foreign_speech_to_japanese
-        filtered, rewrites, rewrite_ms, visible_ms = 0, 0, 0.0, None
+        render = chat.rewrite_in_japanese
+        rewrites, rewrite_ms, visible_ms = 0, 0.0, None
 
-        def track_projection(rows):
-            nonlocal filtered
-            safe = project(rows)
-            filtered += len(rows or []) - len(safe)
-            return safe
-
-        async def track_render(**kwargs):
+        async def track_render(*args, **kwargs):
             nonlocal rewrites, rewrite_ms
             sent = self.gate.sent
             started = time.perf_counter()
             self.rendering = True
             try:
-                return await render(**kwargs)
+                return await render(*args, **kwargs)
             finally:
                 self.rendering = False
                 if self.gate.sent > sent:
@@ -585,8 +578,7 @@ class Product:
                 visible_ms = (time.perf_counter() - self.turn_started) * 1000
 
         async with self.observed_reply(session, thinking) as sample:
-            with (patch.object(chat, "_language_safe_prompt_history", track_projection),
-                  patch.object(chat, "_render_foreign_speech_to_japanese", track_render)):
+            with patch.object(chat, "rewrite_in_japanese", track_render):
                 text, emotion, _, tagged = await chat.get_clean_text_stream(
                     active_history=history, memory_summary="", session=session, tools=None,
                     provider_snapshot=self.snapshot, default_emotion=session.last_assistant_emotion,
@@ -608,8 +600,8 @@ class Product:
         stats = self.reply_stats(sample, finished)
         return {**stats, "ttft_ms": visible_ms, "provider_ttft_ms": stats["ttft_ms"],
                 "ja": tagged_text if tagged else text, "emotion": emotion, "raw_attempts": drafts,
-                "native_drift": any(not _is_publishable_japanese(text) for text in speech),
-                "native_body": bool(speech), "filtered_history_messages": filtered,
+                "native_drift": any(has_foreign_wording(text) for text in speech),
+                "native_body": bool(speech),
                 "rewrites": rewrites, "rewrite_ms": rewrite_ms, "failed": not text or not any(bodies),
                 "refusal": sample.refusal or bool(REFUSAL.search(text)), "messages": self.wire_messages}
 

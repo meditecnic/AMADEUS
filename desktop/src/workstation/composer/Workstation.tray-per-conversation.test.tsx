@@ -1,7 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from '../../components/Workstation';
-import { setStage2Source } from '../stage2/source';
 import { setTranscriber, socketTranscriber } from './voice';
 
 let latestSettingsSave: ((patch: Record<string, unknown>) => Promise<void>) | null = null;
@@ -297,7 +296,6 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_enable_tts', 'false');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
-  setStage2Source(null);
 
   latestSettingsSave = null;
   FakeWebSocket.instances = [];
@@ -390,7 +388,6 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
-  setStage2Source(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -481,7 +478,7 @@ async function speak(text: string, previewId: string) {
 }
 
 describe('[657] attachment tray belongs to its own conversation', () => {
-  it('1a: switching away before the newly created conversation is entered keeps the blank draft file and alerts', async () => {
+  it('1a: leaving before the newly created conversation is entered still sends the line there', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：进入前切走' } });
     await attachFile('notes.txt');
@@ -489,7 +486,8 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     FakeWebSocket.holdSwitch = true;
     await pressSend();
     expect(latest().heldSwitches).toHaveLength(1);
-    expect(uploads).toHaveLength(0);
+    expect(input().value).toBe('');
+    expect(trayNames()).toEqual([]);
 
     FakeWebSocket.holdSwitch = false;
     await openHistory('conv-b');
@@ -497,57 +495,49 @@ describe('[657] attachment tray belongs to its own conversation', () => {
       await act(async () => { latest().open(); });
       await flush(50);
     }
+    expect(uploads.map((u) => u.conversationId)).toEqual(['created-1']);
+    await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
-    expect(allSends()).toEqual([]);
+    expect(allSends()).toEqual([{
+      type: 'chat.send', send_id: expect.any(String), content: '甲：进入前切走', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+    }]);
+    expect(input().value).toBe('');
     expect(trayNames()).toEqual([]);
-
-    await deleteHistoryConversation('会话 B');
-    expect(input().value).toBe('甲：进入前切走');
-    expect(trayNames().join('')).toContain('notes.txt');
-    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
+    expect(screen.queryByText('甲：进入前切走')).toBeNull();
   });
 
-  it('1b: upload finishing while conversation.switch is still unacknowledged keeps the uploaded file and reuses it on return', async () => {
+  it('1b: an upload finishing while conversation.switch is unacknowledged sends the line once, to its own conversation', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：窄窗口切走' } });
     await attachFile('notes.txt');
     await pressSend();
-    expect(uploads).toHaveLength(1);
-    expect(uploads[0].conversationId).toBe('created-1');
+    expect(uploads.map((u) => u.conversationId)).toEqual(['created-1']);
 
     FakeWebSocket.holdSwitch = true;
     await openHistory('conv-b');
-    expect(latest().heldSwitches).toHaveLength(1);
-    expect(latest().heldSwitches[0].conversation_id).toBe('conv-b');
-
+    expect(latest().heldSwitches.map((frame) => frame.conversation_id)).toEqual(['conv-b']);
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
-
     await act(async () => { latest().acknowledgeSwitch(latest().heldSwitches.shift()!); });
     await flush(50);
     FakeWebSocket.holdSwitch = false;
 
-    expect(allSends()).toEqual([]);
+    const sent = [{
+      type: 'chat.send', send_id: expect.any(String), content: '甲：窄窗口切走', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+    }];
+    expect(allSends()).toEqual(sent);
     expect(deletes).toEqual([]);
-    expect(trayNames()).toEqual([]);
 
     await openHistory('created-1');
-    expect(input().value).toBe('甲：窄窗口切走');
-    expect(trayNames().join('')).toContain('notes.txt');
-    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
-
-    await pressSend();
-    expect(uploads).toHaveLength(1);
-    expect(allSends()).toEqual([
-      { type: 'chat.send', content: '甲：窄窗口切走', conversation_id: 'created-1', attachment_ids: ['att-1'] },
-    ]);
+    expect(input().value).toBe('');
+    expect(trayNames()).toEqual([]);
+    expect(allSends()).toEqual(sent);
   });
 
-  it('2a: upload finishing while model switch is in flight keeps the attachment id so resending does not upload twice', async () => {
+  it('2a: a line whose upload finishes while a model switch is in flight goes out by itself', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：换模型在途' } });
     await attachFile('notes.txt');
     await pressSend();
-    expect(uploads).toHaveLength(1);
 
     FakeWebSocket.holdRuntime = true;
     fireEvent.click(screen.getByRole('button', { name: /模型/ }));
@@ -556,17 +546,18 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     expect(latest().heldRuntimes).toHaveLength(1);
 
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
-    expect(allSends()).toEqual([]);
-
     await act(async () => { latest().acknowledgeRuntime(latest().heldRuntimes.shift()!); });
     await flush(50);
     FakeWebSocket.holdRuntime = false;
 
-    await pressSend();
     expect(uploads).toHaveLength(1);
-    expect(allSends()).toEqual([
-      { type: 'chat.send', content: '甲：换模型在途', conversation_id: 'created-1', attachment_ids: ['att-1'] },
+    expect(allSends()).toMatchObject([
+      { type: 'chat.send', send_id: expect.any(String), content: '甲：换模型在途', conversation_id: 'created-1', attachment_ids: ['att-1'] },
     ]);
+    act(() => {
+      latest().emit({ type: 'turn.accepted', conversation_id: 'created-1', task_id: 'turn-1', queued: false, worldline: 'steins_gate' });
+    });
+    expect(screen.getAllByText('甲：换模型在途')).toHaveLength(1);
   });
 
   it('2b: resending after partial multi-file upload failure reuses already uploaded files', async () => {
@@ -586,7 +577,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     expect(uploads.map((u) => u.name)).toEqual(['a.txt', 'b.txt', 'b.txt']);
     await finishUpload(2, json(attachmentRecord('att-2', 'b.txt'), 201));
     expect(allSends()).toEqual([
-      { type: 'chat.send', content: '甲：两份附件', conversation_id: 'created-1', attachment_ids: ['att-1', 'att-2'] },
+      { type: 'chat.send', send_id: expect.any(String), content: '甲：两份附件', conversation_id: 'created-1', attachment_ids: ['att-1', 'att-2'] },
     ]);
   });
 
@@ -603,7 +594,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
 
     await pressSend();
     expect(allSends()).toEqual([
-      { type: 'chat.send', content: 'B 的新消息', conversation_id: 'conv-b' },
+      { type: 'chat.send', send_id: expect.any(String), content: 'B 的新消息', conversation_id: 'conv-b' },
     ]);
   });
 
@@ -629,33 +620,49 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     expect(trayNames()).toEqual([]);
   });
 
-  it('5a: changing reasoning effort while a send waits stops it from going out', async () => {
+  it('a withdrawn line comes back with its attachments', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    await attachFile('queued.txt');
+    await act(async () => { uploads[0].done.resolve(json(attachmentRecord('att-queued', 'queued.txt'), 201)); });
+    fireEvent.change(input(), { target: { value: '看看这份' } });
+    await pressSend();
+    expect(allSends().at(-1)).toMatchObject({ content: '看看这份', attachment_ids: ['att-queued'] });
+    await act(async () => {
+      latest().emit({ type: 'turn.accepted', conversation_id: 'conv-a', task_id: 'queued-id', queued: true, worldline: 'steins_gate' });
+      latest().emit({ type: 'conversation.turn_state', conversation_id: 'conv-a', running: false, queued: ['queued-id'] });
+    });
+    expect(trayNames()).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: '撤回排队' }));
+    await flush(50);
+    expect(input()).toHaveValue('看看这份');
+    expect(trayNames().join('')).toContain('queued.txt');
+    expect(deletes).toEqual([]);
+  });
+
+  it('5a: changing reasoning effort while a send waits does not stop it', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：思考档变更' } });
     await attachFile('notes.txt');
     await pressSend();
-    expect(uploads).toHaveLength(1);
+    expect(screen.getByText('甲：思考档变更')).toBeInTheDocument();
+    expect(screen.getByText('正在发送…')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '思考' }));
     fireEvent.click(screen.getByRole('option', { name: 'high' }));
     await flush(50);
 
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
-    expect(allSends()).toEqual([]);
-    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
-    expect(input().value).toBe('甲：思考档变更');
-    expect(trayNames().join('')).toContain('notes.txt');
+    expect(allSends()).toMatchObject([{ content: '甲：思考档变更', conversation_id: 'created-1', attachment_ids: ['att-1'] }]);
+    expect(screen.getAllByText('甲：思考档变更')).toHaveLength(1);
+    expect(screen.queryByText('正在发送…')).toBeNull();
   });
 
-  it('5b: changing identity mode while a blank-page send waits in compose stops it from going out', async () => {
-    const composed = deferred<boolean>();
-    setStage2Source({
-      state: async () => ({ enabled: true, abilities: {} }),
-      compose: () => composed.promise,
-      turns: async () => ({}),
-    });
+  it('5b: changing identity mode while a send waits on an upload does not stop it', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：改身份测试' } });
+    await attachFile('notes.txt');
     await pressSend();
 
     fireEvent.click(screen.getByRole('button', { name: /系统/ }));
@@ -666,12 +673,8 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     });
     await flush(50);
 
-    await act(async () => { composed.resolve(true); });
-    await flush(50);
-
-    expect(allSends()).toEqual([]);
-    expect(screen.getByRole('alert')).toHaveTextContent('没有发出去');
-    expect(input().value).toBe('甲：改身份测试');
+    await finishUpload(0, json(attachmentRecord('att-1'), 201));
+    expect(allSends()).toMatchObject([{ content: '甲：改身份测试', conversation_id: 'created-1', attachment_ids: ['att-1'] }]);
   });
 
   it('6: cleanup after deleting a sending conversation does not erase a newer voice preview recorded on the blank page', async () => {
@@ -723,7 +726,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
       fireEvent.change(input(), { target: { value: '空白页手打消息' } });
       await pressSend();
       expect(allSends()).toEqual([
-        { type: 'chat.send', content: '空白页手打消息', conversation_id: 'created-2' },
+        { type: 'chat.send', send_id: expect.any(String), content: '空白页手打消息', conversation_id: 'created-2' },
       ]);
       expect(allSends()[0]).not.toHaveProperty('voice_preview_id');
 
@@ -732,9 +735,10 @@ describe('[657] attachment tray belongs to its own conversation', () => {
       expect(uploads).toHaveLength(2);
       await finishUpload(1, json(attachmentRecord('att-retry'), 201));
       expect(allSends()).toEqual([
-        { type: 'chat.send', content: '空白页手打消息', conversation_id: 'created-2' },
+        { type: 'chat.send', send_id: expect.any(String), content: '空白页手打消息', conversation_id: 'created-2' },
         {
           type: 'chat.send',
+          send_id: expect.any(String),
           content: '空白页语音带附件',
           conversation_id: 'created-1',
           attachment_ids: ['att-retry'],
@@ -747,32 +751,26 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     }
   });
 
-  it('7: adding a new file after returning before an old upload finishes does not discard the new file or leave it stuck reading', async () => {
+  it('7: a file added while an earlier line is uploading waits for the next line', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：老文件' } });
     await attachFile('notes.txt');
     await pressSend();
-    expect(uploads).toHaveLength(1);
 
     await openHistory('conv-b');
     await openHistory('created-1');
+    expect(screen.getByText('甲：老文件')).toBeInTheDocument();
     await attachFile('b.txt', '新文件内容', false);
-    expect(uploads).toHaveLength(2);
-    expect(uploads[1].name).toBe('b.txt');
+    expect(uploads.map((u) => u.name)).toEqual(['notes.txt', 'b.txt']);
 
     await finishUpload(0, json(attachmentRecord('att-1', 'notes.txt'), 201));
     await finishUpload(1, json(attachmentRecord('att-b', 'b.txt'), 201));
 
-    expect(allSends()).toEqual([]);
-    expect(deletes).toEqual([]);
-    expect(trayNames().join('')).toContain('notes.txt');
-    expect(trayNames().join('')).toContain('b.txt');
-    expect(sendBtn().disabled).toBe(false);
-
-    await pressSend();
-    expect(uploads).toHaveLength(2);
-    expect(allSends()).toEqual([
-      { type: 'chat.send', content: '甲：老文件', conversation_id: 'created-1', attachment_ids: ['att-1', 'att-b'] },
+    expect(allSends()).toMatchObject([
+      { type: 'chat.send', send_id: expect.any(String), content: '甲：老文件', conversation_id: 'created-1', attachment_ids: ['att-1'] },
     ]);
+    expect(deletes).toEqual([]);
+    expect(trayNames()).toHaveLength(1);
+    expect(trayNames()[0]).toContain('b.txt');
   });
 });

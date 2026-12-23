@@ -2,7 +2,7 @@
 
 from datetime import datetime
 
-from app.services.memory_v11.projection import _parse_row_time
+from app.services.memory_v11.visible import _parse_row_time
 
 
 async def apply_created_time_filters(

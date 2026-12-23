@@ -11,6 +11,7 @@ import gzip
 import json
 import logging
 from pathlib import Path
+from statistics import median_low
 from tempfile import NamedTemporaryFile
 import zlib
 
@@ -55,7 +56,6 @@ class PublicModel:
     max_tokens_field: str | None
     budget: int | None
     image_input: bool | None = None
-    pdf_input: bool | None = None
 
 
 def _positive_int(value):
@@ -87,6 +87,11 @@ _LEGACY_MODELS = {
 }
 
 
+def _bare_name(model_id: str) -> str:
+    """`openai/gpt-4o:free` and `GPT-4o` are the same model."""
+    return model_id.rsplit("/", 1)[-1].split(":", 1)[0].lower()
+
+
 def catalog_endpoint(base_url: str) -> str:
     return _ENDPOINT_ALIASES.get(base_url, base_url)
 
@@ -100,6 +105,7 @@ class PublicCatalog:
         self.models: dict[tuple[str, str], PublicModel] = {}
         self.endpoints: dict[tuple[str, str], PublicModel] = {}
         self.endpoint_providers: dict[str, set[str]] = {}
+        self.windows: dict[str, list[int]] = {}
         self.indexed_providers: set[str] = set()
         self.invalid_providers: set[str] = set()
         self.skipped_rows = 0
@@ -121,6 +127,8 @@ class PublicCatalog:
                     self.indexed_providers.add(provider)
                 for protocol, endpoint, result in projections:
                     self.models[f"{provider}/{model_id}", protocol] = result
+                    if result.context:
+                        self.windows.setdefault(_bare_name(model_id), []).append(result.context)
                     if protocol == "chat-completions" and isinstance(endpoint, str):
                         key = catalog_endpoint(endpoint.rstrip("/")), model_id
                         if key not in self.endpoints or self.endpoints[key].provider.endswith("-coding-plan"):
@@ -169,9 +177,13 @@ class PublicCatalog:
                 actual.get("compatibility", {}).get("max_tokens_field"),
                 _positive_int(reasoning.get("budget", {}).get("min")),
                 any(item == "image" or (isinstance(item, str) and item.startswith("image/")) for item in inputs),
-                any(item in {"pdf", "application/pdf"} for item in inputs),
             )
             yield protocol, actual.get("base_url"), result
+
+    def window_by_name(self, model_id: str) -> int | None:
+        """The window most listed hosts give a model of this name, for a host that is not listed."""
+        windows = self.windows.get(_bare_name(model_id))
+        return median_low(windows) if windows else None
 
     def lookup(self, provider_id: str, model_id: str, base_url: str | None) -> PublicModel | None:
         if provider_id in BUILTINS:

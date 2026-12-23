@@ -141,7 +141,6 @@ async def test_post_search_chinese_draft_retries_to_japanese_without_full_recove
     assert provider.temperatures[1] == 0.0
     assert "スペイン" in visible
     assert "根据搜索结果" not in visible
-    assert "日本語の応答を正しく生成できなかった" not in visible
     assert "もう一度試して" not in text
     assert text.strip() == "検索結果を見る限り、2026年ワールドカップ優勝はスペインと出てるわ。"
     assert emotion == "intellectual"

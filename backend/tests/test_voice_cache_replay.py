@@ -614,7 +614,7 @@ def test_cache_sweeps_and_erasure_skip_windows_junction(app_client):
         junction.rmdir()
 
 
-def test_ws_history_saved_follows_interruption_notice_persistence(
+def test_ws_history_saved_follows_an_unfinished_reply(
     app_client, isolated_provider_credentials, monkeypatch
 ):
     isolated_provider_credentials.set("deepseek", "test-credential")
@@ -635,7 +635,7 @@ def test_ws_history_saved_follows_interruption_notice_persistence(
                 if role == "assistant" and fail_assistant:
                     fail_assistant = False
                     raise RuntimeError("test persistence error")
-                if role == "assistant" and "まだ話しているわ。" not in str(content):
+                if role == "assistant":
                     assert await asyncio.to_thread(release_notice.wait, 8)
                 return await save(session_id, role, content, **kwargs)
 
@@ -666,10 +666,9 @@ def test_ws_history_saved_follows_interruption_notice_persistence(
                             frame = ws.receive_json()
                             if frame["type"] == "turn.started":
                                 turn_id = frame["turn_id"]
-                            if termination == "cancel" and frame["type"] == "segment.ready":
-                                ws.send_json({"type": "turn.cancel"})
-                                break
-                            if termination == "error" and frame["type"] == "error":
+                            if frame["type"] == "segment.ready":
+                                if termination == "cancel":
+                                    ws.send_json({"type": "turn.cancel"})
                                 break
                         else:
                             pytest.fail("missing terminal frame")

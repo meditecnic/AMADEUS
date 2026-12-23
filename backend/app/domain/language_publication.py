@@ -1,18 +1,7 @@
-"""UI publication vs language-recovery vs TTS eligibility classifiers.
+"""Is a sentence in another language, or only a name, a code or a title?
 
-LANG-GATE-PUBLICATION-RETIRE-04 (rework)
----------------------------------------
-Three duties must not share one predicate:
-
-1. **Publication (UI / history)** — default allow; block leaks (caller),
-   high-confidence foreign *prose*, and collapse garbage.
-2. **Language recovery** — isolated Japanese Renderer only for high-confidence
-   foreign body text (never neutral data, never collapse garbage).
-3. **TTS eligibility** — ``prepare_tts_text`` at the GPT-SoVITS boundary;
-   neutral labels are display-only or merged, never toast-grade failures.
-
-No project/topic allowlists. Uncertainty fails open for publication.
-Uses only public helpers from ``segments`` plus local category-level Unicode.
+Uncertain means Japanese. Whether a sentence can be spoken is a separate question
+(``prepare_tts_text``).
 """
 
 from __future__ import annotations
@@ -21,6 +10,11 @@ import re
 import unicodedata
 
 from app.domain.segments import (
+    _HAN_RE,
+    _KANA_RE,
+    _LATIN_RUN_RE,
+    _MULTIWORD_LATIN_3_RE,
+    _has_dominant_unbounded_latin_prose,
     analysis_surface_without_bounded_embeds,
     is_allowlisted_short_ja_kanji,
     is_ignorable_non_speech_segment,
@@ -28,16 +22,8 @@ from app.domain.segments import (
     meaningful_character_count,
 )
 
-_KANA_RE = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]")
-_HAN_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
-_LATIN_RUN_RE = re.compile(r"[A-Za-z]{2,}")
-_HALFWIDTH_KATA_RE = re.compile(r"[\uff61-\uff9f]")
-_COLLAPSE_MARK_RE = re.compile(r"[＿_―─━]")
 _MULTIWORD_LATIN_RE = re.compile(
     r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}\s+[A-Za-zÀ-ÖØ-öø-ÿ]{2,}"
-)
-_MULTIWORD_LATIN_3_RE = re.compile(
-    r"[A-Za-zÀ-ÖØ-öø-ÿ]{2,}(?:\s+[A-Za-zÀ-ÖØ-öø-ÿ]{2,}){2,}"
 )
 
 # Fully matched title/term wrappers — interior language is irrelevant.
@@ -55,19 +41,10 @@ _FULLY_BOUNDED_FRAGMENT_RES = (
     re.compile(r"^`[^`\r\n]+`[。．.!！?？…]*$"),
 )
 
-_SAFE_LATIN_TOKENS = frozenset({
-    "pdf", "api", "dna", "gpt", "url", "http", "https", "json", "xml",
-    "cpu", "gpu", "tts", "stt", "id", "ok", "ng", "pc", "ai", "llm",
-    "sdk", "cli", "ui", "ux", "csv", "png", "wav", "mp3", "tcp", "udp",
-    "ip", "lan", "wan", "ssh", "tls", "ssl", "sql", "rest", "web", "html",
-    "css", "js", "mac", "windows", "linux", "ios", "android", "okabe",
-    "kurisu", "amadeus", "mayuri", "daru", "suzuha", "lab",
-})
-
 
 def is_fully_bounded_data_fragment(text: str) -> bool:
-    """True when the whole segment is one paired title/term wrapper (+ trailing punct)."""
-    stripped = (text or "").strip()
+    """True when the whole segment is one paired title/term wrapper (+ a pause before and punctuation after)."""
+    stripped = (text or "").strip().lstrip("….—―─・、 \u3000")
     if not stripped:
         return False
     return any(pattern.fullmatch(stripped) for pattern in _FULLY_BOUNDED_FRAGMENT_RES)
@@ -94,69 +71,6 @@ def _count_foreign_non_cjk_letters(text: str) -> int:
     return n
 
 
-def _has_suspicious_latin_embedding(text: str) -> bool:
-    kana_n = len(_KANA_RE.findall(text))
-    has_ja_support = kana_n >= 2
-    for match in _LATIN_RUN_RE.finditer(text):
-        token = match.group(0)
-        lowered = token.lower()
-        if lowered in _SAFE_LATIN_TOKENS:
-            continue
-        if token.isupper() and 2 <= len(token) <= 8:
-            continue
-        if (
-            len(token) >= 2
-            and token[0].isupper()
-            and token[1:].islower()
-            and len(token) <= 24
-        ):
-            continue
-        if re.fullmatch(r"[A-Za-z]+\d+|\d+[A-Za-z]+", token) and len(token) <= 12:
-            continue
-        if re.search(r"[a-z][A-Z]", token):
-            if len(token) >= 8:
-                return True
-            if token[0].isupper() and len(token) <= 6:
-                continue
-            return True
-        if token.islower() and len(token) >= 3:
-            if has_ja_support and len(token) <= 16:
-                continue
-            return True
-        if len(token) >= 10 and not has_ja_support:
-            return True
-    return False
-
-
-def _has_dominant_unbounded_latin_prose(text: str) -> bool:
-    surface = analysis_surface_without_bounded_embeds(text)
-    tokens = _LATIN_RUN_RE.findall(surface)
-    if len(tokens) < 3:
-        return False
-    # Japanese can list proper names; three space-joined words still carry
-    # the existing prose signal, even when every word uses Title Case.
-    allow_title_case_names = (
-        bool(_KANA_RE.search(surface)) and not _MULTIWORD_LATIN_3_RE.search(surface)
-    )
-    ordinary = [
-        token
-        for token in tokens
-        if token.lower() not in _SAFE_LATIN_TOKENS
-        and not (token.isupper() and 2 <= len(token) <= 8)
-        and not (
-            allow_title_case_names
-            and 2 <= len(token) <= 24
-            and token[0].isupper()
-            and token[1:].islower()
-        )
-    ]
-    if len(ordinary) < 2:
-        return False
-    latin_letters = sum(len(token) for token in tokens)
-    japanese_letters = len(_KANA_RE.findall(surface)) + len(_HAN_RE.findall(surface))
-    return latin_letters >= 8 and latin_letters > japanese_letters
-
-
 def is_neutral_data_fragment(text: str) -> bool:
     """True for structural data labels / identifiers / fully bounded titles.
 
@@ -169,7 +83,6 @@ def is_neutral_data_fragment(text: str) -> bool:
     if not raw:
         return False
 
-    # P1-1: complete bounded wrapper → neutral, never inspect interior script.
     if is_fully_bounded_data_fragment(raw):
         return True
 
@@ -229,13 +142,12 @@ def is_neutral_data_fragment(text: str) -> bool:
     return False
 
 
-def is_high_confidence_foreign_prose(text: str) -> bool:
-    """True only for high-confidence complete foreign body text.
+def has_kana(text: str) -> bool:
+    return bool(_KANA_RE.search(text or ""))
 
-    Category-level Unicode: Chinese body cues, Latin/German prose, and any
-    non-CJK letter script (Arabic, Hangul, Greek, Cyrillic, …) without a solid
-    Japanese frame. Neutral data and ambiguous Han-only Japanese are excluded.
-    """
+
+def has_foreign_wording(text: str) -> bool:
+    """True when a sentence, outside its quotes, is in another language or has Chinese words mixed in."""
     if is_ignorable_non_speech_segment(text):
         return False
     if is_neutral_data_fragment(text):
@@ -254,7 +166,6 @@ def is_high_confidence_foreign_prose(text: str) -> bool:
     han_n = len(_HAN_RE.findall(surface))
     foreign_letters = _count_foreign_non_cjk_letters(surface)
 
-    # Solid Japanese frame: recover only when foreign body remains *outside* embeds.
     if kana_n >= 2:
         if looks_like_chinese_wording(surface):
             return True
@@ -289,73 +200,3 @@ def is_high_confidence_foreign_prose(text: str) -> bool:
 
     # Shared-Han ambiguous lines without Chinese-only cues fail open.
     return False
-
-
-def is_language_collapse_garbage(text: str) -> bool:
-    """High-confidence model collapse / halfwidth soup — not open-domain Japanese."""
-    if is_ignorable_non_speech_segment(text):
-        return False
-    if is_neutral_data_fragment(text):
-        return False
-    raw = (text or "").strip()
-    if not raw:
-        return False
-    if _HALFWIDTH_KATA_RE.search(raw):
-        return True
-    lowered = raw.lower()
-    if "flee" in lowered or "newidinfo" in lowered:
-        return True
-    analysis = analysis_surface_without_bounded_embeds(raw)
-    gate = analysis if analysis.strip() else raw
-    letters = meaningful_character_count(gate)
-    kana_n = len(_KANA_RE.findall(gate))
-    han_n = len(_HAN_RE.findall(gate))
-    collapse_marks = len(_COLLAPSE_MARK_RE.findall(raw))
-    has_latin = bool(_LATIN_RUN_RE.search(raw))
-    # Pure non-CJK Latin/foreign letter bodies are foreign *prose*, not collapse.
-    # Collapse requires halfwidth kata, incident tokens, bar soup, or CJK noise.
-    if kana_n == 0 and han_n == 0:
-        return False
-    if _has_suspicious_latin_embedding(raw):
-        # Mixed CJK + garbage Latin (flee/newidInfo class) only.
-        if letters >= 16 and kana_n < 4 and (collapse_marks >= 1 or han_n >= 4):
-            return True
-    if letters >= 20 and collapse_marks >= 2 and has_latin:
-        return True
-    if letters >= 40:
-        unique = len({ch for ch in gate if not ch.isspace()})
-        unique_ratio = unique / max(letters, 1)
-        kana_ratio = kana_n / max(letters, 1)
-        if (
-            unique_ratio > 0.82
-            and kana_ratio < 0.12
-            and han_n > kana_n * 2
-            and (collapse_marks >= 1 or has_latin)
-        ):
-            return True
-    if letters >= 16 and kana_n < 4 and han_n >= max(10, kana_n * 4):
-        if collapse_marks >= 1 or has_latin:
-            return True
-    return False
-
-
-def is_ui_publishable_segment(text: str) -> bool:
-    """Publication gate: fail-open except foreign prose and collapse garbage."""
-    if is_ignorable_non_speech_segment(text):
-        return False
-    if is_neutral_data_fragment(text):
-        return True
-    if is_high_confidence_foreign_prose(text):
-        return False
-    if is_language_collapse_garbage(text):
-        return False
-    return True
-
-
-def should_route_to_language_renderer(text: str) -> bool:
-    """True only for high-confidence foreign prose — never neutral data / collapse."""
-    if is_neutral_data_fragment(text):
-        return False
-    if is_language_collapse_garbage(text):
-        return False
-    return is_high_confidence_foreign_prose(text)

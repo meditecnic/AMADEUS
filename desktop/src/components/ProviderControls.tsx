@@ -1,8 +1,8 @@
+import { serviceName } from '../workstation/capabilities';
 import React from 'react';
 import { ModelPicker } from '../workstation/ModelPicker';
 import { ProviderMark } from '../workstation/ProviderMark';
 import { Tip } from '../workstation/Tip';
-import type { ModelAbilities } from '../workstation/stage2/types';
 import { ThinkingKey } from '../workstation/composer/ThinkingSlider';
 import { shelved, useModelShelf } from '../workstation/modelShelf';
 
@@ -51,6 +51,8 @@ export interface ModelCatalogEntry {
   max_output_tokens?: number | null;
   persona_certification?: string;
   evidence?: string[];
+  takes_images?: boolean;
+  takes_tools?: boolean;
   thinking_control: ModelThinkingControl | null;
   thinking_base_url?: string;
   disclosed_version?: string | null;
@@ -118,8 +120,8 @@ interface ProviderControlsProps {
   onRefreshModels: () => void;
   /** A connection without a key, chosen from「其他连接」: go to where its key is filled in. */
   onConfigureCredential: (providerId: string) => void;
-  /** v0.2 Stage 2 preview: what each model can do, marked in the menu. Absent, the menu lists names only. */
-  abilitiesOf?: (modelId: string) => ModelAbilities;
+  /** Some search service would take a look-up now: models that take tools are marked 联网. */
+  searchReady?: boolean;
   compact?: boolean;
 }
 
@@ -235,7 +237,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   onThinkingChange,
   onRefreshModels,
   onConfigureCredential,
-  abilitiesOf,
+  searchReady = false,
   compact = false,
 }) => {
   const shelf = useModelShelf();
@@ -259,7 +261,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
     : thinkingOptions;
   const toggleOnly = thinkingOptions.length === 2 && thinkingOptions[0].value === 'disabled'
     && thinkingOptions[1].value === 'enabled';
-  const activeSourceLabel = activeProvider?.display_name || activeProviderId;
+  const activeSourceLabel = activeProvider?.display_name || serviceName(activeProviderId);
   const activeSourceName = activeProvider?.enabled === false
     ? `${activeSourceLabel}（已停用/不可用）`
     : activeSourceLabel;
@@ -269,11 +271,11 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
   const thinkingDisabled = disabled || !activeModel?.callable || !thinkingOptions.length;
   const thinkingTitle = '回答前想多久：档位越高越仔细，也越慢。';
   const thinking = Boolean(selectedThinking && thinkingControl && visibleThinkingOptions.length > 1);
-  const marksOf = (model: ModelCatalogEntry) => {
-    if (!abilitiesOf) return undefined;
-    const can = abilitiesOf(model.id);
-    return { vision: can.vision, web: can.web !== 'unsupported', thinking: Boolean(model.thinking_control) };
-  };
+  const marksOf = (model: ModelCatalogEntry) => (model.takes_images === undefined ? undefined : {
+    vision: model.takes_images,
+    web: Boolean(model.takes_tools && searchReady),
+    thinking: Boolean(model.thinking_control),
+  });
 
   const optionOf = (model: ModelCatalogEntry) => ({
     value: model.id,
@@ -340,7 +342,7 @@ export const ProviderControls: React.FC<ProviderControlsProps> = ({
               .filter((provider) => provider.id !== activeProviderId && provider.enabled !== false)
               .map((provider) => ({
                 id: provider.id,
-                name: provider.display_name || provider.id,
+                name: provider.display_name || serviceName(provider.id),
                 model: provider.default_model_capability?.display_name || provider.default_model,
                 mark: <ProviderMark provider={provider} />,
                 needsKey: provider.credential_required && !provider.configured,

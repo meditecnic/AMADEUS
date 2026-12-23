@@ -2,7 +2,6 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Workstation } from './Workstation';
 import { resetCapabilities } from '../workstation/capabilities';
-import { setStage2Source } from '../workstation/stage2/source';
 
 vi.mock('../hooks/useAudioPlayer', () => ({
   useAudioPlayer: () => ({ currentVolume: 0, isPlaying: false }),
@@ -188,13 +187,12 @@ function capabilityManifest(deepseekConfigured: boolean) {
   return {
     provider_id: 'deepseek',
     model: 'deepseek-flash',
-    model_supports: { image_input: false, pdf_input: false, source: 'models_dev' },
+    model_supports: { image_input: false, source: 'models_dev' },
     capabilities: {
       vision: { state: 'off', sends_to: [], reason: 'model_text_only' },
-      ocr: deepseekConfigured
+      web_search: deepseekConfigured
         ? { state: 'ready', sends_to: ['deepseek'], reason: null }
-        : { state: 'off', sends_to: [], reason: 'no_deepseek_key' },
-      web_search: { state: 'off', sends_to: [], reason: 'no_search_key' },
+        : { state: 'off', sends_to: [], reason: 'no_search_key' },
       web_fetch: { state: 'off', sends_to: [], reason: 'no_search_key' },
       voice_input: { state: 'off', sends_to: [], reason: 'model_absent' },
       sheets: { state: 'ready', sends_to: [], reason: null },
@@ -273,7 +271,6 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_model', 'deepseek-flash');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   resetCapabilities();
-  setStage2Source(null);
   FakeWebSocket.instances = [];
   rows = [
     {
@@ -305,7 +302,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   resetCapabilities();
-  setStage2Source(undefined);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -346,7 +342,7 @@ describe('[650] post-login request order, legacy key migration, and delete turn.
   });
 
   it.each([0, 30])(
-    'waits for legacy key migration (delay=%ims) before querying capabilities so PDF can be sent without reopening settings',
+    'waits for legacy key migration (delay=%ims) before querying capabilities, then sends a PDF',
     async (delayMs) => {
       localStorage.setItem('amadeus_pc_api_key', 'sk-legacy-test-placeholder');
       let deepseekConfigured = false;
@@ -419,7 +415,6 @@ describe('[650] post-login request order, legacy key migration, and delete turn.
       await flush(600);
       await flush(5000);
 
-      expect(screen.queryByText(/还没填 DeepSeek 的密钥/)).toBeNull();
       const sendButton = screen.getByRole('button', { name: '发送' });
       expect(sendButton).toBeEnabled();
 
@@ -529,7 +524,6 @@ describe('[650] post-login request order, legacy key migration, and delete turn.
     const { field } = pastePdf('after-relogin.pdf');
     fireEvent.change(field, { target: { value: '重新登录后发送' } });
     await flush(600);
-    expect(screen.queryByText(/还没填 DeepSeek 的密钥/)).toBeNull();
     expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
   });
 
@@ -588,7 +582,6 @@ describe('[650] post-login request order, legacy key migration, and delete turn.
     const { field } = pastePdf('retry-relogin.pdf');
     fireEvent.change(field, { target: { value: '重试迁移后发送' } });
     await flush(600);
-    expect(screen.queryByText(/还没填 DeepSeek 的密钥/)).toBeNull();
     expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
   });
 
@@ -663,7 +656,7 @@ describe('[650] post-login request order, legacy key migration, and delete turn.
 });
 
 describe('[673] what one login leaves behind for the next', () => {
-  function stubBackend(options: { providers?: () => Promise<Response>; capabilityRequests?: () => void; ocrReady?: () => boolean } = {}) {
+  function stubBackend(options: { providers?: () => Promise<Response>; capabilityRequests?: () => void; searchReady?: () => boolean } = {}) {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url.startsWith('/api/conversations?')) return json(rows);
@@ -671,7 +664,7 @@ describe('[673] what one login leaves behind for the next', () => {
       if (url === '/api/search/settings') return json({ provider: 'tavily', configured: false, order: ['tavily'] });
       if (url.startsWith('/api/capabilities?')) {
         options.capabilityRequests?.();
-        return json(capabilityManifest(options.ocrReady?.() ?? true));
+        return json(capabilityManifest(options.searchReady?.() ?? true));
       }
       return json({});
     }));
@@ -684,7 +677,7 @@ describe('[673] what one login leaves behind for the next', () => {
     }
     await flush(50);
     const list = screen.getByRole('list', { name: '能力' });
-    return within(list).getAllByRole('listitem').find((item) => item.textContent?.startsWith('读文件'))?.textContent ?? '';
+    return within(list).getAllByRole('listitem').find((item) => item.textContent?.startsWith('联网搜索'))?.textContent ?? '';
   };
 
   const unlockedWorkstation = () => (
@@ -693,16 +686,16 @@ describe('[673] what one login leaves behind for the next', () => {
 
   it('reads the capabilities again when the same page logs in a second time', async () => {
     let capabilityRequests = 0;
-    let ocrReady = true;
-    stubBackend({ capabilityRequests: () => { capabilityRequests += 1; }, ocrReady: () => ocrReady });
+    let searchReady = true;
+    stubBackend({ capabilityRequests: () => { capabilityRequests += 1; }, searchReady: () => searchReady });
 
     const first = render(unlockedWorkstation());
     await flush(50);
     expect(capabilityRequests).toBe(1);
-    expect(await abilities()).toContain('读文件能用');
+    expect(await abilities()).toContain('联网搜索能用');
     first.unmount();
 
-    ocrReady = false;
+    searchReady = false;
     render(
       <Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} entrance="locked" />,
     );
@@ -712,7 +705,7 @@ describe('[673] what one login leaves behind for the next', () => {
     await flush(50);
 
     expect(capabilityRequests).toBe(2);
-    expect(await abilities()).not.toContain('读文件能用');
+    expect(await abilities()).not.toContain('联网搜索能用');
   });
 
   it('does not write the model shelf from a provider list that arrives after the workstation is gone', async () => {

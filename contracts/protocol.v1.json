@@ -207,6 +207,7 @@
         "session_id": { "type": "string" },
         "worldline": { "$ref": "#/definitions/worldline" },
         "title": { "type": "string" },
+        "match_snippet": { "type": "string" },
         "title_source": { "type": "string" },
         "is_default": { "type": "boolean" },
         "is_pinned": { "type": "boolean" },
@@ -221,18 +222,43 @@
       },
       "additionalProperties": true
     },
+    "memory_failure": {
+      "type": "object",
+      "required": ["job_id", "identity_mode", "retryable"],
+      "properties": {
+        "job_id": { "type": "string", "minLength": 1 },
+        "identity_mode": { "$ref": "#/definitions/identity_mode" },
+        "retryable": { "type": "boolean" }
+      }
+    },
+    "reply_ending": {
+      "type": "object",
+      "description": "Why a reply is not whole, or why there is none. A reply that finished has no ending. The client says it in words and offers what to do next; she never does.",
+      "required": ["reason"],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": ["stopped", "interrupted", "length", "cut", "timeout", "unreachable", "no_key", "key_rejected", "balance", "rate_limited", "too_long", "refused", "no_images", "model_missing", "provider_down", "provider_error", "attachment", "empty", "failed"],
+          "description": "stopped: turn.cancel. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app."
+        },
+        "detail": { "type": "string", "minLength": 1, "description": "The provider's own words, shortened, without keys or URL parameters." }
+      },
+      "additionalProperties": false
+    },
     "history_message": {
       "type": "object",
       "required": ["id", "role", "content"],
       "properties": {
         "id": { "type": "integer", "minimum": 1 },
         "conversation_id": { "type": "string" },
+        "memory_failure": { "$ref": "#/definitions/memory_failure" },
         "role": { "type": "string", "enum": ["user", "assistant", "system"] },
         "content": { "type": "string" },
         "translation": { "type": ["string", "null"] },
         "created_at": { "type": ["string", "null"] },
         "turn_id": { "type": ["string", "null"] },
         "revision": { "type": ["integer", "null"] },
+        "ending": { "$ref": "#/definitions/reply_ending" },
         "attachments": {
           "type": "array",
           "items": { "$ref": "#/definitions/attachment" }
@@ -476,9 +502,9 @@
         "mime": { "type": "string", "minLength": 1 },
         "size": { "type": "integer", "minimum": 0, "description": "Original upload size in bytes. Legacy DOCX records may report extracted UTF-8 bytes." },
         "pages": { "type": ["integer", "null"], "minimum": 0 },
-        "chars": { "type": "integer", "minimum": 0, "description": "Character count of decoded or extracted text." },
+        "chars": { "type": "integer", "minimum": 0, "description": "Character count of decoded or extracted text. 0 for a scanned document, which only a model that takes images can read." },
         "thumbnail": { "type": "boolean" },
-        "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed." },
+        "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed to a provider the picture was not already addressed to." },
         "available": { "type": "boolean" }
       },
       "additionalProperties": false
@@ -555,20 +581,18 @@
         "model": { "type": "string", "minLength": 1 },
         "model_supports": {
           "type": "object",
-          "required": ["image_input", "pdf_input", "source"],
+          "required": ["image_input", "source"],
           "properties": {
             "image_input": { "type": ["boolean", "null"] },
-            "pdf_input": { "type": ["boolean", "null"] },
             "source": { "type": "string", "enum": ["models_dev", "unknown"] }
           },
           "additionalProperties": false
         },
         "capabilities": {
           "type": "object",
-          "required": ["vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets"],
+          "required": ["vision", "web_search", "web_fetch", "voice_input", "sheets"],
           "properties": {
             "vision": { "$ref": "#/definitions/capability_entry" },
-            "ocr": { "$ref": "#/definitions/capability_entry" },
             "web_search": { "$ref": "#/definitions/capability_entry" },
             "web_fetch": { "$ref": "#/definitions/capability_entry" },
             "voice_input": { "$ref": "#/definitions/capability_entry" },
@@ -696,7 +720,7 @@
   },
   "websockets": {
     "/ws/chat": {
-      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. chat.send.conversation_id must equal the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message) and the current foreground, otherwise send_conversation_mismatch. A send without conversation_id uses that confirmed target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled ends a task stopped or failed before its message was stored, including tasks that never started, and its reason says whether the text may be offered again; a task stopped or failed after its message was stored ends with turn.history_saved once its interruption notice is stored (if that notice still cannot be stored after a few attempts, an error{code: \"turn_failed\"} precedes the turn.history_saved), a task whose message write had an unknown outcome is settled by reading its stored rows, and a turn.completed the connection did not receive because the task left the foreground is replaced by turn.history_saved. turn.cancel and voice.stop act only on this connection's confirmed target; once that is no longer the foreground (for example after an HTTP worldline switch) they change nothing and answer error{code: \"turn_scope_mismatch\", recoverable: true}, and the client must be confirmed again. chat.send.voice_preview_id names a transcript /ws/voice sent on the same session_id (stt.final.preview_id); the text sent is whatever is in content, edited or not, and the preview's speech emotion is applied once, when that turn starts. An unknown or already used preview id is ignored and the message is sent as typed text. /ws/voice only transcribes: it never starts a turn and never changes emotion, the chat foreground or the durable selection.",
+      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. A chat.send with conversation_id goes to that conversation of the session, on screen or not (worldline names its worldline, by default the current one); a conversation that is gone is send_conversation_not_found. A send without conversation_id uses the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message), otherwise send_conversation_mismatch. It uses that target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled ends a task stopped or failed before its message was stored, including tasks that never started, and its reason says whether the text may be offered again; a task stopped or failed after its message was stored ends with turn.history_saved{ending} once the sentences already sent as segment.ready are stored as the reply, with that ending and an empty content when there were none (if they still cannot be stored after a few attempts, an error{code: \"turn_failed\"} precedes the turn.history_saved); a reply the provider broke off after some words is finished with them and ends with turn.completed{ending}. No error frame accompanies either: error is for a turn whose message was not stored, a task whose message write had an unknown outcome is settled by reading its stored rows, and a turn.completed the connection did not receive because the task left the foreground is replaced by turn.history_saved. turn.cancel and voice.stop act only on this connection's confirmed target; once that is no longer the foreground (for example after an HTTP worldline switch) they change nothing and answer error{code: \"turn_scope_mismatch\", recoverable: true}, and the client must be confirmed again. chat.send.voice_preview_id names a transcript /ws/voice sent on the same session_id (stt.final.preview_id); the text sent is whatever is in content, edited or not, and the preview's speech emotion is applied once, when that turn starts. An unknown or already used preview id is ignored and the message is sent as typed text. /ws/voice only transcribes: it never starts a turn and never changes emotion, the chat foreground or the durable selection.",
       "query_params": {
         "session_id": { "type": "string", "required": false, "default": "default" }
       },
@@ -764,11 +788,13 @@
             "type": { "type": "string", "const": "chat.send" },
             "content": { "type": "string" },
             "conversation_id": { "type": "string", "minLength": 1 },
+            "worldline": { "$ref": "#/definitions/worldline" },
             "attachment_ids": {
               "type": "array",
               "items": { "type": "string", "minLength": 1 }
             },
-            "voice_preview_id": { "type": "string", "minLength": 1 }
+            "voice_preview_id": { "type": "string", "minLength": 1 },
+            "send_id": { "type": "string", "minLength": 1, "description": "The client's own id for this line, up to 80 letters, digits and hyphens; it becomes the turn's id. Sent again with the same id after a lost connection, a line that is already in the conversation is accepted with `repeated` and not said twice." }
           },
           "additionalProperties": false
         },
@@ -1014,7 +1040,8 @@
             "task_id": { "type": "string", "minLength": 1 },
             "queued": { "type": "boolean" },
             "conversation_id": { "type": "string", "minLength": 1 },
-            "worldline": { "$ref": "#/definitions/worldline" }
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "repeated": { "type": "boolean", "const": true, "description": "This send_id had arrived before. No turn starts." }
           },
           "additionalProperties": false
         },
@@ -1150,6 +1177,7 @@
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 1 },
             "segment_count": { "type": "integer", "minimum": 0 },
+            "ending": { "$ref": "#/definitions/reply_ending" },
             "sheets": {
               "type": "array",
               "items": { "$ref": "#/definitions/sheet" }
@@ -1166,6 +1194,7 @@
             "conversation_id": { "type": ["string", "null"] },
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 0 },
+            "ending": { "$ref": "#/definitions/reply_ending" },
             "reason": {
               "type": "string",
               "enum": ["stopped", "withdrawn", "erased", "failed"],
@@ -1182,7 +1211,8 @@
             "type": { "type": "string", "const": "turn.history_saved" },
             "conversation_id": { "type": "string", "minLength": 1 },
             "turn_id": { "type": "string", "minLength": 1 },
-            "generation": { "type": "integer", "minimum": 1 }
+            "generation": { "type": "integer", "minimum": 1 },
+            "ending": { "$ref": "#/definitions/reply_ending" }
           },
           "additionalProperties": false
         },
@@ -1213,6 +1243,19 @@
               "type": "array",
               "items": { "$ref": "#/definitions/memory_referenced_item" }
             }
+          },
+          "additionalProperties": false
+        },
+        "memory.failed": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "source_message_id", "turn_id", "failure"],
+          "properties": {
+            "type": { "type": "string", "const": "memory.failed" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "source_message_id": { "type": "integer", "minimum": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "failure": { "$ref": "#/definitions/memory_failure" }
           },
           "additionalProperties": false
         },
@@ -2094,6 +2137,7 @@
           "properties": {
             "session_id": { "type": "string", "minLength": 1 },
             "worldline": { "$ref": "#/definitions/worldline" },
+            "reuse_empty": { "type": "boolean" },
             "title": { "type": ["string", "null"] },
             "provider_id": { "type": ["string", "null"] },
             "model_id": { "type": ["string", "null"] },
@@ -2108,6 +2152,59 @@
           }
         },
         "error_statuses": [422]
+      },
+      "GET /api/conversations/count": {
+        "method": "GET",
+        "path": "/api/conversations/count",
+        "frontend_used": true,
+        "notes": "How many conversations of the session use provider_id, on both worldlines: the ones move-runtime would change.",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "provider_id": { "type": "string", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["count"],
+              "properties": { "count": { "type": "integer", "minimum": 0 } },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [],
+        "error_codes": []
+      },
+      "POST /api/conversations/move-runtime": {
+        "method": "POST",
+        "path": "/api/conversations/move-runtime",
+        "frontend_used": true,
+        "notes": "Gives every conversation of the session that uses from_provider_id, on both worldlines, another model.",
+        "request_body": {
+          "type": "object",
+          "required": ["session_id", "from_provider_id", "provider_id"],
+          "properties": {
+            "session_id": { "type": "string", "minLength": 1 },
+            "from_provider_id": { "type": "string", "minLength": 1 },
+            "provider_id": { "type": "string", "minLength": 1 },
+            "model_id": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["moved"],
+              "properties": { "moved": { "type": "integer", "minimum": 0 } },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422],
+        "error_codes": ["unknown_provider", "model_unavailable", "provider_model_required"]
       },
       "PATCH /api/conversations/{conversation_id}": {
         "method": "PATCH",
@@ -2210,18 +2307,28 @@
           "required": ["from_message_id", "expected_last_message_id"],
           "properties": {
             "from_message_id": { "type": "integer", "minimum": 1 },
-            "expected_last_message_id": { "type": "integer", "minimum": 1 }
+            "expected_last_message_id": { "type": "integer", "minimum": 1 },
+            "keep_attachments": { "type": "array", "items": { "type": "string" }, "description": "The line at from_message_id is sent again with these of its attachments: copies come back as unsent drafts. When one cannot be read, nothing is deleted and the answer is attachment_unavailable." }
           },
           "additionalProperties": false
         },
         "responses": {
           "200": {
             "content_type": "application/json",
-            "schema": { "$ref": "#/definitions/erasure_counts" }
+            "schema": {
+              "type": "object",
+              "required": ["messages_deleted", "summaries_deleted", "attachments"],
+              "properties": {
+                "messages_deleted": { "type": "integer", "minimum": 0 },
+                "summaries_deleted": { "type": "integer", "minimum": 0 },
+                "attachments": { "type": "array", "items": { "$ref": "#/definitions/attachment" }, "description": "Empty unless keep_attachments was asked for." }
+              },
+              "additionalProperties": true
+            }
           }
         },
         "error_statuses": [404, 409, 422],
-        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending", "invalid_truncate_point", "conversation_changed"]
+        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending", "invalid_truncate_point", "conversation_changed", "attachment_unavailable"]
       },
       "POST /api/conversations/{conversation_id}/messages/{message_id}/replay": {
         "method": "POST",
@@ -2287,6 +2394,7 @@
         }
       },
       "POST /api/providers/connect": {
+        "notes": "Custom connections at one address can have different display names. Use provider_id to replace a stored key. A duplicate key submission by address returns 409 connection_exists. A temporary chat check failure for a new configuration returns check.ok=false and check.code=check_pending.",
         "method": "POST",
         "path": "/api/providers/connect",
         "frontend_used": true,
@@ -3403,6 +3511,8 @@
           "unsupported_attachment",
           "invalid_attachment_name",
           "attachment_empty",
+          "attachment_encrypted",
+          "attachment_no_text",
           "invalid_attachment_content",
           "attachment_too_many_pages"
         ]
@@ -3445,7 +3555,7 @@
         "method": "POST",
         "path": "/api/conversations/{conversation_id}/regenerate",
         "frontend_used": true,
-        "notes": "HTTP accepts regeneration without turn.accepted. The fresh task turn_id scopes turn.started, turn.history_saved (reload the conversation) or turn.cancelled (keep the old reply). The replacement row retains the original user turn_id for memory and attachment provenance.",
+        "notes": "HTTP accepts regeneration without turn.accepted. The fresh task turn_id scopes turn.started, turn.history_saved (reload the conversation) or turn.cancelled (keep the old reply; ending says why the new one failed, and an old reply without words now carries it too). The replacement row retains the original user turn_id for memory and attachment provenance.",
         "query": {
           "session_id": { "type": "string", "required": true },
           "worldline": { "$ref": "#/definitions/worldline", "required": false }
@@ -3652,7 +3762,6 @@
     "legacy_backend_endpoints": [
       "GET /api/conversations/{conversation_id}",
       "GET /api/history/{session_id}",
-      "GET /api/memory/graph/projection",
       "POST /api/providers/{provider_id}/test",
       "GET /api/settings",
       "POST /api/settings",

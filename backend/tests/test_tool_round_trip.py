@@ -27,7 +27,8 @@ class Wire:
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         self.bodies.append(json.loads(request.content))
-        text = "".join(f"data: {json.dumps(event, ensure_ascii=False)}\n\n" for event in self.events)
+        events = [*self.events, {"candidates": [{"finishReason": "STOP"}]}]
+        text = "".join(f"data: {json.dumps(event, ensure_ascii=False)}\n\n" for event in events) + "data: [DONE]\n\n"
         return httpx.Response(200, text=text, headers={"content-type": "text/event-stream"})
 
 

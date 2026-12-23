@@ -13,9 +13,9 @@ const entry = (state: CapabilityEntry['state'], reason: string | null = null, se
 type Answer = Partial<Record<CapabilityName, CapabilityEntry>>;
 const manifest = (providerId: string, model: string, answer: Answer) => ({
   provider_id: providerId, model,
-  model_supports: { image_input: null, pdf_input: null, source: 'unknown' },
+  model_supports: { image_input: null, source: 'unknown' },
   capabilities: {
-    vision: entry('unavailable', 'not_open'), ocr: entry('unavailable', 'not_open'),
+    vision: entry('unavailable', 'not_open'),
     web_search: entry('off', 'no_search_key'), web_fetch: entry('unavailable', 'not_open'),
     voice_input: entry('unavailable', 'not_open'), sheets: entry('unavailable', 'not_open'),
     ...answer,
@@ -29,7 +29,7 @@ beforeEach(() => {
   answers = {
     'deepseek/deepseek-chat': {
       vision: entry('ready', null, ['deepseek']),
-      ocr: entry('via', null, ['deepseek']),
+      voice_input: entry('via', 'local_model_absent', ['deepseek']),
       web_search: entry('ready', null, ['tavily', 'firecrawl']),
     },
     'deepseek/deepseek-reasoner': { vision: entry('off', 'model_text_only') },
@@ -69,13 +69,13 @@ describe('CapabilityGroup', () => {
   it('says what each ability does for the model in use: ready, via whom, or why it is off', async () => {
     render(<div className="ws2"><CapabilityGroup providerId="deepseek" modelId="deepseek-chat" providerName="DeepSeek" modelName="DeepSeek Chat" /></div>);
     await screen.findByRole('list', { name: '能力' });
-    expect(rows()).toHaveLength(6);
+    expect(rows()).toHaveLength(5);
     expect(row('看图')).toHaveTextContent('看图能用 · 发往 DeepSeek');
-    expect(row('读文件')).toHaveTextContent('读文件经 DeepSeek 处理');
+    expect(row('语音输入')).toHaveTextContent('语音输入经 DeepSeek 处理');
     expect(row('联网搜索')).toHaveTextContent('联网搜索能用 · 发往 Tavily、Firecrawl');
     expect(row('读网页')).toHaveTextContent('读网页还没开放');
     expect(within(row('联网搜索')).getByText('Tavily +1')).toBeVisible();
-    expect(within(row('读文件')).getByText('DeepSeek')).toBeVisible();
+    expect(within(row('语音输入')).getByText('DeepSeek')).toBeVisible();
   });
 });
 

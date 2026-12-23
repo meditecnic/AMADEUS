@@ -263,4 +263,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.windows.outputs.version }}
         run: |
           python packaging/windows/release_artifacts.py body --tag "$RELEASE_TAG" --output release-notes.md
-          gh release create "$RELEASE_TAG" release-files/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Amadeus $RELEASE_VERSION" --notes-file release-notes.md
+          # A prerelease never becomes releases/latest, which is where installed apps look for updates.
+          prerelease=()
+          if [[ $RELEASE_VERSION == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$RELEASE_TAG" release-files/* --repo "$GITHUB_REPOSITORY" --verify-tag --draft "${prerelease[@]}" --title "Amadeus $RELEASE_VERSION" --notes-file release-notes.md

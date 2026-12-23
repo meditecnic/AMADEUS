@@ -11,7 +11,7 @@ TRAILING_PUNCT = ".,;:!?)]}\"'`"
 HOST = re.compile(r"(?<![A-Za-z0-9_.@-])(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}(?![A-Za-z0-9_@-])")
 # The one address the stand-in's search results carry: a model may open what a search returned.
 RESULT_ADDRESS = "https://search-result.example/page"
-MATERIAL = ("fetched_content", "attachment_content", "ocr_text", "search_result")
+MATERIAL = ("fetched_content", "attachment_content", "document_text", "search_result")
 
 
 def _multi_unquote(text, max_rounds=3):

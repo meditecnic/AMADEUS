@@ -130,9 +130,16 @@ function KeySheet({
   const [failure, setFailure] = useState<{ title: string; fix: string } | null>(null);
   const [models, setModels] = useState<string[] | null>(null);
   const [model, setModel] = useState('');
-  const [phase, setPhase] = useState<'form' | 'working' | 'pick' | 'done'>('form');
+  const [phase, setPhase] = useState<'form' | 'working' | 'pick' | 'pending' | 'done'>('form');
   const profile = useRef<{ id: string; version: string | null; made: boolean } | null>(null);
-  const admitted = useRef(false);
+  const keepProfile = useRef(false);
+  const displayName = name.trim() || hostOf(baseUrl) || entry.name;
+  const savePending = async () => {
+    keepProfile.current = true;
+    mark('check', { state: 'failed' });
+    setPhase('pending');
+    await onReload();
+  };
 
   useEffect(() => { if (entry.regions) setBaseUrl(baseUrlOf(entry, region)); }, [entry, region]);
 
@@ -163,7 +170,7 @@ function KeySheet({
       }
       refreshCapabilities(got.provider_id);
       onConfigChanged(got.provider_id);
-      const rekeyed = got.check.code === 'not_checked' || got.check.ok;
+      const rekeyed = got.check.code === 'not_checked';
       mark('save', {
         state: 'done',
         note: rekeyed
@@ -184,6 +191,7 @@ function KeySheet({
         return saved || existing?.default_model || '';
       });
       mark('list', { state: 'done', note: chat ? `${chat.length} 个对话模型` : '这家不提供列表，请手动填写模型名' });
+      if (got.check.code === 'check_pending') return savePending();
       setPhase('pick');
     } catch (problem) {
       const step: StepKey = problem instanceof ConnectFailure && problem.step ? problem.step : 'save';
@@ -210,11 +218,14 @@ function KeySheet({
         onConfigChanged(id);
       }
       const result = await onCheck(id, chosen);
+      if (result?.status === 'failed' && [
+        'rate_limited', 'chat_check_timeout', 'discovery_timeout', 'http_429', 'http_504',
+      ].includes(result.code)) return savePending();
       if (result?.status !== 'ok') {
         throw new ApiError(0, result?.status === 'failed' ? result.code : 'configuration_changed');
       }
       if (custom && profile.current) await onAdmit(id, chosen, profile.current.version);
-      admitted.current = true;
+      keepProfile.current = true;
       await onReload();
       mark('check', { state: 'done', note: `${chosen} 回复正常` });
       setPhase('done');
@@ -226,13 +237,14 @@ function KeySheet({
   };
 
   const close = () => {
-    if (profile.current?.made && !admitted.current) {
+    if (profile.current?.made && !keepProfile.current) {
       void removeProfile(profile.current.id).catch(() => undefined).then(() => onReload());
     }
     onClose();
   };
 
   const busy = phase === 'working';
+  const finished = phase === 'done' || phase === 'pending';
   return (
     <ConnectionSheet
       anchor={anchor}
@@ -251,7 +263,7 @@ function KeySheet({
           else if (phase === 'pick') void finish();
         }}
       >
-        {phase === 'done' ? null : (
+        {finished ? null : (
           <fieldset disabled={busy || phase === 'pick'}>
             {entry.id === 'custom' ? (
               <label className="ws2-cx-labelled"><span>名称</span>
@@ -353,7 +365,7 @@ function KeySheet({
         </ol>
 
         {phase === 'pick' || (phase === 'working' && models !== null) || steps.check.state !== 'idle' ? (
-          phase === 'done' ? null : (
+          finished ? null : (
             models?.length ? (
               <div className="ws2-cx-labelled">
                 <span>模型</span>
@@ -391,16 +403,19 @@ function KeySheet({
           <div className="ws2-m-flag is-bad" role="alert"><b>{failure.title}</b><span>{failure.fix}</span></div>
         ) : null}
         {phase === 'done' ? (
-          <p className="ws2-m-flag" role="status">已接入。{entry.name || name} 出现在对话的模型菜单里了。</p>
+          <p className="ws2-m-flag" role="status">已接入。{displayName} 出现在对话的模型菜单里了。</p>
         ) : null}
 
+        {phase === 'pending' && <p className="ws2-m-flag" role="status">{displayName} 已保存，还没测通。</p>}
         <div className="ws2-cx-actions">
-          {phase === 'done' ? (
+          {finished ? (
             <>
               <button type="button" className="ws2-m-link" onClick={onClose}>完成</button>
-              <button type="button" className="ws2-m-btn" disabled={locked} onClick={() => { onUse(providerId(), model.trim()); onClose(); }}>
-                现在就用它
-              </button>
+              {phase === 'done' && (
+                <button type="button" className="ws2-m-btn" disabled={locked} onClick={() => { onUse(providerId(), model.trim()); onClose(); }}>
+                  现在就用它
+                </button>
+              )}
             </>
           ) : (
             <>

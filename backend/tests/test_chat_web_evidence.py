@@ -8,7 +8,7 @@ from tool_turns import searched, tool_exchange
 
 
 @pytest.mark.parametrize('round_kind', ['web', 'memory_and_web', 'memory'])
-async def test_replies_to_web_results_buffer_but_replies_to_memory_stream(monkeypatch, round_kind):
+async def test_replies_come_out_sentence_by_sentence_after_a_lookup(monkeypatch, round_kind):
     history = [{'role': 'user', 'content': '今日の予報を教えて。'}]
     if 'memory' in round_kind:
         history += tool_exchange('recall_memory', '{}', unavailable_result('no_match').block, 'recall')
@@ -25,11 +25,11 @@ async def test_replies_to_web_results_buffer_but_replies_to_memory_stream(monkey
             yield {'content': '気温にも気をつけて出かけてちょうだい。', 'tool_calls': None}
 
     patch_pipeline(monkeypatch, "deepseek_service", Provider())
-    session = SessionState('buffer-evidence')
+    session = SessionState('stream-evidence')
     text, _, _, _ = await get_clean_text_stream(
         history, '', session, on_text_delta=lambda text, emotion: published.append(text),
     )
-    assert observed == [round_kind == 'memory']
+    assert observed == [True]
     assert ''.join(published) == text
 
 

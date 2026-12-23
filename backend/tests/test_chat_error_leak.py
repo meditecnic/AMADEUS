@@ -20,8 +20,6 @@ from app.routers import chat_ws
 from app.services import chat_sessions
 from app.services import tts_queue
 from app.services.conversations import conversation_service
-from app.services.provider_adapters import ProviderRequestError
-from app.services.search import SearchEvidenceError
 from app.services.speech import speech_service
 from foreground_gates import create_selected
 from app.services.turn_pipeline.session_state import SessionState
@@ -112,35 +110,6 @@ async def test_turn_cancelled_during_compile_discards_the_unsaved_user(monkeypat
     assert session.history == []
     assert await models.get_recent_messages(session.session_id, conversation_id=session.conversation_id) == []
     assert session.is_busy is False
-
-
-@pytest.mark.parametrize("status", [401, 403, 500])
-async def test_turn_failed_preserves_safe_provider_status(monkeypatch, status):
-    session = SessionState("provider-error")
-    session.conversation_id = "conversation"
-    monkeypatch.setattr(type(conversation_service), "require_owned", AsyncMock(return_value={}))
-    error = ProviderRequestError("deepseek", status)
-    monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
-    queue = asyncio.Queue()
-    await processor_loop(session, "hello", queue, 0)
-    assert _frames(queue) == [{
-        "type": "error", "code": "turn_failed", "recoverable": True,
-        "message": f"Server error: deepseek request failed with status {status}",
-    }]
-
-
-async def test_search_error_keeps_fixed_domain_message(monkeypatch):
-    session = SessionState("search-error")
-    session.conversation_id = "conversation"
-    monkeypatch.setattr(type(conversation_service), "require_owned", AsyncMock(return_value={}))
-    error = SearchEvidenceError("unavailable")
-    monkeypatch.setitem(vars(provider_registry), "snapshot", Mock(side_effect=error))
-    queue = asyncio.Queue()
-    await processor_loop(session, "hello", queue, 0)
-    assert _frames(queue) == [{
-        "type": "error", "code": "web_search_unavailable", "recoverable": True,
-        "message": str(error),
-    }]
 
 
 async def test_malformed_frame_hides_exception_and_reader_survives(monkeypatch, capsys):

@@ -1,17 +1,1 @@
-{
-  "app/routers/chat_ws.py": 13,
-  "app/services/chat_turn_queue.py": 16,
-  "app/services/conversation_erasure.py": 10,
-  "app/services/conversation_slots.py": 9,
-  "app/services/data_relocation.py": 6,
-  "app/services/foreground_flows.py": 7,
-  "app/services/prompt_compiler.py": 4,
-  "app/services/turn_pipeline/history_compression.py": 1,
-  "app/services/turn_pipeline/lifecycle.py": 2,
-  "app/services/turn_pipeline/processor.py": 20,
-  "app/services/turn_pipeline/requests.py": 10,
-  "app/services/turn_pipeline/routing.py": 1,
-  "app/services/turn_pipeline/session_runtime.py": 7,
-  "app/services/turn_pipeline/translation.py": 1,
-  "app/services/turn_tool_orchestrator.py": 1
-}
+{}

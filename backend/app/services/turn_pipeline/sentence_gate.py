@@ -1,87 +1,119 @@
-"""Lets one attempt at a reply out sentence by sentence, and keeps what must not be shown."""
+"""Lets one attempt at a reply out sentence by sentence.
+
+A sentence goes out as soon as it is complete. One that is not in Japanese is rewritten while the
+stream goes on, or shown as it is when that fails, and what follows waits for it. Only prompt text and
+a tool call written as words end a reply early.
+"""
+
+import asyncio
+from dataclasses import dataclass
 
 from app.agent_tools import is_broken_call
-from app.domain.emotion_tags import EmotionTagFilter
-from app.domain.language_publication import (
-    _KANA_RE,
-    is_neutral_data_fragment,
-    is_ui_publishable_segment,
-    should_route_to_language_renderer,
-)
-from app.domain.segments import IncrementalJapaneseSegmenter, Segment, is_ignorable_non_speech_segment
-from app.security.guard import contains_leak
-from app.services.turn_pipeline.language_gate import _is_publishable_japanese
-from app.services.turn_pipeline.log import logger
+from app.domain.emotion_tags import EmotionTagFilter, strip_emotion_tags
+from app.domain.language_publication import has_foreign_wording, has_kana
+from app.domain.segments import IncrementalJapaneseSegmenter, is_ignorable_non_speech_segment
+from app.security.guard import exposes_prompt, speaks_as_assistant
 from app.services.turn_pipeline.session_state import EMO_TAG_PATTERN
 
 # An opening bracket that has not closed by then is not an emotion tag.
 _TAG_LIMIT = 30
 
 
-class SentenceGate:
-    """`emit` receives each released sentence. A held gate keeps them until `flush`."""
+def japanese_only(history: list[dict]) -> list[dict]:
+    """What the model reads back of itself. A line it said in Chinese would have it go on in Chinese."""
+    rows = []
+    for row in history:
+        if row.get("role") == "assistant" and not row.get("tool_calls") and (text := str(row.get("content") or "")):
+            segmenter = IncrementalJapaneseSegmenter()
+            parts = [part.text for part in [*segmenter.feed(strip_emotion_tags(text)), *segmenter.finish()]]
+            kept = [part for part in parts if is_ignorable_non_speech_segment(part) or not has_foreign_wording(part)]
+            if len(kept) < len(parts):
+                row = {**row, "content": "".join(kept).strip() or "……"}
+        rows.append(row)
+    return rows
 
-    def __init__(self, emit, *, emotion: str, allowed: set[str], tools: list | None, held: bool):
-        self.emit = emit
-        self.held = held
+
+@dataclass(slots=True)
+class _Part:
+    text: str
+    emotion: str
+    foreign: bool
+    asked: bool = False
+
+
+class SentenceGate:
+    """`emit` receives each sentence; `rewrite(text, partial)` returns it in Japanese, or None.
+
+    A `picky` gate also stops at an opening in the voice of an assistant.
+    """
+
+    def __init__(self, emit, rewrite, *, emotion: str, allowed: set[str], tools: list | None, picky: bool):
         self.emotion = emotion
         self.tag_found = False
-        self.text = ""
-        self.released: list[tuple[str, str]] = []
+        self.said = ""
+        self.stopped = False
+        self._emit = emit
+        self._rewrite = rewrite
         self._allowed = allowed
         self._tools = tools
+        self._picky = picky
         self._tag = ""
+        self._seen_text = False
         self._emotion_tags = EmotionTagFilter()
         self._segmenter = IncrementalJapaneseSegmenter()
-        self._rejection: str | None = None
-        # One foreign span is rewritten alone; a second one takes the whole tail with it.
-        self._foreign: list[str] = []
-        self._tail: list[str] = []
-        self._after: list[Segment] = []
-        self._span_closed = False
-        self._rewrite_tail = False
-
-    @property
-    def released_text(self) -> str:
-        return "".join(text for text, _ in self.released)
-
-    @property
-    def shown(self) -> bool:
-        """Something of this attempt is already on screen, so it cannot start over."""
-        return self.emit is not None and bool(self.released) and not self.held
+        self._waiting: list[_Part] = []
+        self._rewrites: list[asyncio.Task] = []
+        # The stream and a rewrite that comes back while it is quiet both let sentences out.
+        self._door = asyncio.Lock()
 
     async def feed(self, content: str) -> None:
         if delta := self._without_leading_tag(content):
-            await self._release(delta)
+            async with self._door:
+                await self._take(delta)
 
     async def finish(self) -> None:
-        await self._release(self._tag, final=True)
-        for segment in self._segmenter.finish():
-            await self._check(segment)
+        async with self._door:
+            await self._take(self._tag, final=True)
+            for segment in self._segmenter.finish():
+                await self._check(segment)
 
-    async def flush(self) -> None:
-        if self.held:
-            for text, emotion in self.released:
-                await self.say(text, emotion)
+    async def settle(self, *, keep_foreign: bool) -> None:
+        """The stream is over: let out what still waits. Foreign text at the very end may be left out."""
+        if keep_foreign:
+            self._start_rewrite(partial=bool(self.said) or len(self._waiting) > 1)
+        elif self._unasked():
+            self._waiting.pop()
+        await asyncio.gather(*self._rewrites)
 
-    async def say(self, text: str, emotion: str) -> None:
-        if self.emit is not None:
-            await self.emit(text, emotion)
+    def abandon(self) -> None:
+        for task in self._rewrites:
+            task.cancel()
 
-    def verdict(self) -> str | None:
-        """Why this attempt cannot stand: leak, collapse or language; None when it can."""
-        if self._rejection == "leak" or contains_leak(self.text):
-            return "leak"
-        if self._rejection is not None:
-            return self._rejection
-        if self.released or is_neutral_data_fragment(self.text) or is_ui_publishable_segment(self.text):
-            return None
-        return "language"
+    def _unasked(self) -> bool:
+        """Only the last sentence can still be foreign without anyone asked for it in Japanese."""
+        return bool(self._waiting) and self._waiting[-1].foreign and not self._waiting[-1].asked
 
-    def foreign_span(self) -> tuple[str, list[Segment]]:
-        """The text to rewrite in Japanese, and the sentences that follow it."""
-        text = "".join(self._tail if self._rewrite_tail else self._foreign).strip() or self.text.strip()
-        return text, [] if self._rewrite_tail else self._after
+    def _start_rewrite(self, *, partial: bool) -> None:
+        if self._unasked():
+            part = self._waiting[-1]
+            part.asked = True
+            self._rewrites.append(asyncio.create_task(self._put_right(part, partial)))
+
+    async def _put_right(self, part: _Part, partial: bool) -> None:
+        part.text = await self._rewrite(part.text, partial) or part.text
+        part.foreign = False
+        async with self._door:
+            await self._release()
+
+    async def _release(self) -> None:
+        while self._waiting and not self._waiting[0].foreign:
+            part = self._waiting.pop(0)
+            await self._say(part.text, part.emotion)
+
+    async def _say(self, text: str, emotion: str) -> None:
+        self.said += text
+        if self._emit is not None:
+            await self._emit(text, emotion)
 
     def _without_leading_tag(self, content: str) -> str:
         delta = ""
@@ -100,60 +132,39 @@ class SentenceGate:
                 elif len(self._tag) >= _TAG_LIMIT:
                     delta += self._tag
                     self._tag = ""
-            elif char == "[" and not self.tag_found and not (self.text + delta).strip():
+            elif char == "[" and not self.tag_found and not self._seen_text and not delta.strip():
                 self._tag = "["
             else:
                 delta += char
         return delta
 
-    async def _release(self, delta: str, *, final: bool = False) -> None:
+    async def _take(self, delta: str, *, final: bool = False) -> None:
         delta = self._emotion_tags.feed(delta, final=final)
-        self.text += delta
+        self._seen_text = self._seen_text or bool(delta.strip())
         for segment in self._segmenter.feed(delta, emotion=self.emotion):
             await self._check(segment)
+        await self._release()
 
-    async def _check(self, segment: Segment) -> None:
-        if self._rejection not in (None, "language"):
+    async def _check(self, segment) -> None:
+        text = segment.text
+        if self.stopped:
             return
-        if self._tail:
-            self._tail.append(segment.text)
-        if is_ignorable_non_speech_segment(segment.text):
-            if self._tail and not self._span_closed:
-                self._foreign.append(segment.text)
+        opening = not self.said and not self._waiting
+        if exposes_prompt(text) or (self._tools and is_broken_call(text)) or (
+            self._picky and opening and speaks_as_assistant(text)
+        ):
+            self.stopped = True
             return
-        if self._tools and is_broken_call(segment.text):
-            self._rejection = "collapse"
+        silent = is_ignorable_non_speech_segment(text)
+        foreign = not silent and has_foreign_wording(text)
+        last = self._waiting[-1] if self._waiting else None
+        # A name, a code or a pause between foreign sentences belongs with them.
+        if last is not None and last.foreign and (foreign or not has_kana(text)):
+            last.text += text
+        elif silent:
             return
-        if contains_leak(segment.text):
-            self._rejection = "leak"
-            return
-        neutral = is_neutral_data_fragment(segment.text)
-        if not neutral and not _is_publishable_japanese(segment.text):
-            self._refuse(segment.text)
-            return
-        if not self._tail:
-            self.released.append((segment.text, segment.emotion))
-            if not self.held:
-                await self.say(segment.text, segment.emotion)
-            return
-        if not neutral and _KANA_RE.search(segment.text):
-            self._span_closed = True
-        if self._span_closed:
-            self._after.append(segment)
+        elif foreign or last is not None:
+            self._start_rewrite(partial=True)
+            self._waiting.append(_Part(text, segment.emotion, foreign))
         else:
-            # Data and kana-less short lines belong to the foreign span until Japanese resumes.
-            self._foreign.append(segment.text)
-
-    def _refuse(self, text: str) -> None:
-        if self._span_closed:
-            self._rewrite_tail = True
-        if not self._tail:
-            self._tail.append(text)
-        if should_route_to_language_renderer(text):
-            self._rejection = "language"
-            self._foreign.append(text)
-            logger.debug("[Guard] high-confidence foreign prose to renderer len=%d", len(text))
-        else:
-            # Garbage is never rewritten.
-            self._rejection = "collapse"
-            logger.debug("[Guard] hard-reject collapse segment len=%d", len(text))
+            await self._say(text, segment.emotion)

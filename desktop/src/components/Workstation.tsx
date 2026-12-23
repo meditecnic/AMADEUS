@@ -4,6 +4,7 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import {
   getOrCreateAmadeusSessionId,
   useAmadeusWS,
+  type LeftOut,
   type Message,
 } from '../hooks/useAmadeusWS';
 import {
@@ -19,7 +20,7 @@ import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
 import { SettingsOverlay } from '../workstation/SettingsOverlay';
-import { refreshCapabilities } from '../workstation/capabilities';
+import { refreshCapabilities, serviceName } from '../workstation/capabilities';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
@@ -33,8 +34,8 @@ import { StageColumn, type StagePreview } from '../workstation/StageColumn';
 import { conversationNo } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
 import { TruncateConfirmDialog } from '../workstation/MessageMenu';
-import { useStage2 } from '../workstation/stage2/source';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
+import { routeLookup } from '../workstation/stage2/searchPool';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
 import { useWorkstationPlayback } from '../workstation/useWorkstationPlayback';
 import { readStoredThinking } from '../workstation/thinkingStorage';
@@ -58,6 +59,8 @@ import {
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import '../workstation/sheets/sheets.css';
+import { SIGNAL_MS } from '../workstation/shiftFaults';
+import { ShiftSignal } from '../workstation/ShiftSignal';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { wsTransition } from '../workstation/motionTokens';
@@ -283,7 +286,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [shiftConfirm, setShiftConfirm] = useState<'steins_gate' | 'beta' | null>(null);
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
-  const [visionDegradedNotice, setVisionDegradedNotice] = useState(false);
+  const [leftOut, setLeftOut] = useState<LeftOut | null>(null);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
   const [overlayRoot, setOverlayRoot] = useState<HTMLDivElement | null>(null);
@@ -291,8 +294,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     wsRootRef.current = el;
     setOverlayRoot(el);
   }, []);
-  const preserveEditDraft = useCallback((editedText: string, noticeText?: string) => {
-    composerHandleRef.current?.preserveDraft(editedText, noticeText);
+  const preserveEditDraft = useCallback<WorkstationComposerHandle['preserveDraft']>((...draft) => {
+    composerHandleRef.current?.preserveDraft(...draft);
   }, []);
   // The header wordmark that arrives with the entrance is already inked; a later worldline change redraws it.
   const inkedLine = useRef<string | null>(entering ? worldline : null);
@@ -301,6 +304,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [worldline]);
   const [shift, setShift] = useState<ShiftTransaction | null>(null);
   const shiftRef = useRef<ShiftTransaction | null>(null);
+  /** The line just reached while its last signal faults die out. Outlives the shift; nothing waits for it. */
+  const [settling, setSettling] = useState<'steins_gate' | 'beta' | null>(null);
+  useEffect(() => {
+    if (!settling) return undefined;
+    const timer = window.setTimeout(() => setSettling(null), SIGNAL_MS.settle[settling]);
+    return () => window.clearTimeout(timer);
+  }, [settling]);
   const shiftSourceMessages = useRef<Message[]>([]);
   useEffect(() => () => { shiftRef.current?.dispose(); shiftRef.current = null; }, []);
   const systemButtonRef = useRef<HTMLButtonElement>(null);
@@ -453,6 +463,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     regenerate,
     regenerating,
     withdrawTurn,
+    showLine,
+    hideLine,
+    sendElsewhere,
+    lineLeaving,
     sendChat,
     canSendChat,
     stopVoice,
@@ -623,7 +637,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       composerHandleRef.current?.stashUnsent(`${line}:${conversationId}`, content);
     },
     onLocalSend: (id) => transcriptRef.current?.markLocalSend(id),
-    onVisionDegraded: () => setVisionDegradedNotice(true),
+    onLeftOut: setLeftOut,
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
   // Test doubles that only report isThinking still lock through it.
@@ -659,12 +673,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     credentialConfigured: providerRuntime.credentialConfigured,
     sessionState,
   });
-  // v0.2 Stage 2 preview (workstation/stage2): the lookup pool stays on the dev-mock side channel;
-  // sheets, attachments and vision capabilities run on the live backend API in all builds.
-  const stage2 = useStage2(
-    activeConversationId,
-    visibleMessages.map((msg) => `${msg.turnId ?? ''}${msg.streaming ? '~' : ''}`).join(','),
-  );
   const conversationSheets = visibleMessages.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind !== 'sources');
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
@@ -792,6 +800,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setSessionError(null);
     conv.setConversationOpenError(null);
     conv.setConversationBusy(true);
+    setSettling(null);
     setShift(run);
     run.start((toLine, requestId) => (
       switchWorldline(toLine, requestId, null)
@@ -888,13 +897,14 @@ export const Workstation: React.FC<WorkstationProps> = ({
     sendChat,
     scrollTranscriptToLatest: () => transcriptRef.current?.scrollToLatest(),
     preserveEditDraft,
+    canRead: (attachments) => composerHandleRef.current?.canRead(attachments) ?? false,
     lockComposerHandoff: () => composerHandleRef.current?.lockHandoff(),
   });
   const handleCancelTurnRef = useRef(handleCancelTurn);
   handleCancelTurnRef.current = handleCancelTurn;
 
   useEffect(() => {
-    setVisionDegradedNotice(false);
+    setLeftOut(null);
   }, [activeConversationId, worldline, providerRuntime.activeModelId]);
 
   useEffect(() => {
@@ -1035,6 +1045,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conv.conversations}
           activeId={conv.pendingConversation?.conversationId ?? activeConversationId}
+          searchResults={conv.searchResults}
           searchQuery={conv.conversationSearch}
           onSearchChange={conv.setConversationSearch}
           onSelect={(conversation) => {
@@ -1045,7 +1056,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             }
             void conv.selectConversation(conversation);
           }}
-          onNew={() => { if (!relocating) void conv.createConversation(defaultIdentityMode); }}
+          onNew={() => { if (!relocating) void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }); }}
           onRename={(conversation, title) => conv.renameConversation(conversation, title)}
           onTogglePin={conv.toggleConversationPin}
           onDelete={(conversation) => { conv.requestDeleteConversation(conversation); }}
@@ -1077,7 +1088,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
           presentationMessages={presentationMessages}
           visibleMessages={visibleMessages}
           messages={messages}
-          stage2Turns={stage2.turns}
           pinnedSheetId={desk.sheet?.id}
           canPinSheet={desk.canPin}
           onPinSheet={desk.pin}
@@ -1103,6 +1113,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
               kind: 'error', text: error.message === 'turn_busy' ? '她正在回复，请稍后再试。' : '未能重新生成，请核对最新消息和附件。',
             }));
           } : undefined}
+          onContinue={!submitBlocked ? () => {
+            playback.stopAllPlayback();
+            if (sendChat('接着说')) transcriptRef.current?.scrollToLatest();
+            else pushMessageNotice({ kind: 'error', text: '现在发不出去，请稍后再试。' });
+          } : undefined}
           onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}
@@ -1111,11 +1126,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
           pushMessageNotice={pushMessageNotice}
           queuedTurns={queuedTurns}
           queuedTexts={activeConversationTurns?.queuedTexts}
+          lineLeaving={Boolean(lineLeaving)}
           onWithdrawTurn={(taskId, text) => {
-            if (withdrawTurn(taskId) && text) {
-              composerHandleRef.current?.requestFocusWindow(3000);
-              preserveEditDraft(text);
-            }
+            if (withdrawTurn(taskId, text)) composerHandleRef.current?.requestFocusWindow(3000);
           }}
           regenerating={regenerating}
           showRunningNotice={Boolean(showRunningNotice)}
@@ -1131,7 +1144,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           retryCount={retryCount}
           retryMax={retry?.max ?? 5}
           needsApiKey={providerRuntime.needsApiKey}
-          activeProviderLabel={providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}
+          activeProviderLabel={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           onOpenConnections={openConnectionsAt}
           onReconnect={reconnect}
         />
@@ -1141,7 +1154,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           dataRelocation={dataRelocation}
           onRelocationChange={setDataRelocation}
           providerGone={providerRuntime.providerGone}
-          activeProviderDisplayName={providerRuntime.activeProvider?.display_name}
+          activeProviderDisplayName={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           activeProviderId={providerRuntime.activeProviderId}
           reconnectStopped={reconnectStopped}
           reconnecting={reconnecting}
@@ -1156,8 +1169,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           modelApplyError={providerRuntime.modelApplyError}
           onDismissModelApplyError={() => providerRuntime.setModelApplyError(null)}
           nextTurnNotice={providerRuntime.nextTurnNotice}
-          visionDegradedNotice={visionDegradedNotice}
-          onDismissVisionDegraded={() => setVisionDegradedNotice(false)}
+          leftOut={leftOut}
+          onDismissLeftOut={() => setLeftOut(null)}
           restoreFailure={restoreFailure}
           onOpenData={() => openMenu('data')}
         />
@@ -1173,16 +1186,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
           activeConversationId={activeConversationId}
           activeConversationIdRef={activeConversationIdRef}
           latestWorldlineRef={latestWorldlineRef}
-          conversationEpochRef={conv.conversationEpochRef}
           conversationBusy={conv.conversationBusy}
           defaultIdentityMode={defaultIdentityMode}
           providerRuntime={providerRuntime}
-          stage2={stage2}
-          searchConfigured={searchSettings.configured}
+          searchReady={Boolean(searchSettings.pool && routeLookup(searchSettings.pool).kind !== 'none')}
           typingBlocked={typingBlocked}
           submitBlocked={submitBlocked}
           replyRunning={replyRunning}
-          queuedTurnsCount={queuedTurns.length}
           stopMode={stopMode}
           isPlaying={playback.isPlaying}
           hasActiveOrPendingPlayback={playback.hasActiveOrPendingPlayback}
@@ -1191,6 +1201,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
           playSendSfx={() => playback.playSfx('send')}
           canSendChat={canSendChat}
           sendChat={sendChat}
+          showLine={showLine}
+          hideLine={hideLine}
+          sendElsewhere={sendElsewhere}
           createConversation={conv.createConversation}
           pushMessageNotice={pushMessageNotice}
           onCancelTurn={handleCancelTurn}
@@ -1288,6 +1301,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         relocation={dataRelocation}
         onRelocationChange={setDataRelocation}
         markDataRelocating={markDataRelocating}
+        onConversationsMoved={conv.scheduleConversationRefresh}
         flagIfRelocating={flagIfRelocating}
         worldline={worldline}
         onWorldlineChange={onWorldlineChange}
@@ -1309,13 +1323,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
         providerRuntime={providerRuntime}
         playback={playback}
         searchSettings={searchSettings}
-        stage2Pool={stage2.pool ? { pool: stage2.pool, update: stage2.updatePool } : undefined}
         onShift={(to) => {
           if (relocating) return;
           if (turnActive || isSynthesizing || playback.isPlaying) setShiftConfirm(to);
           else startShift(to);
         }}
-        onClearAltCapabilities={() => composerHandleRef.current?.clearAltCapabilities()}
         updateConfig={updateConfig}
         reconnect={reconnect}
         onAssetPackNotice={(text, kind = 'info') => {
@@ -1328,6 +1340,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         <WorldlineShift
           transaction={shift}
           onCovered={closeMenu}
+          onLanding={() => setSettling(shift.to)}
           onDone={() => {
             if (shiftRef.current !== shift) return;
             if (shift.error) setSessionError({ kind: 'worldline', code: shift.error });
@@ -1342,6 +1355,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           }}
         />
       )}
+
+      {settling && <ShiftSignal mode="settle" line={settling} />}
 
       <UnplugDialog
         open={unplugAsk}

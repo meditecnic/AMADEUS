@@ -12,44 +12,39 @@ import {
 import { ProviderControls } from '../../components/ProviderControls';
 import { normalizeIdentityMode, type IdentityMode } from '../../components/SettingsModal';
 import type { UseAmadeusWSReturn } from '../../hooks/useAmadeusWS';
-import {
-  capabilityHint,
-  useCapabilities,
-  type CapabilityManifest,
-} from '../capabilities';
+import { useCapabilities } from '../capabilities';
 import { TextFieldMenu } from '../menus';
 import { SendKey } from '../SendKey';
-import type { Stage2 } from '../stage2/source';
-import type { ModelAbilities, SentAttachment, TurnExtras } from '../stage2/types';
+import type { TurnExtras } from '../stage2/types';
 import { Tip } from '../Tip';
 import type { ConversationCreateResult, ConversationEntryOptions } from '../useConversationManager';
 import type { ProviderRuntimeController } from '../useProviderRuntime';
 import { hearKeystroke } from '../voiceEnvelope';
 import {
   AttachmentUploadError,
+  type AttachmentRecord,
   deleteAttachment,
-  fetchCapabilities,
-  isOcrItem,
   isRejectedAttachmentErrorCode,
   resolveUploadMime,
   uploadAttachment,
 } from './attachmentApi';
 import { Composer, type ComposerPreview } from './Composer';
 import { keepPreviews } from './sentPreviews';
-import { attachmentsLine, toSentAttachment, useComposerTray, type TrayItem } from './tray';
+import { needsEyes, storedItem, toSentAttachment, uploadedItem, useComposerTray, type TrayItem } from './tray';
 import { useDraftStore } from './useDraftStore';
 import { joinSpoken } from './voice';
 import type { VoiceScope } from './VoiceCapture';
 
-type WatchLeaveReason = 'scope' | 'runtime' | 'thinking' | 'identity';
-
-interface SendWatch {
-  worldline: string;
-  scope: string | null;
-  runtime: string;
-  thinking: string | null;
-  identity: IdentityMode;
-  left: WatchLeaveReason | null;
+/** A line taken off the composer, on its way out. */
+interface Outgoing {
+  worldline: 'steins_gate' | 'beta';
+  /** Where it was written, and where it goes back if it cannot go out. */
+  scope: string;
+  typed: string;
+  items: TrayItem[];
+  voicePreviewId: string | null;
+  /** The line as its conversation shows it while its files are on the way. */
+  lineId?: string;
 }
 
 const parseScope = (scope: string): { worldline: string; conversationId: string | null } => {
@@ -59,15 +54,18 @@ const parseScope = (scope: string): { worldline: string; conversationId: string 
   return { worldline, conversationId: id === 'draft' ? null : id };
 };
 
+const idsOf = (items: readonly TrayItem[]) => items.flatMap((item) => (item.attachmentId ? [item.attachmentId] : []));
+
 export interface WorkstationComposerHandle {
   fieldElement: () => HTMLTextAreaElement | null;
-  preserveDraft: (editedText: string, noticeText?: string) => void;
+  preserveDraft: (editedText: string, noticeText?: string, attachments?: readonly AttachmentRecord[]) => void;
+  /** The model in use can read all of these. */
+  canRead: (attachments: readonly AttachmentRecord[]) => boolean;
   stashUnsent: (scope: string, content: string) => void;
   markMaterializing: (scope: string | null, target?: string | null) => void;
   markDeleted: (deletedScope: string, wasActive: boolean) => void;
   requestFocusWindow: (ms: number) => void;
   lockHandoff: () => void;
-  clearAltCapabilities: () => void;
 }
 
 export interface WorkstationComposerProps {
@@ -81,16 +79,14 @@ export interface WorkstationComposerProps {
   activeConversationId: string | null;
   activeConversationIdRef: MutableRefObject<string | null>;
   latestWorldlineRef: MutableRefObject<'steins_gate' | 'beta'>;
-  conversationEpochRef: MutableRefObject<number>;
   conversationBusy: boolean;
   defaultIdentityMode: IdentityMode;
   providerRuntime: ProviderRuntimeController;
-  stage2: Stage2;
-  searchConfigured: boolean;
+  /** Some search service would take a look-up now. */
+  searchReady: boolean;
   typingBlocked: boolean;
   submitBlocked: boolean;
   replyRunning: boolean;
-  queuedTurnsCount: number;
   stopMode: boolean;
   isPlaying: boolean;
   hasActiveOrPendingPlayback: () => boolean;
@@ -99,6 +95,9 @@ export interface WorkstationComposerProps {
   playSendSfx: () => void;
   canSendChat?: UseAmadeusWSReturn['canSendChat'];
   sendChat: UseAmadeusWSReturn['sendChat'];
+  showLine: UseAmadeusWSReturn['showLine'];
+  hideLine: UseAmadeusWSReturn['hideLine'];
+  sendElsewhere: UseAmadeusWSReturn['sendElsewhere'];
   createConversation: (mode: IdentityMode, options?: ConversationEntryOptions) => Promise<ConversationCreateResult>;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   onCancelTurn: () => void;
@@ -124,16 +123,13 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       activeConversationId,
       activeConversationIdRef,
       latestWorldlineRef,
-      conversationEpochRef,
       conversationBusy,
       defaultIdentityMode,
       providerRuntime,
-      stage2,
-      searchConfigured,
+      searchReady,
       typingBlocked,
       submitBlocked,
       replyRunning,
-      queuedTurnsCount,
       stopMode,
       isPlaying,
       hasActiveOrPendingPlayback,
@@ -142,6 +138,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       playSendSfx,
       canSendChat,
       sendChat,
+      showLine,
+      hideLine,
+      sendElsewhere,
       createConversation,
       pushMessageNotice,
       onCancelTurn,
@@ -167,24 +166,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     useEffect(() => {
       onTooLongChange(draft.messageTooLong);
     }, [draft.messageTooLong, onTooLongChange]);
-
-    const [altCapabilityCache, setAltCapabilityCache] = useState<Record<string, CapabilityManifest>>({});
-    const altCapabilityRequestedRef = useRef<Set<string>>(new Set());
-
-    const capabilitiesOf = useCallback((modelId: string): ModelAbilities => {
-      const stage2Ability = stage2.enabled ? stage2.abilitiesOf(modelId) : null;
-      if (stage2Ability) return stage2Ability;
-      const manifest = altCapabilityCache[`${providerRuntime.activeProviderId}\u0000${modelId}`];
-      if (manifest?.capabilities?.vision) {
-        const vision = capabilityHint('vision', manifest.capabilities.vision).usable;
-        const webHint = capabilityHint('web_search', manifest.capabilities.web_search);
-        const web = webHint.usable
-          ? (manifest.capabilities.web_search.state === 'via' ? 'via' : 'ready')
-          : 'unsupported';
-        return { vision, web };
-      }
-      return { vision: false, web: 'unsupported' };
-    }, [providerRuntime.activeProviderId, altCapabilityCache, stage2]);
 
     const uploadTrayItem = useCallback(async (item: TrayItem, convId: string, wl: string) => {
       if (item.kind === 'paste') {
@@ -246,76 +227,23 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         return { ...current, [scope]: count };
       });
     }, []);
-    const [ocrCrossVendorConfirmed, setOcrCrossVendorConfirmed] = useState(false);
 
     const capabilities = useCapabilities(
       capabilitiesEnabled ? providerRuntime.activeProviderId : null,
       providerRuntime.activeModelId,
     );
-    const activeStage2 = stage2.enabled ? stage2.abilitiesOf(providerRuntime.activeModelId) : null;
-    const abilities: ModelAbilities = activeStage2 ?? {
-      vision: capabilities.usable('vision'),
-      web: capabilities.usable('web_search')
-        ? (capabilities.manifest?.capabilities.web_search.state === 'via' ? 'via' : 'ready')
-        : 'unsupported',
-    };
+    const seesImages = capabilities.usable('vision');
 
     const trayItems = tray.items;
-    const trayBlind = !abilities.vision && trayItems.some((item) => item.kind === 'image');
+    const trayBlind = !seesImages && trayItems.some(needsEyes);
     const visionHint = capabilities.hint('vision');
-    const ocrEntry = capabilities.manifest?.capabilities.ocr;
-    const ocrHint = capabilities.hint('ocr');
-    const trayOcrIds = trayItems.filter((item) => isOcrItem(item)).map((item) => item.id).join(',');
-    const trayHasOcr = trayOcrIds.length > 0;
-    const ocrUsable = stage2.enabled ? true : capabilities.usable('ocr');
-    const ocrVia = !stage2.enabled && ocrEntry?.state === 'via';
-    const trayOcrBlocked = !stage2.enabled && trayHasOcr && !ocrUsable;
-    const trayOcrUnconfirmed = !stage2.enabled && trayHasOcr && ocrUsable && ocrVia && !ocrCrossVendorConfirmed;
-
-    useEffect(() => {
-      setOcrCrossVendorConfirmed(false);
-    }, [providerRuntime.activeProviderId, providerRuntime.activeModelId, activeConversationId, worldline, trayOcrIds]);
-
-    useEffect(() => {
-      if (!capabilitiesEnabled || !providerRuntime.activeProviderId || !trayBlind || stage2.enabled) return undefined;
-      const missing = providerRuntime.availableModels
-        .filter((row) => row.callable && row.id !== providerRuntime.activeModelId)
-        .slice(0, 8)
-        .map((row) => row.id)
-        .filter((modelId) => !altCapabilityRequestedRef.current.has(`${providerRuntime.activeProviderId}\u0000${modelId}`));
-      if (!missing.length) return undefined;
-      const controller = new AbortController();
-      for (const modelId of missing) {
-        const key = `${providerRuntime.activeProviderId}\u0000${modelId}`;
-        altCapabilityRequestedRef.current.add(key);
-        void fetchCapabilities(providerRuntime.activeProviderId, modelId, controller.signal).then((manifest) => {
-          if (controller.signal.aborted) {
-            altCapabilityRequestedRef.current.delete(key);
-            return;
-          }
-          if (manifest) setAltCapabilityCache((current) => ({ ...current, [key]: manifest }));
-        });
-      }
-      return () => controller.abort();
-    }, [capabilitiesEnabled, providerRuntime.activeProviderId, providerRuntime.activeModelId, providerRuntime.availableModels, trayBlind, stage2.enabled]);
 
     const uploadingCurrentScope = (uploadingByScope[draft.draftScopeKey] ?? 0) > 0;
-    const trayHeld = trayBlind || trayOcrBlocked || trayOcrUnconfirmed || tray.reading || uploadingCurrentScope;
+    const trayHeld = trayBlind || tray.reading || uploadingCurrentScope;
     const deletedScopesRef = useRef(new Set<string>());
 
-    const replyRunningRef = useRef(replyRunning);
-    replyRunningRef.current = replyRunning;
-    const queuedTurnsLengthRef = useRef(queuedTurnsCount);
-    queuedTurnsLengthRef.current = queuedTurnsCount;
-    const relocatingRef = useRef(relocating);
-    relocatingRef.current = relocating;
-    const conversationBusyRef = useRef(conversationBusy);
-    conversationBusyRef.current = conversationBusy;
     const defaultIdentityModeRef = useRef<IdentityMode>(normalizeIdentityMode(defaultIdentityMode));
     defaultIdentityModeRef.current = normalizeIdentityMode(defaultIdentityMode);
-    const thinkingRef = useRef<string | null>(providerRuntime.thinkingValue ?? null);
-    thinkingRef.current = providerRuntime.thinkingValue ?? null;
-
     const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
     const sendKeyDisabled = stopMode
       ? relocating
@@ -332,7 +260,11 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     useImperativeHandle(ref, () => ({
       fieldElement: () => draft.composerRef.current,
-      preserveDraft: draft.preserveDraft,
+      preserveDraft: (editedText, noticeText, attachments = []) => {
+        draft.preserveDraft(editedText, noticeText);
+        tray.restoreScope(draft.draftScopeKey, attachments.map(storedItem));
+      },
+      canRead: (attachments) => seesImages || !attachments.some(needsEyes),
       stashUnsent: draft.stashUnsent,
       markMaterializing,
       markDeleted: (deletedScope: string, wasActive: boolean) => {
@@ -343,9 +275,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       },
       requestFocusWindow: draft.requestFocusWindow,
       lockHandoff: draft.lockHandoff,
-      clearAltCapabilities: () => { altCapabilityRequestedRef.current.clear(); },
     }), [
       draft.composerRef,
+      draft.draftScopeKey,
       draft.lockHandoff,
       draft.markDeleted,
       draft.preserveDraft,
@@ -353,7 +285,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       draft.stashUnsent,
       draft.voicePreviewsRef,
       markMaterializing,
+      seesImages,
       tray.deleteScope,
+      tray.restoreScope,
     ]);
 
     const mountedRef = useRef(true);
@@ -361,274 +295,176 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       mountedRef.current = true;
       return () => { mountedRef.current = false; };
     }, []);
-    const runtimeKey = `${providerRuntime.activeProviderId}\u0000${providerRuntime.activeModelId}`;
-    const thinkingKey = providerRuntime.thinkingValue ?? null;
-    const identityKey = normalizeIdentityMode(defaultIdentityMode);
-    const sendWatchesRef = useRef(new Set<SendWatch>());
-
-    const currentRuntime = () => `${providerRuntime.activeProviderIdRef.current}\u0000${providerRuntime.activeModelIdRef.current}`;
-    const currentThinking = () => {
-      const scope = `${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`;
-      const confirmed = providerRuntime.confirmedRuntimeRef.current;
-      if (confirmed?.scope === scope
-        && confirmed.providerId === providerRuntime.activeProviderIdRef.current
-        && confirmed.model === providerRuntime.activeModelIdRef.current) {
-        return confirmed.reasoningEffort ?? null;
-      }
-      return thinkingRef.current;
-    };
-
-    const flagWatches = (reason: WatchLeaveReason) => {
-      sendWatchesRef.current.forEach((watch) => {
-        if (watch.left === null) watch.left = reason;
-      });
-    };
-
-    useEffect(() => {
-      const scope = `${worldline}:${activeConversationId ?? 'draft'}`;
-      sendWatchesRef.current.forEach((watch) => {
-        if (watch.left === 'scope') return;
-        const away = watch.scope === null ? watch.worldline !== worldline : watch.scope !== scope;
-        if (away) {
-          watch.left = 'scope';
-        } else if (watch.runtime !== runtimeKey) {
-          if (watch.left === null) watch.left = 'runtime';
-        } else if (watch.thinking !== thinkingKey) {
-          if (watch.left === null) watch.left = 'thinking';
-        } else if (watch.identity !== identityKey) {
-          if (watch.left === null) watch.left = 'identity';
-        }
-      });
-    }, [activeConversationId, worldline, runtimeKey, thinkingKey, identityKey]);
-
-    const handleProviderChange = (providerId: string, nextModel?: string) => {
-      if (
-        providerId !== providerRuntime.activeProviderIdRef.current
-        || (nextModel && nextModel !== providerRuntime.activeModelIdRef.current)
-      ) {
-        flagWatches('runtime');
-      }
-      providerRuntime.changeProvider(providerId, nextModel);
-    };
-
-    const handleModelChange = (modelId: string) => {
-      if (modelId !== providerRuntime.activeModelIdRef.current) {
-        flagWatches('runtime');
-      }
-      providerRuntime.changeModel(modelId);
-    };
-
-    const handleThinkingChange = (value: string) => {
-      if (value !== currentThinking()) {
-        flagWatches('thinking');
-      }
-      providerRuntime.changeThinking(value);
-    };
-
-    const handleSend = async (e: FormEvent) => {
-      e.preventDefault();
-      const attached = tray.items;
-      if ((!draft.inputText.trim() && !attached.length) || draft.messageTooLong || submitBlocked || trayHeld) return;
-      const watch: SendWatch = {
+    /** Empties the composer: what is pressed goes out as it was, whatever is written or opened after it. */
+    const takeLine = (): Outgoing => {
+      const scope = draft.draftScopeKey;
+      const line: Outgoing = {
         worldline: latestWorldlineRef.current,
-        scope: draft.draftScopeKey,
-        runtime: currentRuntime(),
-        thinking: currentThinking(),
-        identity: defaultIdentityModeRef.current,
-        left: null,
+        scope,
+        typed: draft.inputText,
+        items: tray.items,
+        voicePreviewId: draft.voicePreviewsRef.current.get(scope) ?? null,
       };
-      sendWatchesRef.current.add(watch);
-      try {
-        await sendPressed(attached, watch);
-      } finally {
-        sendWatchesRef.current.delete(watch);
-      }
+      draft.voicePreviewsRef.current.delete(scope);
+      tray.releaseScope(scope);
+      draft.clearScope(scope);
+      draft.setInputText('');
+      return line;
     };
 
-    const sendPressed = async (attached: TrayItem[], watch: SendWatch) => {
-      const typed = draft.inputText;
-      const pressedScope = draft.draftScopeKey;
-      const pressedRuntime = watch.runtime;
-      const pressedThinking = watch.thinking;
-      const pressedIdentity = watch.identity;
-      const voicePreviewId = draft.voicePreviewsRef.current.get(pressedScope) ?? null;
-      let targetConversationId = activeConversationId;
-      let pinnedEpoch = conversationEpochRef.current;
-      const targetWorldline = latestWorldlineRef.current;
-      const targetScope = () => `${targetWorldline}:${targetConversationId ?? 'draft'}`;
-      const scopeNow = () => `${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`;
-      const stillThere = () => mountedRef.current
-        && watch.left === null
-        && latestWorldlineRef.current === targetWorldline
-        && activeConversationIdRef.current === targetConversationId
-        && conversationEpochRef.current === pinnedEpoch
-        && currentRuntime() === pressedRuntime
-        && currentThinking() === pressedThinking
-        && defaultIdentityModeRef.current === pressedIdentity;
-      const deleteMatchingPreview = (key: string) => {
-        if (voicePreviewId && draft.voicePreviewsRef.current.get(key) === voicePreviewId) {
-          draft.voicePreviewsRef.current.delete(key);
-        }
-      };
-      const giveBack = (reason?: WatchLeaveReason) => {
-        if (!mountedRef.current) return;
-        const scope = targetScope();
-        const previews = draft.voicePreviewsRef.current;
-        if (deletedScopesRef.current.has(scope)) {
-          deleteMatchingPreview(scope);
-          deleteMatchingPreview(pressedScope);
-          pushMessageNotice({ text: '原来的会话已经删除，那条没有发出去。', kind: 'error' });
-          return;
-        }
-        const effectiveReason = reason ?? watch.left ?? (
-          scope !== scopeNow() || conversationEpochRef.current !== pinnedEpoch
-            ? 'scope'
-            : currentRuntime() !== pressedRuntime
-              ? 'runtime'
-              : currentThinking() !== pressedThinking
-                ? 'thinking'
-                : defaultIdentityModeRef.current !== pressedIdentity
-                  ? 'identity'
-                  : null
-        );
-        if (scope !== scopeNow()) {
-          if (voicePreviewId) {
-            if (pressedScope !== scope) deleteMatchingPreview(pressedScope);
-            if (!previews.has(scope)) previews.set(scope, voicePreviewId);
-          }
-          const text = typed.trim();
-          if (text && !(draft.draftsByScopeRef.current.get(scope) ?? '').includes(text)) {
-            draft.stashUnsent(scope, text);
-          }
-          pushMessageNotice({
-            text: attached.length
-              ? '发送途中离开了原来的会话，那条没有发出去，原文和附件都还留在那里。'
-              : '发送途中离开了原来的会话，那条没有发出去，原文还留在那里。',
-            kind: 'error',
-          });
-          return;
-        }
-        const leavingNow = conversationEpochRef.current !== pinnedEpoch || conversationBusyRef.current;
-        if (effectiveReason === 'scope') {
-          const text = leavingNow
-            ? (attached.length
-              ? '发送途中离开了原来的会话，那条没有发出去，原文和附件都还留在那里。'
-              : '发送途中离开了原来的会话，那条没有发出去，原文还留在那里。')
-            : '发送途中离开过这个会话，那条没有发出去，要发请再按一次发送。';
-          pushMessageNotice({ text, kind: 'error' });
-          return;
-        }
-        const reasonLead: Record<Exclude<WatchLeaveReason, 'scope'>, string> = {
-          runtime: '发送途中换了模型，',
-          thinking: '发送途中改了思考档，',
-          identity: '发送途中改了身份，',
-        };
-        const lead = effectiveReason ? reasonLead[effectiveReason] : '';
-        const tail = attached.length ? '这条没有发出去，原文和附件还在输入框里。' : '这条没有发出去，原文还在输入框里。';
-        pushMessageNotice({ text: `${lead}${tail}`, kind: 'error' });
-      };
+    const onScreen = (scope: string) => (
+      scope === `${latestWorldlineRef.current}:${activeConversationIdRef.current ?? 'draft'}`
+    );
 
-      if (!targetConversationId && (pressedIdentity === 'self' || attached.length > 0)) {
-        markMaterializing(pressedScope);
-        watch.scope = null;
-        const created = await createConversation(pressedIdentity, {
-          deferPlaybackStop: true,
-          onCreated: (conversationId) => {
-            const createdScope = `${targetWorldline}:${conversationId}`;
-            markMaterializing(pressedScope, createdScope);
-          },
-        });
-        const entered = created.status === 'created' && await created.entered
-          && created.requestEpoch === conversationEpochRef.current;
-        if (!entered) {
-          markMaterializing(null);
-          const leftDuringCreate = watch.left !== null
-            || pressedScope !== scopeNow()
-            || (created.status === 'created' && created.requestEpoch !== conversationEpochRef.current);
-          if (leftDuringCreate) giveBack(watch.left ?? 'scope');
-          return;
-        }
-        targetConversationId = created.conversation.id;
-        pinnedEpoch = created.requestEpoch;
-        const createdScope = targetScope();
-        tray.commitMaterialize(pressedScope, createdScope);
-        watch.scope = createdScope;
-        if (watch.left === null && scopeNow() !== watch.scope) watch.left = 'scope';
-        if (!stillThere()) {
-          giveBack();
-          return;
-        }
-        if (replyRunningRef.current || queuedTurnsLengthRef.current > 0 || relocatingRef.current) return;
-      }
-
-      let going: SentAttachment[] = attached.map(toSentAttachment);
-      const attachmentIds: string[] = [];
-      if (attached.length > 0 && targetConversationId) {
-        const uploadScope = targetScope();
-        const latestInScope = new Map(tray.itemsIn(uploadScope).map((row) => [row.id, row]));
-        const itemsToSend = attached.map((item) => latestInScope.get(item.id) ?? item);
-        const needsUpload = itemsToSend.some((item) => !item.attachmentId);
-        if (needsUpload) beginScopeUpload(uploadScope);
-        let failedItem: TrayItem | null = null;
-        try {
-          const resolved: SentAttachment[] = [];
-          for (const item of itemsToSend) {
-            failedItem = item;
-            if (item.attachmentId) {
-              attachmentIds.push(item.attachmentId);
-              resolved.push(toSentAttachment(item));
-            } else {
-              const uploaded = await uploadTrayItem(item, targetConversationId, targetWorldline);
-              const keptOnTray = tray.markUploaded(uploadScope, item.id, uploaded);
-              if (!keptOnTray && !deletedScopesRef.current.has(uploadScope)) {
-                void deleteAttachment({
-                  conversationId: targetConversationId,
-                  attachmentId: uploaded.id,
-                  sessionId,
-                  worldline: targetWorldline,
-                });
-              }
-              attachmentIds.push(uploaded.id);
-              resolved.push({ ...uploaded });
-              if (!stillThere()) break;
-            }
-          }
-          going = resolved;
-        } catch (err) {
-          console.warn('Attachment upload before send failed:', err);
-          if (failedItem && mountedRef.current) {
-            const message = err instanceof Error && err.message ? err.message : '附件上传失败，请重试。';
-            if (err instanceof AttachmentUploadError && isRejectedAttachmentErrorCode(err.code)) {
-              tray.failItem(uploadScope, failedItem.id, message);
-            } else {
-              tray.setError(uploadScope, `${failedItem.name}：${message}`);
-            }
-          }
-          if (!stillThere()) giveBack();
-          return;
-        } finally {
-          if (needsUpload) endScopeUpload(uploadScope);
-        }
-        if (!stillThere()) {
-          giveBack();
-          return;
-        }
-      }
-
-      const trimmedInput = typed.trim();
-      const textToSend = stage2.enabled && !trimmedInput && attachmentIds.length === 0
-        ? attachmentsLine(attached)
-        : trimmedInput;
-      if (!textToSend && attachmentIds.length === 0) return;
-      if (canSendChat && !(attachmentIds.length ? canSendChat(textToSend, attachmentIds) : canSendChat(textToSend))) {
-        giveBack(conversationBusyRef.current ? 'scope' : undefined);
+    const giveBack = (line: Outgoing, notice?: string) => {
+      if (line.lineId) hideLine?.(line.lineId);
+      if (!mountedRef.current) return;
+      if (deletedScopesRef.current.has(line.scope)) {
+        pushMessageNotice({ text: '原来的会话已经删除，那条没有发出去。', kind: 'error' });
         return;
       }
+      if (line.voicePreviewId && !draft.voicePreviewsRef.current.has(line.scope)) {
+        draft.voicePreviewsRef.current.set(line.scope, line.voicePreviewId);
+      }
+      if (line.typed.trim()) draft.stashUnsent(line.scope, line.typed);
+      tray.restoreScope(line.scope, line.items);
+      const kept = line.items.length ? '原文和附件' : '原文';
+      const text = onScreen(line.scope) ? notice : `有一条没有发出去，${kept}放回了那段对话的输入框。`;
+      if (text) pushMessageNotice({ text, kind: 'error' });
+    };
+
+    const canGoOut = (content: string, ids: readonly string[]) => (
+      !canSendChat || (ids.length ? canSendChat(content, ids) : canSendChat(content))
+    );
+
+    /** The first line of a blank page needs a conversation before its files or its identity have a place. */
+    const openConversation = async (line: Outgoing): Promise<boolean> => {
+      const blank = line.scope;
+      markMaterializing(blank);
+      const created = await createConversation(defaultIdentityModeRef.current, {
+        deferPlaybackStop: true,
+        onCreated: (conversationId) => {
+          line.scope = `${line.worldline}:${conversationId}`;
+          markMaterializing(blank, line.scope);
+        },
+      });
+      if (created.status === 'created') {
+        line.scope = `${line.worldline}:${created.conversation.id}`;
+        if (await created.entered) tray.commitMaterialize(blank, line.scope);
+      }
+      // What was written meanwhile followed onto the new page, or stays on the blank one.
+      markMaterializing(null);
+      return created.status === 'created';
+    };
+
+    const uploadFiles = async (line: Outgoing, conversationId: string): Promise<boolean> => {
+      beginScopeUpload(line.scope);
+      let current: TrayItem | undefined;
+      try {
+        for (const item of line.items) {
+          current = item;
+          if (item.attachmentId) continue;
+          const record = await uploadTrayItem(item, conversationId, line.worldline);
+          line.items = line.items.map((row) => (row === item ? uploadedItem(item, record) : row));
+        }
+        return true;
+      } catch (err) {
+        console.warn('Attachment upload before send failed:', err);
+        giveBack(line);
+        if (current && mountedRef.current && !deletedScopesRef.current.has(line.scope)) {
+          const message = err instanceof Error && err.message ? err.message : '附件上传失败，请重试。';
+          if (err instanceof AttachmentUploadError && isRejectedAttachmentErrorCode(err.code)) {
+            tray.failItem(line.scope, current.id, message);
+          } else {
+            tray.setError(line.scope, `${current.name}：${message}`);
+          }
+        }
+        return false;
+      } finally {
+        endScopeUpload(line.scope);
+      }
+    };
+
+    const show = (line: Outgoing, conversationId: string) => showLine?.({
+      worldline: line.worldline, conversationId, content: line.typed.trim(), attachments: line.items.map(toSentAttachment),
+    });
+
+    const sendLine = async (line: Outgoing) => {
+      let conversationId = parseScope(line.scope).conversationId;
+      if (!conversationId && (defaultIdentityModeRef.current === 'self' || line.items.length)) {
+        if (!await openConversation(line)) {
+          giveBack(line);
+          return;
+        }
+        conversationId = parseScope(line.scope).conversationId;
+        if (conversationId) line.lineId = show(line, conversationId);
+      }
+      if (conversationId && line.items.some((item) => !item.attachmentId)) {
+        line.lineId ??= show(line, conversationId);
+        if (!await uploadFiles(line, conversationId)) return;
+      }
+      if (deletedScopesRef.current.has(line.scope) || (!seesImages && line.items.some((item) => needsEyes(toSentAttachment(item))))) {
+        giveBack(line);
+        return;
+      }
+
+      const content = line.typed.trim();
+      const attachments = line.items.map(toSentAttachment);
+      const attachmentIds = idsOf(line.items);
+      let rejected = false;
+      let sentHere = false;
+      const onRejected = (away = !sentHere) => {
+        if (rejected) return;
+        rejected = true;
+        onSentNow(null);
+        giveBack(line, !away ? undefined : '刚才那条没有发出去，已经放回输入框。');
+      };
+      const here = onScreen(line.scope) && canGoOut(content, attachmentIds);
+      if (here) announceSend();
+      const options = {
+        ...(attachmentIds.length ? { attachmentIds, attachments } : {}),
+        ...(line.voicePreviewId ? { voicePreviewId: line.voicePreviewId } : {}),
+        ...(line.lineId ? { lineId: line.lineId } : {}),
+      };
+      sentHere = here && (Object.keys(options).length
+        ? sendChat(content, undefined, onRejected, options)
+        : sendChat(content, undefined, onRejected));
+      if (!sentHere) {
+        if (!conversationId || !line.lineId || !sendElsewhere) {
+          giveBack(line, '刚才那条没有发出去，已经放回输入框。');
+          return;
+        }
+        sendElsewhere({
+          id: line.lineId, worldline: line.worldline, conversationId, content, attachments, attachmentIds,
+          voicePreviewId: line.voicePreviewId, onRejected,
+        });
+      }
+      if (rejected) return;
+      keepPreviews(line.items.flatMap(({ name, size, preview }) => (preview ? [{ name, size, preview }] : [])));
+      if (!sentHere) return;
+      if (attachments.length) onSentNow({ content, extras: { attachments } });
+      onScrollToLatest();
+    };
+
+    const announceSend = () => {
       if (isPlaying) {
         stopPlayerOnly();
         stopVoice();
       }
       playSendSfx();
+    };
+
+    const handleSend = (e: FormEvent) => {
+      e.preventDefault();
+      if ((!draft.inputText.trim() && !tray.items.length) || draft.messageTooLong || submitBlocked || trayHeld) return;
+      const ids = idsOf(tray.items);
+      const waits = ids.length < tray.items.length || (!activeConversationId && defaultIdentityModeRef.current === 'self');
+      if (!waits && !canGoOut(draft.inputText.trim(), ids)) {
+        pushMessageNotice({
+          text: tray.items.length ? '这条没有发出去，原文和附件还在输入框里。' : '这条没有发出去，原文还在输入框里。', kind: 'error',
+        });
+        return;
+      }
       const composer = draft.composerRef.current;
       if (composer && !reducedMotion) {
         const box = composer.getBoundingClientRect();
@@ -638,88 +474,26 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
           y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
         });
       }
-      const canLook = stage2.pool ? true : searchConfigured;
-      if (stage2.enabled && !(await stage2.compose({ attachments: going, web: canLook && abilities.web !== 'unsupported' }))) {
-        if (!stillThere()) giveBack();
-        return;
-      }
-      if (!stillThere()) {
-        giveBack();
-        return;
-      }
-      const sendScope = targetScope();
-      const sentIds = new Set(attached.map((item) => item.id));
-      const itemsToRestore = tray.itemsIn(sendScope).filter((item) => sentIds.has(item.id));
-      let restored = false;
-      const restoreRejectedSend = () => {
-        if (restored || !mountedRef.current || deletedScopesRef.current.has(sendScope)) return;
-        restored = true;
-        onSentNow(null);
-        if (voicePreviewId && !draft.voicePreviewsRef.current.has(sendScope)) {
-          draft.voicePreviewsRef.current.set(sendScope, voicePreviewId);
-        }
-        if (typed.trim()) {
-          draft.stashUnsent(sendScope, typed);
-        }
-        if (itemsToRestore.length) {
-          tray.restoreScope(sendScope, itemsToRestore);
-        }
-      };
-      const sendOptions = {
-        ...(attachmentIds.length ? { attachmentIds, attachments: going } : {}),
-        ...(voicePreviewId ? { voicePreviewId } : {}),
-      };
-      const sent = Object.keys(sendOptions).length
-        ? sendChat(textToSend, undefined, restoreRejectedSend, sendOptions)
-        : sendChat(textToSend, undefined, restoreRejectedSend);
-      if (!sent) {
-        giveBack(conversationBusyRef.current ? 'scope' : undefined);
-        return;
-      }
-      if (restored) return;
-      deleteMatchingPreview(pressedScope);
-      deleteMatchingPreview(sendScope);
-      if (going.length) {
-        onSentNow({ content: textToSend, extras: { attachments: going, web: false } });
-        keepPreviews(tray.releaseScope(sendScope, sentIds));
-      } else if (stage2.enabled) {
-        onSentNow(null);
-        keepPreviews(tray.releaseScope(sendScope, sentIds));
-      }
-      draft.clearScope(sendScope);
-      onScrollToLatest();
-      draft.setInputText((current) => {
-        if (current === typed) return '';
-        return current.startsWith(typed) ? current.slice(typed.length).trimStart() : current;
-      });
+      void sendLine(takeLine());
       draft.lockHandoff();
-      if (document.activeElement instanceof HTMLElement && document.activeElement !== draft.composerRef.current) {
+      if (document.activeElement instanceof HTMLElement && document.activeElement !== composer) {
         document.activeElement.blur();
       }
-      draft.composerRef.current?.focus({ preventScroll: true });
+      composer?.focus({ preventScroll: true });
     };
 
     const visionModel = providerRuntime.availableModels.find(
-      (row) => row.callable && row.id !== providerRuntime.activeModelId && capabilitiesOf(row.id).vision,
+      (row) => row.callable && row.id !== providerRuntime.activeModelId && row.takes_images,
     ) ?? null;
 
     const composerPreview: ComposerPreview = {
       tray,
-      abilities,
+      seesImages,
       modelName: providerRuntime.availableModels.find((row) => row.id === providerRuntime.activeModelId)?.display_name ?? providerRuntime.activeModelId,
       visionModel: visionModel ? { id: visionModel.id, name: visionModel.display_name } : null,
-      visionHint: stage2.enabled ? undefined : visionHint,
-      ocr: stage2.enabled ? undefined : {
-        usable: ocrUsable,
-        via: ocrVia,
-        reasonText: ocrHint.text,
-        sendsTo: ocrHint.sendsTo,
-        providerName: providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId,
-        confirmed: ocrCrossVendorConfirmed,
-        onConfirmChange: setOcrCrossVendorConfirmed,
-      },
+      visionHint,
       onOpenConnections,
-      onSwitchModel: handleModelChange,
+      onSwitchModel: providerRuntime.changeModel,
       onRestorePaste: (text) => {
         draft.setInputText((current) => (current.trim() ? `${current.replace(/\s+$/, '')}\n${text}` : text));
         draft.composerRef.current?.focus({ preventScroll: true });
@@ -730,6 +504,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const voiceScope: VoiceScope = {
       sessionId,
       worldline,
+      setupBlocked: overlayBlocked || typingBlocked,
       draftKey: draft.draftScopeKey,
       onText: (text, previewId, spokenIn) => {
         if (previewId) draft.voicePreviewsRef.current.set(spokenIn, previewId);
@@ -849,12 +624,12 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
               thinkingValue={providerRuntime.thinkingValue}
               thinkingConfirmed={Boolean(providerRuntime.liveRuntime)}
               alert={providerRuntime.modelAlert}
-              onProviderChange={handleProviderChange}
-              onModelChange={handleModelChange}
-              onThinkingChange={handleThinkingChange}
+              onProviderChange={providerRuntime.changeProvider}
+              onModelChange={providerRuntime.changeModel}
+              onThinkingChange={providerRuntime.changeThinking}
               onRefreshModels={() => { void providerRuntime.loadProviderModels(providerRuntime.activeProviderId, true); }}
               onConfigureCredential={onConfigureCredential}
-              abilitiesOf={stage2.enabled ? stage2.abilitiesOf : undefined}
+              searchReady={searchReady}
               compact={compact}
             />
           </div>

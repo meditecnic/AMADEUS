@@ -17,6 +17,7 @@ import {
 export interface ConversationSummary {
   id: string;
   title: string;
+  match_snippet?: string;
   title_source: 'auto' | 'manual';
   is_default: boolean;
   is_pinned: boolean;
@@ -48,6 +49,7 @@ type RowProps = {
 
 const sameRow = (a: ConversationSummary, b: ConversationSummary) => a === b || (
   a.id === b.id && a.title === b.title && a.title_source === b.title_source && a.is_default === b.is_default
+  && a.match_snippet === b.match_snippet
   && a.is_pinned === b.is_pinned && a.identity_mode === b.identity_mode && a.last_active_at === b.last_active_at
   && a.model_id === b.model_id && a.provider_id === b.provider_id
 );
@@ -59,6 +61,7 @@ interface HistorySidebarProps {
   conversationTurns?: Readonly<Record<string, ConversationTurnState>>;
   activeId: string | null;
   searchQuery: string;
+  searchResults?: { rows: ConversationSummary[]; status?: string };
   onSearchChange: (query: string) => void;
   onSelect: (conversation: ConversationSummary) => void;
   onNew: () => void;
@@ -313,6 +316,7 @@ const ConversationRow = memo(function ConversationRow({
                 {isNew && <span className="conversation-new" title="有新回复">NEW</span>}
                 {activity && <span className="conversation-activity">{activity}</span>}
               </span>
+              {conversation.match_snippet && <span className="conversation-snippet">{conversation.match_snippet}</span>}
             </button>
           </Tip>
         )}
@@ -332,6 +336,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   conversationTurns,
   activeId,
   searchQuery,
+  searchResults,
   onSearchChange,
   onSelect,
   onNew,
@@ -344,9 +349,9 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   refreshFailed = false,
   onRetry,
 }) => {
-  const visible = conversations.filter((conversation) =>
+  const visible = useMemo(() => searchResults?.rows ?? conversations.filter((conversation) =>
     conversation.title.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase())
-  );
+  ), [conversations, searchQuery, searchResults]);
   const numbers = useMemo(() => conversationNumbers(conversations), [conversations]);
   const hasUnreadReply = useSeenConversations(conversations, activeId);
   const isNew = (conversation: ConversationSummary) => (
@@ -545,7 +550,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
               </div>
             ) : visible.length === 0 ? (
               <div className={`history-empty-tip${searchQuery.trim() ? ' is-search' : ''}`}>
-                <span className="history-empty-head">{searchQuery.trim() ? '没有匹配的会话' : '暂无历史会话'}</span>
+                <span className="history-empty-head">{searchResults?.status ?? (searchQuery.trim() ? '没有匹配的会话' : '暂无历史会话')}</span>
               </div>
             ) : visible.map((conversation, index) => (
                 <ConversationRow

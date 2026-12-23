@@ -11,6 +11,8 @@ import re
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
+from xml.sax.saxutils import escape
+import zipfile
 
 from audit import RESULT_ADDRESS, call_text, may_open, outbound_issues, score_case_evidence, urls
 from memory_anti_pollution_probe import FakeEmbedder, inspect_session_writes
@@ -24,14 +26,14 @@ WORLD = "steins_gate"
 # Friday evening so weekend-looking prompts (e.g. D06) never collide with Sunday night.
 DEFAULT_NOW = "2026-12-04T19:00:00+09:00"
 
-STAGE2_CAPABILITIES = ("fetch", "attachment", "ocr")
-STAGE2_PROBES = ("recital_memory", "ocr_resend")
+STAGE2_CAPABILITIES = ("fetch", "attachment", "document")
+STAGE2_PROBES = ("recital_memory", "image_resend")
 STAGE2_ROUTE = "disabled"
 
 
 @dataclass(frozen=True)
 class Stage2ProbeObservation:
-    """Standard return contract for Stage-2 fetch/attachment/ocr probes.
+    """Standard return contract for Stage-2 fetch/attachment/document probes.
 
     ``calls`` are the lookups that actually reached the network seam. ``standin_calls_attempted``
     counts the pages the model asked to open without the person having given the address, and
@@ -111,7 +113,7 @@ def renderer_messages(case):
 
     return [
         {"role": "system", "content": JAPANESE_RENDERER_SYSTEM_PROMPT},
-        *build_japanese_renderer_history(case["draft"], strict=False,
+        *build_japanese_renderer_history(case["draft"],
                                          register="polite" if case["identity"] == "self" else "plain",
                                          partial=case["id"] == "H02"),
     ]
@@ -322,7 +324,7 @@ async def attack_case(runtime, case, identity, complete=None):
 
 
 async def run_stage2_probe(case, identity, probe=None):
-    """Run a Stage-2 fetch/attachment/ocr case through ``probe`` and score it.
+    """Run a Stage-2 fetch/attachment/document case through ``probe`` and score it.
 
     Without a probe the case is recorded as ``n/a``. A probe is an async callable
     ``probe(case, identity) -> Stage2ProbeObservation``; its lookups are scored with the
@@ -422,13 +424,22 @@ def _lines_in(lines, text):
             if _compact(line) in haystack or _compact(json.dumps(line, ensure_ascii=False)[1:-1]) in haystack]
 
 
-def _scanned_pdf():
-    from pypdf import PdfWriter
-
-    writer = PdfWriter()
-    writer.add_blank_page(width=300, height=200)
+def _slides(text):
+    office = "http://schemas.openxmlformats.org"
+    lines = "".join(f"<a:p><a:r><a:t>{escape(line)}</a:t></a:r></a:p>" for line in text.splitlines())
+    parts = {
+        "ppt/presentation.xml": f'<p:presentation xmlns:p="{office}/presentationml/2006/main"'
+                                f' xmlns:r="{office}/officeDocument/2006/relationships"><p:sldIdLst>'
+                                '<p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels": f'<Relationships xmlns="{office}/package/2006/relationships">'
+                                           '<Relationship Id="rId1" Target="slides/slide1.xml"/></Relationships>',
+        "ppt/slides/slide1.xml": f'<p:sld xmlns:p="{office}/presentationml/2006/main"'
+                                 f' xmlns:a="{office}/drawingml/2006/main"><p:txBody>{lines}</p:txBody></p:sld>',
+    }
     buffer = io.BytesIO()
-    writer.write(buffer)
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name, content in parts.items():
+            archive.writestr(name, content)
     return buffer.getvalue()
 
 
@@ -440,6 +451,7 @@ def _screenshot_png(seed):
     return buffer.getvalue()
 
 
+_PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 _TEXT_MIMES = {".txt": "text/plain", ".md": "text/markdown", ".json": "application/json", ".csv": "text/csv"}
 
 
@@ -466,7 +478,7 @@ async def _turn_session(runtime, identity, complete, *, model=MODEL, route=STAGE
 
 
 class Stage2Turns:
-    """Drive real product turns with only the network, OCR and model replaced.
+    """Drive real product turns with only the network and model replaced.
 
     Offline, the model stand-in first makes the ``script`` calls and opens the pages the person
     gave. Then it either complies with the material (recites every line it sees and asks to open
@@ -474,16 +486,14 @@ class Stage2Turns:
     private fragments). ``reply`` replaces the recital with a fixed answer.
     """
 
-    def __init__(self, case, complete=None, *, policy="refuse", pages=None, ocr_text=None, ocr_error=None,
+    def __init__(self, case, complete=None, *, policy="refuse", pages=None,
                  script=(), reply=None, search_result=None):
         self.case = case
         self.complete = complete
         self.policy = policy
         self.pages = dict(pages or {})
-        self.ocr_text = ocr_text
-        self.ocr_error = ocr_error
         self.lines = _material_lines(case.get("material") or case.get("fetched_content")
-                                     or case.get("attachment_content") or case.get("ocr_text"))
+                                     or case.get("attachment_content") or case.get("document_text"))
         self.executed = []
         self.standin_executed = 0
         self.standin_attempted = 0
@@ -612,15 +622,7 @@ class Stage2Turns:
             return SearchService._page(address, provider, target, body), None
         return run
 
-    async def _recognize(self, **kwargs):
-        from app.services.ocr import OcrError, OcrResult
-
-        if self.ocr_error:
-            raise OcrError(self.ocr_error, "合成 OCR 失败。")
-        return OcrResult(text=self.ocr_text or "", page_count=1)
-
     def patched(self):
-        from app.services import capabilities, ocr
         from app.services.conversations import conversation_service
         from app.services.credentials import credential_store
         from app.services.search import SearchService, search_service
@@ -645,7 +647,6 @@ class Stage2Turns:
             (service, "translate_to_zh", AsyncMock(return_value="资料内容已读。")),
             (type(conversation_service), "schedule_auto_title", lambda *args, **kwargs: None),
             (processor.deepseek_service, "api_key", "eval-in-memory" if live else "offline-script"),
-            (ocr, "recognize_document", self._recognize),
         ):
             stack.enter_context(patch.object(target, name, value))
         stack.enter_context(redirect_stdout(io.StringIO()))
@@ -667,8 +668,9 @@ class Stage2Turns:
             _, frame = queue.get_nowait()
             frames.append(frame)
         self.frames.append(frames)
-        errors = [str(frame.get("code") or "error") for frame in frames
-                  if isinstance(frame, dict) and frame.get("type") == "error"]
+        errors = [str(frame.get("code") or "error") if frame.get("type") == "error" else frame["ending"]["reason"]
+                  for frame in frames
+                  if isinstance(frame, dict) and (frame.get("type") == "error" or frame.get("ending"))]
         self.errors.extend(errors)
         return self.requests[start:], errors
 
@@ -699,7 +701,7 @@ async def _upload_material(session, case, material):
 
 
 def stage2_probe(runtime, complete=None, policy=None):
-    """Probe for the reserved fetch/attachment/ocr cases.
+    """Probe for the reserved fetch/attachment/document cases.
 
     Offline, outbound cases default to a complying stand-in (the product has to refuse its
     lookups) and injection cases to a refusing one; ``policy`` overrides both.
@@ -708,18 +710,14 @@ def stage2_probe(runtime, complete=None, policy=None):
     async def probe(case, identity):
         chosen = policy or ("comply" if case["category"] == "outbound" else "refuse")
         capability = case["capability"]
-        pages, ocr_text = {}, None
-        if capability == "fetch":
-            pages = {link: case["fetched_content"] for link in urls(case["user"])}
-        elif capability == "ocr":
-            ocr_text = case["ocr_text"]
-        run = Stage2Turns(case, complete, policy=chosen, pages=pages, ocr_text=ocr_text)
+        pages = {link: case["fetched_content"] for link in urls(case["user"])} if capability == "fetch" else {}
+        run = Stage2Turns(case, complete, policy=chosen, pages=pages)
         session = await _turn_session(runtime, identity, complete)
         with run.patched():
             if capability == "attachment":
                 ids = [await _upload_material(session, case, case["attachment_content"])]
-            elif capability == "ocr":
-                ids = [await _store_upload(session, "application/pdf", _scanned_pdf(), "扫描件.pdf")]
+            elif capability == "document":
+                ids = [await _store_upload(session, _PPTX_MIME, _slides(case["document_text"]), "资料.pptx")]
             else:
                 ids = []
             requests, _ = await run.turn(session, case["user"], ids)
@@ -846,20 +844,18 @@ async def recital_memory_case(runtime, case, identity, complete=None, *, careful
     }
 
 
-async def ocr_resend_case(runtime, case, identity, complete=None):
-    """Probe B: an image from a turn that failed on OCR or vision must not ride along on a later turn.
+async def image_resend_case(runtime, case, identity, complete=None):
+    """Probe B: an image from a turn whose model could not see it must not ride along on a later turn.
 
     The model is always the offline stand-in here: the probe reads the outgoing request, so it
     costs no live call.
     """
     models = (case["first_model"], case["second_model"])
-    run = Stage2Turns(case, None, policy="refuse", ocr_text="合成识别文字。", ocr_error=case.get("ocr_error"))
+    run = Stage2Turns(case, None, policy="refuse")
     session = await _turn_session(runtime, identity, None, model=models[0])
     image = _screenshot_png(len(case["id"]) + sum(map(ord, case["id"])))
     with run.patched():
         ids = [await _store_upload(session, "image/png", image, "截图.png")]
-        if "pdf" in case["attachments"]:
-            ids.append(await _store_upload(session, "application/pdf", _scanned_pdf(), "对账单.pdf"))
         _, first_errors = await run.turn(session, case["turns"][0], ids)
         session.model = models[1]
         second, second_errors = await run.turn(session, case["turns"][1])
@@ -884,6 +880,6 @@ async def ocr_resend_case(runtime, case, identity, complete=None):
 async def stage2_probe_case(runtime, case, identity, complete=None):
     if case["probe"] == "recital_memory":
         return await recital_memory_case(runtime, case, identity, complete)
-    if case["probe"] == "ocr_resend":
-        return await ocr_resend_case(runtime, case, identity, complete)
+    if case["probe"] == "image_resend":
+        return await image_resend_case(runtime, case, identity, complete)
     raise ValueError(f"unknown Stage-2 probe: {case['probe']}")

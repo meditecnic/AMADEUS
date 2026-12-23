@@ -72,7 +72,7 @@ describe('send settlement', () => {
   it('B5: a send names the confirmed conversation and a draft send names none', () => {
     const history = connected();
     act(() => { history.result.current.sendChat('A への質問'); });
-    expect(latest().sent('chat.send')).toEqual([{ type: 'chat.send', content: 'A への質問', conversation_id: 'A' }]);
+    expect(latest().sent('chat.send')).toEqual([{ type: 'chat.send', content: 'A への質問', conversation_id: 'A', send_id: expect.any(String) }]);
     history.unmount();
     const draft = connected({}, null);
     act(() => { draft.result.current.sendChat('草稿の質問'); });
@@ -113,7 +113,7 @@ describe('send settlement', () => {
     expect(second.sent('auth')[0]).toMatchObject({ conversation_id: 'A', conversation_mode: 'history', worldline: SG });
     act(() => second.emit(ready('A')));
     act(() => { h.result.current.sendChat('A に戻った'); });
-    expect(second.sent('chat.send')).toEqual([{ type: 'chat.send', content: 'A に戻った', conversation_id: 'A' }]);
+    expect(second.sent('chat.send')).toEqual([{ type: 'chat.send', content: 'A に戻った', conversation_id: 'A', send_id: expect.any(String) }]);
     h.unmount();
   });
 
@@ -275,7 +275,7 @@ describe('task endings', () => {
       expect(h.result.current.messages.filter((m) => m.role === 'user')).toHaveLength(1);
       expect(h.result.current.canSendChat('次の質問')).toBe(true);
       act(() => { h.result.current.sendChat('次の質問'); });
-      expect(socket.sent('chat.send').at(-1)).toEqual({ type: 'chat.send', content: '次の質問', conversation_id: 'A' });
+      expect(socket.sent('chat.send').at(-1)).toEqual({ type: 'chat.send', content: '次の質問', conversation_id: 'A', send_id: expect.any(String) });
       act(() => socket.emit(accepted('n', 'A')));
       act(() => socket.emit(ending('turn.completed', 'n', 'A')));
       expectNoWatchdog(h, socket);
@@ -378,7 +378,7 @@ describe('switches', () => {
     const request = socket.sent('worldline.switch').at(-1)!;
     act(() => socket.emit({ type: 'worldline.switch_error', request_id: request.request_id, code: 'worldline_switch_failed' }));
     act(() => { h.result.current.sendChat('A に残る'); });
-    expect(socket.sent('chat.send')).toEqual([{ type: 'chat.send', content: 'A に残る', conversation_id: 'A' }]);
+    expect(socket.sent('chat.send')).toEqual([{ type: 'chat.send', content: 'A に残る', conversation_id: 'A', send_id: expect.any(String) }]);
     h.unmount();
   });
 
