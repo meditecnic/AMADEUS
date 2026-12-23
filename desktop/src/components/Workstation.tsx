@@ -58,6 +58,8 @@ import {
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import '../workstation/sheets/sheets.css';
+import { SIGNAL_MS } from '../workstation/shiftFaults';
+import { ShiftSignal } from '../workstation/ShiftSignal';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { wsTransition } from '../workstation/motionTokens';
@@ -301,6 +303,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [worldline]);
   const [shift, setShift] = useState<ShiftTransaction | null>(null);
   const shiftRef = useRef<ShiftTransaction | null>(null);
+  /** The line just reached while its last signal faults die out. Outlives the shift; nothing waits for it. */
+  const [settling, setSettling] = useState<'steins_gate' | 'beta' | null>(null);
+  useEffect(() => {
+    if (!settling) return undefined;
+    const timer = window.setTimeout(() => setSettling(null), SIGNAL_MS.settle[settling]);
+    return () => window.clearTimeout(timer);
+  }, [settling]);
   const shiftSourceMessages = useRef<Message[]>([]);
   useEffect(() => () => { shiftRef.current?.dispose(); shiftRef.current = null; }, []);
   const systemButtonRef = useRef<HTMLButtonElement>(null);
@@ -786,6 +795,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setSessionError(null);
     conv.setConversationOpenError(null);
     conv.setConversationBusy(true);
+    setSettling(null);
     setShift(run);
     run.start((toLine, requestId) => (
       switchWorldline(toLine, requestId, null)
@@ -1318,6 +1328,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         <WorldlineShift
           transaction={shift}
           onCovered={closeMenu}
+          onLanding={() => setSettling(shift.to)}
           onDone={() => {
             if (shiftRef.current !== shift) return;
             if (shift.error) setSessionError({ kind: 'worldline', code: shift.error });
@@ -1332,6 +1343,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           }}
         />
       )}
+
+      {settling && <ShiftSignal mode="settle" line={settling} />}
 
       <UnplugDialog
         open={unplugAsk}

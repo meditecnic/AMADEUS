@@ -1,0 +1,15 @@
+/* Signal faults at the two ends of a worldline shift (ShiftSignal.tsx). Nothing here takes a pointer. */
+.shift-signal { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+/* After landing they belong to the workstation: just under the overlay (60), so they come through its white with the page. */
+.shift-signal[data-signal='settle'] { z-index: 59; }
+.shift-signal > .sig { position: absolute; display: block; opacity: 0; animation: sig-hold 1ms steps(1, end); }
+.sig-piece[data-kind='gone'] { background: #050607; }
+/* β: a piece leaves a little of itself behind before it goes. */
+.shift-signal[data-signal='settle'][data-line='beta'] > :is(.sig-piece, .sig-strike) { animation-name: sig-linger; }
+.shift-signal > .sig-strike { width: 4px; overflow: visible; }
+.sig-strike path { fill: none; stroke: currentColor; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.sig-strike[data-hue='cyan'] { color: rgba(98, 208, 226, .6); }
+.sig-strike[data-hue='orange'] { color: rgba(240, 138, 75, .55); }
+@keyframes sig-hold { from, to { opacity: 1; } }
+@keyframes sig-linger { 0% { opacity: 1; } 70%, 100% { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) { .shift-signal { display: none; } }

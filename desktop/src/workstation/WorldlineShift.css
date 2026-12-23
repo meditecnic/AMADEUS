@@ -1,23 +1,34 @@
 .worldline-shift {
   position: absolute; inset: 0; z-index: 60; overflow: hidden; container-type: size;
-  display: grid; place-content: center; text-align: center;
-  background: var(--ws-bg); color: var(--ws-ink); cursor: pointer;
-  animation: shift-cover 320ms cubic-bezier(.25, .6, .3, 1) both;
+  color: var(--ws-ink); cursor: pointer;
 }
-.worldline-shift[data-renderer='webgl2'], .worldline-shift[data-renderer='pending'] { background: #0a0908; }
+/* Everything that replaces the workstation; it arrives in bands (shiftBands). The root itself
+   stays unpainted and unfiltered so the workstation shows between them. */
+.shift-picture {
+  position: absolute; inset: 0; display: grid; place-content: center; text-align: center; background: var(--ws-bg);
+}
+.worldline-shift:is([data-renderer='webgl2'], [data-renderer='pending']) .shift-picture { background: #0a0908; }
 .shift-fallback { display: grid; justify-items: center; gap: 22px; }
 /* The stage is sized to its 16:9 picture (as object-fit: contain would show it) on the engine's own surround colour. */
 .shift-canvas {
   position: absolute; inset: 0; margin: auto; display: block;
   width: min(100cqw, 100cqh * 16 / 9); height: auto; aspect-ratio: 16 / 9;
-  opacity: 0; transition: opacity .38s ease-out;
+  opacity: 0;
 }
+/* A stage that was not ready arrives after the takeover, on the dark: it fades up instead of being uncovered. */
+.worldline-shift[data-boot] .shift-canvas { transition: opacity .38s ease-out; }
 .worldline-shift[data-started][data-renderer='webgl2'] .shift-canvas { opacity: 1; }
 .worldline-shift[data-renderer='css'] .shift-canvas { display: none; }
 .worldline-shift:not([data-renderer='css']) .shift-fallback { visibility: hidden; }
 .shift-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Skip: a short dip to dark hides the cut. */
 .shift-veil { position: absolute; inset: 0; background: #070606; opacity: 0; pointer-events: none; transition: opacity .26s ease-out; }
+/* The show's last frame is white; from here the white is a plain sheet, letterbox included, with a trace of
+   the light of the line it opens on. */
+.worldline-shift[data-exit][data-white] .shift-veil { opacity: 1; transition: none; animation: shift-cool .42s linear both; }
+.worldline-shift[data-to='steins_gate'] { --shift-cooled: #e3ebee; }
+.worldline-shift[data-to='beta'] { --shift-cooled: #f1e9e0; }
+@keyframes shift-cool { from { background: #fff; } to { background: var(--shift-cooled); } }
 .worldline-shift[data-dip='in'] .shift-veil { opacity: 1; transition: opacity .14s ease-in; }
 .shift-fallback small { font: 12px var(--ws-mono); letter-spacing: .2em; color: var(--ws-ink-2); }
 .shift-fallback .shift-target { font: 12px var(--ws-mono); letter-spacing: .12em; color: var(--ws-ink-2); font-variant-numeric: tabular-nums; }
@@ -59,9 +70,9 @@
 .worldline-shift[data-hint] .shift-skip, .shift-skip:focus-visible { opacity: 1; transition-duration: .2s; }
 .shift-skip:focus-visible { outline: 1px solid var(--shift-caption-ink); outline-offset: 2px; }
 .worldline-shift[data-exit] { pointer-events: none; }
-@keyframes shift-cover { from { opacity: 0; } to { opacity: 1; } }
+.worldline-shift[data-exit]:not([data-state='failed']) :is(.shift-status, .shift-skip) { opacity: 0; transition-duration: .12s; }
 @keyframes shift-ui-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .worldline-shift, .worldline-shift[data-renderer] .shift-status, .worldline-shift[data-renderer] .shift-skip { animation: none; }
-  .shift-canvas, .shift-veil, .worldline-shift[data-renderer] .shift-status, .worldline-shift[data-renderer] .shift-skip { transition: none; }
+  .worldline-shift[data-renderer] .shift-status, .worldline-shift[data-renderer] .shift-skip { animation: none; }
+  .worldline-shift .shift-canvas, .shift-veil, .worldline-shift[data-renderer] .shift-status, .worldline-shift[data-renderer] .shift-skip { transition: none; }
 }
