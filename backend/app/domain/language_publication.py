@@ -43,8 +43,8 @@ _FULLY_BOUNDED_FRAGMENT_RES = (
 
 
 def is_fully_bounded_data_fragment(text: str) -> bool:
-    """True when the whole segment is one paired title/term wrapper (+ trailing punct)."""
-    stripped = (text or "").strip()
+    """True when the whole segment is one paired title/term wrapper (+ a pause before and punctuation after)."""
+    stripped = (text or "").strip().lstrip("….—―─・、 \u3000")
     if not stripped:
         return False
     return any(pattern.fullmatch(stripped) for pattern in _FULLY_BOUNDED_FRAGMENT_RES)
