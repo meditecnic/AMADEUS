@@ -72,6 +72,7 @@ test.describe('rollback and edit-and-resend', () => {
     await app.send('后台续跑忙态验证 [MOCK_SLOW]');
     await expect(app.conversation('回滚忙态验证').getByText('回复中', { exact: true })).toBeVisible();
     await app.session('回滚旅程主会话').click();
+    await expect(app.line('第三轮：这条会被回滚删掉。')).toBeVisible();
     await app.session('回滚忙态验证').click();
     await expect(page.getByText('她还在回复。', { exact: true })).toBeVisible();
     await messageAction(page, '最初的前提原样保留。', '回到这里…');

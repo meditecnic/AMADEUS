@@ -745,9 +745,10 @@ def test_preparation_error_preserves_history_and_memory(isolated_client, monkeyp
     cid, _, fact, _ = _source(client, owner, "I run every week")
     cutoff = save(owner, cid, "I run at the lighthouse")
     _change(owner, fact, 1, cid, cutoff, "I run at the lighthouse")
-    monkeypatch.setattr(indexing, "prepare_passage_embedding", AsyncMock(side_effect=OSError("preparation failure")))
-    with pytest.raises(OSError, match="preparation failure"):
-        truncate(client, owner, cid, cutoff)
+    with monkeypatch.context() as mp:
+        mp.setattr(indexing, "prepare_passage_embedding", AsyncMock(side_effect=OSError("preparation failure")))
+        with pytest.raises(OSError, match="preparation failure"):
+            truncate(client, owner, cid, cutoff)
     assert len(asyncio.run(models.get_session_messages(owner, conversation_id=cid))) == 2
     assert _details(client, owner, fact)["fact"]["active_version"] == 2
     assert not _db_rows("SELECT * FROM conversation_erasure_requests")
