@@ -99,6 +99,7 @@ class ConversationService:
         session_id: str,
         worldline: str,
         *,
+        reuse_empty: bool = False,
         title: str | None = None,
         provider_id: str | None = None,
         model_id: str | None = None,
@@ -111,6 +112,26 @@ class ConversationService:
         title_source = "manual" if title and title.strip() else "auto"
         db = await get_db(wl, "history")
         try:
+            if reuse_empty and title_source == "auto":
+                from app.services.conversation_slots import registry
+
+                # Serialize the lookup and insert so overlapping clicks share the same empty row.
+                await db.execute("BEGIN IMMEDIATE")
+                candidates = await (await db.execute(
+                    """SELECT * FROM conversations c
+                       WHERE session_id=? AND identity_mode=? AND provider_id IS ? AND model_id IS ?
+                         AND title_source='auto' AND title=? AND is_pinned=0
+                         AND NOT EXISTS (SELECT 1 FROM messages WHERE conversation_id=c.id)
+                         AND NOT EXISTS (SELECT 1 FROM attachments WHERE conversation_id=c.id)
+                       ORDER BY last_active_at DESC, created_at DESC""",
+                    (session_id, mode, provider_id, model_id, NEW_CONVERSATION_TITLE),
+                )).fetchall()
+                for row in candidates:
+                    key = (wl, session_id, str(row["id"]))
+                    if not registry.sealed(*key) and not registry.busy(*key):
+                        await db.commit()
+                        return _record(row, wl)
+
             await db.execute(
                 """INSERT INTO conversations(
                        id,session_id,title,title_source,is_default,is_pinned,

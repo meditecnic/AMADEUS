@@ -49,6 +49,7 @@ async def _erase(*args, **kwargs):
 class ConversationCreate(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
     worldline: str = "steins_gate"
+    reuse_empty: bool = False
     title: str | None = Field(default=None, max_length=200)
     provider_id: str | None = None
     model_id: str | None = Field(default=None, max_length=200)
@@ -141,6 +142,7 @@ async def create_conversation(request: ConversationCreate):
         title=request.title,
         provider_id=provider_id,
         model_id=provider.model_id,
+        reuse_empty=request.reuse_empty,
         identity_mode=identity_mode,
     )
 

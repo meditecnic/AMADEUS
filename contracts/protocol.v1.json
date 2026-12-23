@@ -2120,6 +2120,7 @@
           "properties": {
             "session_id": { "type": "string", "minLength": 1 },
             "worldline": { "$ref": "#/definitions/worldline" },
+            "reuse_empty": { "type": "boolean" },
             "title": { "type": ["string", "null"] },
             "provider_id": { "type": ["string", "null"] },
             "model_id": { "type": ["string", "null"] },

@@ -1056,7 +1056,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             }
             void conv.selectConversation(conversation);
           }}
-          onNew={() => { if (!relocating) void conv.createConversation(defaultIdentityMode); }}
+          onNew={() => { if (!relocating) void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }); }}
           onRename={(conversation, title) => conv.renameConversation(conversation, title)}
           onTogglePin={conv.toggleConversationPin}
           onDelete={(conversation) => { conv.requestDeleteConversation(conversation); }}
