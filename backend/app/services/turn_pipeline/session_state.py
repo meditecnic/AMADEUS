@@ -6,9 +6,9 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
 
 from app import config
-from app import models
 from app.domain.segments import SegmentPipeline
 from app.services.chat_turn_queue import ChatTurn, ChatTurnQueue
+from app.services.history_window import stored
 
 if TYPE_CHECKING:
     from app.services.conversation_slots import SlotEntry
@@ -91,6 +91,7 @@ class SessionState:
         self.turn_injected_fact_ids: tuple[str, ...] = ()
         self.content_epoch = 0
         self.erasure_pending = False
+        self.trimming_told: set[str | None] = set()
         self.last_assistant_emotion = "neutral"
         self.consecutive_no_emo_tags = 0
 
@@ -102,17 +103,7 @@ class SessionState:
         self.consecutive_no_emo_tags = 0
 
     async def reload_history(self):
-        self._history = await models.get_recent_messages(
-            self.session_id,
-            limit=config.HISTORY_RAW_KEEP_MESSAGES,
-            worldline=self.worldline,
-            conversation_id=self.conversation_id,
-        )
-        self.memory_summary = await models.get_latest_summary(
-            self.session_id,
-            worldline=self.worldline,
-            conversation_id=self.conversation_id,
-        )
+        self._history, self.memory_summary = await stored(self.session_id, self.worldline, self.conversation_id)
         self._sync_emotion_from_history()
 
     @property

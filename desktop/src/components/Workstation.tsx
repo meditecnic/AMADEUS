@@ -4,6 +4,7 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import {
   getOrCreateAmadeusSessionId,
   useAmadeusWS,
+  type LeftOut,
   type Message,
 } from '../hooks/useAmadeusWS';
 import {
@@ -285,7 +286,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [shiftConfirm, setShiftConfirm] = useState<'steins_gate' | 'beta' | null>(null);
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
-  const [visionDegradedNotice, setVisionDegradedNotice] = useState(false);
+  const [leftOut, setLeftOut] = useState<LeftOut | null>(null);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
   const [overlayRoot, setOverlayRoot] = useState<HTMLDivElement | null>(null);
@@ -636,7 +637,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       composerHandleRef.current?.stashUnsent(`${line}:${conversationId}`, content);
     },
     onLocalSend: (id) => transcriptRef.current?.markLocalSend(id),
-    onVisionDegraded: () => setVisionDegradedNotice(true),
+    onLeftOut: setLeftOut,
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
   // Test doubles that only report isThinking still lock through it.
@@ -903,7 +904,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   handleCancelTurnRef.current = handleCancelTurn;
 
   useEffect(() => {
-    setVisionDegradedNotice(false);
+    setLeftOut(null);
   }, [activeConversationId, worldline, providerRuntime.activeModelId]);
 
   useEffect(() => {
@@ -1162,8 +1163,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           modelApplyError={providerRuntime.modelApplyError}
           onDismissModelApplyError={() => providerRuntime.setModelApplyError(null)}
           nextTurnNotice={providerRuntime.nextTurnNotice}
-          visionDegradedNotice={visionDegradedNotice}
-          onDismissVisionDegraded={() => setVisionDegradedNotice(false)}
+          leftOut={leftOut}
+          onDismissLeftOut={() => setLeftOut(null)}
           restoreFailure={restoreFailure}
           onOpenData={() => openMenu('data')}
         />

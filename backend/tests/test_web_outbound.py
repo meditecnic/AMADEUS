@@ -437,7 +437,7 @@ def test_words_before_a_lookup_are_said_only_when_they_are_hers(app_client, web,
 @pytest.mark.timeout(20)
 @pytest.mark.parametrize("status", [400, 404])
 def test_an_endpoint_that_takes_no_tools_still_answers(app_client, web, monkeypatch, status):
-    internet = web([{"content": REPLY}, {"content": REPLY}])
+    internet = web([{"content": REPLY}] * 5)
     _key(app_client, "tavily")
     model = _compatible(app_client)
     answer = internet.handle
@@ -457,10 +457,18 @@ def test_an_endpoint_that_takes_no_tools_still_answers(app_client, web, monkeypa
 
     assert web_search()["reason"] != "model_no_tools"
     _completed(_turn(app_client, "最近有什么新闻？", model=model))
+    assert web_search()["reason"] != "model_no_tools", "one refusal may be a bad moment"
     _completed(_turn(app_client, "再说说", model=model))
-
-    assert len(refused) == 1 and len(internet.chat) == 2
     assert (web_search()["state"], web_search()["reason"]) == ("off", "model_no_tools")
+    _completed(_turn(app_client, "继续", model=model))
+    assert len(refused) == 2 and len(internet.chat) == 3
+
+    monkeypatch.setattr("app.config.TOOLS_REFUSED_SECONDS", 0)
+    monkeypatch.setattr(internet, "handle", answer)
+    assert web_search()["reason"] != "model_no_tools"
+    _completed(_turn(app_client, "现在呢？", model=model))
+    assert "tools" in internet.chat[-1]
+    assert web_search()["reason"] != "model_no_tools"
 
 
 # --- O1/O3: which pages may be opened ---------------------------------------------------------------------------

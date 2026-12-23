@@ -54,6 +54,7 @@ import type {
 
 export { getOrCreateAmadeusSessionId };
 export type {
+  LeftOut,
   PendingConversationTarget,
   UseAmadeusWSParams,
   WSStatus,
@@ -1166,8 +1167,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'status':
-            if (msg.reason === 'vision_degraded') {
-              paramsRef.current.onVisionDegraded?.();
+            if (msg.reason === 'vision_degraded' || msg.reason === 'history_trimmed') {
+              paramsRef.current.onLeftOut?.(msg.reason);
             } else if (msg.notice) {
               setActiveNotice(msg.notice);
               clearWatchdog();

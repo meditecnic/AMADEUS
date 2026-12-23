@@ -489,17 +489,15 @@ def test_a13_draft_send_behind_a_running_box_is_queued_with_its_conversation(env
     assert env.history(x)[0] == ("user", "X の質問")
 
 
-def test_a15_second_compression_sees_rows_added_after_the_first(env):
-    """A15: one conversation compresses again over rows added after its first summary.
-
-    With the default threshold the first compression runs on turn 25 and the
-    second on turn 32, so the case sends 32 turns rather than the design's 30.
-    """
+def test_a15_second_compression_sees_rows_added_after_the_first(env, monkeypatch):
+    """A15: one conversation compresses again over rows added after its first summary."""
+    monkeypatch.setattr("app.config.HISTORY_COMPRESS_TOKENS", 60)
+    monkeypatch.setattr("app.config.HISTORY_KEEP_TOKENS", 30)
     a = env.conv()
     with ExitStack() as stack:
         chat = env.chat(stack)
         auth(chat, a, tts=False)
-        for index in range(32):
+        for index in range(12):
             assert send(chat, f"質問{index:02d}")["type"] == "turn.accepted"
             chat.expect("turn.completed", conversation_id=a)
     assert len(env.provider.summaries) >= 2

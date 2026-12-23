@@ -20,8 +20,8 @@ SG = "steins_gate"
 async def store(tmp_path, monkeypatch):
     monkeypatch.delenv("AMADEUS_DB_PATH", raising=False)
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 3)
-    monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 4)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 20)
+    monkeypatch.setattr(config, "HISTORY_KEEP_TOKENS", 12)
     reset_initialization_cache()
     registry.clear()
     await init_db()

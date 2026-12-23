@@ -151,7 +151,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
     monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
     patch_pipeline(monkeypatch, "execute_tool_call", AsyncMock(return_value=WEB))
-    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 1000)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 10**6)
     monkeypatch.setattr("app.services.memory_v11.jobs.enqueue_memory_job", AsyncMock())
     # On its own the refreshed recall fills the whole budget, so part of it has to give way.
     recalled = memory(BUDGET // 2 if kind == "refresh" else 600)

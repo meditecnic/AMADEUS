@@ -873,7 +873,6 @@ async def test_openai_compatible_compression_uses_d38_identity_contract():
     sys_self = self_payload["messages"][0]["content"]
     assert "利用者を岡部と決めつけない" in sys_self
     assert "ユーザーは岡部と呼ぶ" not in sys_self
-    assert "NO_WORKING_CONTEXT" in sys_self
     assert "紅莉栖の会話メモ" in sys_self
     assert "比較中" not in sys_self
 

@@ -263,6 +263,7 @@ CREATE TABLE IF NOT EXISTS memory_summaries (
     session_id TEXT NOT NULL,
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     summary TEXT NOT NULL,
+    through_message_id INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 -- Kept independently of conversation deletion so stale tasks cannot reuse an epoch.
@@ -1188,6 +1189,8 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             connection.execute("ALTER TABLE attachments ADD COLUMN delivered INTEGER")
         if kind == "history" and not _column_exists(connection, "attachments", "offered_to"):
             connection.execute("ALTER TABLE attachments ADD COLUMN offered_to TEXT")
+        if kind == "history" and not _column_exists(connection, "memory_summaries", "through_message_id"):
+            connection.execute("ALTER TABLE memory_summaries ADD COLUMN through_message_id INTEGER NOT NULL DEFAULT 0")
         if kind == "history" and not _column_exists(connection, "staged_replies", "image_ids"):
             connection.execute("ALTER TABLE staged_replies ADD COLUMN image_ids TEXT NOT NULL DEFAULT '[]'")
         if kind == "control":

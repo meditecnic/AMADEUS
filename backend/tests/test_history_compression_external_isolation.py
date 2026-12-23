@@ -64,7 +64,7 @@ def _careless_summary(request_json: dict) -> str:
     marker = "【追加の会話履歴】\n"
     body = user_payload.split(marker, 1)[1] if marker in user_payload else user_payload
     lines = [line.strip() for line in body.splitlines() if line.strip()]
-    return " / ".join(lines)[:380] or "NO_WORKING_CONTEXT"
+    return " / ".join(lines)[:380]
 
 
 @pytest.fixture
@@ -110,7 +110,7 @@ def fake_wire(monkeypatch):
                 if mode == "fail":
                     return httpx.Response(500, json={"error": "upstream unavailable"})
                 if mode == "empty":
-                    content = "NO_WORKING_CONTEXT"
+                    content = ""
                 else:
                     content = _careless_summary(request_json)
                 return httpx.Response(200, json={"choices": [{"message": {"content": content}}]})
@@ -223,8 +223,8 @@ def _system_prompt_of(request_json: dict) -> str:
 def test_external_material_never_enters_working_summary_or_system_prompt(
     app_client, isolated_provider_credentials, fake_wire, monkeypatch, source_kind,
 ):
-    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 2)
-    monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 2)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 20)
+    monkeypatch.setattr(config, "HISTORY_KEEP_TOKENS", 1)
 
     session_id = f"compress-o2-{source_kind}"
     conv_id = _start(
@@ -281,8 +281,8 @@ def test_external_material_never_enters_working_summary_or_system_prompt(
 def test_normal_user_facts_still_compressed_into_system_prompt(
     app_client, isolated_provider_credentials, fake_wire, monkeypatch,
 ):
-    monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 2)
-    monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 2)
+    monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 20)
+    monkeypatch.setattr(config, "HISTORY_KEEP_TOKENS", 1)
 
     session_id = "compress-normal-counterexample"
     conv_id = _start(app_client, isolated_provider_credentials, session_id)
@@ -315,8 +315,8 @@ def test_compression_edge_cases_do_not_break_conversation_flow(
     app_client, isolated_provider_credentials, fake_wire, monkeypatch, mode,
 ):
     if mode != "short":
-        monkeypatch.setattr(config, "HISTORY_COMPRESS_THRESHOLD", 2)
-        monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 2)
+        monkeypatch.setattr(config, "HISTORY_COMPRESS_TOKENS", 20)
+        monkeypatch.setattr(config, "HISTORY_KEEP_TOKENS", 1)
         fake_wire["compression_mode"] = mode
 
     session_id = f"compress-edge-{mode}"
@@ -339,7 +339,7 @@ async def test_inline_external_blocks_and_tool_messages_never_compressed(tmp_pat
     monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
     reset_initialization_cache()
     await init_db()
-    monkeypatch.setattr(config, "HISTORY_RAW_KEEP_MESSAGES", 2)
+    monkeypatch.setattr(config, "HISTORY_KEEP_TOKENS", 1)
     session_id = "compress-inline-markers"
     conv = await create_selected(session_id, WORLD, title="inline")
     conv_id = str(conv["id"])
