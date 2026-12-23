@@ -4,6 +4,7 @@ import type {
   ChatSessionRuntimeUpdated,
   Emotion,
   IdentityMode,
+  MemoryFailure,
   Worldline,
 } from '../../protocol.generated';
 import type { AttachmentRecord } from '../../workstation/composer/attachmentApi';
@@ -118,6 +119,7 @@ export interface Message {
   memoryRefs?: MemoryRefs;
   /** memory.recorded from this user line, merged by record id. In memory only. */
   memoryRecorded?: MemoryChange[];
+  memoryFailure?: MemoryFailure;
   /** Files or images attached to this user line. */
   attachments?: SentAttachment[];
   /** What she handed over with this reply (turn.completed, or the saved history): the sources of a lookup, … */
@@ -135,6 +137,7 @@ export interface HistoryMessageRow {
   id?: number;
   role: string;
   turn_id?: string | null;
+  memory_failure?: MemoryFailure;
   content: string;
   translation?: string | null;
   sheets?: Sheet[];

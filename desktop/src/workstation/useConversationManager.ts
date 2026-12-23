@@ -477,6 +477,7 @@ export function useConversationManager({
             ...(row.turn_id ? { turnId: row.turn_id } : {}),
             translation: row.role === 'assistant' ? row.translation || '' : undefined,
             ...(parsedEmotion ? { emotion: parsedEmotion } : {}),
+            ...(row.memory_failure ? { memoryFailure: row.memory_failure } : {}),
             ...(row.attachments?.length ? { attachments: row.attachments } : {}),
             ...(row.role === 'assistant' && row.sheets?.length ? { sheets: row.sheets } : {}),
             streaming: false,

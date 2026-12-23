@@ -95,7 +95,7 @@ export function attachRecorded<T extends Markable>(messages: T[], turnId: string
   if (target < 0) return messages;
   const merged = new Map((messages[target].memoryRecorded ?? []).map((c) => [c.id, c] as const));
   for (const change of changes) merged.set(change.id, change);
-  return messages.map((m, i) => (i === target ? { ...m, memoryRecorded: [...merged.values()] } : m));
+  return messages.map((m, i) => (i === target ? { ...m, memoryFailure: undefined, memoryRecorded: [...merged.values()] } : m));
 }
 
 /** Groups for the user-line marks: "记下了" counts creates, "更新了" counts refine + supersede. */

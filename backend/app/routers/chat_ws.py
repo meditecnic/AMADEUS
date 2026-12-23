@@ -93,7 +93,7 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
             eligible = (msg_epoch is None or msg_epoch == session.current_epoch) and _current_content(turn) and (
                 turn is None or not turn.hidden
             )
-            if (isinstance(payload, dict) and payload.get("type") == "memory.recorded"
+            if (isinstance(payload, dict) and payload.get("type") in ("memory.recorded", "memory.failed")
                     and payload.get("conversation_id") != session.conversation_id):
                 send_queue.task_done()
                 continue

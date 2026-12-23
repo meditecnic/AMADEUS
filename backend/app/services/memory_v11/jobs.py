@@ -443,7 +443,11 @@ async def _transition_owned(
         )
         row = await cur.fetchone()
         assert row is not None
-        return _row_to_job(row, worldline=worldline)
+        result = _row_to_job(row, worldline=worldline)
+        if result["state"] == "failed" and result["pipeline_version"] == PIPELINE_VERSION:
+            from app.services.memory_v11.events import publish_failure
+            await publish_failure(result)
+        return result
     except LeaseLostError:
         raise
     except Exception:
@@ -1222,13 +1226,7 @@ async def process_memory_job(
                 expected_truncate=expected_truncate,
             )
 
-        # S3F-2A: strict container/item/count validation BEFORE any receipt /
-        # source_evidence / reconciler work. A provider response that already
-        # succeeded but violated a deterministic local contract is not worth
-        # retrying with the same schema → permanent failed(validation_failed).
-        # Note: stable/unresolved selectors have already run before the provider
-        # under the one-call architecture; they are not re-run here, and the
-        # provider is never called a second time.
+        # Malformed model output needs a fresh, user-requested attempt.
         try:
             observations, operations = _validate_completion_collections(
                 completion_payload
@@ -1238,9 +1236,8 @@ async def process_memory_job(
                 job_id=job_id,
                 worldline=wl,
                 lease_owner=lease_owner,
-                state="failed_or_retry",
+                state="failed",
                 error_code=MemoryJobErrorCode.VALIDATION_FAILED.value,
-                permanent=True,
                 attempt_count=int(job["attempt_count"] or 0),
                 expected_truncate=expected_truncate,
             )

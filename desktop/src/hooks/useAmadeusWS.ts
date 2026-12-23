@@ -953,6 +953,18 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
           }
 
+          case 'memory.failed': {
+            const { failure, source_message_id: source, turn_id: turn } = msg;
+            if (msg.conversation_id !== activeConversationIdRef.current || !Number.isSafeInteger(source) || source < 1
+              || !turn || !failure?.job_id || typeof failure.retryable !== 'boolean'
+              || !['self', 'okabe'].includes(failure.identity_mode)) break;
+            setMessages((prev) => prev.map((message) => (
+              message.role === 'user' && message.turnId === turn && (message.dbId === undefined || message.dbId === source)
+                ? { ...message, memoryFailure: failure } : message
+            )));
+            break;
+          }
+
           case 'memory.recorded': {
             // Arrives seconds after turn.completed, so only the conversation is checked here;
             // a turn id that is no longer on screen finds no line and is dropped.

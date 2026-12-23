@@ -773,6 +773,15 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             f"Expected memory.referenced before turn.completed; got {[f['type'] for f in t2_frames]}"
         )
 
+        async def malformed_memory(**kwargs):
+            return {"observations": "invalid"}
+
+        monkeypatch.setattr(provider_runtime.deepseek_service, "complete_json", malformed_memory)
+        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "我也喜欢绿茶。"})
+        failure = _recv_until(ws, "/ws/chat", {"memory.failed"})[-1]
+        assert failure["failure"]["retryable"] is True
+        assert failure["source_message_id"] != recorded["source_message_id"]
+
     # Exact coverage gate measured at the ASGI outbound boundary.
     assert not validator.violations
     expected_chat = set(load_contract()["websockets"]["/ws/chat"]["server_to_client"])

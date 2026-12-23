@@ -66,6 +66,12 @@ export interface WsErrorFrame {
   recoverable?: boolean;
 }
 
+export interface MemoryFailure {
+  job_id: string;
+  identity_mode: IdentityMode;
+  retryable: boolean;
+}
+
 export interface SourceItem {
   title: string;
   site: string;
@@ -374,6 +380,14 @@ export interface ChatMemoryReferenced {
   items: MemoryReferencedItem[];
 }
 
+export interface ChatMemoryFailed {
+  type: 'memory.failed';
+  conversation_id: string;
+  source_message_id: number;
+  turn_id: string;
+  failure: MemoryFailure;
+}
+
 export interface ChatMemoryRecorded {
   type: 'memory.recorded';
   conversation_id: string;
@@ -413,6 +427,7 @@ export type ChatServerMessage =
   | ChatTurnHistorySaved
   | ChatTurnSheets
   | ChatMemoryReferenced
+  | ChatMemoryFailed
   | ChatMemoryRecorded
   | ChatConfigApplied
   | ChatStatus
