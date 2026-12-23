@@ -327,13 +327,13 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
         : reconnecting
           ? `> 连接中断，正在自动重连（${retryCount}）。`
           : linkLost
-            ? `> 自动重连 ${retryMax} 次都没有接通。请确认后端服务已启动，再重新连接。`
+            ? `> 自动重连 ${retryMax} 次都没有接通，请重新打开 AMADEUS。`
             : sessionConnecting
               ? '> 正在建立与 Amadeus 核心的连接，请稍候...'
               : status === 'CLOSED'
                 ? '> 会话连接已关闭，系统将尝试重新连接。'
                 : status === 'ERROR'
-                  ? '> 暂时无法连接，请检查后端服务与密钥。'
+                  ? '> 暂时无法连接，请重新打开 AMADEUS。'
                   : '> Amadeus 系统连接已建立。等待用户输入...';
 
   return (

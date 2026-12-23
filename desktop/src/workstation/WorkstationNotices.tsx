@@ -71,7 +71,7 @@ export function WorkstationNotices({
         key: 'link',
         node: (
           <div className={`ws2-link-state${linkLost || reconnectStopped ? ' is-lost' : ''}`} role="status">
-            <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
+            <span>{reconnectStopMessage ?? (linkLost ? '自动重连没有成功，请重新打开 AMADEUS。' : `连接中断，正在自动重连（${retryCount}）。`)}</span>
             {(linkLost || reconnectStopped) && (
               <span className="ws2-notice-ways"><button type="button" onClick={onReconnect}>重新连接</button></span>
             )}

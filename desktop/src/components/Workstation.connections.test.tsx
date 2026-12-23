@@ -400,7 +400,7 @@ describe('Workstation missing-key reconnection', () => {
     view.rerender(<Workstation worldline={worldline} onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     expect(screen.getByText('未连接 · 重连失败')).toBeInTheDocument();
     expect(view.container.querySelector('.ws2-online')).toHaveAttribute('data-status', 'ERROR');
-    expect(screen.getByText(populated ? '自动重连没有成功。' : '自动重连 5 次都没有接通。请确认后端服务已启动，再重新连接。')).toBeInTheDocument();
+    expect(screen.getByText(populated ? '自动重连没有成功，请重新打开 AMADEUS。' : '自动重连 5 次都没有接通，请重新打开 AMADEUS。')).toBeInTheDocument();
     if (!populated) expect(screen.getByRole('heading', { name: '暂时无法接通' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重新连接' }));
     expect(hoisted.reconnect).toHaveBeenCalled();
