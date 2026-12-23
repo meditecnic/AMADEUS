@@ -14,8 +14,9 @@ import {
 } from './fixtures';
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
-import { scenarios, selectScenario, type Scenario } from './scenarios';
+import { brokenReplies, scenarios, selectScenario, type Scenario } from './scenarios';
 import { createStage2Store, type Script } from './stage2';
+import type { ReplyEnding } from '../protocol.generated';
 import type { Sheet } from '../workstation/stage2/types';
 import { createVoiceInput, type VoiceInputOptions } from './voice';
 import { draftingGemini, draftingSeed } from './drafting-fixture';
@@ -31,6 +32,7 @@ type HistoryMessage = {
   translation?: string;
   attachments?: MockAttachment[];
   sheets?: Sheet[];
+  ending?: ReplyEnding;
 };
 type Conversation = {
   id: string; title: string; title_source: string; is_default: boolean; is_pinned: boolean;
@@ -53,6 +55,8 @@ type MockTurn = {
   script?: Script;
   /** When the sheets of the script are all drawn. */
   drawn?: boolean;
+  /** Her reply as far as it is said. */
+  reply?: HistoryMessage;
 };
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -619,6 +623,25 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       return true;
     }
 
+    /** The reply ends where it is, or was never begun, and is kept with the reason. */
+    function leaveUnfinished(turn: MockTurn, ending: ReplyEnding, sheets: Sheet[] = []) {
+      const { conversation } = turn;
+      if (turn.replacing) {
+        if (ending.reason !== 'stopped' && !turn.replacing.content) turn.replacing.ending = ending;
+        emit({ type: 'turn.cancelled', ...scope(turn), ...(ending.reason === 'stopped' ? { reason: 'stopped' } : { reason: 'failed', ending }) });
+      } else {
+        const row = { ...turn.reply!, ...withSheets(sheets), id: ++state(name, client).nextMessageId, ending };
+        conversation.messages.push(row);
+        conversation.last_active_at = new Date().toISOString();
+        if (row.content && ending.reason !== 'stopped' && !turn.hidden) {
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: 1, ending, ...withSheets(sheets) });
+        } else {
+          emit({ type: 'turn.history_saved', ...scope(turn), ending });
+        }
+      }
+      remove(turn);
+    }
+
     function start(turn: MockTurn) {
       turn.generation = generation;
       turn.hidden = worldline !== turn.worldline || conversationId !== turn.conversation.id;
@@ -629,7 +652,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       const boundAttachments = turn.attachmentIds?.length
         ? bindMockAttachments(clientState, turn.conversation.id, turn.attachmentIds, userId)
         : [];
-      const assistant: HistoryMessage = { turn_id: original ? original.turn_id : turn.id, role: 'assistant', content: '', translation: '' };
+      const assistant: HistoryMessage = turn.reply = { turn_id: original ? original.turn_id : turn.id, role: 'assistant', content: '', translation: '' };
       if (!original) turn.conversation.messages.push({
         id: userId,
         turn_id: turn.id,
@@ -672,7 +695,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
         });
       }
-      sentences.forEach((sentence, segmentId) => {
+      const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
+      (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
         elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
@@ -686,6 +710,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       const memory = mockMemoryForTurn(turn.content, turn.worldline);
       schedule(elapsed + scenario.dialogue.completionDelayMs, () => {
         if (!running()) return;
+        if (broken) { leaveUnfinished(turn, broken.ending); return; }
         assistant.id = ++clientState.nextMessageId;
         const sheets = lookup?.sheet ? [lookup.sheet as Sheet] : turn.script?.sheets ?? [];
         Object.assign(assistant, withSheets(sheets));
@@ -975,21 +1000,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           remove(pending);
           return;
         }
-        if (turn.replacing) {
-          emit({ type: 'turn.cancelled', ...scope(turn), reason: 'stopped' });
-          remove(turn);
-          return;
-        }
         const { stage2 } = state(name, client);
-        turn.conversation.messages.push({
-          ...withSheets(turn.script ? stage2.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)).filter((sheet) => sheet.kind === 'text') : []),
-          id: ++state(name, client).nextMessageId, turn_id: turn.id, role: 'assistant',
-          content: '[EMO:disappointed] この質問は途中で止まった。もう一度送って。',
-          translation: '这一问中断了，没有收到回复。请再发一次。',
-        });
-        turn.conversation.last_active_at = new Date().toISOString();
-        emit({ type: 'turn.history_saved', ...scope(turn) });
-        remove(turn);
+        const drawn = turn.script && !turn.replacing ? stage2.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)) : [];
+        leaveUnfinished(turn, { reason: 'stopped' }, drawn.filter((sheet) => sheet.kind === 'text'));
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);

@@ -479,6 +479,7 @@ export function useConversationManager({
             ...(parsedEmotion ? { emotion: parsedEmotion } : {}),
             ...(row.attachments?.length ? { attachments: row.attachments } : {}),
             ...(row.role === 'assistant' && row.sheets?.length ? { sheets: row.sheets } : {}),
+            ...(row.ending ? { ending: row.ending } : {}),
             streaming: false,
           };
         });

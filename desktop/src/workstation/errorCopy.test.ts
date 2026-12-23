@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createErrorText, openErrorText, runtimeErrorText, sessionErrorText, turnErrorText, type RuntimeErrorContext,
+  createErrorText, endingText, failedRetryText, openErrorText, runtimeErrorText, sessionErrorText, turnErrorText, type RuntimeErrorContext,
 } from './errorCopy';
 
 const ctx = (kind: RuntimeErrorContext['kind']): RuntimeErrorContext => ({
@@ -71,18 +71,30 @@ describe('errorCopy (B05: codes said in words)', () => {
     // The backend's own Chinese sentences already say what to do.
     expect(turnErrorText('所选模型当前不可用，请刷新模型列表或选择其他模型。')).toEqual({ text: '所选模型当前不可用，请刷新模型列表或选择其他模型。' });
     expect(turnErrorText('Web Search 当前不可用，本轮未生成答案。').detail).toBeUndefined();
-    // An upstream status says what it means and what to do.
-    for (const [status, words] of [[401, '密钥'], [403, '密钥'], [404, '换一个模型'], [429, '稍等'], [502, '再发一次'], [418, '测一下']] as const) {
-      const message = `Server error: deepseek request failed with status ${status}`;
-      const { text, detail } = turnErrorText(message);
-      expect(text, String(status)).toContain(words);
-      expect(text).not.toMatch(/\d{3}|Server error|deepseek/);
-      expect(detail).toBe(message);
-    }
     // Anything else technical gets the general sentence.
     for (const message of ['Server error', 'Unknown frame type: x', 'TTS debug error', 'Invalid API Key']) {
       expect(turnErrorText(message)).toEqual({ text: '这一轮没有完成，请再发一次。一直这样的话，到「系统 → 02 连接」测一下当前连接。', detail: message });
     }
+  });
+
+  it('says in one plain sentence why a reply is not whole or never came, and what to do', () => {
+    expect(endingText({ reason: 'stopped' }, true).text).toBe('没说完：你按了停止。');
+    expect(endingText({ reason: 'cut' }, true).text).toBe('没说完：服务商那边中途断了。');
+    expect(endingText({ reason: 'length' }, false).text).toContain('思考档');
+    for (const [reason, words] of [
+      ['balance', '充值'], ['key_rejected', '密钥'], ['too_long', '新开一段'], ['refused', '换个说法'],
+      ['no_images', '能看图的模型'], ['rate_limited', '等一会儿'],
+    ] as const) {
+      const { text, detail } = endingText({ reason, detail: 'Upstream words' }, false);
+      expect(text).toMatch(/^没有回复：[^。]+。$/);
+      expect(text).toContain(words);
+      expect(text).not.toContain('Upstream words');
+      expect(detail).toContain('Upstream words');
+    }
+    // What nobody here recognises is quoted, and a sentence of the app's own about a file stands as it is.
+    expect(endingText({ reason: 'provider_error', detail: 'temperature must be 1' }, false).text).toContain('「temperature must be 1」');
+    expect(endingText({ reason: 'attachment', detail: '这份 PDF 超过 50 页。' }, false).text).toBe('没有回复：这份 PDF 超过 50 页。');
+    expect(failedRetryText({ reason: 'balance' })).toContain('原来的回复还在');
   });
 
   it('redacts provider API keys if an unexpected backend error message ever includes one', () => {

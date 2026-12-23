@@ -21,6 +21,9 @@ test.describe('chat', () => {
     await expect(page.getByRole('button', { name: '发送' })).toBeVisible();
     // The draft became a session of its own.
     await expect(app.session('新会话')).toBeVisible();
+    // What she had said stays, and the end of it says that you stopped it.
+    await expect(stopped).toContainText('连接很稳定。');
+    await expect(stopped.getByRole('note')).toHaveText('没说完：你按了停止。');
 
     // The next line is answered only after the stopped reply would have gone on: had Stop not ended it, its
     // remaining sentences would arrive first, in the reply above.
@@ -33,6 +36,42 @@ test.describe('chat', () => {
     await expect(page.getByRole('button', { name: '发送' })).toBeVisible();
     await expect(app.composer()).toHaveValue('');
   });
+
+  test('streaming: a reply cut off at the length limit says so, still does after a restart, and goes on when asked', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.send('讲得长一点 [MOCK_LIMIT]');
+    const cut = page.getByRole('article').filter({ hasText: '没说完：到了单次回复的长度上限。' });
+    await expect(cut).toContainText('连接很稳定。');
+
+    await app.enter('streaming');
+    await app.session('新会话').click();
+    await expect(cut).toContainText('连接很稳定。');
+    await cut.getByRole('button', { name: '接着说' }).click();
+    await expect(app.line('接着说')).toBeVisible();
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText(REPLY_ZH);
+    await expect(cut).toHaveCount(1);
+    await expect(page.getByRole('button', { name: '接着说' })).toHaveCount(0);
+  });
+
+  test('streaming: a question without a reply keeps the reason and the ways out when you leave and come back', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.send('在吗 [MOCK_BALANCE]');
+    const reason = page.getByRole('note').filter({ hasText: '没有回复：服务商账户余额不足' });
+    await expect(reason).toBeVisible();
+    await expect(page.getByText('KURISU', { exact: true })).toHaveCount(0);
+
+    await app.session('实验记录').click();
+    await expect(reason).toHaveCount(0);
+    await app.session('新会话').click();
+    await expect(reason).toBeVisible();
+    await page.getByRole('button', { name: '再试一次' }).click();
+    await expect(page.getByText('正在重新生成…', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: '再试一次' })).toBeVisible();
+    await expect(reason).toHaveCount(1);
+    await page.getByRole('button', { name: '打开连接' }).click();
+    await expect(page.getByRole('navigation', { name: '系统菜单' })).toBeVisible();
+  });
+
   test('slice: the thinking pause shows before a four-sentence reply', async ({ page, app }) => {
     await app.enter('slice');
     await app.send('继续');
