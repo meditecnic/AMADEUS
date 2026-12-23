@@ -2221,9 +2221,12 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: '先保留，' } });
     const voice = await startSpeaking();
-    act(() => voice.emit({ type: 'stt.partial', content: '请查一下天汽预报。' }));
+    act(() => voice.emit({ type: 'stt.partial', content: '聊聊嵌入式电。' }));
+    expect(screen.getByText('聊聊嵌入式')).toBeInTheDocument();
+    act(() => voice.emit({ type: 'stt.partial', content: '请查一下天汽预报。还有' }));
     expect(screen.getByText('请查一下天汽预报。')).toBeInTheDocument();
-    act(() => voice.emit({ type: 'stt.partial', content: '请查一下天气预报。' }));
+    act(() => voice.emit({ type: 'stt.partial', content: '请查一下天气预报。还有' }));
+    expect(screen.getByText('请查一下天气预报。')).toBeInTheDocument();
     expect(screen.queryByText('请查一下天汽预报。')).toBeNull();
     await finishSpeaking(voice, '查明天的天气。');
     expect(input.value).toBe('先保留，查明天的天气。');
