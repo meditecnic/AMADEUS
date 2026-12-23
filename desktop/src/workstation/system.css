@@ -807,7 +807,6 @@
 .ws2 input.ws2-num:focus-visible { outline: none; border-bottom-color: var(--ws-accent); color: var(--ws-ink); }
 .ws2 .ws2-num::selection { background: rgba(var(--ws-accent-rgb), .32); color: var(--ws-ink); }
 .ws2 .ws2-num:disabled { color: var(--ws-ink-3); cursor: default; }
-.ws2 .ws2-scope .ws2-num { font-size: 11px; color: var(--ws-ink-2); }
 
 /* ---------- 02 connections (ConnectionsPanel.tsx) ---------- */
 /* Connected services as ruled rows that open in place; the services to add as one-line entries; small windows

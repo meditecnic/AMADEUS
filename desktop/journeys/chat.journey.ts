@@ -180,4 +180,23 @@ test.describe('chat', () => {
     await expect(page.getByRole('alert')).toHaveText(/实验通道暂时不可用，请稍后重试。/);
     await expect(app.composer()).toBeEnabled();
   });
+
+  test('her voice line: a drag sets the volume, a click mutes, and reaching for it again lets her speak', async ({ page, app }) => {
+    await app.enter('streaming');
+    const line = page.getByRole('slider', { name: '角色语音音量' });
+    const box = (await line.boundingBox())!;
+    const at = (share: number) => [box.x + box.width * share, box.y + box.height / 2] as const;
+    const drag = async (from: number, to: number) => {
+      await page.mouse.move(...at(from));
+      await page.mouse.down();
+      await page.mouse.move(...at(to), { steps: 5 });
+      await page.mouse.up();
+    };
+    await drag(0.9, 0.4);
+    await expect(line).toHaveAttribute('aria-valuetext', '40%');
+    await page.mouse.click(...at(0.8));
+    await expect(line).toHaveAttribute('aria-valuetext', '静音（40%）');
+    await drag(0.4, 0.7);
+    await expect(line).toHaveAttribute('aria-valuetext', '70%');
+  });
 });

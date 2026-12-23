@@ -128,25 +128,19 @@ export function StageColumn({
           isSpeaking={speaking}
           glitchState={glitchState}
         />
-        {/* The sheet's title block, in the frame's lower-right corner as on a drawing: whom the figure is of, how she
-            is now, and her voice. */}
+        {/* Her caption in the frame's lower-right corner: her name, how she is now, and the line that is her voice. */}
         <div className="ws2-plate" data-presence={presence}>
-          <div className="ws2-plate-name" aria-hidden="true"><span lang="ja">牧瀬紅莉栖</span><i>Amadeus</i></div>
-          <div className="ws2-plate-row">
-            <span className="ws2-plate-key" aria-hidden="true">STATE</span>
-            <PresenceIndicator state={presence} />
-          </div>
-          <div className="ws2-plate-row is-voice">
-            <span className="ws2-plate-key" aria-hidden="true">VOICE</span>
-            <VoiceScope
-              volume={voiceVolume}
-              muted={voiceMuted}
-              speaking={speaking}
-              onVolume={onVoiceVolume}
-              onToggleMute={onToggleMute}
-              onStop={onScopeStop}
-            />
-          </div>
+          <div className="ws2-plate-name" aria-hidden="true" lang="ja">牧瀬紅莉栖</div>
+          <PresenceIndicator state={presence} />
+          <VoiceScope
+            state={presence}
+            volume={voiceVolume}
+            muted={voiceMuted}
+            speaking={speaking}
+            onVolume={onVoiceVolume}
+            onToggleMute={onToggleMute}
+            onStop={onScopeStop}
+          />
           {!packInstalled && (
             <button
               type="button"
