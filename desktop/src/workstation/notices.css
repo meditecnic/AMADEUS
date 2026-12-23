@@ -88,11 +88,8 @@
 .ws2[data-wl='beta'] .avatar-stage .avatar-sprite-wrapper { --ws-portrait-light: url(#ws2-rim-beta); }
 .ws2.menu-open .avatar-stage .avatar-sprite-wrapper { filter: var(--ws-portrait-light) drop-shadow(-18px -10px 0 var(--ws-slab)) brightness(.7) saturate(.85); }
 .ws2-rim-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
-/* the stage preview stands where the title block was */
-.ws2-plate { transition: opacity .2s ease; }
-.ws2.menu-open .ws2-plate { opacity: 0; pointer-events: none; }
 
-/* The system page (its index, rows, controls, the worldline instrument, the stage preview and the embedded
+/* The system page (its index, rows, controls, the worldline instrument and the embedded
    forms) is set in system.css. */
 
 

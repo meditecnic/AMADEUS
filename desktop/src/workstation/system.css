@@ -322,38 +322,6 @@
 .ws2 .ws2-m-btn.armed { --edge: var(--tgt); color: var(--tgt) !important; background-color: color-mix(in srgb, var(--tgt) 10%, transparent) !important; }
 .ws2 .ws2-m-btn.armed:is(:hover, :focus-visible):not(:disabled) { --edge: var(--tgt); background-color: color-mix(in srgb, var(--tgt) 17%, transparent) !important; }
 
-/* ---------- her, while the page is open ---------- */
-
-/* The name card gives way to this one in the same place, drawn the same way (no box): who and how she is, over a
-   fading hairline, and the line she is saying. */
-.ws2-stage-preview {
-  position: absolute; right: calc(var(--fr-side) + 22px); bottom: calc(var(--fr-foot) + 16px); z-index: 4; width: 272px;
-  animation: ws2-body-in .22s ease-out .1s both;
-}
-.ws2-stage-preview::before {
-  content: ''; position: absolute; inset: -30px -26px -18px -48px; z-index: -1; pointer-events: none;
-  background: radial-gradient(ellipse 72% 78% at 62% 62%, color-mix(in srgb, var(--ws-bg) 88%, transparent) 30%, transparent 100%);
-}
-.ws2-stage-preview .head { position: relative; display: flex; align-items: baseline; gap: 10px; padding: 0 2px 8px; }
-.ws2-stage-preview .head::after {
-  content: ''; position: absolute; left: -26px; right: 0; bottom: 0; height: 1px;
-  background: linear-gradient(90deg, transparent, var(--ws-rule) 30%, var(--ws-line-2) 100%);
-}
-.ws2-stage-preview .who { font-family: var(--ws-serif); font-weight: 500; font-size: 13px; letter-spacing: .3em; color: var(--ws-ink); }
-.ws2-stage-preview .state { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-2); }
-.ws2-stage-preview .state i { width: 5px; height: 5px; border-radius: 50%; background: var(--ws-ink-2); }
-.ws2-stage-preview p {
-  margin: 0; padding: 9px 2px 4px; font-family: var(--ws-read); font-size: 13px; line-height: 1.7; color: var(--ws-ink);
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-}
-.ws2-stage-preview button {
-  --edge: var(--ws-line-2);
-  height: 24px; margin: 6px 2px 0; padding: 0 10px 0 12px; border: 0; border-radius: 0; font-size: 11.5px; letter-spacing: .1em; color: var(--ws-ink-2);
-  box-shadow: inset 0 0 0 1px var(--edge); clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
-  background: linear-gradient(135deg, transparent 42.8%, var(--edge) 42.8% 52.8%, transparent 52.8%) 0 0 / 7px 7px no-repeat;
-}
-.ws2-stage-preview button:is(:hover, :focus-visible) { --edge: var(--ws-ink-3); color: var(--ws-ink); background-color: rgba(255, 255, 255, .05); outline: none; }
-
 /* ---------- the embedded forms (SettingsModal's fields, set as rows) ---------- */
 
 .ws2 .settings-embedded { font-family: var(--ws-sans); color: var(--ws-ink); }

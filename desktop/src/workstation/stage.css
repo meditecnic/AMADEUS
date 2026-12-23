@@ -72,6 +72,12 @@
 .ws2 .is-elsewhere button { display: flex; max-width: 100%; padding: 0 0 2px; border: 0; border-bottom: 1px solid var(--ws-line-2); background: none; color: var(--ws-ink); font: inherit; letter-spacing: inherit; cursor: pointer; transition: border-color .15s; }
 .ws2 .is-elsewhere button:is(:hover, :focus-visible) { border-color: var(--ws-accent); outline: none; }
 .is-elsewhere button span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* A system page covers the conversation: what she is saying in it stands over her name. */
+.ws2-plate-says {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); margin: 0; font-family: var(--ws-read); font-size: 13px; line-height: 1.7; color: var(--ws-ink);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; animation: ws2-presence-in var(--dur-base) var(--ease-main) backwards;
+}
+.ws2-plate:has(.ws2-plate-says)::before { top: -110px; }
 .ws2-presence-label { animation: ws2-presence-in var(--dur-base) var(--ease-main) backwards; }
 @keyframes ws2-presence-in { from { opacity: .35; } }
 

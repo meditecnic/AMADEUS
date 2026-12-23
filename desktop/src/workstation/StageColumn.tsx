@@ -1,16 +1,10 @@
 import type { ComponentProps } from 'react';
 import AvatarViewer from '../components/AvatarViewer';
-import { PRESENCE_LABELS, PresenceIndicator, type Elsewhere, type PresenceState } from './PresenceIndicator';
+import { PresenceIndicator, type Elsewhere, type PresenceState } from './PresenceIndicator';
 import { Stamp } from './Stamp';
 import { VoiceScope } from './VoiceScope';
 
 type AvatarProps = ComponentProps<typeof AvatarViewer>;
-
-export interface StagePreview {
-  text: string;
-  thinking: boolean;
-  voicing: boolean;
-}
 
 export function StageColumn({
   presence,
@@ -27,8 +21,7 @@ export function StageColumn({
   onScopeStop,
   packInstalled,
   onInstallPack,
-  preview,
-  onStopLine,
+  saying,
 }: {
   presence: PresenceState;
   elsewhere?: Elsewhere | null;
@@ -44,8 +37,8 @@ export function StageColumn({
   onScopeStop: () => void;
   packInstalled: boolean;
   onInstallPack: () => void;
-  preview: StagePreview | null;
-  onStopLine: () => void;
+  /** What she is saying in the open conversation, while a page covers it. */
+  saying: string;
 }) {
   return (
       <section className={`ws2-stage presence-${presence}`} inert={inert || undefined}>
@@ -134,12 +127,13 @@ export function StageColumn({
         <div className="ws2-plate" data-presence={presence}>
           <div className="ws2-plate-name" aria-hidden="true" lang="ja">牧瀬紅莉栖</div>
           <PresenceIndicator state={presence} elsewhere={elsewhere} />
+          {saying && !elsewhere && <p className="ws2-plate-says">{saying}</p>}
           <VoiceScope
             state={presence}
             volume={voiceVolume}
             muted={voiceMuted}
             speaking={speaking}
-            stoppable={speaking || Boolean(elsewhere)}
+            stoppable={speaking || Boolean(elsewhere) || (Boolean(saying) && presence === 'voicing')}
             onVolume={onVoiceVolume}
             onToggleMute={onToggleMute}
             onStop={onScopeStop}
@@ -154,15 +148,6 @@ export function StageColumn({
             </button>
           )}
         </div>
-        {preview && (
-          <div className="ws2-stage-preview">
-            <div className="head"><span className="who">KURISU</span><span className="state"><i aria-hidden="true" />{PRESENCE_LABELS[presence]}</span></div>
-            <p>{preview.thinking ? '……' : preview.text || '……'}</p>
-            {preview.voicing && (
-              <button type="button" onClick={onStopLine}>■ 停止本句</button>
-            )}
-          </div>
-        )}
       </section>
   );
 }

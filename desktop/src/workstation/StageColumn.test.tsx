@@ -32,8 +32,7 @@ const stage = (overrides: Partial<ComponentProps<typeof StageColumn>> = {}) => {
     onScopeStop: vi.fn(),
     packInstalled: true,
     onInstallPack: vi.fn(),
-    preview: null,
-    onStopLine: vi.fn(),
+    saying: '',
     ...overrides,
   };
   render(<StageColumn {...props} />);
@@ -50,18 +49,17 @@ describe('StageColumn', () => {
     expect(screen.queryByRole('button', { name: '装素材包' })).toBeNull();
   });
 
-  it('shows her latest line beside the open menu, with a stop button while she voices it', () => {
-    const props = stage({ preview: { text: '你好。', thinking: false, voicing: true } });
+  it('says over her name what she is saying while a page covers the conversation, with the stop beside it', () => {
+    const props = stage({ presence: 'speaking', speaking: true, saying: '你好。' });
     expect(screen.getByText('你好。')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '■ 停止本句' }));
-    expect(props.onStopLine).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: '停止本句' }));
+    expect(props.onScopeStop).toHaveBeenCalledTimes(1);
   });
 
-  it('reads thinking or an empty line as an ellipsis and hides the stop button when she is quiet', () => {
-    stage({ presence: 'thinking', preview: { text: '你好。', thinking: true, voicing: false } });
-    expect(screen.getByText('……')).toBeInTheDocument();
+  it('gives the place over her name to where she is speaking, when that is another conversation', () => {
+    stage({ presence: 'speaking', speaking: true, saying: '你好。', elsewhere: { title: '实验记录', onGo: vi.fn() } });
+    expect(screen.getByRole('button', { name: '在「实验记录」里说话' })).toBeInTheDocument();
     expect(screen.queryByText('你好。')).toBeNull();
-    expect(screen.queryByRole('button', { name: '■ 停止本句' })).toBeNull();
   });
 
   it('stamps the sheet only when the link is down', () => {
