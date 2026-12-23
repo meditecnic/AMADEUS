@@ -8,6 +8,42 @@ def _session(prefix: str) -> str:
     return f"{prefix}-{uuid4()}"
 
 
+def test_new_button_reuses_only_an_idle_empty_conversation(app_client):
+    import asyncio
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.models import save_message
+    from app.services.conversation_slots import registry
+
+    sid = _session("reuse")
+
+    def create(**options):
+        response = app_client.post("/api/conversations", json={"session_id": sid, "reuse_empty": True, **options})
+        assert response.status_code == 201
+        return response.json()["id"]
+
+    with ThreadPoolExecutor(3) as pool:
+        ids = list(pool.map(lambda _: create(), range(3)))
+    assert len(set(ids)) == 1
+    first = ids[0]
+    assert create(worldline="beta") != first
+    assert create(identity_mode="self") != first
+    assert create(provider_id="openai", model_id="gpt-5.6-luna") != first
+    assert create(title="New Conversation") != first
+    assert create() == first
+    asyncio.run(save_message(sid, "user", "已经聊过", conversation_id=first))
+    empty = create()
+    assert empty != first
+    slot = registry.slot("steins_gate", sid, empty)
+    slot.seals.add("erasure:forget:test")
+    try:
+        another = create()
+        assert another != empty
+        assert create(reuse_empty=False) != another
+    finally:
+        slot.seals.discard("erasure:forget:test")
+
+
 def test_conversation_crud_search_pin_and_model_selection(app_client):
     session_id = _session("conversation-crud")
     created = app_client.post(
