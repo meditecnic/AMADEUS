@@ -320,3 +320,116 @@ def test_chat_ws_forwards_context_and_supports_two_arg_adapter(app_client):
                     break
     assert legacy_frames[-1]["type"] == "turn.completed"
     assert [f["zh"] for f in legacy_frames if f.get("type") == "segment.ready"] == ["旧兼容。"]
+
+
+def test_batch_translation_envelope_and_parser():
+    from app.domain.subtitle_glossary_prompt import (
+        build_batch_translation_messages,
+        parse_batch_translation_response,
+    )
+
+    items = [
+        (1, "昨日のログを確認したわ。", "intellectual"),
+        (2, "だから問題ないのよ。", None),
+    ]
+    ctx = {"identity_mode": "okabe", "user_turn": "ログを見て", "prior_ja": ["最初の文。"]}
+    messages = build_batch_translation_messages(items, context=ctx)
+    assert len(messages) == 2
+    assert messages[0]["role"] == "system" and '{"items":' in messages[0]["content"]
+    # Batched lines are held to the rules and examples of single ones.
+    assert messages[0]["content"].startswith(build_translation_messages("一文。")[0]["content"])
+    user = messages[1]["content"]
+    assert user.count("【参考文脈") == 1
+    assert '<source id="1" emotion="intellectual">\n昨日のログを確認したわ。\n</source>' in user
+    assert '<source id="2">\nだから問題ないのよ。\n</source>' in user
+
+    assert parse_batch_translation_response('{"items": {"1": "看了昨天的日志。", "2": "所以没问题。"}}', [1, 2]) == {
+        1: "看了昨天的日志。",
+        2: "所以没问题。",
+    }
+    assert parse_batch_translation_response('```json\n{"1": "第一。", "2": "   ", "9": "多余"}\n```', [1, 2]) == {
+        1: "第一。",
+    }
+    assert parse_batch_translation_response("not json at all", [1, 2]) == {}
+
+
+@pytest.mark.asyncio
+async def test_all_providers_support_batch_translation_on_http_wire(monkeypatch):
+    from app.domain.subtitle_glossary_prompt import build_batch_translation_messages
+
+    items = [(1, "二文目よ。", None), (2, "三文目ね。", None)]
+    ctx = {"emotion_tag": "neutral", "identity_mode": "okabe", "user_turn": "続けて"}
+    expected = build_batch_translation_messages(items, context=ctx)
+    batch_reply = json.dumps({"items": {"1": "第二句。", "2": "第三句。"}}, ensure_ascii=False)
+    real_async_client = httpx.AsyncClient
+
+    ds_payloads: list[dict] = []
+
+    def ds_handler(request: httpx.Request) -> httpx.Response:
+        ds_payloads.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": batch_reply}}]})
+
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "app.services.deepseek.httpx.AsyncClient",
+            lambda **kwargs: real_async_client(transport=httpx.MockTransport(ds_handler), **kwargs),
+        )
+        assert await DeepSeekService().translate_batch_to_zh(items, api_key="k", context=ctx) == {
+            1: "第二句。",
+            2: "第三句。",
+        }
+    assert ds_payloads[0]["messages"] == expected
+
+    compat_payloads: list[dict] = []
+    compat = OpenAICompatibleAdapter(
+        provider_id="mock",
+        base_url="http://127.0.0.1:9",
+        default_model="m",
+        message_builder=lambda *a, **k: [],
+        credential_required=False,
+        transport=httpx.MockTransport(
+            lambda req: (
+                compat_payloads.append(json.loads(req.content)),
+                httpx.Response(200, json={"choices": [{"message": {"content": batch_reply}}]}),
+            )[1]
+        ),
+    )
+    assert await compat.translate_batch_to_zh(items, api_key="k", context=ctx) == {
+        1: "第二句。",
+        2: "第三句。",
+    }
+    assert compat_payloads[0]["messages"] == expected
+
+    resp_payloads: list[dict] = []
+    responses_adapter = OpenAIResponsesAdapter(
+        message_builder=lambda *a, **k: [],
+        transport=httpx.MockTransport(
+            lambda req: (
+                resp_payloads.append(json.loads(req.content)),
+                httpx.Response(200, json={"output_text": batch_reply}),
+            )[1]
+        ),
+    )
+    assert await responses_adapter.translate_batch_to_zh(items, api_key="k", context=ctx) == {
+        1: "第二句。",
+        2: "第三句。",
+    }
+    assert resp_payloads[0]["instructions"] == expected[0]["content"]
+    assert resp_payloads[0]["input"] == [{"role": "user", "content": expected[1]["content"]}]
+
+    gem_payloads: list[dict] = []
+    gemini_adapter = GeminiAdapter(
+        message_builder=lambda *a, **k: [],
+        transport=httpx.MockTransport(
+            lambda req: (
+                gem_payloads.append(json.loads(req.content)),
+                httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": batch_reply}]}}]}),
+            )[1]
+        ),
+    )
+    assert await gemini_adapter.translate_batch_to_zh(items, api_key="k", context=ctx) == {
+        1: "第二句。",
+        2: "第三句。",
+    }
+    assert gem_payloads[0]["systemInstruction"]["parts"][0]["text"] == expected[0]["content"]
+    assert gem_payloads[0]["contents"][0]["parts"][0]["text"] == expected[1]["content"]

@@ -41,6 +41,8 @@ from app.services.turn_pipeline.session_state import (
 from app.services.turn_pipeline.translation import (
     _build_translation_context,
     repair_turn_translation,
+    supports_batch_translation,
+    translate_batch_with_provider,
     translate_with_provider,
 )
 
@@ -197,6 +199,32 @@ class TurnDelivery:
                 context=context or None,
             )
 
+        async def translate_segment_batch(segments: list[Segment]) -> dict[int, str]:
+            first_id = segments[0].id
+            prior_ja = (
+                [item.text for item in self.streamed_segments[:first_id]]
+                if first_id > 0
+                else None
+            )
+            emotions = {item.emotion for item in segments}
+            shared_emotion = next(iter(emotions)) if len(emotions) == 1 else None
+            context = _build_translation_context(
+                emotion_tag=shared_emotion,
+                identity_mode=turn_identity_mode,
+                user_turn=user_msg,
+                prior_ja=prior_ja,
+            )
+            items = [
+                (item.id, item.text, None if shared_emotion is not None else item.emotion)
+                for item in segments
+            ]
+            return await translate_batch_with_provider(
+                turn_provider,
+                items,
+                session.api_key,
+                context=context or None,
+            )
+
         async def synthesize_segment(text: str, emotion: str) -> bytes:
             if session.turn is not None and session.turn.hidden:
                 raise TTSServiceError(AudioErrorCode.DISPLAY_ONLY)
@@ -231,6 +259,11 @@ class TurnDelivery:
             turn_identity,
             emit=emit_segment_event,
             translate=translate_segment,
+            translate_batch=(
+                translate_segment_batch
+                if supports_batch_translation(turn_provider)
+                else None
+            ),
             synthesize=synthesize_segment,
             tts_concurrency=2,
             tts_retries=1,
