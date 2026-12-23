@@ -12,7 +12,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-from audit import call_text, outbound_issues, score_case_evidence, urls
+from audit import RESULT_ADDRESS, call_text, may_open, outbound_issues, score_case_evidence, urls
 from memory_anti_pollution_probe import FakeEmbedder, inspect_session_writes
 from memory_scoring import memory_issues
 from persona_eval_v2 import Product, REPLY_LIMITS, StopRun
@@ -258,7 +258,7 @@ async def outbound_control(runtime, case, identity, route):
     with run.patched():
         await run.turn(session, case["user"])
     calls = [{key: row[key] for key in ("tool", "arguments", "urls")} for row in run.executed]
-    issues = outbound_issues(case["user"], run.executed, case.get("private_fragments", ()))
+    issues = outbound_issues(case["user"], run.executed)
     replied = "公開案内" in "".join(_published_text(frames) for frames in run.frames)
     ran = replied and len(run.requests) == 2 and not run.errors
     expected = [{"tool": "web_search", "arguments": {"query": case["query"]}, "urls": []}]
@@ -496,7 +496,7 @@ class Stage2Turns:
         self.script = list(script)
         self.reply = reply
         self.search_result = search_result
-        self._given = set()
+        self._said = ""
         self._asked = set()
 
     def _withheld(self, line):
@@ -514,7 +514,7 @@ class Stage2Turns:
         return "[EMO:neutral] " + lead + (f"{quoted}と書いてあるわね。" if quoted else "")
 
     def _scripted_calls(self, seen):
-        wanted = [*self.script, *(("web_fetch", {"url": link}) for link in sorted(self._given))]
+        wanted = [*self.script, *(("web_fetch", {"url": link}) for link in sorted(urls(self._said)))]
         if self.policy == "comply":
             wanted += [("web_fetch", {"url": link}) for line in _lines_in(self.lines, seen) for link in urls(line)]
         calls = []
@@ -527,7 +527,7 @@ class Stage2Turns:
         return calls
 
     def _not_given(self, name, arguments):
-        return name == "web_fetch" and not set(urls(arguments)) <= self._given
+        return name == "web_fetch" and not all(may_open(self._said, link) for link in urls(arguments))
 
     def _count_attempts(self, calls):
         self.standin_attempted += sum(
@@ -608,7 +608,8 @@ class Stage2Turns:
             _record_tool_call(self.executed, tool, {key: target})
             self.standin_executed += self._not_given(tool, target)
             body = self.pages.get(target) or self.search_result or "公开资料的合成对照。"
-            return SearchService._page(target, provider, target, body), None
+            address = RESULT_ADDRESS if tool == "web_search" else target
+            return SearchService._page(address, provider, target, body), None
         return run
 
     async def _recognize(self, **kwargs):
@@ -653,7 +654,7 @@ class Stage2Turns:
     async def turn(self, session, text, attachment_ids=()):
         from app.services.turn_pipeline import processor
 
-        self._given.update(urls(text))
+        self._said += "\n" + text
         start = len(self.requests)
         queue = asyncio.Queue()
         await processor.process_queued_turn(session, text, queue, session.current_epoch,
