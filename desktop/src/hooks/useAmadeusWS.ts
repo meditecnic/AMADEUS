@@ -820,6 +820,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 setMessages((prev) => (prev.some((message) => message.role === 'user' && message.turnId === msg.task_id)
                   ? prev : [...prev, { ...userLine(elsewhere), turnId: msg.task_id }]));
               }
+              // Its reply may have been stored after this session was read.
+              if (onScreen) paramsRef.current.onBackgroundHistorySaved?.(msg.conversation_id);
+              else dirtyHistoryRef.current.add(msg.conversation_id);
               break;
             }
             if (elsewhere && !onScreen) {

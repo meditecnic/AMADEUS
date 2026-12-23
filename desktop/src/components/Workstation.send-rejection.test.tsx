@@ -436,6 +436,36 @@ describe('preserve draft and attachments on send rejection or pre-acceptance dis
     }
   });
 
+  it('shows the reply that was only stored after the reconnected session had been read', async () => {
+    await mountInConversation();
+    fireEvent.change(input(), { target: { value: '断线前问的' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
+    await flush(50);
+    await act(async () => { latest().drop(1006); });
+    await flush(1100);
+    await act(async () => { latest().open(); });
+    await flush(50);
+    const again = FakeWebSocket.instances.flatMap((ws) => ws.sent).filter((frame) => frame.type === 'chat.send').at(-1)!;
+
+    const answered = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (req, init) => (String(req).includes('/messages?')
+      ? json([
+        { id: 1, role: 'user', content: '断线前问的', turn_id: again.send_id },
+        { id: 2, role: 'assistant', content: '[EMO:neutral] 届いてるわ。', turn_id: again.send_id },
+      ])
+      : answered(req, init)));
+    await act(async () => {
+      latest().emit({
+        type: 'turn.accepted', task_id: again.send_id, queued: false, repeated: true,
+        conversation_id: 'conv-a', worldline: 'steins_gate',
+      });
+    });
+    await flush(100);
+
+    expect(transcriptText()).toContain('届いてるわ。');
+    expect(transcriptText().split('断线前问的')).toHaveLength(2);
+  });
+
   it('does NOT restore draft or attachments after turn.accepted on subsequent disconnect or turn error', async () => {
     await mountInConversation();
     const img = new File([new Uint8Array([137, 80, 78, 71])], 'accepted.png', { type: 'image/png' });
