@@ -223,11 +223,16 @@ test.describe('system pages', () => {
     await expect(page.getByRole('button', { name: '免费额度用完后用 DeepSeek 搜索（按次计费）' })).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByRole('button', { name: '免费额度用完后用模型自带搜索（按次计费）' })).toHaveCount(0);
   });
-  test('an explicit lookup: without a search key the reply says so; with one it footnotes its sources, links only http(s)', async ({ page, app }) => {
+  test('an explicit lookup: without a source the reply offers one to turn on; with a key it footnotes its sources, links only http(s)', async ({ page, app }) => {
     await app.enter('streaming');
     await app.send('帮我搜一下今天的新闻');
     const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
-    await expect(reply.getByRole('note')).toHaveText('这次没能联网：免费的搜索服务用不了。可以在「02 连接 · 联网搜索」里打开 DeepSeek 搜索（按次计费）。');
+    await expect(reply.getByRole('note')).toContainText('这次没能联网：没有能用的搜索服务。');
+    await expect(reply.getByRole('button', { name: '开启 DeepSeek 搜索' })).toBeVisible();
+    await reply.getByRole('button', { name: '开启 Tavily 免密钥搜索' }).click();
+    await expect(reply.getByRole('note')).toHaveText('已经开启，再问她一次就会去查。');
+    await app.send('那再搜一下');
+    await expect(page.getByRole('button', { name: /^查了 2 个来源.*经 Tavily/ })).toBeVisible();
 
     await app.openSystemPage(/^连接/);
     const pool = page.getByRole('list', { name: '搜索服务（按顺序使用）' });

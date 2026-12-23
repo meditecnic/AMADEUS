@@ -43,3 +43,4 @@
 
 .ws2 .ws2-lookup-miss { margin: 8px 0 2px; padding-left: 8px; border-left: 1px solid var(--ws-line-2); }
 .ws2 .ws2-lookup-miss p { margin: 0; font-size: 11.5px; line-height: 1.55; letter-spacing: .04em; color: var(--ws-ink-3); }
+.ws2 .ws2-lookup-miss p + p { margin-top: 4px; }

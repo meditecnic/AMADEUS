@@ -111,6 +111,17 @@ describe('search pool', () => {
     await waitFor(() => expect(keyless).toHaveAttribute('aria-pressed', 'true'));
   });
 
+  it('does not say it is on while nothing can take a lookup, and does once a source is turned on', async () => {
+    const services = Object.fromEntries(Object.entries(seed().services).map(([id, row]) => [id, { ...row, configured: false }])) as SearchPool['services'];
+    render(<Harness onChange={vi.fn()} start={{ services, deepseek_fallback: false, paid_open: false }} />);
+    const web = screen.getByRole('button', { name: '联网搜索' });
+    expect(web).toHaveTextContent('还不能用');
+    expect(web).toHaveAccessibleDescription(/现在没有能用的搜索服务/);
+    fireEvent.click(screen.getByRole('button', { name: '没有密钥时用 Tavily 免密钥搜索' }));
+    await waitFor(() => expect(web).toHaveTextContent('开启'));
+    expect(screen.queryByText(/现在没有能用的搜索服务/)).toBeNull();
+  });
+
   it('switches lookups off, after which the route ends at no lookup; the paid fallback is a choice of its own', async () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);
