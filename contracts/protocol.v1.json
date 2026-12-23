@@ -2317,6 +2317,7 @@
         }
       },
       "POST /api/providers/connect": {
+        "notes": "Custom connections at one address can have different display names. Use provider_id to replace a stored key. A duplicate key submission by address returns 409 connection_exists. A temporary chat check failure for a new configuration returns check.ok=false and check.code=check_pending.",
         "method": "POST",
         "path": "/api/providers/connect",
         "frontend_used": true,
