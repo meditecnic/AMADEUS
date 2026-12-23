@@ -64,8 +64,18 @@ test.describe('chat', () => {
     await expect(reason).toHaveCount(0);
     await app.session('新会话').click();
     await expect(reason).toBeVisible();
-    await page.getByRole('button', { name: '再试一次' }).click();
-    await expect(page.getByText('正在重新生成…', { exact: true })).toBeVisible();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route((url) => url.pathname.endsWith('/regenerate'), async (route) => {
+      await held;
+      await route.fallback();
+    }, { times: 1 });
+    try {
+      await page.getByRole('button', { name: '再试一次' }).click();
+      await expect(page.getByText('正在重新生成…', { exact: true })).toBeVisible();
+    } finally {
+      release();
+    }
     await expect(page.getByRole('button', { name: '再试一次' })).toBeVisible();
     await expect(reason).toHaveCount(1);
     await page.getByRole('button', { name: '打开连接' }).click();
