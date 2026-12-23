@@ -94,6 +94,8 @@
   position: absolute; left: 5px; top: 21px; width: 9px; height: 9px; margin-top: -4.5px;
   border: 1px solid var(--ws-ink-3); background: var(--ws-bg); transform: rotate(45deg);
 }
+.ws2-sp-link.is-end { grid-template-columns: auto minmax(0, 1fr); }
+.ws2-sp-link.is-end .ws2-sp-why { grid-column: 2; margin: 0; }
 .ws2-sp-link.is-end .node { border-radius: 50%; transform: none; }
 .ws2-sp-link b { font-weight: 400; font-size: 13.5px; letter-spacing: .06em; color: var(--ws-ink-2); }
 .ws2-sp-cost {
