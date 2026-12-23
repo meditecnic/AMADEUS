@@ -338,6 +338,7 @@ test.describe('drafting', () => {
     await field.press('Backspace');
     await field.pressSequentially('导');
     await expect(field).toHaveValue('帮我查一下最近关于时间晶体的报导');
+    await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
     await field.press('Enter');
     // Her reply shows the same words as the search she is running, so look for the line that was sent.
     await expect(app.line(/^OKABE帮我查一下最近关于时间晶体的报导/)).toBeVisible();
