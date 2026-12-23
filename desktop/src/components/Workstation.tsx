@@ -701,6 +701,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }, duration);
   }, []);
 
+  const speakingConversationId = playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId;
   convBridgeRef.current = {
     status,
     sessionState,
@@ -717,7 +718,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     resetToDraft,
     hydrateMessageIds,
     invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
-    speakingConversationId: playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId,
+    speakingConversationId,
     stopAllPlayback: playback.stopAllPlayback,
     cancelPendingScroll: () => transcriptRef.current?.cancelPendingScroll(),
     clearLocalSend: () => transcriptRef.current?.clearLocalSend(),
@@ -830,6 +831,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     : showSetupStatus ? '未连接 · 待配置'
     : sessionRejected ? '未连接 · 会话被拒绝'
     : status === 'CONNECTING' || sessionPending ? '连接中…' : '未连接';
+  // Her voice goes on in the conversation you left: the list marks it, and her corner says where and goes back there.
+  const speakingId = speakingConversationId && speakingConversationId !== activeConversationId ? speakingConversationId : undefined;
+  const speakingRow = conv.conversations.find((conversation) => conversation.id === speakingId);
+  const elsewhere = speakingId
+    ? { title: speakingRow?.title, onGo: () => { if (speakingRow && !relocating) void conv.selectConversation(speakingRow); } }
+    : null;
   const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
   const linkState = online ? 'up'
@@ -1046,6 +1053,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         <MotionConfig transition={wsTransition(worldline, 'base')} reducedMotion="user">
         <HistorySidebar
           conversationTurns={listedTurns}
+          speakingId={speakingId}
           isCollapsed={rail}
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conv.conversations}
@@ -1247,6 +1255,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
       <StageColumn
         presence={presence}
+        elsewhere={elsewhere}
         inert={isMemoryOpen}
         offline={linkState === 'down'}
         emotion={emotion}

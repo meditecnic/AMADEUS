@@ -430,6 +430,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
                       sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
                       speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === speakingLine?.id && msg.segments?.length ? speakingId : null}
+                      speakingJa={isPlaying && msg.id === speakingLine?.id && !msg.segments?.length ? speakingSource?.ja : undefined}
                       sheets={msg.sheets ?? NO_SHEETS}
                       pinnedSheetId={pinnedSheetId}
                       canPin={canPinSheet}
@@ -468,19 +469,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               />
             );
           })}
-          {replayStatus?.conversationId && replayStatus.conversationId !== activeConversationId && (
-            <div className="ws2-replay-bar">
-              <span role="status">其他会话正在重播</span>
-              <button type="button" onClick={onStopReplay}>停止</button>
-            </div>
-          )}
-          {speakingSource && !speakingLine?.segments?.length && (
-            <div className="ws2-replay-bar">
-              <span role="status">{speakingSource.conversationId === activeConversationId
-                ? speakingSource.ja || '正在说话' : '其他会话正在说话'}</span>
-              {!speakingLine && <button type="button" onClick={onStopVoice}>停止本句</button>}
-            </div>
-          )}
           {lineLeaving && (
             <div className="ws2-replay-bar ws2-turn-notice"><span role="status">正在发送…</span></div>
           )}

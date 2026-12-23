@@ -199,4 +199,29 @@ test.describe('chat', () => {
     await drag(0.4, 0.7);
     await expect(line).toHaveAttribute('aria-valuetext', '70%');
   });
+
+  test('she goes on speaking when you leave: the list and her corner say where, one press goes back, another stops her', async ({ page, app }) => {
+    await app.enter('rollback');
+    await app.session('回滚忙态验证').click();
+    await app.line('最初的前提原样保留。').hover();
+    await app.line('最初的前提原样保留。').getByRole('button', { name: '消息操作' }).click();
+    await page.getByRole('menuitem', { name: '重播' }).click();
+    const presence = page.getByRole('status').filter({ hasText: '说话中' });
+    await expect(presence).toBeVisible();
+
+    const back = page.getByRole('button', { name: '在「回滚忙态验证」里说话' });
+    await app.session('回滚旅程主会话').click();
+    await expect(back).toBeVisible();
+    await expect(app.conversation('回滚忙态验证')).toContainText('说话中');
+    await back.click();
+    await expect(app.line('最初的前提原样保留。')).toBeVisible();
+    await expect(back).toHaveCount(0);
+    await expect(presence).toBeVisible();
+
+    await app.session('回滚旅程主会话').click();
+    await expect(back).toBeVisible();
+    await page.getByRole('button', { name: '停止本句' }).click();
+    await expect(back).toHaveCount(0);
+    await expect(app.conversation('回滚忙态验证')).not.toContainText('说话中');
+  });
 });

@@ -41,11 +41,13 @@ function linePath(at: (i: number) => number, lit: number, on = 0): string {
  *  the lips read). It goes dark when she is muted or the link is down. While she is quiet, typing leaves a faint
  *  blip — she hears the keys.
  *  Drag, wheel and arrows set the volume; click / Enter / M mutes (level kept for restore); ■ stops the sentence. */
-export function VoiceScope({ state, volume, muted, speaking, onVolume, onToggleMute, onStop }: {
+export function VoiceScope({ state, volume, muted, speaking, stoppable = speaking, onVolume, onToggleMute, onStop }: {
   state: PresenceState;
   volume: number;
   muted: boolean;
   speaking: boolean;
+  /** There is a voice to stop, even between two of its sentences. */
+  stoppable?: boolean;
   onVolume: (v: number) => void;
   onToggleMute: () => void;
   onStop: () => void;
@@ -180,7 +182,7 @@ export function VoiceScope({ state, volume, muted, speaking, onVolume, onToggleM
       {muted
         ? <span className="ws2-scope-val" aria-hidden="true">静音</span>
         : <VolumeNumber className="ws2-scope-val" value={pct} onChange={(v) => onVolume(v / 100)} label="角色语音音量（0–100）" />}
-      {speaking && (
+      {stoppable && (
         <Tip label="停止本句" side="top">
           <button type="button" className="ws2-scope-stop" aria-label="停止本句" onClick={onStop}>
             <i aria-hidden="true" />

@@ -7,9 +7,21 @@ export const PRESENCE_LABELS = {
 };
 export type PresenceState = keyof typeof PRESENCE_LABELS;
 
+/** She is speaking in a conversation that is not the open one. */
+export interface Elsewhere { title?: string; onGo: () => void }
+
 /** How she is, in a word. The label is business truth: it switches in the same render, never stale, and only its short
  *  entrance is presentation. What moves with it is the line under her name (VoiceScope). */
-export function PresenceIndicator({ state }: { state: PresenceState }) {
+export function PresenceIndicator({ state, elsewhere }: { state: PresenceState; elsewhere?: Elsewhere | null }) {
+  if (elsewhere) {
+    return (
+      <div className="ws2-presence is-elsewhere" role="status" data-presence={state}>
+        {elsewhere.title
+          ? <button type="button" aria-label={`在「${elsewhere.title}」里说话`} onClick={elsewhere.onGo}>在「<span>{elsewhere.title}</span>」里说话</button>
+          : '在别的会话里说话'}
+      </div>
+    );
+  }
   return (
     <div className="ws2-presence" role="status" data-presence={state}>
       <span key={state} className="ws2-presence-label">{PRESENCE_LABELS[state]}</span>

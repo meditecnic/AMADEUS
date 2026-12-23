@@ -127,6 +127,19 @@ describe('BilingualMessage', () => {
     expect(ja).toHaveAttribute('lang', 'ja');
   });
 
+  it('lights the sentence being heard where it stands in a history line, and leaves the line whole when it is not there', () => {
+    const line = (speakingJa?: string) => (
+      <BilingualMessage layout="paragraph" segments={[]} streaming={false} speakingJa={speakingJa}
+        fallbackJa="一つ目。二つ目。三つ目。" fallbackZh="第一句。第二句。第三句。" />
+    );
+    const { container, rerender } = render(line('二つ目。'));
+    expect(screen.getByText('二つ目。')).toHaveClass('speaking');
+    expect(container.querySelector('[lang="ja"]')).toHaveTextContent('一つ目。二つ目。三つ目。');
+    rerender(line('別の文。'));
+    expect(screen.getByText('一つ目。二つ目。三つ目。')).toBeInTheDocument();
+    expect(container.querySelector('.speaking')).toBeNull();
+  });
+
   // Temporary guard: remove once #159's long-text Playwright journey adds an untranslated long
   // `.japanese-raw` message and asserts its real wrapping bounds ([494]).
   it('keeps overflow-wrap: anywhere on untranslated .japanese-raw paragraphs so unbroken originals wrap cleanly', () => {

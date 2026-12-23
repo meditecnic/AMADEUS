@@ -171,12 +171,12 @@
 .ws2 .ws2-voice-marks button:is(:hover, :focus-visible):not(:disabled) { color: var(--ws-ink); }
 .ws2 .ws2-voice-marks button:focus-visible { outline: 1px solid var(--ws-line-2); outline-offset: -1px; }
 .ws2-line:is(:hover, :focus-within) .ws2-voice-marks button,
-.ws2 .ws2-voice-marks[data-replay] .ws2-hear,
+.ws2 .ws2-voice-marks[data-heard] .ws2-hear,
 .ws2 .ws2-voice-marks:is([data-keep='kept'], [data-keep='keeping']) .ws2-keep { opacity: 1; }
 .ws2-voice-marks svg { overflow: visible; }
 .ws2-hear path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
-.ws2-voice-marks[data-replay] .ws2-hear path { fill: currentColor; }
-.ws2-voice-marks[data-replay='loading'] .ws2-hear svg, .ws2-voice-marks[data-keep='keeping'] .line { animation: ws2-pulse 1.1s ease-in-out infinite; }
+.ws2-voice-marks[data-heard] .ws2-hear path { fill: currentColor; }
+.ws2-voice-marks[data-heard='loading'] .ws2-hear svg, .ws2-voice-marks[data-keep='keeping'] .line { animation: ws2-pulse 1.1s ease-in-out infinite; }
 .ws2-keep .line { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
 .ws2-keep .fill { fill: var(--ws-accent); transform: scaleY(0); transform-origin: 0 0; transition: transform .24s var(--ease-main); }
 .ws2-voice-marks[data-keep='kept'] .fill { transform: none; }
