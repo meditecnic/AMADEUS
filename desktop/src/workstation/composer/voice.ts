@@ -1,3 +1,4 @@
+/// <reference lib="es2022.intl" />
 import { useEffect, useState } from 'react';
 import { apiFetch, wsProtocols, wsUrl } from '../../apiBase';
 import type { VoiceClientMessage, VoiceError, VoiceServerMessage, Worldline } from '../../protocol.generated';
@@ -18,7 +19,7 @@ export interface VoiceInputSettings {
   deepseek_asr_fallback: { enabled: boolean; visible: boolean; available: boolean; sends_to: 'deepseek' };
 }
 
-export interface HeardPiece { text: string; previewId: string | null }
+export interface HeardPiece { partial?: boolean; text: string; previewId: string | null }
 export interface VoiceFailure { code: string | null; message: string }
 
 export interface Hearing {
@@ -167,6 +168,15 @@ export const socketTranscriber: Transcriber = {
           held.splice(0).forEach(send);
           if (wantsEnd) commit();
           break;
+        case 'stt.partial': {
+          if (typeof frame.content !== 'string') break;
+          // The last word may still be in progress when the audio snapshot ends.
+          const parts = Array.from(new Intl.Segmenter('zh', { granularity: 'word' }).segment(frame.content));
+          const last = parts[parts.length - 1];
+          const text = last?.isWordLike ? frame.content.slice(0, last.index).trimEnd() : frame.content;
+          if (text) on.text({ text, partial: true, previewId: null });
+          break;
+        }
         case 'stt.final':
           if (typeof frame.content === 'string' && frame.content.trim()) {
             on.text({ text: frame.content, previewId: typeof frame.preview_id === 'string' ? frame.preview_id : null });

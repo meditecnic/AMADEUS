@@ -89,6 +89,7 @@ class SpeechService:
         self._vad_window_size = 512
         self._pending: set[asyncio.Task] = set()
         self._lock = threading.RLock()
+        self._vad_lock = threading.Lock()
         self._model_override = os.getenv('SENSEVOICE_MODEL', '')
         self.model_name = self._model_override or MODEL_PACKAGE
         self.sources = MODEL_SOURCES
@@ -145,7 +146,7 @@ class SpeechService:
         import numpy as np
         import sherpa_onnx
 
-        with self._lock:
+        with self._vad_lock:
             path = self._vad_path()
             try:
                 info = path.stat()
@@ -180,6 +181,10 @@ class SpeechService:
                 if vad.is_speech_detected():
                     return True
             return False
+
+    async def preview_pcm(self, pcm: bytes, sample_rate: int, channels: int) -> str:
+        text, _, _ = await self._run(self._transcribe_sync, pcm, sample_rate, channels)
+        return text
 
     async def transcribe_pcm(self, pcm: bytes, sample_rate: int = 16000, channels: int = 1) -> tuple[str, str, float]:
         if self.local_usable():

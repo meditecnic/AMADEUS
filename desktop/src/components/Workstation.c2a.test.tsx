@@ -2216,6 +2216,19 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     expect(chat.sent.filter((f) => f.type === 'chat.send')).toEqual([{ type: 'chat.send', content: 'typed instead' }]);
   });
 
+  it('previews continuous speech, corrects it and appends only the final to the edited draft', async () => {
+    await mountReady();
+    const input = screen.getByLabelText('输入消息') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: '先保留，' } });
+    const voice = await startSpeaking();
+    act(() => voice.emit({ type: 'stt.partial', content: '请查一下天汽预报。' }));
+    expect(screen.getByText('请查一下天汽预报。')).toBeInTheDocument();
+    act(() => voice.emit({ type: 'stt.partial', content: '请查一下天气预报。' }));
+    expect(screen.queryByText('请查一下天汽预报。')).toBeNull();
+    await finishSpeaking(voice, '查明天的天气。');
+    expect(input.value).toBe('先保留，查明天的天气。');
+  });
+
   it('keeps the words that arrive in the same burst as the end of the line', async () => {
     await mountReady();
     const voice = await startSpeaking();

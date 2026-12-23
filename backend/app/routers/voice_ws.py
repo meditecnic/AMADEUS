@@ -57,6 +57,9 @@ async def websocket_voice_endpoint(websocket: WebSocket):
     last_speech_at: float | None = None
     authenticated = False
     cancelled = 0
+    utterance = 0
+    preview_size = 0
+    preview_pending = False
     send_lock = asyncio.Lock()
     work_queue: asyncio.Queue[tuple] = asyncio.Queue()
 
@@ -65,7 +68,9 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             await websocket.send_json(payload)
 
     def schedule_commit(reason: str) -> None:
-        nonlocal last_speech_at
+        nonlocal last_speech_at, utterance, preview_size
+        utterance += 1
+        preview_size = 0
         pcm = bytes(buffer)
         buffer.clear()
         last_speech_at = None
@@ -103,11 +108,27 @@ async def websocket_voice_endpoint(websocket: WebSocket):
             final["preview_id"] = voice_previews.issue(session_id, worldline, emotion, confidence)
         await send_frame(final)
 
+    async def preview(line: int) -> None:
+        nonlocal preview_size
+        if line != utterance:
+            return
+        preview_size = len(buffer)
+        try:
+            text = await speech_service.preview_pcm(bytes(buffer), sample_rate, channels)
+        except Exception:
+            # A preview is optional. The whole utterance still goes through the final pass.
+            return
+        if text and line == utterance and session_coordinator.holds_lease(session_id, worldline, websocket, kind="voice"):
+            await send_frame({"type": "stt.partial", "content": text})
+
     async def commit_worker() -> None:
+        nonlocal preview_pending
         while True:
             item = await work_queue.get()
             try:
-                if item[0] == "ping":
+                if item[0] == "preview":
+                    await preview(item[1])
+                elif item[0] == "ping":
                     await send_frame({"type": "pong"})
                 else:
                     _, reason, pcm, rate, count, line = item
@@ -122,12 +143,24 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 if websocket.application_state == WebSocketState.DISCONNECTED:
                     return
                 raise
+            finally:
+                if item[0] == "preview":
+                    preview_pending = False
 
     async def vad_monitor():
+        nonlocal preview_pending, preview_size
         while True:
             await asyncio.sleep(0.05)
             if buffer and last_speech_at is not None and (time.monotonic() - last_speech_at) * 1000 >= config.VAD_SILENCE_MS:
                 schedule_commit("vad_silence")
+            elif (not preview_pending and work_queue.empty()
+                  and len(buffer) - preview_size >= int(sample_rate * channels * 2 * 2.5)
+                  and speech_service.local_usable()):
+                if last_speech_at is None and not speech_service.pcm_has_speech(buffer[preview_size:]):
+                    preview_size = len(buffer)
+                    continue
+                preview_pending = True
+                work_queue.put_nowait(("preview", utterance))
 
     monitor_task = asyncio.create_task(vad_monitor())
     worker_task = asyncio.create_task(commit_worker())
@@ -174,12 +207,16 @@ async def websocket_voice_endpoint(websocket: WebSocket):
                 if type(rate) is not int or rate not in {8000, 16000, 22050, 24000, 44100, 48000} or type(count) is not int or count not in {1, 2}:
                     await send_frame({'type': 'voice.error', 'code': 'invalid_audio_format', 'message': 'unsupported sample_rate or channels'})
                     continue
+                utterance += 1
+                preview_size = 0
                 sample_rate, channels = rate, count
                 buffer.clear()
                 last_speech_at = None
             elif kind == "voice.commit":
                 schedule_commit("manual_commit")
             elif kind == "voice.cancel":
+                utterance += 1
+                preview_size = 0
                 cancelled += 1
                 buffer.clear()
                 last_speech_at = None
