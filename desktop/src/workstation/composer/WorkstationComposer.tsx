@@ -22,6 +22,7 @@ import type { ProviderRuntimeController } from '../useProviderRuntime';
 import { hearKeystroke } from '../voiceEnvelope';
 import {
   AttachmentUploadError,
+  type AttachmentRecord,
   deleteAttachment,
   isRejectedAttachmentErrorCode,
   resolveUploadMime,
@@ -29,7 +30,7 @@ import {
 } from './attachmentApi';
 import { Composer, type ComposerPreview } from './Composer';
 import { keepPreviews } from './sentPreviews';
-import { needsEyes, toSentAttachment, useComposerTray, type TrayItem } from './tray';
+import { needsEyes, storedItem, toSentAttachment, useComposerTray, type TrayItem } from './tray';
 import { useDraftStore } from './useDraftStore';
 import { joinSpoken } from './voice';
 import type { VoiceScope } from './VoiceCapture';
@@ -54,7 +55,9 @@ const parseScope = (scope: string): { worldline: string; conversationId: string 
 
 export interface WorkstationComposerHandle {
   fieldElement: () => HTMLTextAreaElement | null;
-  preserveDraft: (editedText: string, noticeText?: string) => void;
+  preserveDraft: (editedText: string, noticeText?: string, attachments?: readonly AttachmentRecord[]) => void;
+  /** The model in use can read all of these. */
+  canRead: (attachments: readonly AttachmentRecord[]) => boolean;
   stashUnsent: (scope: string, content: string) => void;
   markMaterializing: (scope: string | null, target?: string | null) => void;
   markDeleted: (deletedScope: string, wasActive: boolean) => void;
@@ -263,7 +266,11 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     useImperativeHandle(ref, () => ({
       fieldElement: () => draft.composerRef.current,
-      preserveDraft: draft.preserveDraft,
+      preserveDraft: (editedText, noticeText, attachments = []) => {
+        draft.preserveDraft(editedText, noticeText);
+        tray.restoreScope(draft.draftScopeKey, attachments.map(storedItem));
+      },
+      canRead: (attachments) => seesImages || !attachments.some(needsEyes),
       stashUnsent: draft.stashUnsent,
       markMaterializing,
       markDeleted: (deletedScope: string, wasActive: boolean) => {
@@ -276,6 +283,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       lockHandoff: draft.lockHandoff,
     }), [
       draft.composerRef,
+      draft.draftScopeKey,
       draft.lockHandoff,
       draft.markDeleted,
       draft.preserveDraft,
@@ -283,7 +291,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       draft.stashUnsent,
       draft.voicePreviewsRef,
       markMaterializing,
+      seesImages,
       tray.deleteScope,
+      tray.restoreScope,
     ]);
 
     const mountedRef = useRef(true);

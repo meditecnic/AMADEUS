@@ -201,7 +201,8 @@ export interface UseAmadeusWSReturn {
   conversationTurns: Readonly<Record<string, ConversationTurnState>>;
   regenerate?: (messageId: number) => Promise<void>;
   regenerating?: boolean;
-  withdrawTurn: (taskId: string) => boolean;
+  /** Takes a queued line back; what it held goes back where it was written. */
+  withdrawTurn: (taskId: string, text?: string) => boolean;
   sendChat: (
     content: string,
     onAccepted?: () => void,

@@ -101,7 +101,8 @@ def _install_fake_providers(
     *,
     chat_requests: list[dict],
     search_requests: list[dict] | None = None,
-    fail_first_chat: bool = False,
+    fail_first_chat: int = 0,
+    refuse_pictures: bool = False,
     pause_first_chat: threading.Event | None = None,
     reply_text: str = "[EMO:intellectual] 確認したわ。ちゃんと読めたよ。",
 ) -> None:
@@ -116,7 +117,9 @@ def _install_fake_providers(
             if req_json.get("stream"):
                 chat_requests.append(req_json)
                 if fail_first_chat and len(chat_requests) == 1:
-                    return httpx.Response(500)
+                    return httpx.Response(fail_first_chat)
+                if refuse_pictures and "image_url" in json.dumps(req_json["messages"]):
+                    return httpx.Response(400)
                 if pause_first_chat and not pause_first_chat.is_set():
                     pause_first_chat.set()
                     await asyncio.Event().wait()
@@ -232,7 +235,7 @@ def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_
     started = threading.Event() if "cancel" in (outcome, regenerate) else None
     _install_fake_providers(
         monkeypatch, chat_requests=requests,
-        pause_first_chat=started, fail_first_chat="turn_failed" in (outcome, regenerate),
+        pause_first_chat=started, fail_first_chat=500 if "turn_failed" in (outcome, regenerate) else 0,
     )
     with _client(tmp_path, monkeypatch) as client:
         if outcome == "vision_not_allowed":
@@ -304,12 +307,116 @@ def test_image_history_after_provider_switch(isolated_provider_credentials, tmp_
             _ws_recv_until(ws, {"turn.completed"})
             assert len(requests) > previous and requests[-1]["model"] == second_model
             resent = encoded in json.dumps(requests[previous:])
-            assert resent == ("success" in (outcome, regenerate))
+            seen_by_second = regenerate in ("success", "cancel")
+            assert resent == (outcome == "success" or seen_by_second)
 
         if outcome != "success":
             rows = client.get(f"/api/conversations/{cid}/messages", params=params).json()
             image = next(item for row in rows for item in row.get("attachments", []) if item["id"] == ids[0])
-            assert image["delivered"] is (regenerate == "success")
+            assert image["delivered"] is seen_by_second
+
+
+@pytest.mark.parametrize(("ended", "comes_along"), [("busy", True), ("stopped", True), ("refused", False)])
+def test_a_picture_whose_turn_ended_early_comes_along_with_the_next_line(
+    isolated_provider_credentials, tmp_path, monkeypatch, ended, comes_along,
+):
+    session_id = "picture-again"
+    params = {"session_id": session_id, "worldline": "steins_gate"}
+    requests = []
+    started = threading.Event() if ended == "stopped" else None
+    _install_fake_providers(
+        monkeypatch, chat_requests=requests, pause_first_chat=started,
+        fail_first_chat=503 if ended == "busy" else 0, refuse_pictures=ended == "refused",
+    )
+    png = _png_bytes()
+    encoded = base64.b64encode(png).decode("ascii")
+    with _client(tmp_path, monkeypatch) as client:
+        provider = _create_profile(client)
+        cid = _create_conv(client, session_id, provider, VISION_MODEL)
+        image = client.post(
+            f"/api/conversations/{cid}/attachments", params={**params, "name": "desk.png"},
+            content=png, headers={"content-type": "image/png"},
+        ).json()["id"]
+        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
+            ws.send_json({
+                "type": "auth", "conversation_mode": "history", "conversation_id": cid, "worldline": "steins_gate",
+                "client": "desktop", "provider_id": provider, "model": VISION_MODEL, "enable_tts": False,
+            })
+            assert ws.receive_json()["type"] == "session.ready"
+            ws.send_json({"type": "chat.send", "conversation_id": cid, "content": "看这张图", "attachment_ids": [image]})
+            if started:
+                assert started.wait(5)
+                ws.send_json({"type": "turn.cancel"})
+            else:
+                assert _ws_recv_until(ws, {"error"})[-1]["code"] == "turn_failed"
+            _ws_recv_until(ws, {"turn.history_saved"})
+
+            before = len(requests)
+            ws.send_json({"type": "chat.send", "conversation_id": cid, "content": "刚才那张图里有什么"})
+            _ws_recv_until(ws, {"turn.completed"})
+        assert (encoded in json.dumps(requests[before:])) is comes_along
+        rows = client.get(f"/api/conversations/{cid}/messages", params=params).json()
+        assert rows[0]["attachments"][0]["delivered"] is comes_along
+
+
+def test_a_line_sent_again_after_an_edit_keeps_its_attachments(isolated_provider_credentials, tmp_path, monkeypatch):
+    session_id = "edit-keeps"
+    params = {"session_id": session_id, "worldline": "steins_gate"}
+    requests = []
+    _install_fake_providers(monkeypatch, chat_requests=requests)
+    png = _png_bytes(400, 300)
+    files = (("desk.png", "image/png", png), ("notes.txt", "text/plain", "鍵は机の引き出し".encode()))
+    with _client(tmp_path, monkeypatch) as client:
+        provider = _create_profile(client)
+        cid = _create_conv(client, session_id, provider, VISION_MODEL)
+        sent = [client.post(
+            f"/api/conversations/{cid}/attachments", params={**params, "name": name},
+            content=body, headers={"content-type": mime},
+        ).json() for name, mime, body in files]
+        with client.websocket_connect(f"/ws/chat?session_id={session_id}", headers=ORIGIN) as ws:
+            ws.send_json({
+                "type": "auth", "conversation_mode": "history", "conversation_id": cid, "worldline": "steins_gate",
+                "client": "desktop", "provider_id": provider, "model": VISION_MODEL, "enable_tts": False,
+            })
+            assert ws.receive_json()["type"] == "session.ready"
+            ws.send_json({"type": "chat.send", "conversation_id": cid, "content": "看这两个",
+                          "attachment_ids": [item["id"] for item in sent]})
+            _ws_recv_until(ws, {"turn.completed"})
+            rows = client.get(f"/api/conversations/{cid}/messages", params=params).json()
+
+            def take_back(last, files=tuple(item["id"] for item in sent)):
+                return client.post(f"/api/conversations/{cid}/truncate", params=params, json={
+                    "from_message_id": rows[0]["id"], "expected_last_message_id": last,
+                    "keep_attachments": list(files),
+                })
+
+            folder = tmp_path / "attachments" / "sg"
+            before = {path.name for path in folder.iterdir()}
+            assert take_back(rows[-1]["id"] + 1).json()["detail"]["code"] == "conversation_changed"
+            assert {path.name for path in folder.iterdir()} == before
+
+            picture = next(path for path in folder.iterdir() if path.read_bytes() == png)
+            away = picture.rename(tmp_path / "away")
+            assert take_back(rows[-1]["id"]).json()["detail"]["code"] == "attachment_unavailable"
+            assert client.get(f"/api/conversations/{cid}/messages", params=params).json()[-1]["id"] == rows[-1]["id"]
+            assert {path.name for path in folder.iterdir()} == before - {picture.name}
+            away.rename(picture)
+
+            answer = take_back(rows[-1]["id"])
+            validate_http_response(
+                "POST", "/api/conversations/{conversation_id}/truncate", 200, answer.json(),
+                content_type=answer.headers["content-type"],
+            )
+            kept = answer.json()["attachments"]
+            assert [(item["name"], item["size"]) for item in kept] == [(item["name"], item["size"]) for item in sent]
+            assert not {item["id"] for item in kept} & {item["id"] for item in sent}
+            assert not {path.name for path in folder.iterdir()} & before
+
+            ws.send_json({"type": "chat.send", "conversation_id": cid, "content": "看看这两个",
+                          "attachment_ids": [item["id"] for item in kept]})
+            _ws_recv_until(ws, {"turn.completed"})
+        asked = json.dumps(requests[-1]["messages"], ensure_ascii=False)
+        assert base64.b64encode(png).decode("ascii") in asked and "鍵は机の引き出し" in asked
 
 
 @pytest.mark.parametrize("legacy", [True, False])
@@ -346,8 +453,8 @@ def test_unconfirmed_image_keeps_search_blocked(isolated_provider_credentials, t
 
     if legacy:
         with closing(sqlite3.connect(tmp_path / "worldlines/sg/history.sqlite3")) as conn:
-            if "delivered" in {row[1] for row in conn.execute("PRAGMA table_info(attachments)")}:
-                conn.execute("ALTER TABLE attachments DROP COLUMN delivered")
+            for column in {"delivered", "offered_to"} & {row[1] for row in conn.execute("PRAGMA table_info(attachments)")}:
+                conn.execute(f"ALTER TABLE attachments DROP COLUMN {column}")
 
     requests.clear()
     with _client(tmp_path, monkeypatch) as client:
@@ -725,7 +832,7 @@ def test_openai_responses_and_gemini_wire_multimodal_images():
         ),
     ],
 )
-def test_v2_vision_recovery_fallback_keeps_image_undelivered(
+def test_v2_vision_recovery_fallback_brings_the_image_again(
     isolated_provider_credentials,
     tmp_path,
     monkeypatch,
@@ -829,8 +936,7 @@ def test_v2_vision_recovery_fallback_keeps_image_undelivered(
 
         assert len(chat_requests) > before_followup
         followup_payload = json.dumps(chat_requests[-1]["messages"], ensure_ascii=False)
-        assert base64.b64encode(png).decode("ascii") not in followup_payload
-        assert "[图片附件（未确认送达，原图未发送）：photo.png]" in followup_payload
+        assert base64.b64encode(png).decode("ascii") in followup_payload
 
 
 def test_a_built_in_model_that_sees_images_gets_the_image(isolated_provider_credentials, tmp_path, monkeypatch):

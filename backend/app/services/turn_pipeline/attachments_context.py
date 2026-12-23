@@ -40,7 +40,7 @@ class PreparedAttachmentHistory:
     has_external_data: bool = False
     current_has_attachments: bool = False
     vision_degraded: bool = False
-    current_image_ids: list[str] = field(default_factory=list)
+    offered_image_ids: list[str] = field(default_factory=list)
 
 
 def _image_part(mime: str, raw: bytes) -> dict[str, Any]:
@@ -124,13 +124,16 @@ async def build_attachment_history(
         for rows in by_message.values() for item in rows if item["mime"] in documents.READERS
     }
 
+    def sendable(item: dict[str, Any]) -> bool:
+        return item["id"] in current_ids or bool(item["delivered"]) or item["offered_to"] == provider_id
+
     def drawable(item: dict[str, Any]) -> tuple[int, ...]:
         paper = papers.get(item["id"])
         return paper.pictured if paper is not None and item["mime"] == documents.PDF_MIME else ()
 
     image_message_ids = [
         mid for mid in user_ids
-        if any((item["kind"] == "image" and (item["delivered"] or item["id"] in current_ids)) or drawable(item)
+        if any((item["kind"] == "image" and sendable(item)) or drawable(item)
                for item in by_message.get(mid, ()))
     ]
     kept_image_ids = image_message_ids[-MAX_HISTORY_IMAGE_TURNS:] if vision_allowed else []
@@ -145,7 +148,7 @@ async def build_attachment_history(
     result_history: list[dict[str, Any]] = []
     has_external_data = False
     current_has_attachments = bool(by_message.get(latest_user_id))
-    current_image_ids = []
+    offered_image_ids: list[str] = []
     vision_degraded = False
 
     for idx, row in enumerate(plain_history):
@@ -165,7 +168,7 @@ async def build_attachment_history(
             name = str(item["name"])
             is_current_item = str(item["id"]) in current_ids
             if item["kind"] == "image":
-                if not is_current_item and not item["delivered"]:
+                if not sendable(item):
                     reason = "送达状态未知" if item["delivered"] is None else "未确认送达"
                     data_blocks.append(f"[图片附件（{reason}，原图未发送）：{name}]")
                 elif not vision_allowed:
@@ -181,8 +184,8 @@ async def build_attachment_history(
                     if raw is None:
                         data_blocks.append(f"[图片附件（原图文件已不可用）：{name}]")
                     else:
-                        if is_current_item:
-                            current_image_ids.append(item["id"])
+                        if not item["delivered"]:
+                            offered_image_ids.append(item["id"])
                         data_blocks.append(f"[图片附件：{name}]")
                         image_parts.append(_image_part(mime, raw))
                 else:
@@ -233,5 +236,5 @@ async def build_attachment_history(
         has_external_data=has_external_data,
         current_has_attachments=current_has_attachments,
         vision_degraded=vision_degraded,
-        current_image_ids=current_image_ids,
+        offered_image_ids=offered_image_ids,
     )

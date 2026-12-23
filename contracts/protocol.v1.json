@@ -478,7 +478,7 @@
         "pages": { "type": ["integer", "null"], "minimum": 0 },
         "chars": { "type": "integer", "minimum": 0, "description": "Character count of decoded or extracted text. 0 for a scanned document, which only a model that takes images can read." },
         "thumbnail": { "type": "boolean" },
-        "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed." },
+        "delivered": { "type": ["boolean", "null"], "description": "Bound images only. True permits history replay after a successful reply. False means unconfirmed, null means legacy history without a receipt. Neither may be replayed to a provider the picture was not already addressed to." },
         "available": { "type": "boolean" }
       },
       "additionalProperties": false
@@ -2261,18 +2261,28 @@
           "required": ["from_message_id", "expected_last_message_id"],
           "properties": {
             "from_message_id": { "type": "integer", "minimum": 1 },
-            "expected_last_message_id": { "type": "integer", "minimum": 1 }
+            "expected_last_message_id": { "type": "integer", "minimum": 1 },
+            "keep_attachments": { "type": "array", "items": { "type": "string" }, "description": "The line at from_message_id is sent again with these of its attachments: copies come back as unsent drafts. When one cannot be read, nothing is deleted and the answer is attachment_unavailable." }
           },
           "additionalProperties": false
         },
         "responses": {
           "200": {
             "content_type": "application/json",
-            "schema": { "$ref": "#/definitions/erasure_counts" }
+            "schema": {
+              "type": "object",
+              "required": ["messages_deleted", "summaries_deleted", "attachments"],
+              "properties": {
+                "messages_deleted": { "type": "integer", "minimum": 0 },
+                "summaries_deleted": { "type": "integer", "minimum": 0 },
+                "attachments": { "type": "array", "items": { "$ref": "#/definitions/attachment" }, "description": "Empty unless keep_attachments was asked for." }
+              },
+              "additionalProperties": true
+            }
           }
         },
         "error_statuses": [404, 409, 422],
-        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending", "invalid_truncate_point", "conversation_changed"]
+        "error_codes": ["conversation_not_found", "conversation_busy", "conversation_erasure_pending", "invalid_truncate_point", "conversation_changed", "attachment_unavailable"]
       },
       "POST /api/conversations/{conversation_id}/messages/{message_id}/replay": {
         "method": "POST",

@@ -2,6 +2,7 @@ import { mockMemoryForTurn } from './chatMemory';
 import { createAssetPackStore, handleAssetPack, type AssetPackRequestMeta } from './assetPackMock';
 import {
   bindMockAttachments,
+  copyMockAttachments,
   eraseMockAttachments,
   handleAttachments,
   type MockAttachment,
@@ -429,6 +430,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       if (lastId !== expectedLastId) return fail(409, 'conversation_changed');
       const cutIndex = conversation.messages.findIndex((msg) => msg.id === fromId);
       if (cutIndex < 0 || conversation.messages[cutIndex].role !== 'user') return fail(422, 'invalid_truncate_point');
+      const attachments = copyMockAttachments(clientState, conversation.id, fromId, (body.keep_attachments ?? []) as string[]);
       const removed = conversation.messages.splice(cutIndex);
       const removedIds = new Set<number>();
       removed.forEach((msg) => {
@@ -438,7 +440,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
       });
       eraseMockAttachments(clientState, conversation.id, removedIds);
-      return ok({ messages_deleted: removed.length, summaries_deleted: 0, core_facts_deleted: 0, episodic_deleted: 0 });
+      return ok({ messages_deleted: removed.length, summaries_deleted: 0, core_facts_deleted: 0, episodic_deleted: 0, attachments });
     }
     const eraseConversationDiaries = (conversationId: string) => {
       for (const mode of ['self', 'okabe'] as const) {

@@ -70,9 +70,8 @@ async def save_message(
             await db.execute(
                 """UPDATE attachments SET delivered=1
                    WHERE session_id=? AND conversation_id=? AND kind='image'
-                     AND message_id IN (SELECT id FROM messages WHERE turn_id=? AND role='user')
-                     AND id IN (SELECT value FROM json_each(?))""",
-                (session_id, cid, turn_id, json.dumps(delivered_image_ids)),
+                     AND message_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))""",
+                (session_id, cid, json.dumps(delivered_image_ids)),
             )
         await db.commit()
         return message_id

@@ -626,6 +626,27 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     expect(trayNames()).toEqual([]);
   });
 
+  it('a withdrawn line comes back with its attachments', async () => {
+    await mountReady();
+    await openHistory('conv-a');
+    await attachFile('queued.txt');
+    await act(async () => { uploads[0].done.resolve(json(attachmentRecord('att-queued', 'queued.txt'), 201)); });
+    fireEvent.change(input(), { target: { value: '看看这份' } });
+    await pressSend();
+    expect(allSends().at(-1)).toMatchObject({ content: '看看这份', attachment_ids: ['att-queued'] });
+    await act(async () => {
+      latest().emit({ type: 'turn.accepted', conversation_id: 'conv-a', task_id: 'queued-id', queued: true, worldline: 'steins_gate' });
+      latest().emit({ type: 'conversation.turn_state', conversation_id: 'conv-a', running: false, queued: ['queued-id'] });
+    });
+    expect(trayNames()).toEqual([]);
+
+    fireEvent.click(screen.getByRole('button', { name: '撤回排队' }));
+    await flush(50);
+    expect(input()).toHaveValue('看看这份');
+    expect(trayNames().join('')).toContain('queued.txt');
+    expect(deletes).toEqual([]);
+  });
+
   it('5a: changing reasoning effort while a send waits stops it from going out', async () => {
     await mountReady();
     fireEvent.change(input(), { target: { value: '甲：思考档变更' } });

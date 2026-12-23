@@ -293,8 +293,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     wsRootRef.current = el;
     setOverlayRoot(el);
   }, []);
-  const preserveEditDraft = useCallback((editedText: string, noticeText?: string) => {
-    composerHandleRef.current?.preserveDraft(editedText, noticeText);
+  const preserveEditDraft = useCallback<WorkstationComposerHandle['preserveDraft']>((...draft) => {
+    composerHandleRef.current?.preserveDraft(...draft);
   }, []);
   // The header wordmark that arrives with the entrance is already inked; a later worldline change redraws it.
   const inkedLine = useRef<string | null>(entering ? worldline : null);
@@ -892,6 +892,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     sendChat,
     scrollTranscriptToLatest: () => transcriptRef.current?.scrollToLatest(),
     preserveEditDraft,
+    canRead: (attachments) => composerHandleRef.current?.canRead(attachments) ?? false,
     lockComposerHandoff: () => composerHandleRef.current?.lockHandoff(),
   });
   const handleCancelTurnRef = useRef(handleCancelTurn);
@@ -1115,10 +1116,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           queuedTurns={queuedTurns}
           queuedTexts={activeConversationTurns?.queuedTexts}
           onWithdrawTurn={(taskId, text) => {
-            if (withdrawTurn(taskId) && text) {
-              composerHandleRef.current?.requestFocusWindow(3000);
-              preserveEditDraft(text);
-            }
+            if (withdrawTurn(taskId, text)) composerHandleRef.current?.requestFocusWindow(3000);
           }}
           regenerating={regenerating}
           showRunningNotice={Boolean(showRunningNotice)}

@@ -161,7 +161,7 @@ async def replace_reply(turn, handed_over, progress):
                VALUES(?,?,?,?,?,?,?)""",
             (request["request_id"], target.user_id, target.reply_id, turn.delivery.history_content,
              turn.delivery.history_translation or None, json.dumps(handed_over),
-             json.dumps(turn.current_image_ids)),
+             json.dumps(turn.offered_image_ids)),
         )
         await db.commit()
     finally:
@@ -646,9 +646,9 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
                 raise ErasurePending(request)
             await db.execute(
                 """UPDATE attachments SET delivered=1
-                   WHERE session_id=? AND conversation_id=? AND message_id=? AND kind='image'
-                     AND id IN (SELECT value FROM json_each(?))""",
-                (request["session_id"], request["conversation_id"], staged["user_id"], staged["image_ids"]),
+                   WHERE session_id=? AND conversation_id=? AND kind='image'
+                     AND message_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))""",
+                (request["session_id"], request["conversation_id"], staged["image_ids"]),
             )
             await insert_sheets(db, request["session_id"], request["conversation_id"],
                                 inserted.lastrowid, json.loads(staged["sheets"]))
