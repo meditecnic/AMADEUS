@@ -271,7 +271,13 @@ class Run:
         self.erase(cid, call, done=(204,))
         self.log[-1] += f" {cid}"
         if len(self.conversations[worldline]) < 2:
+            # The run's own setup: a fault armed for the app must not land on it.
+            armed = [fault for fault in self.faults if fault.times]
+            for fault in armed:
+                fault.times = 0
             self.conversations[worldline].append(self.env.conv(worldline))
+            for fault in armed:
+                fault.times = 1
 
     def forget(self) -> None:
         worldline, cid = self.pick_conversation()
