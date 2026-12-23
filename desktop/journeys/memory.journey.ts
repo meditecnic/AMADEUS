@@ -100,6 +100,26 @@ test.describe('memory space', () => {
     await expect(space(page).getByRole('button', { name: /，收起$/ }).first()).toBeVisible();
   });
 
+  test('at the smallest window the app allows, no topic name runs into the legend or the reduced-motion note', async ({ page, app }) => {
+    await page.setViewportSize({ width: 1080, height: 640 });
+    await app.enter('memory-large');
+    await openMemory(page);
+    await expect.poll(() => records(page)).toBe(300);
+    const topics = space(page).getByRole('button', { name: /，\d+ 条$/ });
+    await expect(topics.first()).toBeVisible();
+    const boxes = [await page.getByTestId('plate-legend').boundingBox(), await page.getByTestId('memory-fallback').boundingBox()];
+    const touching: string[] = [];
+    for (const topic of await topics.all()) {
+      const a = (await topic.boundingBox())!;
+      for (const b of boxes) {
+        if (a.x < b!.x + b!.width && b!.x < a.x + a.width && a.y < b!.y + b!.height && b!.y < a.y + a.height) {
+          touching.push((await topic.getAttribute('aria-label'))!);
+        }
+      }
+    }
+    expect(touching).toEqual([]);
+  });
+
   test('memory-huge: 2000 records still open as a collapsed plate', async ({ page, app }) => {
     await app.enter('memory-huge');
     await openMemory(page);
