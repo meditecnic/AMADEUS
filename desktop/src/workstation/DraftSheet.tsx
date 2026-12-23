@@ -153,7 +153,7 @@ const Movement = memo(function Movement({ still }: { still: boolean }) {
         <circle className="ln" r={DIAL - 136} />
         {ROMAN.map((r, i) => {
           const [x, y] = polar(DIAL - 82, -90 + i * 30);
-          return <text key={r} className="num" x={x} y={y} textAnchor="middle" dominantBaseline="central">{r}</text>;
+          return <text key={r} className={r === 'IX' ? 'num is-nine' : 'num'} x={x} y={y} textAnchor="middle" dominantBaseline="central">{r}</text>;
         })}
         <path className="cl" d={`M${-DIAL - 40} 0H${DIAL + 40}M0 ${-DIAL - 40}V${DIAL + 40}`} />
       </g>
