@@ -610,16 +610,17 @@ class TurnState:
 
             from app.services.conversations import conversation_service
 
-            conversation_service.schedule_auto_title(
-                self.conversation_id,
-                session.session_id,
-                session.worldline,
-                user_text=user_msg,
-                assistant_text=delivery.history_content,
-                api_key=session.api_key,
-                provider_snapshot=self.turn_provider,
-                expected_erasure=self.expected_erasure,
-            )
+            if self.conversation_id is not None:
+                conversation_service.schedule_auto_title(
+                    self.conversation_id,
+                    session.session_id,
+                    session.worldline,
+                    user_text=user_msg,
+                    assistant_text=delivery.history_content,
+                    api_key=session.api_key,
+                    provider_snapshot=self.turn_provider,
+                    expected_erasure=self.expected_erasure,
+                )
 
         await self.complete(final_emotion, turn_record, turn_deadline, report_history_saved)
 
