@@ -2569,8 +2569,8 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
     await flush(50);
     expect(chat.sent.filter((f) => f.type === 'chat.send')).toEqual([
-      { type: 'chat.send', content: '在B打的字', conversation_id: 'conv-b' },
-      { type: 'chat.send', content: '在A说的话', conversation_id: 'conv-a', voice_preview_id: 'preview-a' },
+      { type: 'chat.send', content: '在B打的字', conversation_id: 'conv-b', send_id: expect.any(String) },
+      { type: 'chat.send', content: '在A说的话', conversation_id: 'conv-a', voice_preview_id: 'preview-a', send_id: expect.any(String) },
     ]);
 
     const shifted = await startSpeaking();

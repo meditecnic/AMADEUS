@@ -129,6 +129,8 @@ export interface ChatSend {
   worldline?: Worldline;
   attachment_ids?: string[];
   voice_preview_id?: string;
+  /** The client's own id for this line, up to 80 letters, digits and hyphens; it becomes the turn's id. Sent again with the same id after a lost connection, a line that is already in the conversation is accepted with `repeated` and not said twice. */
+  send_id?: string;
 }
 
 export interface ChatTurnCancel {
@@ -269,6 +271,8 @@ export interface ChatTurnAccepted {
   queued: boolean;
   conversation_id: string;
   worldline: Worldline;
+  /** This send_id had arrived before. No turn starts. */
+  repeated?: true;
 }
 
 export interface ChatConversationTurnState {

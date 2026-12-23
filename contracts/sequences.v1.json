@@ -33,6 +33,19 @@
       ]
     },
     {
+      "name": "a line sent again under its send_id is not said twice",
+      "conversations": { "A": {} },
+      "steps": [
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "content": "一度だけ", "conversation_id": "$A", "send_id": "line-1" } },
+        { "expect": { "type": "turn.accepted", "task_id": "line-1", "queued": false } },
+        { "expect": { "type": "turn.started", "conversation_id": "$A", "turn_id": "line-1" } },
+        { "send": { "type": "chat.send", "content": "一度だけ", "conversation_id": "$A", "send_id": "line-1" } },
+        { "expect": { "type": "turn.accepted", "task_id": "line-1", "repeated": true } }
+      ]
+    },
+    {
       "name": "a send longer than 8000 characters is refused",
       "conversations": { "A": {} },
       "steps": [

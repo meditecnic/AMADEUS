@@ -373,7 +373,7 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
     expect(allSends()).toEqual([
-      { type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', attachment_ids: ['att-1'] },
+      { type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', attachment_ids: ['att-1'], send_id: expect.any(String) },
     ]);
     expect(input().value).toBe('');
     expect(trayNames()).toEqual([]);
@@ -389,7 +389,7 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
     expect(allSends()).toEqual([{
-      type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+      type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'], send_id: expect.any(String),
     }]);
     expect(input().value).toBe('B 私稿');
     expect(screen.queryByText('甲：请看这份笔记')).toBeNull();
@@ -409,6 +409,31 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     expect(trayNames().join('')).toContain('notes.txt');
   });
 
+  it('a line sent off screen whose answer never came goes out again under the same id', async () => {
+    await mountReady();
+    await sendFromBlankWithNotes('甲：请看这份笔记');
+    await openHistory('conv-b');
+    await finishUpload(0, json(attachmentRecord('att-1'), 201));
+    await act(async () => { latest().close(1006); });
+    await flush(1100);
+    await act(async () => { latest().open(); });
+    await flush(50);
+
+    const [first, again] = allSends();
+    expect(again).toEqual(first);
+    act(() => {
+      latest().emit({
+        type: 'turn.accepted', task_id: again.send_id, queued: false, repeated: true,
+        conversation_id: 'created-1', worldline: 'steins_gate',
+      });
+    });
+    expect(screen.queryByText(/没有发出去/)).toBeNull();
+    await openHistory('created-1');
+    expect(input().value).toBe('');
+    expect(trayNames()).toEqual([]);
+    expect(allSends()).toHaveLength(2);
+  });
+
   it('switching world line while the file uploads sends the line to the world line it was written on', async () => {
     const view = await mountReady();
     await sendFromBlankWithNotes('甲：请看这份笔记');
@@ -420,7 +445,7 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     await flush(50);
 
     expect(allSends()).toEqual([{
-      type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+      type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'], send_id: expect.any(String),
     }]);
     expect(input().value).toBe('β 线的草稿');
     expect(trayNames()).toEqual([]);
@@ -469,7 +494,7 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     expect(uploads).toHaveLength(2);
     await finishUpload(1, json(attachmentRecord('att-2'), 201));
     expect(allSends()).toEqual([
-      { type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', attachment_ids: ['att-2'] },
+      { type: 'chat.send', content: '甲：请看这份笔记', conversation_id: 'created-1', attachment_ids: ['att-2'], send_id: expect.any(String) },
     ]);
   });
 
@@ -489,7 +514,7 @@ describe('[651] a send keeps what was there when Send was pressed', () => {
     await finishUpload(0, json(attachmentRecord('att-1'), 201));
 
     expect(allSends()).toEqual([{
-      type: 'chat.send', content: 'SG 空白页草稿', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'],
+      type: 'chat.send', content: 'SG 空白页草稿', conversation_id: 'created-1', worldline: 'steins_gate', attachment_ids: ['att-1'], send_id: expect.any(String),
     }]);
     expect(input().value).toBe('');
     expect(trayNames()).toEqual([]);

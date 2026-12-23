@@ -413,11 +413,11 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       const attachmentIds = idsOf(line.items);
       let rejected = false;
       let sentHere = false;
-      const onRejected = () => {
+      const onRejected = (away = !sentHere) => {
         if (rejected) return;
         rejected = true;
         onSentNow(null);
-        giveBack(line, sentHere ? undefined : '刚才那条没有发出去，已经放回输入框。');
+        giveBack(line, !away ? undefined : '刚才那条没有发出去，已经放回输入框。');
       };
       const here = onScreen(line.scope) && canGoOut(content, attachmentIds);
       if (here) announceSend();

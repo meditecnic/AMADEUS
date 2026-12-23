@@ -1043,6 +1043,15 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           currentRows().unshift(conversation);
           conversationId = conversation.id;
         }
+        const sendId = wanted !== null && typeof frame.send_id === 'string' ? frame.send_id : null;
+        if (sendId !== null && (conversation.messages.some((row) => row.turn_id === sendId)
+          || [...lanes.values()].some((lane) => lane.some((item) => item.id === sendId)))) {
+          emit({
+            type: 'turn.accepted', task_id: sendId, conversation_id: conversation.id, worldline: sendWorldline,
+            queued: false, repeated: true,
+          });
+          return;
+        }
         if (attachmentIds.length) {
           const available = state(name, client).attachments.get(conversation.id) ?? [];
           const allUnbound = attachmentIds.every((id) => available.some((row) => row.id === id && row.messageId === undefined));
@@ -1052,7 +1061,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           }
         }
         const turn: MockTurn = {
-          id: `mock-turn-${++counter}`,
+          id: sendId ?? `mock-turn-${++counter}`,
           worldline: sendWorldline,
           conversation,
           content: trimmed,

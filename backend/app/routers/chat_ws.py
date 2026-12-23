@@ -1,4 +1,5 @@
 ﻿import asyncio
+import re
 import logging
 from uuid import uuid4
 from anyio import CancelScope
@@ -60,6 +61,8 @@ SEND_INVALID_ATTACHMENTS = _send_error("send_invalid", "附件无效或已发送
 SEND_OBSOLETE_FIELD = _send_error("send_invalid", "禁止使用已废弃的 'message' 字段")
 SEND_MISSING_CONTENT = _send_error("send_invalid", "聊天消息中缺失 'content' 字段")
 SEND_EMPTY = _send_error("send_invalid", "发送的内容不能为空")
+SEND_BAD_ID = _send_error("send_invalid", "send_id 不合规")
+_SEND_ID = re.compile(r"[A-Za-z0-9-]{1,80}")
 
 
 def _current_content(turn) -> bool:
@@ -483,6 +486,10 @@ class ChatConnection:
             self.reply(SEND_TOO_LONG)
             return
         preview_id = data.get("voice_preview_id")
+        send_id = data.get("send_id")
+        if send_id is not None and not (isinstance(send_id, str) and _SEND_ID.fullmatch(send_id)):
+            self.reply(SEND_BAD_ID)
+            return
         raw_attachments = data.get("attachment_ids")
         attachment_ids: tuple[str, ...] = ()
         if raw_attachments is not None:
@@ -508,7 +515,7 @@ class ChatConnection:
                 self.reply(SEND_NOT_FOUND)
                 return
             await self.enqueue(content, worldline, str(wanted), explicit=True,
-                               attachment_ids=attachment_ids, voice_preview_id=preview_id)
+                               attachment_ids=attachment_ids, voice_preview_id=preview_id, send_id=send_id)
             return
         binding = manager.implicit(self.connection_id)
         if binding is None:
@@ -543,8 +550,12 @@ class ChatConnection:
         explicit: bool,
         attachment_ids: tuple[str, ...] = (),
         voice_preview_id: str | None = None,
+        send_id: str | None = None,
     ):
         session = self.session
+        if send_id and not await session.turn_queue.settled_elsewhere(send_id, self.connection_id):
+            self.reply(SEND_FAILED)
+            return None
         async with conversation_admission(worldline, session.session_id, conversation_id):
             return await session.turn_queue.enqueue(
                 self.connection_id, content, self.send_queue,
@@ -553,6 +564,7 @@ class ChatConnection:
                 still_valid=self.still_valid(conversation_id, explicit),
                 attachment_ids=attachment_ids,
                 voice_preview_id=voice_preview_id,
+                send_id=send_id,
             )
 
     async def send_from_draft(self, content: str, binding, *, voice_preview_id: str | None = None) -> None:

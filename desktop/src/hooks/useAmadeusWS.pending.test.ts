@@ -214,7 +214,7 @@ it('REWORK56 S5: sendChat reports false for blocked writes and true only for an 
   act(() => socket.emit({ type: 'conversation.switched', request_id: req.request_id,
     conversation_id: 'new', worldline: 'steins_gate' }));
   act(() => { expect.soft(h.result.current.sendChat('accepted')).toBe(true); });
-  expect(socket.frames.filter(f => f.type === 'chat.send')).toEqual([{ type: 'chat.send', content: 'accepted', conversation_id: 'new' }]);
+  expect(socket.frames.filter(f => f.type === 'chat.send')).toEqual([{ type: 'chat.send', content: 'accepted', conversation_id: 'new', send_id: expect.any(String) }]);
   socket.readyState = 3;
   act(() => { expect.soft(h.result.current.sendChat('closed')).toBe(false); });
   expect(socket.frames.filter(f => f.type === 'chat.send')).toHaveLength(1);

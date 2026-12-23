@@ -137,8 +137,8 @@ export interface LeavingLine {
 export interface LineElsewhere extends LeavingLine {
   attachmentIds: readonly string[];
   voicePreviewId: string | null;
-  /** The conversation did not take it. */
-  onRejected: () => void;
+  /** The conversation did not take it. `away`: nothing on screen has said so. */
+  onRejected: (away: boolean) => void;
 }
 
 export interface LookupMiss {

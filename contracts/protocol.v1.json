@@ -767,7 +767,8 @@
               "type": "array",
               "items": { "type": "string", "minLength": 1 }
             },
-            "voice_preview_id": { "type": "string", "minLength": 1 }
+            "voice_preview_id": { "type": "string", "minLength": 1 },
+            "send_id": { "type": "string", "minLength": 1, "description": "The client's own id for this line, up to 80 letters, digits and hyphens; it becomes the turn's id. Sent again with the same id after a lost connection, a line that is already in the conversation is accepted with `repeated` and not said twice." }
           },
           "additionalProperties": false
         },
@@ -1013,7 +1014,8 @@
             "task_id": { "type": "string", "minLength": 1 },
             "queued": { "type": "boolean" },
             "conversation_id": { "type": "string", "minLength": 1 },
-            "worldline": { "$ref": "#/definitions/worldline" }
+            "worldline": { "$ref": "#/definitions/worldline" },
+            "repeated": { "type": "boolean", "const": true, "description": "This send_id had arrived before. No turn starts." }
           },
           "additionalProperties": false
         },

@@ -552,6 +552,33 @@ def test_a_line_for_another_conversation_is_answered_there_and_leaves_the_front_
     assert [text for role, text in env.history(a) if role == "user"] == ["A の質問"]
 
 
+@pytest.mark.parametrize("started", [True, False])
+def test_a_line_sent_again_after_a_lost_connection_is_in_the_conversation_once(env, started):
+    a, b = env.conv(), env.conv()
+    again = {"type": "chat.send", "content": "一度だけの質問", "conversation_id": b, "send_id": "line-1"}
+    with ExitStack() as outer:
+        with ExitStack() as stack:
+            lost = env.chat(stack)
+            auth(lost, a)
+            env.provider.hold("先の質問" if not started else "一度だけの質問")
+            if not started:
+                send(lost, "先の質問", a)
+            lost.send(again)
+            assert lost.expect("turn.accepted", conversation_id=b)["task_id"] == "line-1"
+            if started:
+                deadline = time.monotonic() + 5
+                while not env.history(b) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+        chat = env.chat(outer)
+        auth(chat, a)
+        chat.send(again)
+        settled = chat.expect("turn.accepted", conversation_id=b)
+        assert settled.get("repeated", False) is started
+        if not started:
+            chat.expect("turn.history_saved", conversation_id=b)
+    assert [text for role, text in env.history(b) if role == "user"] == ["一度だけの質問"]
+
+
 def test_a6_completion_ends_the_task_accepted_before_a_failed_switch(env):
     b, c = env.conv(), env.conv()
     with ExitStack() as stack:
