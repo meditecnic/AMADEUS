@@ -180,11 +180,6 @@ def _normalize_translation_context(
     return compact
 
 
-def build_translation_glossary_block() -> str:
-    """Return the shared first-batch preserve glossary block (system-side only)."""
-    return _GLOSSARY_BLOCK
-
-
 def build_translation_system_content() -> str:
     """System message: role, reliability guards, compact glossary."""
     return _SYSTEM_PROMPT

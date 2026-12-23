@@ -14,7 +14,6 @@ import pytest
 from pipeline_patch import pipeline_patch
 from app.domain.subtitle_glossary_prompt import (
     FIRST_BATCH_PRESERVE_IDS,
-    build_translation_glossary_block,
     build_translation_messages,
     build_translation_system_content,
     build_translation_user_source_content,
@@ -35,7 +34,6 @@ LIVE_JA_SOURCE_FIXTURE = (
 
 
 def test_glossary_block_surface_rules_guards_and_r08_handle():
-    block = build_translation_glossary_block()
     system = build_translation_system_content()
     assert FIRST_BATCH_PRESERVE_IDS == (
         "P01", "P04", "P05", "P06", "P07", "P09", "P10", "P11", "P13", "P14", "P19",
@@ -47,7 +45,6 @@ def test_glossary_block_surface_rules_guards_and_r08_handle():
         "リーディング・シュタイナー", "リーディングシュタイナー", "命运探知之魔眼",
         "ダル", "桶子", "达鲁", "ふむん", "唔嗯", "HENTAI", "变态",
     ):
-        assert needle in block, needle
         assert needle in system, needle
     # Internal plan IDs and evidence/meta terms must never leak into runtime prompts.
     for forbidden in (
@@ -56,10 +53,9 @@ def test_glossary_block_surface_rules_guards_and_r08_handle():
         "非唯一官方", "唯一官方", "evidence debt", "evidence", "debt",
         "project-approved", "project approved", "E-debt",
     ):
-        assert forbidden not in block, forbidden
         assert forbidden not in system, forbidden
-    assert "空指针" in block and ("普通实验室" in block or "其他组织" in block)
-    assert ("禁止" in block or "不得" in block) and ("招式" in block or "玩笑" in block or "话题" in block)
+    assert "空指针" in system and ("普通实验室" in system or "其他组织" in system)
+    assert ("禁止" in system or "不得" in system) and ("招式" in system or "玩笑" in system or "话题" in system)
 
 
 def test_system_envelope_and_kurisu_voice_guards():
@@ -70,8 +66,7 @@ def test_system_envelope_and_kurisu_voice_guards():
     assert messages[1]["content"] == build_translation_user_source_content(LIVE_JA_SOURCE_FIXTURE)
 
     system, user = messages[0]["content"], messages[1]["content"]
-    block = build_translation_glossary_block()
-    assert block in system and block not in user
+    assert "专名与术语" in system and "专名与术语" not in user
     assert user.count(LIVE_JA_SOURCE_FIXTURE) == 1 and LIVE_JA_SOURCE_FIXTURE not in system
     assert "<source>" in user and "</source>" in user
     for leaked in ("专名与术语", "叠字", "P01", "P10", "翻訳の制約", "字幕翻訳者"):
@@ -151,7 +146,6 @@ async def test_all_providers_send_split_translation_envelope_on_http_wire(
     monkeypatch, source, ctx
 ):
     expected = build_translation_messages(source, context=ctx)
-    block = build_translation_glossary_block()
     real_async_client = httpx.AsyncClient
 
     # 1. DeepSeekService
@@ -203,9 +197,9 @@ async def test_all_providers_send_split_translation_envelope_on_http_wire(
     )
     assert await responses_adapter.translate_to_zh(source, api_key="k", context=ctx) == "字幕。"
     assert resp_payloads[0]["instructions"] == expected[0]["content"]
-    assert block in resp_payloads[0]["instructions"]
+    assert "不得将本表当作无条件字符串全局替换清单" in resp_payloads[0]["instructions"]
     assert resp_payloads[0]["input"] == [{"role": "user", "content": expected[1]["content"]}]
-    assert block not in resp_payloads[0]["input"][0]["content"]
+    assert "不得将本表当作无条件字符串全局替换清单" not in resp_payloads[0]["input"][0]["content"]
 
     # 4. GeminiAdapter
     gem_payloads: list[dict] = []
@@ -225,7 +219,7 @@ async def test_all_providers_send_split_translation_envelope_on_http_wire(
     sys_text = gem_payloads[0]["systemInstruction"]["parts"][0]["text"]
     user_text = gem_payloads[0]["contents"][0]["parts"][0]["text"]
     assert sys_text == expected[0]["content"] and user_text == expected[1]["content"]
-    assert block in sys_text and block not in user_text
+    assert "不得将本表当作无条件字符串全局替换清单" in sys_text and "不得将本表当作无条件字符串全局替换清单" not in user_text
 
 
 def test_subtitle_benchmark_emotions_valid_and_zero_prompt_leakage():

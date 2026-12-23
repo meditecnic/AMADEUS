@@ -296,7 +296,6 @@ class TTSQueueManager:
         self._foreground_idle.set()
         self._replay_lock = asyncio.Lock()
         self.client: httpx.AsyncClient | None = None  # Async client managed by lifespan
-        self.is_online = True                  # Kept for backward compatibility
 
         self.emotion_ref_map = EMOTION_REF_MAP
 

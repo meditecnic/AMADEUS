@@ -23,13 +23,12 @@ export interface SearchSettings {
   providers: Record<string, ProviderState | undefined>;
   keyless_fallback: { enabled: boolean };
   deepseek_search_fallback: { enabled: boolean; visible: boolean };
-  model_native_paid_fallback: { enabled: boolean; available: boolean };
 }
 
 const isPoolSnapshot = (value: unknown): value is SearchSettings => {
   const row = value as Partial<SearchSettings> | null;
   return Boolean(row && Array.isArray(row.order) && row.providers && row.keyless_fallback && row.deepseek_search_fallback
-    && row.model_native_paid_fallback && SEARCH_SERVICE_IDS.every((id) => row.providers?.[id]?.search));
+    && SEARCH_SERVICE_IDS.every((id) => row.providers?.[id]?.search));
 };
 
 export function poolFromSettings(settings: unknown): SearchPool | null {
@@ -50,8 +49,8 @@ export function poolFromSettings(settings: unknown): SearchPool | null {
     services,
     keyless_fallback: settings.keyless_fallback.enabled,
     deepseek_fallback: settings.deepseek_search_fallback.visible ? settings.deepseek_search_fallback.enabled : undefined,
-    paid_fallback: settings.model_native_paid_fallback.enabled,
-    paid_open: settings.model_native_paid_fallback.available,
+    paid_fallback: false,
+    paid_open: false,
   };
 }
 
@@ -73,9 +72,6 @@ export function settingsRequest(change: SearchPoolChange, fullOrder: readonly st
   }
   if ('deepseek_fallback' in change) {
     return { path: '/api/search/settings', init: json('PATCH', { deepseek_search_fallback: change.deepseek_fallback }) };
-  }
-  if ('paid_fallback' in change) {
-    return { path: '/api/search/settings', init: json('PATCH', { model_native_paid_fallback: change.paid_fallback }) };
   }
   return { path: '/api/search/settings', init: json('PATCH', change) };
 }

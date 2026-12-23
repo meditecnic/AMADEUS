@@ -451,7 +451,9 @@ def test_gemini_legacy_id_still_routes_to_36_with_hydrogen_preferred():
     assert catalog.preferred_id("gemini") == "gemini-4-hydrogen"
     legacy = rows["gemini-3.5-flash"]
     assert legacy["lifecycle"] == "deprecated"
-    assert legacy["request_id"] == legacy["compatibility_of"] == "gemini-3.6-flash"
+    assert legacy["request_id"] == "gemini-3.6-flash"
+    assert "compatibility_of" not in legacy
+    assert "compatibility_scope" not in legacy
     assert legacy["thinking_control"] == rows["gemini-3.6-flash"]["thinking_control"]
     catalog.ensure_callable("gemini", "gemini-3.5-flash")
 

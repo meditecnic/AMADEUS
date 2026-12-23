@@ -42,7 +42,7 @@ export interface CapabilityHint {
 }
 
 const SERVICE: Record<string, string> = {
-  deepseek: 'DeepSeek', tavily: 'Tavily', firecrawl: 'Firecrawl', tinyfish: 'TinyFish', exa: 'Exa', gemini_native: 'Gemini',
+  deepseek: 'DeepSeek', tavily: 'Tavily', firecrawl: 'Firecrawl', tinyfish: 'TinyFish', exa: 'Exa',
 };
 export const serviceName = (id: string) => SERVICE[id] ?? (id.startsWith('custom:') ? '自定义接入' : id);
 

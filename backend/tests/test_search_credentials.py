@@ -65,7 +65,7 @@ def test_search_supports_firecrawl_provider_and_reordering(app_client, monkeypat
     )
     switched = app_client.patch(
         "/api/search/settings",
-        json={"order": ["firecrawl", "tavily", "tinyfish", "exa", "gemini_native"]},
+        json={"order": ["firecrawl", "tavily", "tinyfish", "exa"]},
     )
     settings = app_client.get("/api/search/settings")
 
@@ -101,7 +101,7 @@ def test_saved_single_choice_becomes_the_order(app_client, monkeypatch):
     order = app_client.get("/api/search/settings").json()["order"]
 
     assert order.index("firecrawl") < order.index("tavily")
-    assert sorted(order) == sorted(["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"])
+    assert sorted(order) == sorted(["tinyfish", "exa", "tavily", "firecrawl"])
 
 
 def test_deleting_one_key_leaves_the_others(app_client, monkeypatch):
@@ -166,7 +166,7 @@ def test_saving_the_first_key_makes_it_active_and_deleting_the_active_one_moves_
 
 
 def test_order_and_active_provider_must_agree(app_client):
-    order = ["tavily", "firecrawl", "tinyfish", "exa", "gemini_native"]
+    order = ["tavily", "firecrawl", "tinyfish", "exa"]
     assert app_client.patch("/api/search/settings", json={"order": order, "active_provider": "firecrawl"}).status_code == 422
     agreed = app_client.patch("/api/search/settings", json={"order": order, "active_provider": "tavily"})
     assert agreed.json()["order"] == order

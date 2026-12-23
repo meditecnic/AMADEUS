@@ -857,17 +857,6 @@ async def list_provider_models(provider_id: str, refresh: bool = False):
     }
 
 
-@router.post("/{provider_id}/test")
-async def test_provider(provider_id: str):
-    with _discovery_errors(provider_id):
-        result = await discover_models(provider_id, refresh=True)
-    return {
-        "provider_id": provider_id,
-        "ok": True,
-        "model_count": len(result.models),
-    }
-
-
 @router.post("/{provider_id}/chat-check")
 async def check_selected_model_chat(provider_id: str, request: ChatCheckRequest):
     model_id = request.model_id.strip()

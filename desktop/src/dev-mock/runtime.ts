@@ -270,7 +270,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           search.active_provider = search.provider = firstOpen(order);
         }
         if (active) promote(search, active);
-        if (body.model_native_paid_fallback === true) return fail(501, 'not_open');
         if (typeof body.enabled === 'boolean') search.enabled = body.enabled;
         for (const toggle of ['keyless_fallback', 'deepseek_search_fallback'] as const) {
           if (typeof body[toggle] === 'boolean') search[toggle].enabled = body[toggle] as boolean;
@@ -291,7 +290,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         search.providers[provider].configured = true;
         if (isOpen(provider) && !search.providers[search.active_provider].configured) promote(search, provider);
       }
-      search.configured = Object.values(search.providers).some((row) => row.id !== 'gemini_native' && row.configured);
+      search.configured = Object.values(search.providers).some((row) => row.configured);
       return ok({ ...withUsage(search), provider, configured: search.providers[provider].configured });
     }
     if (path === '/api/capabilities' && method === 'GET') {

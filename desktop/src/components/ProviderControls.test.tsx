@@ -604,8 +604,6 @@ describe('ProviderControls', () => {
       lifecycle: 'deprecated',
       callable: true,
       source: 'manifest',
-      compatibility_of: 'deepseek-flash',
-      compatibility_scope: 'official_direct',
       disclosed_version: 'DeepSeek-V4.1-Flash-1017',
       thinking_control: flashModel.thinking_control,
     };
@@ -757,7 +755,6 @@ describe('ProviderControls', () => {
       ...flashModel,
       display_name: 'deepseek-v4-flash',
       lifecycle: 'deprecated',
-      compatibility_of: 'deepseek-flash',
     })).toBe('deepseek-v4-flash（即将停用）');
     expect(modelOptionLabel({ ...flashModel, display_name: 'deepseek-next', lifecycle: 'unverified' })).toBe('deepseek-next');
   });

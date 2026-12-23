@@ -42,9 +42,8 @@ SEARCH_KEYLESS_ID = "search.keyless_fallback"
 SEARCH_DEEPSEEK_ID = "search.deepseek_fallback"
 DEEPSEEK_CREDENTIAL_ID = "deepseek"
 
-SearchPoolId = Literal["tinyfish", "exa", "tavily", "firecrawl", "gemini_native"]
-SEARCH_POOL: tuple[SearchPoolId, ...] = ("tinyfish", "exa", "tavily", "firecrawl", "gemini_native")
-SEARCH_KEYED: tuple[SearchPoolId, ...] = ("tinyfish", "exa", "tavily", "firecrawl")
+SearchPoolId = SearchProviderId
+SEARCH_POOL: tuple[SearchPoolId, ...] = ("tinyfish", "exa", "tavily", "firecrawl")
 _POOL_BY_ID: dict[str, SearchPoolId] = {item: item for item in SEARCH_POOL}
 
 
@@ -80,12 +79,6 @@ SEARCH_POOL_INFO: dict[SearchPoolId, dict[str, Any]] = {
         "shared_allowance": True,
         "hint": "搜索和读网页共用每月 1,000 credits：搜一次扣 2，读一页扣 1；免费额度按官方控制台为准。" + _MIGRATION_RESERVE,
         "search": _allowance("credits", "month", 1000, 2), "fetch": _allowance("credits", "month", 1000),
-    },
-    "gemini_native": {
-        "label": "Gemini 自带搜索", "docs_url": "https://aistudio.google.com/apikey", "retains_queries": False,
-        "shared_allowance": False,
-        "hint": "用 Gemini 的密钥，每月 5,000 次免费，用完就停在免费池。",
-        "search": _allowance("requests", "month", 5000), "fetch": None,
     },
 }
 SEARCH_FALLBACK_NOTE = "按顺序试已配好的搜索服务，一家用完、没结果或出错就换下一家。"
@@ -235,7 +228,6 @@ class SearchService:
         self._cache: dict[str, tuple[float, SearchResponse]] = {}
         self._lock = asyncio.Lock()
         self._client: httpx.AsyncClient | None = None
-        self._usage_cache: tuple[float, object] | None = None
 
     @staticmethod
     def configured_key(provider: str) -> str:
@@ -351,10 +343,9 @@ class SearchService:
         return any(self.provider_configured(provider) for provider in SEARCH_PROVIDERS)
 
     def credentials_changed(self) -> None:
-        """Discard results and usage state tied to the previous credential."""
+        """Discard cached results tied to the previous credential."""
 
         self._cache.clear()
-        self._usage_cache = None
 
     @staticmethod
     def _model_key_configured(provider_id: str) -> bool:
@@ -367,15 +358,11 @@ class SearchService:
         providers: dict[str, Any] = {}
         for pool_id in SEARCH_POOL:
             info = SEARCH_POOL_INFO[pool_id]
-            if pool_id == "gemini_native":
-                configured = self._model_key_configured("gemini")
-            else:
-                configured = self.provider_configured(pool_id)
             providers[pool_id] = {
                 "id": pool_id,
                 "label": info["label"],
-                "configured": configured,
-                "available": pool_id in SEARCH_PROVIDERS,
+                "configured": self.provider_configured(pool_id),
+                "available": True,
                 "docs_url": info["docs_url"],
                 "hint": info["hint"],
                 "retains_queries": info["retains_queries"],
@@ -398,7 +385,6 @@ class SearchService:
                                  "scope": "no_key_only", "sends_to": "tavily", "retains_queries": True},
             "deepseek_search_fallback": {"enabled": self.deepseek_search_enabled(), "visible": deepseek_key,
                                          "available": deepseek_key, "sends_to": "deepseek"},
-            "model_native_paid_fallback": {"enabled": False, "available": False},
             "configured": self.any_paid_provider_configured(),
         }
 

@@ -950,7 +950,6 @@ class DiagnosticTTSObserver:
     def __init__(self, runtime: DiagnosticRuntime):
         self.runtime = runtime
         self.server_seq = 0
-        self.fallback_count = 0
 
     def __call__(self, identity, segment, audio, audio_error) -> None:
         if not self.runtime.observing:
@@ -966,7 +965,6 @@ class DiagnosticTTSObserver:
                 server_seq=self.server_seq,
             )
             if fallback:
-                self.fallback_count += 1
                 self.runtime.record_mapping_fallback()
             self._schedule(event)
         except Exception:
