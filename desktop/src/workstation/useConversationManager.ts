@@ -106,7 +106,6 @@ export interface ConversationManagerBridge {
   invalidatePendingRuntime: () => void;
   speakingConversationId?: string;
   stopAllPlayback: () => void;
-  stopPlayerOnly: () => void;
   cancelPendingScroll: () => void;
   clearLocalSend: () => void;
   onDraftConversationDeleted: (deletedScope: string, wasActive: boolean) => void;
@@ -749,9 +748,9 @@ export function useConversationManager({
         await flagIfRelocating(response);
         throw new Error(`conversation forget failed: ${response.status}`);
       }
+      if (bridgeRef.current.speakingConversationId === forgetTarget.id) bridgeRef.current.stopAllPlayback();
       if (forgetTarget.id === activeConversationId) {
         const bridge = bridgeRef.current;
-        bridge.stopPlayerOnly();
         waitingForSwitchAck = bridge.switchConversation(
           forgetTarget.id,
           [],

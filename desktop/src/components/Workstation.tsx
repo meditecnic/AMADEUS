@@ -225,7 +225,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     cancelTurn: () => undefined,
     invalidatePendingRuntime: () => undefined,
     stopAllPlayback: () => undefined,
-    stopPlayerOnly: () => undefined,
     cancelPendingScroll: () => undefined,
     clearLocalSend: () => undefined,
     onDraftConversationDeleted: () => undefined,
@@ -453,6 +452,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     isThinking,
     isTurnActive,
     isSynthesizing,
+    pendingSpeech,
     activeTool,
     activeQuery,
     activeNotice,
@@ -715,9 +715,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     resetToDraft,
     hydrateMessageIds,
     invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
-    speakingConversationId: playback.speakingSource?.conversationId ?? playback.replayStatus?.conversationId,
+    speakingConversationId: playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId,
     stopAllPlayback: playback.stopAllPlayback,
-    stopPlayerOnly: playback.stopPlayerOnly,
     cancelPendingScroll: () => transcriptRef.current?.cancelPendingScroll(),
     clearLocalSend: () => transcriptRef.current?.clearLocalSend(),
     onDraftConversationDeleted: (deletedScope, wasActive) => {
@@ -1117,7 +1116,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           replayStatus={playback.replayStatus}
           isPlaying={playback.isPlaying}
           speakingId={playback.speakingId}
-          speakingSource={playback.speakingSource}
+          speakingSource={playback.speakingSource ?? (pendingSpeech?.conversationId !== activeConversationId ? pendingSpeech : null)}
           onRegenerate={!submitBlocked && regenerate ? (message) => {
             if (!message.dbId) return;
             playback.stopAllPlayback();

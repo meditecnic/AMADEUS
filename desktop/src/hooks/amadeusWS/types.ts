@@ -217,6 +217,7 @@ export interface UseAmadeusWSReturn {
    *  Unlike isThinking it stays true while sentences stream in. Optional so existing test doubles keep compiling. */
   isTurnActive?: boolean;
   isSynthesizing: boolean;
+  pendingSpeech?: { conversationId: string; turnId: string } | null;
   activeTool: string | null;
   /** What the lookup under way sends out: the search words, or the address of the page. */
   activeQuery: string | null;

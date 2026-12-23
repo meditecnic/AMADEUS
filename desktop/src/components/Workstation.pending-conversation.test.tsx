@@ -1672,3 +1672,25 @@ it('recovers from conversation switch timeout without busy deadlock', async () =
 
   await verifyActionableAfterSwitchFailure(onWorldlineChange);
 });
+
+it('stops the voice of A from B even between two sentences', async () => {
+  rows = [oldRow, newRow];
+  await startOld(false);
+  sendText('说两句');
+  const turn = { conversation_id: 'old', turn_id: 'reply', generation: 2 };
+  const audio = { type: 'segment.audio', ...turn, segment_id: 0, ja: 'まだ。', data: 'YWJj' };
+  playback.playing = true;
+  vi.mocked(audioPlayer.playBase64).mockClear();
+  act(() => {
+    latest().emit({ type: 'turn.started', ...turn });
+    latest().emit(audio);
+  });
+  await clickHistory('new');
+  expect(screen.getByText('其他会话正在说话')).toBeInTheDocument();
+  playback.playing = false;
+  act(() => vi.mocked(audioPlayer.playBase64).mock.calls[0][2]?.());
+  fireEvent.click(screen.getByRole('button', { name: '停止本句' }));
+  expect(sentTypes(latest())).toContain('voice.stop');
+  act(() => latest().emit({ ...audio, segment_id: 1 }));
+  expect(audioPlayer.playBase64).toHaveBeenCalledOnce();
+});
