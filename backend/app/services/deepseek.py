@@ -15,6 +15,7 @@ from app.services.provider_adapters import (
     apply_thinking_and_effort,
     iter_provider_lines,
     model_http_client,
+    post_completion,
 )
 
 
@@ -367,8 +368,8 @@ class DeepSeekService(LLMInterface):
         async with usage_call("deepseek", model or self.model) as usage, model_http_client(
             self, httpx.AsyncClient, timeout=30.0,
         ) as (client, request_options):
-            response = await client.post(
-                f"{self.base_url}/chat/completions",
+            response = await post_completion(
+                client, f"{self.base_url}/chat/completions", model=payload["model"],
                 headers=headers,
                 json=payload,
                 **request_options,

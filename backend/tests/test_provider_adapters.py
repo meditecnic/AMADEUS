@@ -225,6 +225,61 @@ async def test_compatible_translation_hides_reasoning_across_content_parts():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["compatible", "deepseek", "responses", "gemini"])
+async def test_json_mode_declined_once_for_memory_and_title(kind, monkeypatch):
+    sent = []
+    field = {"responses": "text", "gemini": "responseMimeType"}.get(kind, "response_format")
+
+    def handler(request):
+        body = json.loads(request.content)
+        sent.append(field in body.get("generationConfig", body))
+        if sent[-1]:
+            return httpx.Response(400, json={"error": "json_object unsupported"})
+        result = '{"observations":[]}' if len(sent) == 2 else '{"title":"星图"}'
+        if kind == "responses":
+            return httpx.Response(200, json={"output_text": result})
+        if kind == "gemini":
+            return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": result}]}}]})
+        return httpx.Response(200, json={"choices": [{"message": {"content": result}}]})
+
+    transport = httpx.MockTransport(handler)
+    options = dict(message_builder=deepseek_service.build_persona_messages, transport=transport)
+    if kind == "compatible":
+        adapter = OpenAICompatibleAdapter(provider_id="custom", base_url="https://plain.example/v1",
+                                          default_model="plain", **options)
+    elif kind == "deepseek":
+        client = httpx.AsyncClient
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(transport=transport, **kwargs))
+        adapter = DeepSeekService()
+    else:
+        adapter = (GeminiAdapter if kind == "gemini" else OpenAIResponsesAdapter)(**options)
+    args = dict(api_key="test", model="json-fallback-test")
+    assert await adapter.complete_json([{"role": "user", "content": "提取 JSON"}], **args) == {"observations": []}
+    assert await adapter.complete_json([{"role": "user", "content": "标题 JSON"}], **args) == {"title": "星图"}
+    assert sent == [True, False, False]
+
+
+@pytest.mark.asyncio
+async def test_unrelated_bad_request_does_not_disable_json():
+    sent = []
+
+    def handler(request):
+        sent.append("response_format" in json.loads(request.content))
+        if len(sent) == 1:
+            return httpx.Response(400, json={"error": "context too long"})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": true}'}}]})
+
+    adapter = OpenAICompatibleAdapter(
+        provider_id="custom", base_url="https://other.example/v1", default_model="json-fallback-test",
+        message_builder=deepseek_service.build_persona_messages, transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(provider_adapters.ProviderRequestError):
+        await adapter.complete_json([], api_key="test")
+    assert await adapter.complete_json([], api_key="test") == {"ok": True}
+    assert sent == [True, True]
+
+
+@pytest.mark.asyncio
 async def test_openai_compatible_structured_output_and_model_listing():
     async def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):

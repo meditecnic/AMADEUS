@@ -221,12 +221,23 @@
       },
       "additionalProperties": true
     },
+    "memory_failure": {
+      "type": "object",
+      "required": ["job_id", "identity_mode", "retryable"],
+      "properties": {
+        "job_id": { "type": "string", "minLength": 1 },
+        "identity_mode": { "$ref": "#/definitions/identity_mode" },
+        "retryable": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "history_message": {
       "type": "object",
       "required": ["id", "role", "content"],
       "properties": {
         "id": { "type": "integer", "minimum": 1 },
         "conversation_id": { "type": "string" },
+        "memory_failure": { "$ref": "#/definitions/memory_failure" },
         "role": { "type": "string", "enum": ["user", "assistant", "system"] },
         "content": { "type": "string" },
         "translation": { "type": ["string", "null"] },
@@ -1214,6 +1225,19 @@
               "type": "array",
               "items": { "$ref": "#/definitions/memory_referenced_item" }
             }
+          },
+          "additionalProperties": false
+        },
+        "memory.failed": {
+          "tier": "v2",
+          "type": "object",
+          "required": ["type", "conversation_id", "source_message_id", "turn_id", "failure"],
+          "properties": {
+            "type": { "type": "string", "const": "memory.failed" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "source_message_id": { "type": "integer", "minimum": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "failure": { "$ref": "#/definitions/memory_failure" }
           },
           "additionalProperties": false
         },

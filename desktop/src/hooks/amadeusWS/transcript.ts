@@ -178,9 +178,11 @@ export function withHistoryIds(
     for (const row of rows) {
       if (typeof row.id !== 'number' || row.id <= 0 || (row.role !== 'user' && row.role !== 'assistant')) continue;
       const existing = byId.get(row.id);
+      const failure = row.memory_failure ? { memoryFailure: row.memory_failure } : {};
       durable.push(existing
-        ? (row.attachments?.length ? { ...existing, attachments: row.attachments } : existing)
+        ? { ...existing, memoryFailure: row.memory_failure, ...(row.attachments?.length ? { attachments: row.attachments } : {}) }
         : {
+          ...failure,
           id: `history_${row.id}`,
           dbId: row.id,
           role: row.role,

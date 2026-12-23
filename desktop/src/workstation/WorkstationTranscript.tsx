@@ -1,4 +1,6 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
+import type { MemoryFailure } from '../protocol.generated';
+import { retryFailedJob } from '../memory-space/archiveApi';
 import { BilingualMessage } from '../components/BilingualMessage';
 import type { Message } from '../hooks/useAmadeusWS';
 import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
@@ -93,6 +95,34 @@ export function ErrorLine({ message }: { message: Message }) {
   );
 }
 
+function MemoryRetry({ failure, scope }: { failure: MemoryFailure; scope: ThumbnailScope }) {
+  const [attempt, setAttempt] = useState<{ failure: MemoryFailure; state: 'sending' | 'sent' | 'error' }>();
+  const state = attempt?.failure === failure ? attempt.state : undefined;
+  if (state === 'sent') return null;
+
+  const retry = async () => {
+    if (scope.worldline !== 'steins_gate' && scope.worldline !== 'beta') return;
+    setAttempt({ failure, state: 'sending' });
+    const result = await retryFailedJob({
+      sessionId: scope.sessionId, worldline: scope.worldline, identityMode: failure.identity_mode,
+    }, failure.job_id);
+    const sent = result.type === 'ok' && result.payload.job_id === failure.job_id
+      && ['pending', 'processing', 'completed'].includes(String(result.payload.state));
+    setAttempt({ failure, state: sent ? 'sent' : 'error' });
+  };
+
+  return (
+    <div className="ws2-replay-bar">
+      <span role="status">{state === 'error' ? '没能重试，请稍后再试。' : '这句没记下来'}</span>
+      {failure.retryable && (
+        <button type="button" disabled={state === 'sending'} onClick={retry}>
+          {state === 'sending' ? '正在重试…' : '再试'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export const UserLine = memo(function UserLine({
   message, replay, disabled, speaker, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
 }: {
@@ -125,6 +155,7 @@ export const UserLine = memo(function UserLine({
           {message.content}
         </p>
       )}
+      {message.memoryFailure && thumbnailScope && <MemoryRetry failure={message.memoryFailure} scope={thumbnailScope} />}
       <RecordedMarks messageId={message.id} changes={message.memoryRecorded} onOpen={onOpenMemory} />
     </article>
   );

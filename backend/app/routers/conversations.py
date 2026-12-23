@@ -244,12 +244,18 @@ async def get_conversation_messages(
 ):
     wl = normalize_worldline(worldline)
     try:
-        await conversation_service.require_owned(conversation_id, session_id, wl)
+        record = await conversation_service.require_owned(conversation_id, session_id, wl)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
 
     async def read_history():
         rows = await models.get_session_messages(session_id, worldline=wl, conversation_id=conversation_id)
+        from app.services.memory_v11.events import failed_by_message
+
+        failures = await failed_by_message(session_id, wl, record["identity_mode"], conversation_id)
+        for row in rows:
+            if row["role"] == "user" and row["id"] in failures:
+                row["memory_failure"] = failures[row["id"]]
         return rows, await sheets.for_conversation(wl, conversation_id)
 
     slot = registry.slot(wl, session_id, conversation_id)
