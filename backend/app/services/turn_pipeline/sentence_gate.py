@@ -38,7 +38,7 @@ class _Part:
     text: str
     emotion: str
     foreign: bool
-    rewriting: asyncio.Task | None = None
+    asked: bool = False
 
 
 class SentenceGate:
@@ -62,46 +62,53 @@ class SentenceGate:
         self._emotion_tags = EmotionTagFilter()
         self._segmenter = IncrementalJapaneseSegmenter()
         self._waiting: list[_Part] = []
+        self._rewrites: list[asyncio.Task] = []
+        # The stream and a rewrite that comes back while it is quiet both let sentences out.
+        self._door = asyncio.Lock()
 
     async def feed(self, content: str) -> None:
         if delta := self._without_leading_tag(content):
-            await self._take(delta)
+            async with self._door:
+                await self._take(delta)
 
     async def finish(self) -> None:
-        await self._take(self._tag, final=True)
-        for segment in self._segmenter.finish():
-            await self._check(segment)
+        async with self._door:
+            await self._take(self._tag, final=True)
+            for segment in self._segmenter.finish():
+                await self._check(segment)
 
     async def settle(self, *, keep_foreign: bool) -> None:
         """The stream is over: let out what still waits. Foreign text at the very end may be left out."""
         if keep_foreign:
             self._start_rewrite(partial=bool(self.said) or len(self._waiting) > 1)
-        await self._release(wait=True)
+        elif self._unasked():
+            self._waiting.pop()
+        await asyncio.gather(*self._rewrites)
 
     def abandon(self) -> None:
-        for part in self._waiting:
-            if part.rewriting is not None:
-                part.rewriting.cancel()
+        for task in self._rewrites:
+            task.cancel()
+
+    def _unasked(self) -> bool:
+        """Only the last sentence can still be foreign without anyone asked for it in Japanese."""
+        return bool(self._waiting) and self._waiting[-1].foreign and not self._waiting[-1].asked
 
     def _start_rewrite(self, *, partial: bool) -> None:
-        if self._waiting and (last := self._waiting[-1]).foreign and last.rewriting is None:
-            last.rewriting = asyncio.create_task(self._rewrite(last.text, partial))
+        if self._unasked():
+            part = self._waiting[-1]
+            part.asked = True
+            self._rewrites.append(asyncio.create_task(self._put_right(part, partial)))
 
-    async def _release(self, *, wait: bool = False) -> None:
-        while self._waiting:
-            part = self._waiting[0]
-            text = part.text
-            if part.rewriting is not None:
-                if not wait and not part.rewriting.done():
-                    return
-                text = await part.rewriting or text
-            elif part.foreign:
-                if not wait:
-                    return
-                text = ""
-            self._waiting.pop(0)
-            if text:
-                await self._say(text, part.emotion)
+    async def _put_right(self, part: _Part, partial: bool) -> None:
+        part.text = await self._rewrite(part.text, partial) or part.text
+        part.foreign = False
+        async with self._door:
+            await self._release()
+
+    async def _release(self) -> None:
+        while self._waiting and not self._waiting[0].foreign:
+            part = self._waiting.pop(0)
+            await self._say(part.text, part.emotion)
 
     async def _say(self, text: str, emotion: str) -> None:
         self.said += text

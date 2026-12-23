@@ -120,6 +120,10 @@ async def get_clean_text_stream(
             # Words before a call are part of the reply. In another language they are mostly a remark
             # about looking something up, which nobody misses.
             await gate.settle(keep_foreign=not calls)
+        except Exception:
+            # The service broke off. What had come from it by then is still hers.
+            await gate.settle(keep_foreign=True)
+            raise
         finally:
             gate.abandon()
         logger.debug("Reply attempt=%d chars=%d stopped=%s calls=%d", attempt + 1, len(gate.said), gate.stopped, len(calls))

@@ -230,6 +230,31 @@ async def test_what_follows_a_foreign_sentence_does_not_wait_for_the_end_of_the_
     assert text == "".join(shown) == "そうね。" + REWRITTEN + "でも大丈夫よ。まだ続くわ。"
 
 
+@pytest.mark.parametrize("quiet", [True, False])
+async def test_what_came_before_the_service_broke_off_is_said(monkeypatch, quiet):
+    first, then, last = "最初の話よ。", "次の話もある。", "これは最後まで届いた文よ。"
+
+    class Breaking(Model):
+        async def get_chat_stream(self, **request):
+            if "JAPANESE SPEECH RENDERER" in request["system_prompt"]:
+                await asyncio.sleep(0 if quiet else 0.1)
+                yield {"content": REWRITTEN}
+                return
+            yield {"content": f"{first}{CHINESE}{then}{last}途中で"}
+            if quiet:
+                await asyncio.sleep(0.1)
+                heard_while_quiet.extend(heard)
+            raise TimeoutError
+
+    heard: list[str] = []
+    heard_while_quiet: list[str] = []
+    patch_pipeline(monkeypatch, "deepseek_service", Breaking())
+    with pytest.raises(TimeoutError):
+        await _stream(None, [{"role": "user", "content": "どう？"}], heard.append)
+    assert "".join(heard) == f"{first}{REWRITTEN}{then}{last}"
+    assert not quiet or heard_while_quiet == heard
+
+
 async def test_the_rewrite_request_carries_only_the_foreign_part(monkeypatch):
     model = Model(CHINESE)
     patch_pipeline(monkeypatch, "deepseek_service", model)
