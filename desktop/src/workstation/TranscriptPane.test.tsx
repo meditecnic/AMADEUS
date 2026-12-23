@@ -10,7 +10,7 @@ const pane = (messages: Message[], over: Partial<TranscriptPaneProps> = {}) => (
     pinnedSheetId={undefined} canPinSheet={false} onPinSheet={() => {}} status="READY" sessionState="ready"
     isThinking={false} isSynthesizing={false} activeTool={null} activeQuery={null} activeNotice={null}
     reducedMotion paused={false} relocating={false} userHudLabel="冈部" lastAssistantId={messages[messages.length - 1]?.id}
-    replayStatus={null} isPlaying={false} speakingId={null} onReplay={() => {}} onStopReplay={() => {}}
+    replayStatus={null} isPlaying={false} speakingId={null} keepOf={() => 'open'} voiceOn={false} onKeep={() => {}} onReplay={() => {}} onStopReplay={() => {}}
     onStopVoice={() => {}} onTruncateRequest={() => {}} onOpenMemory={() => {}} pushMessageNotice={() => {}}
     queuedTurns={[]} queuedTexts={undefined} onWithdrawTurn={() => {}} showRunningNotice={false} dateLabel="" dayLabel=""
     showSetupStatus={false} sessionUsable sessionConnecting={false} reconnecting={false} linkLost={false}

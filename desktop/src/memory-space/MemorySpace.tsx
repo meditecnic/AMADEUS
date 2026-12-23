@@ -24,6 +24,7 @@ import {
   applyContextLoss, applyCreateFailure, applyReducedMotionChange, applyRetry3d, applySlow, applyUserChoice, decideSurface, type CapabilityState, type Surface,
 } from './renderCapability';
 import type { IdentityMode, MemoryChart, Worldline } from './types';
+import { VoicesView, type VoicePlayer } from './VoicesView';
 import { probeWebGL } from './webglProbe';
 
 /** Opens the space on a chat mark: select the first of `select` that is on the plate, draw `mark` with the
@@ -42,13 +43,14 @@ export type MemorySpaceProps = {
   /** Lets the header's memory key leave through the same unsaved-draft guard as Esc. */
   controlRef?: RefObject<MemorySpaceControl | null>;
   link?: MemoryLink | null;
+  voice?: VoicePlayer;
   /** This session's space was already opened in this run: the chart fades in instead of drawing itself again. */
   revisit?: boolean;
 };
 
 export type MemorySpaceControl = { requestClose: () => void };
 
-export type MemorySpaceMode = 'chart' | 'archive';
+export type MemorySpaceMode = 'chart' | 'archive' | 'voices';
 
 type ChartLoad =
   | { status: 'loading'; scopeKey: string }
@@ -88,8 +90,9 @@ function ScopeName({ worldline, identityMode }: { worldline: Worldline; identity
 }
 
 const noopSubscribe = () => () => undefined;
+const NO_PLAYER: VoicePlayer = { keptId: null, heard: false, play: () => undefined, stop: () => undefined };
 
-export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClose, controlRef, link, revisit = false }: MemorySpaceProps) {
+export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClose, controlRef, link, voice = NO_PLAYER, revisit = false }: MemorySpaceProps) {
   const reducedMotion = useReducedMotion();
   const [worldline, setWorldline] = useState<Worldline>(chatWorldline);
   const [identityMode, setIdentityMode] = useState<IdentityMode>(chatIdentityMode);
@@ -107,6 +110,10 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   // Both views stay mounted for the whole visit once seen (the cone keeps its context); the switch is a cross-fade.
   const [archiveSeen, setArchiveSeen] = useState(false);
   if (mode === 'archive' && !archiveSeen) setArchiveSeen(true);
+  const [voicesSeen, setVoicesSeen] = useState(false);
+  if (mode === 'voices' && !voicesSeen) setVoicesSeen(true);
+  // Where the archive goes once an unsaved draft has been let go.
+  const afterArchive = useRef<MemorySpaceMode>('chart');
   const [load, setLoad] = useState<ChartLoad>({ status: 'loading', scopeKey });
   const [refreshTick, setRefreshTick] = useState(0);
   // Records Archive just erased stay off the plate until the refreshed chart lands.
@@ -167,7 +174,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     archiveRef.current = createArchiveModule({
       detailsCache: detailsCacheRef.current,
       onRecordErased: handleErased,
-      onExitArchive: () => setMode('chart'),
+      onExitArchive: () => setMode(afterArchive.current),
       onCloseMemory: () => onCloseRef.current(),
       onScopeChangeSettled: () => { archiveOpenedRef.current = scopeKeyRef.current; },
     });
@@ -422,6 +429,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
       if (closeAtRoot) requestClose();
       return;
     }
+    if (mode === 'voices') { if (closeAtRoot) requestClose(); return; }
     const kind: MemoryUnwindKind = selection?.kind === 'star'
       ? (selectedStar?.kind === 'fragment' ? 'experience' : 'fact')
       : selection?.kind === 'cell' ? 'fact'
@@ -451,9 +459,11 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     setMode('archive');
     if (archive.open(scope, { restore: true })) archive.dispatch({ type: 'set-within', within: { label, ids }, topicId });
   };
-  const showChart = () => {
+  const show = (page: 'chart' | 'voices') => {
+    afterArchive.current = page;
     if (mode === 'archive' && !archive.handleExitRequest()) return;
-    setMode('chart');
+    setScopeMenu(false);
+    setMode(page);
   };
   const retry = () => { setLoad({ status: 'loading', scopeKey }); setRefreshTick((tick) => tick + 1); };
 
@@ -481,7 +491,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     if (selection?.kind === 'month') crumbs.push({ key: 'month', label: selection.key.replace('-', '.') });
     if (selection?.kind === 'cell') crumbs.push({ key: 'cell', label: selection.key.split('|')[1].replace('-', '.') });
   }
-  const deeper = mode === 'chart'
+  const deeper = mode !== 'archive'
     ? crumbs.length > 0
     : Boolean(
         archiveState.selection
@@ -522,6 +532,33 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   );
   const reading = useExitPresence(readingOpen, reducedMotion, { keepOnReduced: true });
 
+  const scopeMenuFor = (page: MemorySpaceMode) => (
+    <PresencePopover open={scopeMenu && mode === page}>
+      {({ presenceProps, leaving }) => (
+        <div {...presenceProps} className={`m-scope-menu ${presenceProps.className}`} data-testid={leaving ? undefined : 'memory-scope-menu'}>
+          <ul role="listbox" aria-label="浏览范围">
+            {SCOPES.map((option) => {
+              const on = option.worldline === worldline && option.identityMode === identityMode;
+              const pick = () => { setWorldline(option.worldline); setIdentityMode(option.identityMode); setScopeMenu(false); };
+              return (
+                <li key={`${option.identityMode}-${option.worldline}`} role="option" aria-selected={on} tabIndex={leaving ? -1 : 0}
+                  onClick={leaving ? undefined : pick}
+                  onKeyDown={(event) => {
+                    if (leaving || (event.key !== 'Enter' && event.key !== ' ')) return;
+                    event.preventDefault();
+                    pick();
+                  }}>
+                  <ScopeName {...option} />
+                </li>
+              );
+            })}
+          </ul>
+          <p>只是浏览，对话不变</p>
+        </div>
+      )}
+    </PresencePopover>
+  );
+
   return (
     <section
       ref={sheetRef}
@@ -560,8 +597,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
           <span>{deeper ? '回退' : '回到对话'}</span>
         </button>
         <div className="m-tabs" role="tablist" aria-label="记忆空间视图">
-          <button type="button" role="tab" aria-selected={mode === 'chart'} data-testid="memory-tab-chart" onClick={showChart}>图谱 <small>CHART</small></button>
+          <button type="button" role="tab" aria-selected={mode === 'chart'} data-testid="memory-tab-chart" onClick={() => show('chart')}>图谱 <small>CHART</small></button>
           <button type="button" role="tab" aria-selected={mode === 'archive'} data-testid="memory-tab-archive" onClick={() => { setScopeMenu(false); setMode('archive'); }}>档案 <small>INDEX</small></button>
+          <button type="button" role="tab" aria-selected={mode === 'voices'} data-testid="memory-tab-voices" onClick={() => show('voices')}>声音 <small>VOICE</small></button>
         </div>
         <div className="m-display m-xfade" data-reduced-fade="transition" role="group" aria-label="记忆图谱显示方式" data-testid="memory-display"
           data-shown={onChart} inert={!onChart}>
@@ -597,30 +635,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
             <span className="v" data-testid="memory-stars">{chart ? `${chart.counts.facts} + ${chart.counts.experiences}` : '--'}</span>
             <span className="k">DATE</span><span className="v">{ymd(today)}</span>
           </div>
-          <PresencePopover open={scopeMenu}>
-            {({ presenceProps, leaving }) => (
-              <div {...presenceProps} className={`m-scope-menu ${presenceProps.className}`} data-testid={leaving ? undefined : 'memory-scope-menu'}>
-                <ul role="listbox" aria-label="浏览范围">
-                  {SCOPES.map((option) => {
-                    const on = option.worldline === worldline && option.identityMode === identityMode;
-                    const pick = () => { setWorldline(option.worldline); setIdentityMode(option.identityMode); setScopeMenu(false); };
-                    return (
-                      <li key={`${option.identityMode}-${option.worldline}`} role="option" aria-selected={on} tabIndex={leaving ? -1 : 0}
-                        onClick={leaving ? undefined : pick}
-                        onKeyDown={(event) => {
-                          if (leaving || (event.key !== 'Enter' && event.key !== ' ')) return;
-                          event.preventDefault();
-                          pick();
-                        }}>
-                        <ScopeName {...option} />
-                      </li>
-                    );
-                  })}
-                </ul>
-                <p>只是浏览，对话不变</p>
-              </div>
-            )}
-          </PresencePopover>
+          {scopeMenuFor('chart')}
 
           <div className="m-chart" data-testid="memory-graph">
             {coneMounted ? (
@@ -728,8 +743,17 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
           </div>
       </div>
       {archiveSeen ? (
-        <div className="m-pane m-xfade" data-reduced-fade="transition" data-testid="memory-pane-archive" data-shown={!onChart} inert={onChart}>
-          <ArchiveView module={archive} scope={scope} width={size.width} reducedMotion={reducedMotion} hidden={onChart} />
+        <div className="m-pane m-xfade" data-reduced-fade="transition" data-testid="memory-pane-archive" data-shown={mode === 'archive'} inert={mode !== 'archive'}>
+          <ArchiveView module={archive} scope={scope} width={size.width} reducedMotion={reducedMotion} hidden={mode !== 'archive'} />
+        </div>
+      ) : null}
+      {voicesSeen ? (
+        <div className="m-pane m-xfade" data-reduced-fade="transition" data-testid="memory-pane-voices" data-shown={mode === 'voices'} inert={mode !== 'voices'}>
+          <button type="button" className="v-scope" aria-haspopup="listbox" aria-expanded={scopeMenu} onClick={() => setScopeMenu((open) => !open)}>
+            <ScopeName worldline={worldline} identityMode={identityMode} />
+          </button>
+          {scopeMenuFor('voices')}
+          <VoicesView scope={scope} scopeKey={scopeKey} shown={mode === 'voices'} player={voice} />
         </div>
       ) : null}
     </section>

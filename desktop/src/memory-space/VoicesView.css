@@ -1,0 +1,68 @@
+/* The lines of hers the user kept: one ruled column in the middle of the sheet. */
+.v-list, .v-note { position: absolute; z-index: 3; top: 96px; bottom: 34px; left: 50%; width: min(1000px, 100% - 88px); transform: translateX(-50%); }
+/* The way out of the list hangs in the margin, so the rules end where the dates do. */
+.v-list { margin: 0; padding: 0 40px; list-style: none; overflow-y: auto; }
+.v-list li { position: relative; display: grid; grid-template-rows: 1fr; border-bottom: 1px solid var(--m-line);
+  transition: grid-template-rows .2s var(--m-ease), opacity .16s ease, border-color .2s ease; }
+.v-list li[data-leaving] { grid-template-rows: 0fr; opacity: 0; border-color: transparent; }
+.v-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 210px 176px; align-items: center; gap: 0 20px;
+  min-height: 0; overflow: hidden; padding: 0 2px; }
+.v-row > * { margin-block: 17px; }
+.v-list li[data-leaving] .v-row > * { margin-block: 0; }
+
+.memory-space .v-play { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--m-line2); border-radius: 50%; color: var(--m-ink2);
+  transition: color .14s ease, border-color .14s ease; }
+.v-play path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
+.memory-space :is(.v-row:hover .v-play, .v-play:focus-visible, [data-playing] .v-play) { color: var(--m-ink); border-color: var(--m-ink); }
+[data-playing] .v-play path { fill: currentColor; }
+.v-play[aria-busy="true"] svg { animation: ws2-pulse 1.1s ease-in-out infinite; }
+
+.v-words { min-width: 0; }
+.v-words p { margin: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; color: var(--m-ink3); }
+.memory-space .v-words p[lang="ja"] { font: 400 17px/1.7 var(--ws-serif-jp, var(--m-f-disp)); letter-spacing: .03em; color: var(--m-ink); }
+.v-words .v-fault { color: var(--m-err); }
+
+/* Its real shape: as long as it lasts, as high as it is loud. Heard, it fills behind a moving pencil mark. */
+.v-wave { position: relative; height: 26px; color: var(--m-ink); opacity: 0; transition: opacity .3s ease; }
+.v-wave[data-read] { opacity: 1; }
+.v-wave svg { display: block; overflow: visible; }
+.v-wave path { fill: none; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; opacity: .42; }
+.v-lit { position: absolute; inset: 0; overflow: hidden; border-right: 1px solid var(--log-pencil); animation: v-run var(--v-run) linear both; }
+.v-lit path { opacity: 1; }
+@keyframes v-run { from { width: 0; } to { width: 100%; } }
+
+.v-from { display: grid; gap: 5px; min-width: 0; text-align: right; font-size: 12px; line-height: 1.4; color: var(--m-ink3); font-variant-numeric: tabular-nums; }
+.v-from span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.memory-space .v-drop { position: absolute; top: calc(50% - 14px); right: -36px; display: grid; place-items: center; width: 28px; height: 28px; color: var(--m-ink3); opacity: 0; transition: opacity .14s ease, color .14s ease; }
+.v-drop path { fill: none; stroke: currentColor; stroke-width: 1.2; }
+.v-list li:is(:hover, :focus-within) .v-drop { opacity: 1; }
+.memory-space .v-drop:is(:hover, :focus-visible) { color: var(--m-ink); }
+@media (hover: none) { .v-drop { opacity: .7; } }
+
+.v-ask { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 16px; font-size: 13px; color: var(--m-ink2); }
+.v-ask span { flex-basis: 100%; text-align: right; }
+.v-ask button { padding-bottom: 2px; border-bottom: 1px solid var(--m-line2); color: var(--m-ink); }
+.v-ask button:hover { border-color: currentColor; }
+.v-ask .v-gone { color: var(--m-err); }
+
+.v-note { display: grid; align-content: center; justify-items: center; gap: 10px; text-align: center; }
+.v-note p { margin: 0; font-size: 13.5px; color: var(--m-ink3); }
+.v-note svg + p { margin-top: 8px; font-size: 15px; color: var(--m-ink2); }
+.v-note svg path { fill: none; stroke: var(--m-ink3); stroke-width: .8; stroke-linejoin: round; }
+.v-note .m-btn { margin-top: 6px; }
+
+/* The page's own scope switch, where the chart keeps its title block. */
+.v-scope { position: absolute; top: 34px; right: 44px; z-index: 4; display: flex; align-items: center; height: 32px;
+  font: 11px/1 var(--font-mono); letter-spacing: .18em; color: var(--m-ink2);
+  text-decoration: underline dotted var(--m-line2); text-underline-offset: 7px; }
+.v-scope:is(:hover, [aria-expanded="true"]) { color: var(--m-ink); }
+.v-scope + .m-scope-menu { top: 72px; }
+
+@media (max-width: 1000px) {
+  .v-row { grid-template-columns: 34px minmax(0, 1fr) 150px; }
+  .v-wave { grid-column: 2; grid-row: 2; margin-top: -8px; }
+  .v-from { grid-row: span 2; }
+  .v-ask { grid-row: span 2; }
+}
+@media (max-width: 900px) { .v-list, .v-note { top: 80px; bottom: 20px; width: calc(100% - 40px); } .v-scope { right: 28px; top: 24px; } }
+@media (prefers-reduced-motion: reduce) { .v-lit { width: 100% !important; border-right-color: transparent; } }

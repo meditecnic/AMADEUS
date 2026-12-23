@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ConversationTurnState, Message, UseAmadeusWSParams } from '../hooks/useAmadeusWS';
@@ -54,8 +55,8 @@ vi.mock('../design-system/useReducedMotion', () => ({ useReducedMotion: () => tr
 vi.mock('../components/AvatarViewer', () => ({ default: () => null }));
 vi.mock('../components/SpriteAnimator', () => ({ default: () => null }));
 vi.mock('../components/BilingualMessage', () => ({
-  BilingualMessage: ({ fallbackJa, fallbackZh, speakingId }: { fallbackJa: string; fallbackZh?: string; speakingId?: number | null }) => (
-    <div data-speaking-id={speakingId ?? ''}><span>{fallbackJa}</span>{fallbackZh ? <span>{fallbackZh}</span> : null}</div>
+  BilingualMessage: ({ fallbackJa, fallbackZh, speakingId, tail }: { fallbackJa: string; fallbackZh?: string; speakingId?: number | null; tail?: ReactNode }) => (
+    <div data-speaking-id={speakingId ?? ''}><span>{fallbackJa}</span>{fallbackZh ? <span>{fallbackZh}</span> : null}{tail}</div>
   ),
 }));
 vi.mock('../components/ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
@@ -397,11 +398,11 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
       return new Promise((resolve) => { finish = resolve; });
     });
     openAction('a1', '重播');
-    const bar = await screen.findByTestId('replay-status-bar');
+    await screen.findByTestId('replay-status-bar');
     wsMock.stopAll.mockClear();
     if (source === 'stop') {
       wsMock.isPlaying = true;
-      fireEvent.click(within(bar).getByRole('button', { name: '停止' }));
+      fireEvent.click(screen.getByRole('button', { name: '停止' }));
       expect(wsMock.stopAll).not.toHaveBeenCalled();
     } else {
       act(() => wsMock.callbacks.onTurnStarted?.('conv-1'));

@@ -16,6 +16,7 @@ import type { MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
 import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
 import { SelectionCopyMenu } from './menus';
+import type { KeepState } from './keptVoices';
 import { TranscriptMessages, copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
 import { NoReplyLine, type EndingActions } from './ReplyEndNote';
@@ -106,6 +107,9 @@ export interface TranscriptPaneProps {
   onRegenerate?: (message: Message) => void;
   /** Asks her to go on from where a reply broke off; absent while nothing can be sent. */
   onContinue?: () => void;
+  keepOf: (message: Message) => KeepState;
+  voiceOn: boolean;
+  onKeep: (message: Message) => void;
   onReplay: (message: Message) => void;
   onStopReplay: () => void;
   onStopVoice: () => void;
@@ -165,6 +169,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     isPlaying,
     speakingId,
     speakingSource,
+    keepOf,
+    voiceOn,
+    onKeep,
     onRegenerate,
     onContinue,
     onReplay,
@@ -297,6 +304,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     regenerate: useSteady((message: Message) => onRegenerate?.(message)),
     goOn: useSteady(() => onContinue?.()),
     openConnections: useSteady(onOpenConnections),
+    keep: useSteady(onKeep),
     replay: useSteady(onReplay),
     stopReplay: useSteady(onStopReplay),
     stopVoice: useSteady(onStopVoice),
@@ -434,6 +442,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}
                       onPin={steady.pin}
                       onRegenerate={onRegenerate ? steady.regenerate : undefined}
+                      keep={keepOf(msg)}
+                      voiceOn={voiceOn}
+                      onKeep={steady.keep}
                       onReplay={steady.replay}
                       onStopReplay={steady.stopReplay}
                       onStopVoice={steady.stopVoice}
