@@ -45,6 +45,44 @@ def _build_translation_context(
     return context
 
 
+def supports_batch_translation(provider_snapshot: ProviderSnapshot) -> bool:
+    return callable(getattr(provider_snapshot.adapter, "translate_batch_to_zh", None))
+
+
+async def translate_batch_with_provider(
+    provider_snapshot: ProviderSnapshot,
+    items: Sequence[tuple[int, str, str | None]],
+    api_key: str | None,
+    *,
+    context: Mapping[str, Any] | None = None,
+) -> dict[int, str]:
+    provider_snapshot.require(ProviderTask.TRANSLATION)
+    method = getattr(provider_snapshot.adapter, "translate_batch_to_zh", None)
+    if not callable(method):
+        return {}
+    batch_call: Callable[..., Awaitable[Any]] = method  # type: ignore[assignment]
+    values: dict[str, Any] = {
+        "items": list(items),
+        "api_key": api_key,
+        "model": provider_snapshot.model_id,
+    }
+    if context:
+        values["context"] = context
+    kwargs = _supported_kwargs(batch_call, values)
+    from app.services.model_usage import usage_scope
+
+    with usage_scope(source="translation"):
+        raw_map = await batch_call(**kwargs)
+    if not isinstance(raw_map, Mapping):
+        return {}
+    sources = {item_id: text for item_id, text, _ in items}
+    normalized: dict[int, str] = {}
+    for item_id, raw in raw_map.items():
+        if item_id in sources and isinstance(raw, str) and raw.strip():
+            normalized[item_id] = apply_subtitle_glossary_rewrites(raw, source=sources[item_id])
+    return normalized
+
+
 async def translate_with_provider(
     provider_snapshot: ProviderSnapshot,
     text: str,

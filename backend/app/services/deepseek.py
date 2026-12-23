@@ -277,42 +277,30 @@ class DeepSeekService(LLMInterface):
                 print(f"[DeepSeek] Failed to compress history: {type(e).__name__}")
                 return ""
 
-    async def translate_to_zh(
+    async def _post_translation_messages(
         self,
-        text: str,
+        messages: list[dict[str, str]],
+        *,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
-        context: Optional[Mapping[str, Any]] = None,
     ) -> str:
-        """
-        Translate Japanese response (without emo tag) to Chinese.
-        """
         effective_api_key = api_key or self.api_key
         if not effective_api_key:
             print("[DeepSeek] API Key not configured; skipping translation.", flush=True)
             return ""
-
-        if not text.strip():
-            return ""
-
-        from app.domain.subtitle_glossary_prompt import build_translation_messages
-
-        # Q87 Slice B PROMPT-ENVELOPE: system (guards+glossary) + user (<source>).
-        messages = build_translation_messages(text, context=context)
-
         headers = {
             **model_headers(),
             "Authorization": f"Bearer {effective_api_key}",
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
         }
         payload = {
             "model": model or self.model,
             "messages": messages,
-            "temperature": 0.3
+            "temperature": 0.3,
         }
         if model_catalog.control_for("deepseek", payload["model"]) is not None:
             apply_thinking_and_effort(payload, "disabled")
-        
+
         async with usage_call("deepseek", model or self.model) as usage, model_http_client(
             self, httpx.AsyncClient, timeout=15.0,
         ) as (client, request_options):
@@ -334,6 +322,46 @@ class DeepSeekService(LLMInterface):
             except Exception as e:
                 print(f"[DeepSeek] Translation failed: {type(e).__name__}", flush=True)
                 raise RuntimeError("translation_unavailable") from e
+
+    async def translate_to_zh(
+        self,
+        text: str,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> str:
+        """
+        Translate Japanese response (without emo tag) to Chinese.
+        """
+        if not text.strip():
+            return ""
+
+        from app.domain.subtitle_glossary_prompt import build_translation_messages
+
+        # Q87 Slice B PROMPT-ENVELOPE: system (guards+glossary) + user (<source>).
+        messages = build_translation_messages(text, context=context)
+        return await self._post_translation_messages(messages, api_key=api_key, model=model)
+
+    async def translate_batch_to_zh(
+        self,
+        items: list[tuple[int, str, Optional[str]]],
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> dict[int, str]:
+        """Translate multiple Japanese segments in one completion."""
+        valid = [(item_id, text, emotion) for item_id, text, emotion in items if text.strip()]
+        if not valid:
+            return {}
+
+        from app.domain.subtitle_glossary_prompt import (
+            build_batch_translation_messages,
+            parse_batch_translation_response,
+        )
+
+        messages = build_batch_translation_messages(valid, context=context)
+        raw = await self._post_translation_messages(messages, api_key=api_key, model=model)
+        return parse_batch_translation_response(raw, [item_id for item_id, _, _ in valid])
 
     async def complete_json(
         self,

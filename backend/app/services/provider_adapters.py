@@ -361,6 +361,24 @@ class OpenAICompatibleAdapter(LLMInterface):
             temperature=0.3,
         )
 
+    async def translate_batch_to_zh(
+        self,
+        items: list[tuple[int, str, Optional[str]]],
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> dict[int, str]:
+        valid = [(item_id, text, emotion) for item_id, text, emotion in items if text.strip()]
+        if not valid:
+            return {}
+        raw = await self._complete_text(
+            _batch_translation_messages(valid, context=context),
+            api_key=api_key,
+            model=model,
+            temperature=0.3,
+        )
+        return _parse_batch_translation(raw, [item_id for item_id, _, _ in valid])
+
     async def compress_history(
         self,
         history: list,
@@ -422,6 +440,21 @@ def _translation_messages(
     from app.domain.subtitle_glossary_prompt import build_translation_messages
 
     return build_translation_messages(text, context=context)
+
+
+def _batch_translation_messages(
+    items: list[tuple[int, str, Optional[str]]],
+    context: Optional[Mapping[str, Any]] = None,
+) -> list[dict]:
+    from app.domain.subtitle_glossary_prompt import build_batch_translation_messages
+
+    return build_batch_translation_messages(items, context=context)
+
+
+def _parse_batch_translation(raw: str, expected_ids: list[int]) -> dict[int, str]:
+    from app.domain.subtitle_glossary_prompt import parse_batch_translation_response
+
+    return parse_batch_translation_response(raw, expected_ids)
 
 
 def _compression_messages(
@@ -717,6 +750,21 @@ class OpenAIResponsesAdapter(LLMInterface):
             _translation_messages(text, context=context), api_key=api_key, model=model
         )
 
+    async def translate_batch_to_zh(
+        self,
+        items: list[tuple[int, str, Optional[str]]],
+        api_key=None,
+        model=None,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> dict[int, str]:
+        valid = [(item_id, text, emotion) for item_id, text, emotion in items if text.strip()]
+        if not valid:
+            return {}
+        raw = await self._complete_text(
+            _batch_translation_messages(valid, context=context), api_key=api_key, model=model
+        )
+        return _parse_batch_translation(raw, [item_id for item_id, _, _ in valid])
+
     async def compress_history(
         self,
         history: list,
@@ -985,6 +1033,21 @@ class GeminiAdapter(LLMInterface):
         return await self._complete_text(
             _translation_messages(text, context=context), api_key=api_key, model=model
         )
+
+    async def translate_batch_to_zh(
+        self,
+        items: list[tuple[int, str, Optional[str]]],
+        api_key=None,
+        model=None,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> dict[int, str]:
+        valid = [(item_id, text, emotion) for item_id, text, emotion in items if text.strip()]
+        if not valid:
+            return {}
+        raw = await self._complete_text(
+            _batch_translation_messages(valid, context=context), api_key=api_key, model=model
+        )
+        return _parse_batch_translation(raw, [item_id for item_id, _, _ in valid])
 
     async def compress_history(
         self,
