@@ -108,6 +108,7 @@ export interface TranscriptPaneProps {
   onOpenMemory: (request: MemoryOpenRequest) => void;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   queuedTurns: readonly string[];
+  lineLeaving: boolean;
   queuedTexts: Readonly<Record<string, string>> | undefined;
   onWithdrawTurn: (taskId: string, text: string | undefined) => void;
   regenerating?: boolean;
@@ -163,6 +164,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     onOpenMemory,
     pushMessageNotice,
     queuedTurns,
+    lineLeaving,
     queuedTexts,
     onWithdrawTurn,
     regenerating,
@@ -421,6 +423,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               />
             );
           })}
+          {lineLeaving && (
+            <div className="ws2-replay-bar ws2-turn-notice"><span role="status">正在发送…</span></div>
+          )}
           {(regenerating || showRunningNotice) && (
             <div className="ws2-replay-bar ws2-turn-notice">
               <span role="status">{regenerating ? '正在重新生成…' : '她还在回复。'}</span>

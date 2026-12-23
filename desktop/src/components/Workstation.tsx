@@ -462,6 +462,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     regenerate,
     regenerating,
     withdrawTurn,
+    showLine,
+    hideLine,
+    sendElsewhere,
+    lineLeaving,
     sendChat,
     canSendChat,
     stopVoice,
@@ -1115,6 +1119,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           pushMessageNotice={pushMessageNotice}
           queuedTurns={queuedTurns}
           queuedTexts={activeConversationTurns?.queuedTexts}
+          lineLeaving={Boolean(lineLeaving)}
           onWithdrawTurn={(taskId, text) => {
             if (withdrawTurn(taskId, text)) composerHandleRef.current?.requestFocusWindow(3000);
           }}
@@ -1174,7 +1179,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
           activeConversationId={activeConversationId}
           activeConversationIdRef={activeConversationIdRef}
           latestWorldlineRef={latestWorldlineRef}
-          conversationEpochRef={conv.conversationEpochRef}
           conversationBusy={conv.conversationBusy}
           defaultIdentityMode={defaultIdentityMode}
           providerRuntime={providerRuntime}
@@ -1182,7 +1186,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
           typingBlocked={typingBlocked}
           submitBlocked={submitBlocked}
           replyRunning={replyRunning}
-          queuedTurnsCount={queuedTurns.length}
           stopMode={stopMode}
           isPlaying={playback.isPlaying}
           hasActiveOrPendingPlayback={playback.hasActiveOrPendingPlayback}
@@ -1191,6 +1194,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
           playSendSfx={() => playback.playSfx('send')}
           canSendChat={canSendChat}
           sendChat={sendChat}
+          showLine={showLine}
+          hideLine={hideLine}
+          sendElsewhere={sendElsewhere}
           createConversation={conv.createConversation}
           pushMessageNotice={pushMessageNotice}
           onCancelTurn={handleCancelTurn}

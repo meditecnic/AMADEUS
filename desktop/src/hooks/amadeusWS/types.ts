@@ -126,6 +126,21 @@ export interface Message {
   lookupMissed?: LookupMiss[];
 }
 
+export interface LeavingLine {
+  id: string;
+  worldline: 'steins_gate' | 'beta';
+  conversationId: string;
+  content: string;
+  attachments: SentAttachment[];
+}
+
+export interface LineElsewhere extends LeavingLine {
+  attachmentIds: readonly string[];
+  voicePreviewId: string | null;
+  /** The conversation did not take it. `away`: nothing on screen has said so. */
+  onRejected: (away: boolean) => void;
+}
+
 export interface LookupMiss {
   tool: string;
   reason: string;
@@ -207,8 +222,19 @@ export interface UseAmadeusWSReturn {
     content: string,
     onAccepted?: () => void,
     onRejected?: () => void,
-    options?: { attachmentIds?: readonly string[]; attachments?: SentAttachment[]; voicePreviewId?: string | null },
+    options?: {
+      attachmentIds?: readonly string[]; attachments?: SentAttachment[]; voicePreviewId?: string | null;
+      /** The line `showLine` already shows. */
+      lineId?: string;
+    },
   ) => boolean;
+  /** Shows a line in its conversation before it can go out, while its files are still on the way. */
+  showLine?: (line: Omit<LeavingLine, 'id'>) => string;
+  hideLine?: (lineId: string) => void;
+  /** The open conversation has such a line. */
+  lineLeaving?: boolean;
+  /** Sends a shown line to its conversation, on screen or not, once there is a connection to send it over. */
+  sendElsewhere?: (line: LineElsewhere) => void;
   /** Same gate sendChat uses, without side effects. Optional so existing test doubles keep compiling. */
   canSendChat?: (content: string, attachmentIds?: readonly string[]) => boolean;
   stopVoice: () => void;

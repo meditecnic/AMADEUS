@@ -265,7 +265,10 @@ class ChatTurnQueue:
         still_valid=None,
         voice_preview_id: str | None = None,
         attachment_ids: tuple[str, ...] = (),
+        send_id: str | None = None,
     ) -> ChatTurn | None:
+        from app import models
+
         view = self.view
         try:
             record = await conversation_service.require_owned(conversation_id, view.session_id, worldline)
@@ -281,7 +284,16 @@ class ChatTurnQueue:
             rejection = SEND_ERASURE_PENDING
         if rejection is None and registry.busy(worldline, view.session_id, conversation_id, kind="voice"):
             rejection = SEND_BUSY
-        turn_id = str(uuid4())
+        turn_id = send_id or str(uuid4())
+        if send_id and rejection is None and (
+            any(turn.id == send_id for turn in self.turns())
+            or await models.find_turn_message(view.session_id, conversation_id, send_id, "user", worldline)
+        ):
+            outbox.put_nowait((None, {
+                "type": "turn.accepted", "task_id": send_id, "queued": False, "repeated": True,
+                "conversation_id": conversation_id, "worldline": worldline,
+            }))
+            return None
         if rejection is None and attachment_ids:
             from app.services import attachments
 
@@ -320,6 +332,14 @@ class ChatTurnQueue:
         if preview is not None and preview.worldline == worldline:
             turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
         return self.register(turn)
+
+    async def settled_elsewhere(self, send_id: str, owner: str) -> bool:
+        """A line sent again may still be running for the connection that was lost: wait until that has ended."""
+        for _ in range(100):
+            if not any(turn.id == send_id and turn.owner != owner for turn in self.turns()):
+                return True
+            await asyncio.sleep(0.1)
+        return False
 
     def register(self, turn: ChatTurn) -> ChatTurn:
         box = turn.box

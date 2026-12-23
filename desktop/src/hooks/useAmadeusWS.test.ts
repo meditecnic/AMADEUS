@@ -142,7 +142,7 @@ describe('useAmadeusWS', () => {
     unmount();
   });
 
-  it('invokes sendChat onRejected on a send rejection or close before acceptance, and not after acceptance', () => {
+  it('invokes sendChat onRejected on a send rejection or when the session is taken away, and not after acceptance', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { result, unmount } = renderHook(() => useAmadeusWS(params));
     const socket = FakeWebSocket.instances[0];
@@ -169,7 +169,7 @@ describe('useAmadeusWS', () => {
 
     const onRejectedClose = vi.fn();
     act(() => result.current.sendChat('dropped-before-start', undefined, onRejectedClose));
-    act(() => socket.onclose?.({ code: 1006 }));
+    act(() => socket.onclose?.({ code: 4409 }));
     expect(onRejectedClose).toHaveBeenCalledOnce();
     expect(result.current.messages.find((m) => m.role === 'user' && m.content === 'dropped-before-start')).toBeUndefined();
     unmount();
@@ -880,7 +880,7 @@ describe('useAmadeusWS', () => {
 
     act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'conversation-one', worldline: 'steins_gate' }));
     act(() => result.current.sendChat('hello'));
-    expect(JSON.parse(socket.sent[socket.sent.length - 1])).toEqual({ type: 'chat.send', content: 'hello', conversation_id: 'conversation-one' });
+    expect(JSON.parse(socket.sent[socket.sent.length - 1])).toEqual({ type: 'chat.send', content: 'hello', conversation_id: 'conversation-one', send_id: expect.any(String) });
 
     act(() => {
       socket.emit({ type: 'turn.accepted', task_id: 't', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
