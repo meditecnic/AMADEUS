@@ -19,6 +19,16 @@ ENDPOINT = f"https://{HOST}/chat/completions"
 MODEL = "deepseek-flash"
 
 
+_HOOK_INSTALLED = False
+_ACTIVE_GUARD = None
+
+
+def _dispatch_audit(event, args):
+    guard = _ACTIVE_GUARD
+    if guard is not None:
+        guard.audit(event, args)
+
+
 class NetworkGuard:
     """Install once in the CLI, after its asyncio loop is initialized."""
 
@@ -26,9 +36,12 @@ class NetworkGuard:
         self.host = host
         self.blocked = []
         self._addresses = ContextVar("484_model_addresses", default=None)
+        self._original_getaddrinfo = None
 
     def install(self):
+        global _ACTIVE_GUARD, _HOOK_INSTALLED
         original = socket.getaddrinfo
+        self._original_getaddrinfo = original
 
         def resolve(*args, **kwargs):
             result = original(*args, **kwargs)
@@ -37,8 +50,19 @@ class NetworkGuard:
                 addresses.update(row[4][0] for row in result)
             return result
 
-        sys.addaudithook(self.audit)
+        if not _HOOK_INSTALLED:
+            sys.addaudithook(_dispatch_audit)
+            _HOOK_INSTALLED = True
+        _ACTIVE_GUARD = self
         socket.getaddrinfo = resolve
+
+    def uninstall(self):
+        global _ACTIVE_GUARD
+        if _ACTIVE_GUARD is self:
+            _ACTIVE_GUARD = None
+        if self._original_getaddrinfo is not None:
+            socket.getaddrinfo = self._original_getaddrinfo
+            self._original_getaddrinfo = None
 
     def audit(self, event, args):
         if event not in {

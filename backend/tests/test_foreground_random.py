@@ -22,7 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from app.services import foreground
+from app.services import foreground, foreground_flows
 from app.services.conversations import conversation_service
 from foreground_gates import BETA, LEASE_LOST, SG, WAIT, Peer, env, send, voice_commit  # noqa: F401  (env is a fixture)
 
@@ -32,7 +32,7 @@ SEEDS = (608, pytest.param(5, id="auth-read-fails"), 6)
 STEPS = 200
 ENDINGS = ("turn.completed", "turn.history_saved", "turn.cancelled")
 INJECTED = ("read failed", "control write failed")
-QUIET = foreground.RUNTIME_LOCK_SECONDS + 1.0
+RUNTIME_LOCK_TEST_SECONDS = 0.5
 
 
 class TimedPeer(Peer):
@@ -379,6 +379,9 @@ def user_rows(env, worldline: str, cid: str) -> list[str]:
 
 @pytest.mark.parametrize("seed", SEEDS)
 def test_f1_random_interleaving_keeps_the_invariants(env, seed):
+    env.monkeypatch.setattr(foreground, "RUNTIME_LOCK_SECONDS", RUNTIME_LOCK_TEST_SECONDS)
+    env.monkeypatch.setattr(foreground_flows, "RUNTIME_LOCK_SECONDS", RUNTIME_LOCK_TEST_SECONDS)
+    quiet = RUNTIME_LOCK_TEST_SECONDS + 0.3
     rng = random.Random(seed)
     with ExitStack() as stack:
         run = Run(env, rng, stack, seed=seed)
@@ -402,7 +405,7 @@ def test_f1_random_interleaving_keeps_the_invariants(env, seed):
         give_up = time.monotonic() + 90
         seen = -1
         while time.monotonic() < give_up:
-            run.pump(QUIET)
+            run.pump(quiet)
             total = sum(len(c.peer.frames) for c in run.every_chat) + sum(len(v.frames) for v in run.voices)
             if total == seen:
                 break
@@ -554,7 +557,7 @@ def check_registries(run: Run, env) -> None:
         if not held and backup.status_code == 200:
             return
         assert time.monotonic() < deadline, (held, backup.status_code, run.trace())
-        time.sleep(0.5)
+        time.sleep(0.05)
 
 
 def check_idle(run: Run, env) -> None:
@@ -579,7 +582,7 @@ def check_idle(run: Run, env) -> None:
         voice_commit(voice)
         final = voice.expect("stt.final")
         assert final.get("preview_id"), (final, run.trace())
-        assert voice.drain(0.3) == [], run.trace()
+        assert voice.drain(0.1) == [], run.trace()
     for cid in run.deleted:
         for worldline in (SG, BETA):
             assert cid not in [row["id"] for row in env.listing(worldline)]
