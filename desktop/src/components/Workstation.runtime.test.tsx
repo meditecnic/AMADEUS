@@ -713,7 +713,6 @@ describe('Workstation provider runtime changes', () => {
     h.rerender(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     // Once the line is up the card invites you to start; no NO DATA, no「这个会话还是空的」.
     expect(screen.getByRole('heading', { name: '要聊点什么？' })).toBeInTheDocument();
-    expect(screen.getByText('随时开口就行。')).toBeInTheDocument();
     expect(screen.queryByText(/NO DATA|这个会话还是空的/)).toBeNull();
   });
 

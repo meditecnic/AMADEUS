@@ -160,36 +160,46 @@
 /* ---------- stage without the asset pack: no stand-in for her; the sheet's figure is what shows there ---------- */
 :root:not([data-asset-pack='on']) .ws2-matrix { display: none; }
 
-/* ---------- an empty conversation: a note taped to the sheet ---------- */
+/* ---------- an empty conversation ---------- */
+/* SG: chalked on the sheet, on the composer's own middle line. */
+.ws2-chalk {
+  --chalk: #f1efe7;
+  position: relative; display: flex; flex-direction: column; align-items: center; box-sizing: border-box; min-height: 0;
+  width: calc(100% + 12px); margin-right: -12px; padding-left: var(--log-names); text-align: center; animation: ds-appear .3s ease both;
+}
+/* where the board was wiped before this was written */
+.ws2-chalk::before {
+  content: ''; position: absolute; left: calc(50% + var(--log-names) / 2); top: -62px; z-index: -1; width: 600px; height: 270px; margin-left: -300px; rotate: 9deg;
+  background: url('/assets/sheet/eraser.webp') center / 100% 100%; opacity: .045; pointer-events: none;
+}
+.ws2-chalk-grain { position: absolute; }
+.ws2-chalk-head {
+  margin: 0; font: 400 46px/1.2 var(--ws-serif-cjk); letter-spacing: .12em; text-indent: .12em; white-space: nowrap;
+  color: var(--chalk); filter: url(#ws2-chalk);
+}
+.ws2-chalk path { fill: none; stroke: var(--chalk); stroke-linecap: round; stroke-linejoin: round; }
+.ws2-chalk-rule { flex: none; width: 330px; max-width: 100%; height: auto; margin-top: 4px; overflow: visible; filter: url(#ws2-chalk); }
+.ws2-chalk:not([data-pointing]) .ws2-chalk-rule { width: 240px; }
+.ws2-chalk-rule path { stroke-width: 2.7; }
+.ws2-chalk-rule path + path { stroke-width: 1.9; }
+.ws2-chalk:is(.setup, .error, .closed) .ws2-chalk-rule path { stroke: #e2574c; }
+.ws2-chalk-arrow { flex: 0 1 clamp(120px, 25vh, 300px); min-height: 0; margin-top: 12px; overflow: visible; filter: url(#ws2-chalk); transition: opacity .25s ease; }
+.ws2-chalk-arrow path { stroke-width: 2.8; }
+/* the words come down to where the composer waits; the arrow has said its piece once you write */
+.ws2-chalk[data-pointing] { align-self: end; height: 100%; justify-content: flex-end; padding-bottom: clamp(4px, 3.4vh, 56px); }
+.ws2-talk:has(.ws2-composer textarea:not(:placeholder-shown)) .ws2-chalk-arrow { opacity: 0; }
+.ws2-chalk .ws2-empty-msg { max-width: 380px; margin-top: 14px; text-wrap: balance; }
+.ws2-chalk .ws2-empty-actions { justify-content: center; margin-top: 18px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ws2-chalk path { stroke-dasharray: 1; animation: ws2-chalk-draw .34s cubic-bezier(.4, 0, .3, 1) .1s backwards; }
+  .ws2-chalk-rule path + path { animation-duration: .26s; animation-delay: .36s; }
+  .ws2-chalk-arrow path { animation-duration: .5s; animation-delay: .6s; }
+  .ws2-chalk-arrow path + path { animation-duration: .16s; animation-delay: 1.08s; }
+}
+@keyframes ws2-chalk-draw { from { stroke-dashoffset: 1; stroke-opacity: 0; } 1% { stroke-opacity: 1; } }
+/* β: a framed slip — amber double rule, circuit stubs off two corners */
 .ws2 .ws2-empty-card {
-  width: min(470px, 100%); padding: 34px 40px 30px 74px; gap: 10px;
-  background: url('/assets/sheet/paper-spiral.webp') center / 100% 100% no-repeat;
-  color: #2b2c30; transform: rotate(-1.2deg);
-  filter: drop-shadow(0 14px 22px rgba(0, 0, 0, .45)) drop-shadow(0 2px 3px rgba(0, 0, 0, .35));
-}
-.ws2 .ws2-empty-card::before { left: 50px; top: 39px; width: 6px; height: 6px; box-shadow: none; }
-/* where a can was set down on the note */
-.ws2[data-wl='sg'] .ws2-empty-card::after {
-  content: ''; position: absolute; right: -34px; bottom: -40px; width: 150px; height: 150px; pointer-events: none;
-  background: url('/assets/sheet/ring-1.webp') center / contain no-repeat; opacity: .62; transform: rotate(18deg); mix-blend-mode: multiply;
-}
-.ws2 .ws2-empty-card .ws2-empty-kicker { color: rgba(43, 44, 48, .55); letter-spacing: .24em; }
-.ws2 .ws2-empty-card .ws2-empty-head { color: #22232a; font-family: 'EB Garamond', var(--ws-serif-cjk); font-size: 40px; letter-spacing: .1em; }
-.ws2 .ws2-empty-card .ws2-empty-msg { color: rgba(34, 35, 42, .78); font-size: 15px; }
-.ws2 .ws2-empty-card .ws2-empty-rule { color: rgba(43, 44, 48, .5); }
-.ws2 .ws2-empty-card .ws2-empty-rule i { background: rgba(43, 44, 48, .3); }
-.ws2 .ws2-empty-card .ws2-empty-action { color: #22232a; box-shadow: inset 0 0 0 1px rgba(34, 35, 42, .45); }
-.ws2 .ws2-empty-card .ws2-empty-action.is-quiet { color: rgba(34, 35, 42, .7); box-shadow: none; }
-/* masking tape over two corners: two generated strips, torn by hand, a little translucent */
-.ws2-empty-tape {
-  position: absolute; width: 112px; height: 52px; pointer-events: none; opacity: .9;
-  background: url('/assets/sheet/tape-1.webp') center / contain no-repeat;
-  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .3));
-}
-.ws2-empty-tape.a { left: -36px; top: -22px; transform: rotate(-32deg); }
-.ws2-empty-tape.b { right: -40px; top: -20px; width: 118px; height: 56px; background-image: url('/assets/sheet/tape-2.webp'); transform: rotate(27deg); }
-/* β: a framed slip instead of paper — amber double rule, circuit stubs off two corners */
-.ws2[data-wl='beta'] .ws2-empty-card {
+  width: min(470px, 100%); padding: 30px 36px 26px 56px; gap: 10px;
   background:
     linear-gradient(rgba(233, 150, 80, .5), rgba(233, 150, 80, .5)) 0 0 / 100% 1px no-repeat,
     linear-gradient(rgba(233, 150, 80, .5), rgba(233, 150, 80, .5)) 0 100% / 100% 1px no-repeat,
@@ -198,20 +208,21 @@
     linear-gradient(rgba(8, 11, 12, .5), rgba(8, 11, 12, .5)),
     url('/assets/sheet/beta-metal.webp') 30% 40% / 1800px auto;
   outline: 1px solid rgba(233, 150, 80, .22); outline-offset: 4px;
-  color: var(--ws-ink); transform: none; filter: none; padding: 30px 36px 26px 56px;
 }
-.ws2[data-wl='beta'] .ws2-empty-card::before { left: 30px; top: 36px; }
-.ws2[data-wl='beta'] .ws2-empty-card :is(.ws2-empty-kicker, .ws2-empty-rule) { color: rgba(240, 170, 110, .55); }
-.ws2[data-wl='beta'] .ws2-empty-card .ws2-empty-head { color: var(--ws-ink); }
-.ws2[data-wl='beta'] .ws2-empty-card .ws2-empty-msg { color: var(--ws-ink-2); }
-.ws2[data-wl='beta'] .ws2-empty-card .ws2-empty-rule i { background: rgba(233, 150, 80, .4); }
-.ws2[data-wl='beta'] .ws2-empty-card .ws2-empty-action { color: var(--ws-ink); box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .5); }
-.ws2[data-wl='beta'] .ws2-empty-tape { width: 64px; height: 1px; background: rgba(233, 150, 80, .5); filter: none; opacity: 1; }
-.ws2[data-wl='beta'] .ws2-empty-tape.a { left: -64px; top: 22px; transform: none; }
-.ws2[data-wl='beta'] .ws2-empty-tape.b { right: -64px; top: auto; bottom: 22px; transform: none; }
-.ws2[data-wl='beta'] .ws2-empty-tape::after { content: ''; position: absolute; top: -3px; width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgba(233, 150, 80, .6); }
-.ws2[data-wl='beta'] .ws2-empty-tape.a::after { left: -7px; }
-.ws2[data-wl='beta'] .ws2-empty-tape.b::after { right: -7px; }
+.ws2 .ws2-empty-card::before { left: 30px; top: 36px; width: 6px; height: 6px; box-shadow: none; }
+.ws2-empty-card :is(.ws2-empty-kicker, .ws2-empty-rule) { color: rgba(240, 170, 110, .55); }
+.ws2-empty-card .ws2-empty-kicker { letter-spacing: .24em; }
+.ws2-empty-card .ws2-empty-head { font-family: 'EB Garamond', var(--ws-serif-cjk); font-size: 40px; letter-spacing: .1em; }
+.ws2-empty-card .ws2-empty-msg { font-size: 15px; }
+.ws2-empty-card .ws2-empty-rule i { background: rgba(233, 150, 80, .4); }
+.ws2-empty-card .ws2-empty-action { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .5); }
+.ws2-empty-card .ws2-empty-action.is-quiet { color: var(--ws-ink-2); box-shadow: none; }
+.ws2-empty-tape { position: absolute; width: 64px; height: 1px; background: rgba(233, 150, 80, .5); pointer-events: none; }
+.ws2-empty-tape.a { left: -64px; top: 22px; }
+.ws2-empty-tape.b { right: -64px; bottom: 22px; }
+.ws2-empty-tape::after { content: ''; position: absolute; top: -3px; width: 7px; height: 7px; border-radius: 50%; border: 1px solid rgba(233, 150, 80, .6); }
+.ws2-empty-tape.a::after { left: -7px; }
+.ws2-empty-tape.b::after { right: -7px; }
 
 @media (prefers-reduced-motion: reduce) {
   .ws2 .ds-plate * { animation: none !important; stroke-dashoffset: 0 !important; }

@@ -1409,7 +1409,6 @@ describe('Workstation first-run key save reconnection ([358])', () => {
     expect(screen.getByLabelText('输入消息')).toBeEnabled();
     expect(screen.queryByText(/请打开设置/)).toBeNull();
     expect(screen.getByRole('heading', { name: '要聊点什么？' })).toBeInTheDocument();
-    expect(screen.getByText('随时开口就行。')).toBeInTheDocument();
   });
 
   it('does not reconnect when editing an inactive provider or while a reply turn is active', async () => {

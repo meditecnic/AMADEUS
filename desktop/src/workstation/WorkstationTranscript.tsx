@@ -6,6 +6,7 @@ import type { Message } from '../hooks/useAmadeusWS';
 import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ActStatus, type Act } from './ActGlyph';
 import type { SentenceArrivals } from './arrivalMemory';
+import { ChalkNote } from './ChalkNote';
 import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/SentExtras';
 import { ErrorText } from './logParts';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
@@ -21,10 +22,7 @@ import { VoiceMarks } from './VoiceMarks';
 type Worldline = 'steins_gate' | 'beta';
 
 /** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
-const EMPTY_INVITE = {
-  steins_gate: { head: '要聊点什么？', line: '随时开口就行。' },
-  beta: { head: '链路已接通', line: '随时可以开始。' },
-} as const;
+const EMPTY_INVITE = { steins_gate: '要聊点什么？', beta: '链路已接通' } as const;
 
 /**
  * User message language tag: only when content includes real Japanese kana.
@@ -35,7 +33,7 @@ export function contentHasJapaneseKana(text: string): boolean {
   return /[぀-ゟ゠-ヿｦ-ﾝ]/.test(text);
 }
 
-/** An empty conversation is a note left on the sheet (SG: a scrap of notebook paper taped down; β: a framed slip).
+/** An empty conversation is a note left on the sheet (SG: chalked on it; β: a framed slip).
  *  When the line is up it simply invites you to start, in each worldline's own voice. */
 export function EmptyNote({
   worldline, kind, dateLabel, dayLabel, setupPending, usable, connecting, needsApiKey, message, canReconnect,
@@ -54,36 +52,48 @@ export function EmptyNote({
   onOpenConnections: (at: 'key' | 'list') => void;
   onReconnect: () => void;
 }) {
+  const ready = usable && !needsApiKey;
+  const head = setupPending ? '尚未接通' : usable ? EMPTY_INVITE[worldline] : connecting ? '正在接通' : '暂时无法接通';
+  const said = message.replace(/^>\s*/, '');
+  const actions = (
+    <>
+      {needsApiKey && (
+        <div className="ws2-empty-actions">
+          <button type="button" className="ws2-empty-action" onClick={() => onOpenConnections('key')}>
+            填写密钥
+          </button>
+          <button type="button" className="ws2-empty-action is-quiet" onClick={() => onOpenConnections('list')}>
+            换一个接入
+          </button>
+        </div>
+      )}
+      {canReconnect && (
+        <div className="ws2-empty-actions">
+          <button type="button" className="ws2-empty-action" onClick={onReconnect}>重新连接</button>
+        </div>
+      )}
+    </>
+  );
+  if (worldline === 'steins_gate') {
+    return (
+      <div className="ws2-empty">
+        <ChalkNote head={head} kind={kind} pointing={ready}>
+          {!ready && <p className="ws2-empty-msg">{said}</p>}
+          {actions}
+        </ChalkNote>
+      </div>
+    );
+  }
   return (
     <div className="ws2-empty">
       <div className={`ws2-empty-card ${kind}`}>
         <i className="ws2-empty-tape a" aria-hidden="true" /><i className="ws2-empty-tape b" aria-hidden="true" />
         <small className="ws2-empty-kicker">{dateLabel} ({dayLabel})</small>
-        <h2 className="ws2-empty-head">
-          {setupPending ? '尚未接通' : usable ? EMPTY_INVITE[worldline].head : connecting ? '正在接通' : '暂时无法接通'}
-        </h2>
-        <p className={`ws2-empty-msg ${kind}`}>
-          {usable && !needsApiKey
-            ? EMPTY_INVITE[worldline].line
-            : message.replace(/^>\s*/, '')}
-        </p>
-        {needsApiKey && (
-          <div className="ws2-empty-actions">
-            <button type="button" className="ws2-empty-action" onClick={() => onOpenConnections('key')}>
-              填写密钥
-            </button>
-            <button type="button" className="ws2-empty-action is-quiet" onClick={() => onOpenConnections('list')}>
-              换一个接入
-            </button>
-          </div>
-        )}
-        {canReconnect && (
-          <div className="ws2-empty-actions">
-            <button type="button" className="ws2-empty-action" onClick={onReconnect}>重新连接</button>
-          </div>
-        )}
+        <h2 className="ws2-empty-head">{head}</h2>
+        <p className={`ws2-empty-msg ${kind}`}>{ready ? '随时可以开始。' : said}</p>
+        {actions}
         <div className="ws2-empty-rule" aria-hidden="true">
-          <i /><span>{worldline === 'beta' ? 'β' : 'STEINS;GATE'} · {DIVERGENCE[worldline]}%</span>
+          <i /><span>β · {DIVERGENCE.beta}%</span>
         </div>
       </div>
     </div>

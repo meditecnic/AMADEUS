@@ -1078,7 +1078,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }).then(async (made) => {
               // Already on the unused one: the note stirs and the cursor waits in the line, or the button looks dead.
               if (made.status !== 'created' || made.conversation.id !== here || !await made.entered) return;
-              document.querySelector('.ws2-empty-card')?.animate?.(
+              document.querySelector('.ws2-empty-card, .ws2-chalk-head')?.animate?.(
                 [{ rotate: '0deg' }, { rotate: '1.6deg' }, { rotate: '-1deg' }, { rotate: '0deg' }],
                 { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 420, easing: 'ease-in-out' },
               );
