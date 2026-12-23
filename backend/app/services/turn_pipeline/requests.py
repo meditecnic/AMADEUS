@@ -231,7 +231,9 @@ class TurnRequests:
                 raise LookupFailed("bad_arguments")
             target = self.outbound.reserve(name, arguments)
             await self.send_status(**orchestrator.tool_status_payload(name), query=target)
-            return {"content": orchestrator.web_result_text(target, await self.outbound.run(name, target))}
+            found = await self.outbound.run(name, target)
+            self.turn.sources = self.outbound.sources()
+            return {"content": orchestrator.web_result_text(target, found)}
         except LookupFailed as exc:
             if exc.service:
                 await self.send_status(tool=name, reason=exc.hint or "lookup_failed")
@@ -278,7 +280,7 @@ class TurnRequests:
 
     def handed_over(self) -> list[dict]:
         """What the reply leaves beside its words: the sheets she drew, then the sources she read."""
-        return [*self.turn.drawn, *self.outbound.sources()]
+        return [*self.turn.drawn, *self.turn.sources]
 
     async def recheck_recalls(self, _attempt: int):
         """Send only memories that are still there; the reply credits the ones it was sent."""

@@ -59,7 +59,9 @@ async def _persist_unfinished(turn) -> bool:
                 delivered_image_ids=turn.offered_image_ids if content else (),
             )
             if message_id is not None:
-                await sheets.store(worldline, session.session_id, conversation_id, int(message_id), turn.drawn)
+                # Words said after a lookup keep their sources, which is also what keeps them out of memory.
+                await sheets.store(worldline, session.session_id, conversation_id, int(message_id),
+                                   [*turn.drawn, *(turn.sources if content else ())])
     except Exception as exc:
         print(
             f"[Turn] unfinished reply not stored ({type(exc).__name__})",

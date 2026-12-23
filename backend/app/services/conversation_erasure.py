@@ -659,7 +659,7 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
         if request['action'] == 'delete':
             await db.execute('DELETE FROM conversations WHERE id=? AND session_id=?',
                              (request['conversation_id'], request['session_id']))
-        elif request.get('cutoff_message_id') is not None:
+        elif request['action'] == 'forget':
             from app.services.conversations import DEFAULT_CONVERSATION_TITLE, NEW_CONVERSATION_TITLE
             await db.execute(
                 """UPDATE conversations SET title=CASE WHEN is_default THEN ? ELSE ? END,updated_at=?

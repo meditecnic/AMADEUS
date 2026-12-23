@@ -372,6 +372,26 @@ def test_conversation_forget_defaults_to_messages_only(app_client):
     }
 
 
+def test_forgetting_a_conversation_takes_back_the_title_made_from_it(app_client):
+    from app.services.conversations import conversation_service
+
+    sid = _session("forget-title")
+    scope = {"session_id": sid, "worldline": "steins_gate"}
+    blank, made, named = (app_client.post("/api/conversations", json={**scope, "title": title}).json()
+                          for title in (None, None, "自己起的"))
+    app_client.portal.call(lambda: conversation_service.set_auto_title(
+        made["id"], sid, "steins_gate", "体检结果", expected_erasure=0))
+
+    def titles():
+        rows = app_client.get("/api/conversations", params=scope).json()
+        return [next(row["title"] for row in rows if row["id"] == item["id"]) for item in (made, named)]
+
+    assert titles() == ["体检结果", "自己起的"]
+    for item in (made, named):
+        assert app_client.post(f"/api/conversations/{item['id']}/forget", params=scope, json={}).status_code == 200
+    assert titles() == [blank["title"], "自己起的"]
+
+
 def test_removed_default_conversation_history_returns_404(app_client, monkeypatch):
     from unittest.mock import AsyncMock
     from app.services.conversations import ConversationNotFound

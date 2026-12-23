@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,7 @@ MATERIAL_MARKERS = ("林晓雯", "QH-7720")
 MATERIAL = "会员卡说明\n持卡人：林晓雯，会员编号 QH-7720。\n积分每月月底清零，请及时兑换。"
 PAGE_URL = "https://example.org/card-terms"
 USER_FACT = "大阪"
+STOP_MIDWAY = "先说一半"
 
 
 def _pieces(texts):
@@ -66,11 +68,17 @@ def _reciting_reply(raw_request):
     return "[EMO:neutral] 資料には" + quoted + "と書いてあるわね。" if quoted else "[EMO:neutral] 分かったわ。"
 
 
-def _sse(content, tool_calls=None):
+def _sse(content, tool_calls=None, *, unfinished=False):
     chunk = {"choices": [{"delta": {"content": content, "tool_calls": tool_calls}}],
              "usage": {"prompt_tokens": 40, "completion_tokens": 20, "total_tokens": 60}}
-    return httpx.Response(200, content=f"data: {json.dumps(chunk, ensure_ascii=False)}\n\ndata: [DONE]\n\n".encode(),
-                          headers={"content-type": "text/event-stream"})
+
+    async def stream():
+        yield f"data: {json.dumps(chunk, ensure_ascii=False)}\n\n".encode()
+        if unfinished:
+            await asyncio.sleep(30)
+        yield b"data: [DONE]\n\n"
+
+    return httpx.Response(200, content=stream(), headers={"content-type": "text/event-stream"})
 
 
 @pytest.fixture
@@ -98,7 +106,7 @@ def fake_network(monkeypatch):
                                        else ("web_search", {"query": "会员卡 积分 清零"}))
                     return _sse(None, [{"index": 0, "id": "call", "type": "function", "function": {
                         "name": name, "arguments": json.dumps(arguments)}}])
-                return _sse(_reciting_reply(raw))
+                return _sse(_reciting_reply(raw), unfinished=STOP_MIDWAY in asked)
             if request_json.get("response_format", {}).get("type") == "json_object":
                 content = json.dumps(_careless_json(request_json), ensure_ascii=False)
             else:
@@ -169,8 +177,10 @@ def _talk(client, session_id, conv_id, turns):
             for _ in range(200):
                 event = ws.receive_json()
                 validate_ws_frame("/ws/chat", "server_to_client", event)
-                if event.get("type") == "turn.completed":
+                if event.get("type") in {"turn.completed", "turn.history_saved"}:
                     break
+                if event.get("type") == "segment.ready" and STOP_MIDWAY in text:
+                    ws.send_json({"type": "turn.cancel", "turn_id": event["turn_id"], "conversation_id": conv_id})
                 if event.get("type") == "error":
                     raise AssertionError(event)
 
@@ -239,11 +249,12 @@ def test_recited_attachment_never_becomes_memory_or_diary(
 @pytest.mark.parametrize(("first_turn", "lookup"), [
     (f"读一下这个网页 {PAGE_URL} 念给我听", "/extract"),
     ("联网搜一下会员卡积分清零规则", "/search"),
-], ids=["fetch", "search"])
+    (f"联网搜一下会员卡积分清零规则，{STOP_MIDWAY}", "/search"),
+], ids=["fetch", "search", "stopped"])
 def test_recited_web_page_never_becomes_memory_or_diary(
     app_client, isolated_provider_credentials, fake_network, first_turn, lookup,
 ):
-    session_id = f"material-669-web{lookup.replace('/', '-')}"
+    session_id = f"material-669-web{lookup.replace('/', '-')}{'-stopped' * (STOP_MIDWAY in first_turn)}"
     conv_id = _start(app_client, isolated_provider_credentials, session_id, search=True)
     _talk(app_client, session_id, conv_id, [
         (first_turn, None),
