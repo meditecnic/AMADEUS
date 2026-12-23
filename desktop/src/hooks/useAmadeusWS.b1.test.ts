@@ -87,6 +87,33 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
     unmount();
   });
 
+  it.each(['conversation', 'worldline'])('a line accepted while already switching %s does not hold up the next screen', (kind) => {
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const socket = FakeWebSocket.instances[0];
+    act(() => socket.onopen?.());
+    act(() => socket.emit({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'c', worldline: 'steins_gate' }));
+    act(() => { result.current.sendChat('hello'); });
+    act(() => {
+      if (kind === 'conversation') result.current.switchConversation('other', []);
+      else result.current.switchWorldline('beta');
+    });
+    const { request_id } = JSON.parse(socket.sent[socket.sent.length - 1]);
+
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
+      socket.emit(kind === 'conversation'
+        ? { type: 'conversation.switched', request_id, conversation_id: 'other', worldline: 'steins_gate' }
+        : { type: 'worldline.switched', request_id, worldline: 'beta' });
+    });
+    expect(result.current.isThinking).toBe(false);
+    expect(result.current.isTurnActive).toBe(false);
+
+    act(() => { vi.advanceTimersByTime(31_000); });
+    expect(socket.closeCalled).toBe(false);
+    expect(result.current.messages).toEqual([]);
+    unmount();
+  });
+
   it('shows an interrupted turn after an earlier completed reply', () => {
     const { result, unmount } = renderHook(() => useAmadeusWS(params));
     const socket = FakeWebSocket.instances[0];

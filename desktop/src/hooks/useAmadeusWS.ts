@@ -882,6 +882,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               setMessages((prev) => prev.filter((message) => message.id !== pending.id && message.id !== `assist_${msg.task_id}`));
               break;
             }
+            if (pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current) {
+              // Sent and left at once: the reply goes on where it was asked for, and the next screen does not wait for it.
+              if ('onAccepted' in pending) pending.onAccepted?.();
+              break;
+            }
             activeTurnIdRef.current = msg.task_id;
             activeTurnNeedsHistory = false;
             activeAssistantMessageId = `assist_${msg.task_id}`;
