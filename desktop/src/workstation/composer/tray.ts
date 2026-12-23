@@ -3,8 +3,9 @@ import type { SentAttachment } from '../stage2/types';
 import {
   isSupportedUploadMime,
   resolveUploadMime,
-  UNSUPPORTED_ATTACHMENT_COPY,
+  unsupportedAttachmentCopy,
   type AttachmentRecord,
+  type SheetCut,
 } from './attachmentApi';
 
 /** A paste longer than this becomes a chip instead of filling the field. */
@@ -22,6 +23,7 @@ export interface TrayItem {
   mime?: string;
   pages?: number | null;
   chars?: number;
+  cut?: SheetCut[];
   /** Backend attachment id once uploaded. */
   attachmentId?: string;
   thumbnail?: boolean;
@@ -111,6 +113,16 @@ export function formatChars(chars: number): string {
   return chars >= 1000 ? `${(chars / 1000).toFixed(1)}k 字` : `${chars} 字`;
 }
 
+const SHEETS_NAMED = 3;
+
+/** How far each long sheet of a workbook was read. */
+export function formatCut(cut: readonly SheetCut[]): string {
+  const named = cut.slice(0, SHEETS_NAMED)
+    .map(({ sheet, row }) => (row ? `「${sheet}」只读到第 ${row} 行` : `「${sheet}」没读`));
+  if (cut.length > SHEETS_NAMED) named.push(`还有 ${cut.length - SHEETS_NAMED} 张表也没读完`);
+  return named.join('，');
+}
+
 export function uploadedItem(item: TrayItem, record: AttachmentRecord): TrayItem {
   return {
     ...item,
@@ -121,6 +133,7 @@ export function uploadedItem(item: TrayItem, record: AttachmentRecord): TrayItem
     size: record.size,
     ...(record.pages !== undefined ? { pages: record.pages } : {}),
     ...(record.chars !== undefined ? { chars: record.chars } : {}),
+    ...(record.cut ? { cut: record.cut } : {}),
     thumbnail: record.thumbnail,
     available: record.available,
     phase: 'ready',
@@ -144,6 +157,7 @@ export function toSentAttachment(item: TrayItem): SentAttachment {
     size: item.size,
     ...(item.pages !== undefined ? { pages: item.pages } : {}),
     ...(item.chars !== undefined ? { chars: item.chars } : {}),
+    ...(item.cut ? { cut: item.cut } : {}),
     ...(item.thumbnail !== undefined ? { thumbnail: item.thumbnail } : {}),
     ...(item.available !== undefined ? { available: item.available } : {}),
   };
@@ -354,11 +368,12 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
 
   const addFiles = useCallback((files: File[]) => {
     const accepted: TrayItem[] = [];
-    const rejectedNames: string[] = [];
+    const rejected = new Map<string, Set<string>>();
     for (const file of files) {
       const mime = resolveUploadMime(file);
       if (!isSupportedUploadMime(mime)) {
-        rejectedNames.push(file.name || '未命名文件');
+        const copy = unsupportedAttachmentCopy(file.name);
+        rejected.set(copy, (rejected.get(copy) ?? new Set()).add(file.name || '未命名文件'));
         continue;
       }
       const image = mime.startsWith('image/');
@@ -370,9 +385,7 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
         ...(image ? {} : { ext: extOf(name) }),
       });
     }
-    const rejectedNote = rejectedNames.length
-      ? `${[...new Set(rejectedNames)].join('、')}：${UNSUPPORTED_ATTACHMENT_COPY}`
-      : null;
+    const rejectedNote = [...rejected].map(([copy, names]) => `${[...names].join('、')}：${copy}`).join('') || null;
     if (!accepted.length) {
       if (rejectedNote) setError(activeScopeRef.current, rejectedNote);
       return;

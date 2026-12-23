@@ -12,6 +12,7 @@ const CONTRACT: ProtocolContract = JSON.parse(
   fs.readFileSync(path.resolve(__dirname, '../../../contracts/protocol.v1.json'), 'utf8'),
 );
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 const url = (pathAndQuery: string, scenario = 'streaming') => {
   const u = new URL(pathAndQuery, 'http://localhost:1420');
@@ -62,6 +63,19 @@ describe('dev-mock attachments answer like the backend', () => {
     const ok = upload('\u7B14\u8BB0.docx', DOCX_MIME, zipWith('word/document.xml', '<w:document/>'));
     expect(ok.status).toBe(201);
     expect(ok.body).toMatchObject({ kind: 'file', name: '\u7B14\u8BB0.docx', mime: DOCX_MIME });
+  });
+
+  it('takes a workbook, and names the row where a long one was cut', () => {
+    const book = zipWith('xl/workbook.xml', '<workbook/>');
+    expect(upload('三月.xlsx', XLSX_MIME, book).body).not.toHaveProperty('cut');
+    expect(upload('流水.xlsx', XLSX_MIME, book).body).toMatchObject({ cut: [{ sheet: '明细', row: 3456 }] });
+    expect(upload('坏.xlsx', XLSX_MIME, zipWith('word/document.xml', '<w:document/>')).status).toBe(422);
+  });
+
+  it('keeps a .gif and a .bmp as PNG', () => {
+    for (const mime of ['image/gif', 'image/bmp']) {
+      expect(upload('图', mime, new Uint8Array([1])).body).toMatchObject({ kind: 'image', mime: 'image/png', thumbnail: true });
+    }
   });
 });
 

@@ -316,6 +316,7 @@ CREATE TABLE IF NOT EXISTS attachments (
     thumbnail_path TEXT,
     delivered INTEGER,
     offered_to TEXT,
+    cut TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_attachments_conversation ON attachments(conversation_id, message_id);
@@ -956,6 +957,7 @@ def _is_current_schema_ready(
     if kind == "history":
         return (_column_exists(connection, "attachments", "delivered")
                 and _column_exists(connection, "attachments", "offered_to")
+                and _column_exists(connection, "attachments", "cut")
                 and _column_exists(connection, "staged_replies", "image_ids"))
     if kind == "control":
         return all(
@@ -1188,6 +1190,8 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             connection.execute("ALTER TABLE attachments ADD COLUMN delivered INTEGER")
         if kind == "history" and not _column_exists(connection, "attachments", "offered_to"):
             connection.execute("ALTER TABLE attachments ADD COLUMN offered_to TEXT")
+        if kind == "history" and not _column_exists(connection, "attachments", "cut"):
+            connection.execute("ALTER TABLE attachments ADD COLUMN cut TEXT")
         if kind == "history" and not _column_exists(connection, "staged_replies", "image_ids"):
             connection.execute("ALTER TABLE staged_replies ADD COLUMN image_ids TEXT NOT NULL DEFAULT '[]'")
         if kind == "control":

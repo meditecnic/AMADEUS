@@ -4,7 +4,7 @@ import { useFocusTrap } from '../useFocusTrap';
 import type { SentAttachment, TurnExtras } from '../stage2/types';
 import { fetchAttachmentThumbnail } from './attachmentApi';
 import { previewOf } from './sentPreviews';
-import { formatChars, formatSize } from './tray';
+import { formatChars, formatCut, formatSize } from './tray';
 import './sent.css';
 
 /** A line that is only its attachments. */
@@ -39,7 +39,10 @@ export function SentExtras({ extras, thumbnailScope }: {
       {slips.map((item, i) => (
         <li key={`f-${item.id ?? item.name}-${i}`} className="ws2-sent-slip">
           <span className="k" aria-hidden="true">{item.kind === 'paste' ? '¶' : extOf(item.name)}</span>
-          {item.kind === 'paste' ? `粘贴文本 · ${formatChars(item.chars ?? 0)}` : `${item.name} · ${formatSize(item.size)}`}
+          <span>
+            {item.kind === 'paste' ? `粘贴文本 · ${formatChars(item.chars ?? 0)}` : `${item.name} · ${formatSize(item.size)}`}
+            {item.cut && <small>{formatCut(item.cut)}</small>}
+          </span>
         </li>
       ))}
       {looking && <LightTable looking={looking} anchor={listRef} onClose={() => setLooking(null)} />}

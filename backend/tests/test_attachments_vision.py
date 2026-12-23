@@ -452,7 +452,7 @@ def test_unconfirmed_image_keeps_search_blocked(isolated_provider_credentials, t
 
     if legacy:
         with closing(sqlite3.connect(tmp_path / "worldlines/sg/history.sqlite3")) as conn:
-            for column in {"delivered", "offered_to"} & {row[1] for row in conn.execute("PRAGMA table_info(attachments)")}:
+            for column in {"delivered", "offered_to", "cut"} & {row[1] for row in conn.execute("PRAGMA table_info(attachments)")}:
                 conn.execute(f"ALTER TABLE attachments DROP COLUMN {column}")
 
     requests.clear()
