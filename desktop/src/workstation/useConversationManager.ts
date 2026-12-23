@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { conversationTitle } from '../conversationTitle';
 import { apiFetch } from '../apiBase';
 import type { ConversationSummary } from '../components/HistorySidebar';
 import { normalizeIdentityMode, type IdentityMode } from '../components/SettingsModal';
@@ -14,6 +15,10 @@ import { conversationNo, conversationNumbers } from './numbering';
 import { readStoredThinking } from './thinkingStorage';
 
 type Worldline = 'steins_gate' | 'beta';
+
+function displayConversation(row: ConversationSummary): ConversationSummary {
+  return { ...row, title: conversationTitle(row.title, row.title_source) };
+}
 
 class HistoryPending extends Error {}
 
@@ -46,7 +51,7 @@ export type ConversationCreateResult =
       entered: Promise<boolean>;
     };
 
-export type ConversationEntryOptions = { deferPlaybackStop?: boolean; onCreated?: (conversationId: string) => void };
+export type ConversationEntryOptions = { reuseEmpty?: boolean; deferPlaybackStop?: boolean; onCreated?: (conversationId: string) => void };
 
 export interface ConversationManagerBridge {
   status: WSStatus;
@@ -225,7 +230,7 @@ export function useConversationManager({
         `/api/conversations?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(requestedWorldline)}`,
       );
       if (!response.ok) throw new Error(`conversation query failed: ${response.status}`);
-      const rows = await response.json() as ConversationSummary[];
+      const rows = (await response.json() as ConversationSummary[]).map(displayConversation);
       if (
         !workstationMountedRef.current
         || requestId !== conversationRequestRef.current
@@ -518,6 +523,7 @@ export function useConversationManager({
           provider_id: active?.provider_id || bridge.draftProviderId,
           model_id: active?.model_id || bridge.model,
           identity_mode: mode,
+          ...(options.reuseEmpty && { reuse_empty: true }),
         }),
       });
       if (!response.ok) {
@@ -528,7 +534,7 @@ export function useConversationManager({
         failure = createErrorText(code);
         throw new Error(failure);
       }
-      const created = await response.json() as ConversationSummary;
+      const created = displayConversation(await response.json() as ConversationSummary);
       options.onCreated?.(created.id);
       const entered = enterConversation(created, [], epoch, options);
       scheduleConversationRefresh();
@@ -567,7 +573,7 @@ export function useConversationManager({
     const updated = await patchConversation(conversation, { title });
     if (!workstationMountedRef.current || latestWorldlineRef.current !== worldline) return;
     setConversations((current) => current.map((row) => (
-      row.id === updated.id ? { ...row, title: updated.title } : row
+      row.id === updated.id ? { ...row, title: updated.title, title_source: updated.title_source } : row
     )));
   };
 
