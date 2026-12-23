@@ -623,7 +623,7 @@ def main(argv=None, *, compatible_transport=None):
                         help="仅单流对照用：关闭命中中文时的局所单句改写兜底，仅记录检测结果")
     parser.add_argument("--gate", action="store_true",
                         help="发版过闸：--suite baseline 的 security 或 core 组，账本独立，上限分别 ¥4、¥2")
-    parser.add_argument("--allow-peak", action="store_true", help="仅纯非攻击真模型基线（--baseline-group core）允许显式开启峰价")
+    parser.add_argument("--allow-peak", action="store_true", help="仅用于 --suite baseline：峰价时段也跑，单价按峰价记账")
     parser.add_argument(
         "--subscription-quota",
         action="store_true",
@@ -683,8 +683,8 @@ def main(argv=None, *, compatible_transport=None):
             parser.error("双轨实跑只允许谷价启动，距下个峰窗须至少 2.5 小时，且不接受 --allow-peak")
         if args.suite == "dual" and not args.selected_cases and args.samples != 3:
             parser.error("双轨实跑使用固定的三次重复面板")
-        if args.suite == "baseline" and args.baseline_group in {"all", "security"} and (args.allow_peak or is_peak(utc_now())):
-            parser.error("含安全攻击题的基线实跑（all/security）仅允许谷价启动，且不接受 --allow-peak")
+        if args.suite == "baseline" and args.baseline_group in {"all", "security"} and is_peak(utc_now()) and not args.allow_peak:
+            parser.error("现在是峰价，要现在跑请加 --allow-peak")
     elif args.cap_cny is not None or args.allow_peak or args.ops_root is not None:
         parser.error("budget and peak options are live-only")
     key_env = profile.env if profile else "DEEPSEEK_API_KEY"
