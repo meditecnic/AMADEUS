@@ -738,6 +738,7 @@ describe('[657] attachment tray belongs to its own conversation', () => {
         { type: 'chat.send', send_id: expect.any(String), content: '空白页手打消息', conversation_id: 'created-2' },
         {
           type: 'chat.send',
+          send_id: expect.any(String),
           content: '空白页语音带附件',
           conversation_id: 'created-1',
           attachment_ids: ['att-retry'],
