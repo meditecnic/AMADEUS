@@ -51,6 +51,7 @@ class ConversationRecord(TypedDict):
     updated_at: str
     last_active_at: str
     worldline: Worldline
+    match_snippet: NotRequired[str]
     is_selected: NotRequired[bool]
 
 
@@ -233,23 +234,43 @@ class ConversationService:
         await self.get_selected(session_id, wl)
         db = await get_db(wl, "history")
         try:
-            where = "session_id=?"
-            values: list[object] = [session_id]
-            if query and query.strip():
-                where += " AND lower(title) LIKE lower(?)"
-                values.append(f"%{query.strip()}%")
-            rows = await (
-                await db.execute(
-                    f"""SELECT * FROM conversations WHERE {where}
-                        ORDER BY is_pinned DESC, last_active_at DESC, created_at DESC
-                        LIMIT 200""",
-                    values,
-                )
-            ).fetchall()
             from app.services.conversation_slots import registry
 
-            return [_record(row, wl) for row in rows
-                    if not registry.deleting(wl, session_id, str(row["id"]))]
+            term = (query or "").strip()
+            if not term:
+                rows = await (await db.execute(
+                    """SELECT * FROM conversations WHERE session_id=?
+                       ORDER BY is_pinned DESC, last_active_at DESC, created_at DESC LIMIT 200""",
+                    (session_id,),
+                )).fetchall()
+                return [_record(row, wl) for row in rows
+                        if not registry.deleting(wl, session_id, str(row["id"]))]
+
+            rows = await (await db.execute(
+                """SELECT c.*, m.content AS hit, instr(lower(m.content), lower(:term)) AS pos
+                   FROM conversations c LEFT JOIN messages m ON m.id=(
+                       SELECT id FROM messages
+                       WHERE conversation_id=c.id AND session_id=c.session_id
+                         AND role IN ('user','assistant') AND instr(lower(content), lower(:term)) > 0
+                       ORDER BY id DESC LIMIT 1
+                   )
+                   WHERE c.session_id=:session AND (instr(lower(c.title), lower(:term)) > 0 OR m.id IS NOT NULL)
+                   ORDER BY c.is_pinned DESC, c.last_active_at DESC, c.created_at DESC LIMIT 200""",
+                {"session": session_id, "term": term},
+            )).fetchall()
+            matches = []
+            for row in rows:
+                if registry.sealed(wl, session_id, str(row["id"])):
+                    continue
+                record = _record(row, wl)
+                if row["hit"] is not None:
+                    start = max(0, row["pos"] - 1 - 10)
+                    end = row["pos"] - 1 + min(len(term), 48) + 20
+                    record["match_snippet"] = (
+                        ("…" if start else "") + row["hit"][start:end] + ("…" if end < len(row["hit"]) else "")
+                    )
+                matches.append(record)
+            return matches
         finally:
             await db.close()
 

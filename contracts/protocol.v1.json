@@ -207,6 +207,7 @@
         "session_id": { "type": "string" },
         "worldline": { "$ref": "#/definitions/worldline" },
         "title": { "type": "string" },
+        "match_snippet": { "type": "string" },
         "title_source": { "type": "string" },
         "is_default": { "type": "boolean" },
         "is_pinned": { "type": "boolean" },
