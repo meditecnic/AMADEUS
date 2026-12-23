@@ -538,6 +538,19 @@ def test_a4_failed_switch_before_the_turn_starts_keeps_it_in_front(env):
     assert [text for role, text in env.history(b) if role == "user"] == ["B の質問", "次の質問"]
 
 
+def test_a_conversation_nobody_chose_a_model_for_uses_the_last_one_and_keeps_it_once_talked_in(env):
+    first = env.listing()[0]["id"]
+    env.conv(BETA, provider_id="deepseek", model_id="deepseek-v4-pro")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        assert auth(chat, first)["model"] == "deepseek-v4-pro"
+        send(chat, "最初の質問", first)
+        chat.expect("turn.completed", conversation_id=first)
+    env.conv(provider_id="deepseek", model_id="deepseek-v4-flash")
+    with ExitStack() as stack:
+        assert auth(env.chat(stack), first)["model"] == "deepseek-v4-pro"
+
+
 def test_a6_completion_ends_the_task_accepted_before_a_failed_switch(env):
     b, c = env.conv(), env.conv()
     with ExitStack() as stack:

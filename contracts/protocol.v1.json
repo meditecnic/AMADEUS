@@ -2109,6 +2109,59 @@
         },
         "error_statuses": [422]
       },
+      "GET /api/conversations/count": {
+        "method": "GET",
+        "path": "/api/conversations/count",
+        "frontend_used": true,
+        "notes": "How many conversations of the session use provider_id, on both worldlines: the ones move-runtime would change.",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "provider_id": { "type": "string", "required": true }
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["count"],
+              "properties": { "count": { "type": "integer", "minimum": 0 } },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [],
+        "error_codes": []
+      },
+      "POST /api/conversations/move-runtime": {
+        "method": "POST",
+        "path": "/api/conversations/move-runtime",
+        "frontend_used": true,
+        "notes": "Gives every conversation of the session that uses from_provider_id, on both worldlines, another model.",
+        "request_body": {
+          "type": "object",
+          "required": ["session_id", "from_provider_id", "provider_id"],
+          "properties": {
+            "session_id": { "type": "string", "minLength": 1 },
+            "from_provider_id": { "type": "string", "minLength": 1 },
+            "provider_id": { "type": "string", "minLength": 1 },
+            "model_id": { "type": ["string", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": {
+              "type": "object",
+              "required": ["moved"],
+              "properties": { "moved": { "type": "integer", "minimum": 0 } },
+              "additionalProperties": false
+            }
+          }
+        },
+        "error_statuses": [422],
+        "error_codes": ["unknown_provider", "model_unavailable", "provider_model_required"]
+      },
       "PATCH /api/conversations/{conversation_id}": {
         "method": "PATCH",
         "path": "/api/conversations/{conversation_id}",

@@ -223,6 +223,40 @@ test.describe('system pages', () => {
     await expect(page.getByRole('button', { name: '免费额度用完后用 DeepSeek 搜索（按次计费）' })).toHaveAttribute('aria-pressed', 'false');
     await expect(page.getByRole('button', { name: '免费额度用完后用模型自带搜索（按次计费）' })).toHaveCount(0);
   });
+  test('clearing a key asks once which model its conversations get, and they go on with that one', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.openSystemPage(/^连接/);
+    await page.getByRole('region', { name: '添加' }).getByRole('button', { name: /^智谱 GLM/ }).click();
+    const sheet = page.getByRole('dialog', { name: /接入 智谱 GLM/ });
+    await sheet.getByRole('textbox', { name: /密钥/ }).fill('mock-key');
+    await sheet.getByRole('button', { name: '下一步' }).click();
+    await sheet.getByRole('button', { name: '试一下并接入' }).click();
+    await sheet.getByRole('button', { name: '现在就用它' }).click();
+    const picker = page.getByRole('button', { name: '模型', exact: true });
+    const connected = page.getByRole('region', { name: /^已接入/ });
+    await expect(connected.getByRole('button', { name: /^GLM/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(picker).toContainText('glm-5.3');
+    await app.send('先用这个聊一句');
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText('别急着下结论，等下一次结果。');
+
+    await app.openSystemPage(/^连接/);
+    await connected.getByRole('button', { name: /^GLM/ }).click();
+    await connected.getByRole('button', { name: '清除', exact: true }).click();
+    const dialog = page.getByRole('alertdialog', { name: '清除 GLM 的密钥？' });
+    await dialog.getByRole('button', { name: '这些对话以后改用' }).click();
+    await page.getByRole('option', { name: /^Mock DeepSeek/ }).click();
+    await expect(dialog.getByText(/之前的内容会发给「Mock DeepSeek/)).toBeVisible();
+    await dialog.getByRole('button', { name: '清除密钥' }).click();
+    await expect(connected.getByRole('listitem')).toHaveCount(1);
+
+    await page.keyboard.press('Escape');
+    await expect(picker).toContainText('Mock Chat');
+    await expect(page.getByText(/还没有.*密钥/)).toHaveCount(0);
+    await app.send('换了模型以后');
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText('别急着下结论，等下一次结果。');
+  });
+
   test('an explicit lookup: without a source the reply offers one to turn on; with a key it footnotes its sources, links only http(s)', async ({ page, app }) => {
     await app.enter('streaming');
     await app.send('帮我搜一下今天的新闻');

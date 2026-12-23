@@ -65,6 +65,13 @@ class ConversationPatch(BaseModel):
     identity_mode: str | None = Field(default=None, max_length=32)
 
 
+class RuntimeMove(BaseModel):
+    session_id: str = Field(min_length=1, max_length=200)
+    from_provider_id: str = Field(min_length=1, max_length=200)
+    provider_id: str = Field(min_length=1, max_length=200)
+    model_id: str | None = Field(default=None, max_length=200)
+
+
 class ConversationForget(BaseModel):
     forget_long_term: bool = False
 
@@ -114,8 +121,11 @@ async def list_conversations(
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def create_conversation(request: ConversationCreate):
     wl = normalize_worldline(request.worldline)
-    provider_id = request.provider_id or "deepseek"
-    provider = await _provider(provider_id, request.model_id)
+    provider_id, model_id = request.provider_id, request.model_id
+    if not provider_id:
+        provider_id, recent_model = await conversation_service.runtime_of(None, request.session_id)
+        model_id = model_id or recent_model
+    provider = await _provider(provider_id, model_id)
     try:
         identity_mode = normalize_identity_mode(request.identity_mode)
     except ValueError as exc:
@@ -131,6 +141,20 @@ async def create_conversation(request: ConversationCreate):
         model_id=provider.model_id,
         identity_mode=identity_mode,
     )
+
+
+@router.get("/count")
+async def count_conversations(session_id: str, provider_id: str):
+    return {"count": await conversation_service.count_using(session_id, provider_id)}
+
+
+@router.post("/move-runtime")
+async def move_runtime(request: RuntimeMove):
+    provider = await _provider(request.provider_id, request.model_id)
+    moved = await conversation_service.move_runtime(
+        request.session_id, request.from_provider_id, provider.provider_id, provider.model_id,
+    )
+    return {"moved": moved}
 
 
 @router.get("/{conversation_id}")
@@ -172,9 +196,7 @@ async def patch_conversation(
     if "title" in changes and not str(changes["title"] or "").strip():
         raise HTTPException(status_code=422, detail={"code": "invalid_title"})
     if "provider_id" in changes or "model_id" in changes:
-        provider_id = str(
-            changes.get("provider_id") or current.get("provider_id") or "deepseek"
-        )
+        provider_id = str(changes.get("provider_id") or (await conversation_service.runtime_of(current, session_id))[0])
         provider = await _provider(provider_id, changes.get("model_id"))
         changes["provider_id"] = provider_id
         changes["model_id"] = provider.model_id

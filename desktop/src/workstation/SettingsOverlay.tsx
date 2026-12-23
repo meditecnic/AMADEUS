@@ -10,6 +10,7 @@ import {
 } from '../components/SettingsModal';
 import type { UseAmadeusWSReturn } from '../hooks/useAmadeusWS';
 import { refreshCapabilities } from './capabilities';
+import { countConversations, moveConversations } from './connectApi';
 import type { DataRelocationState } from './DataPanel';
 import type { MenuSection } from './SystemMenu';
 import type { ProviderRuntimeController } from './useProviderRuntime';
@@ -54,6 +55,7 @@ export interface SettingsOverlayProps {
   updateConfig: UseAmadeusWSReturn['updateConfig'];
   reconnect: () => void;
   onAssetPackNotice: (text: string, kind?: 'info' | 'error') => void;
+  onConversationsMoved: () => void;
 }
 
 export function SettingsOverlay({
@@ -92,6 +94,7 @@ export function SettingsOverlay({
   updateConfig,
   reconnect,
   onAssetPackNotice,
+  onConversationsMoved,
 }: SettingsOverlayProps) {
   const relocating = Boolean(relocation);
   const [menuMounted, setMenuMounted] = useState(false);
@@ -272,6 +275,11 @@ export function SettingsOverlay({
         onUse: providerRuntime.changeProvider,
         onAdmit: providerRuntime.admitProvider,
         onReload: providerRuntime.loadProviders,
+        countConversations: (providerId) => countConversations(sessionId, providerId),
+        moveConversations: async (from, to) => {
+          await moveConversations(sessionId, from, to.providerId, to.modelId);
+          onConversationsMoved();
+        },
         onConfigChanged: (providerId) => {
           providerRuntime.bumpConfigVersion(providerId);
           refreshCapabilities(providerId === 'deepseek' ? undefined : providerId);

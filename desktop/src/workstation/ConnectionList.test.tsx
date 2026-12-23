@@ -387,6 +387,40 @@ describe('ConnectionsPanel custom service onboarding', () => {
     expect(onSystemClose).toHaveBeenCalledTimes(1);
   });
 
+  it('removing a connection old conversations use asks once which model they get, and moves them before it goes', async () => {
+    const gateway = row('custom:gw', 'Local Gateway', { source: 'user_config', base_url: 'https://old.local/v1', credential_required: false });
+    const deepseek = row('deepseek', 'DeepSeek', { default_model: 'deepseek-flash' });
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') calls.push(`remove ${String(input)}`);
+      return json(200, { models: [] });
+    }));
+    const onUse = vi.fn();
+    render(
+      <div className="ws2">
+        <ConnectionsPanel
+          {...makePanelProps({
+            providers: [deepseek, gateway],
+            activeProviderId: 'custom:gw',
+            onUse,
+            countConversations: async () => 3,
+            moveConversations: async (from, to) => { calls.push(`move ${from} ${to.providerId} ${to.modelId}`); },
+          })}
+        />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Local Gateway/ }));
+    fireEvent.click(screen.getByRole('button', { name: '移除这个接入' }));
+    const dialog = screen.getByRole('alertdialog', { name: '移除「Local Gateway」？' });
+    expect(await within(dialog).findByText(/有 3 段对话在用它/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '这些对话以后改用' }));
+    fireEvent.click(screen.getByRole('option', { name: /DeepSeek/ }));
+    expect(within(dialog).getByText(/之前的内容会发给「DeepSeek/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '移除' }));
+    await waitFor(() => expect(onUse).toHaveBeenCalledWith('deepseek', 'deepseek-flash'));
+    expect(calls).toEqual(['move custom:gw deepseek deepseek-flash', 'remove /api/providers/custom-profiles/custom%3Agw']);
+  });
+
   it('P2: successfully removing a non-active custom connection still plays ConfirmDialog exit transition after row unmounts', async () => {
     const deepseek = row('deepseek', 'DeepSeek', { default_model: 'deepseek-flash' });
     const existingCustom = row('custom:gw', 'Local Gateway', {
