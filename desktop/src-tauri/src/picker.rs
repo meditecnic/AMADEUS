@@ -414,9 +414,15 @@ pub(crate) async fn pick_path(
 pub(crate) fn save_dialog_spec(suggested_name: &str) -> (&'static str, &'static str) {
     let lower = suggested_name.to_ascii_lowercase();
     if lower.ends_with(".json") {
-        ("JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0\0", "json")
+        (
+            "JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0\0",
+            "json",
+        )
     } else if lower.ends_with(".md") {
-        ("Markdown Files (*.md)\0*.md\0All Files (*.*)\0*.*\0\0", "md")
+        (
+            "Markdown Files (*.md)\0*.md\0All Files (*.*)\0*.*\0\0",
+            "md",
+        )
     } else {
         (
             "Zip Archives (*.zip)\0*.zip\0JSON Files (*.json)\0*.json\0All Files (*.*)\0*.*\0\0",
@@ -426,13 +432,19 @@ pub(crate) fn save_dialog_spec(suggested_name: &str) -> (&'static str, &'static 
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn save_path_native(suggested_name: &str, owner_hwnd: isize) -> Result<Option<String>, String> {
+pub(crate) fn save_path_native(
+    suggested_name: &str,
+    owner_hwnd: isize,
+) -> Result<Option<String>, String> {
     let (filter_spec, def_ext) = save_dialog_spec(suggested_name);
     win32_picker::save_file(owner_hwnd, suggested_name, filter_spec, def_ext)
 }
 
 #[cfg(target_os = "macos")]
-pub(crate) fn save_path_native(suggested_name: &str, _owner_hwnd: isize) -> Result<Option<String>, String> {
+pub(crate) fn save_path_native(
+    suggested_name: &str,
+    _owner_hwnd: isize,
+) -> Result<Option<String>, String> {
     let safe_name = suggested_name.replace('\\', "").replace('"', "");
     let script = format!(
         r#"POSIX path of (choose file name with prompt "导出另存为" default name "{safe_name}")"#
@@ -445,7 +457,10 @@ pub(crate) fn save_path_native(suggested_name: &str, _owner_hwnd: isize) -> Resu
 }
 
 #[cfg(all(not(target_os = "windows"), unix, not(target_os = "macos")))]
-pub(crate) fn save_path_native(suggested_name: &str, _owner_hwnd: isize) -> Result<Option<String>, String> {
+pub(crate) fn save_path_native(
+    suggested_name: &str,
+    _owner_hwnd: isize,
+) -> Result<Option<String>, String> {
     let filename_arg = format!("--filename={suggested_name}");
     let zenity_args = [
         "--file-selection",
@@ -467,7 +482,10 @@ pub(crate) fn save_path_native(suggested_name: &str, _owner_hwnd: isize) -> Resu
 }
 
 #[cfg(not(any(target_os = "windows", unix)))]
-pub(crate) fn save_path_native(_suggested_name: &str, _owner_hwnd: isize) -> Result<Option<String>, String> {
+pub(crate) fn save_path_native(
+    _suggested_name: &str,
+    _owner_hwnd: isize,
+) -> Result<Option<String>, String> {
     Ok(None)
 }
 

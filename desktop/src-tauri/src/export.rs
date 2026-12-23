@@ -16,10 +16,7 @@ const MAX_EXPORT_SAVE_BYTES: usize = 512 * 1024 * 1024;
 static EXPORT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
-    let filtered: Vec<u8> = input
-        .bytes()
-        .filter(|b| !b.is_ascii_whitespace())
-        .collect();
+    let filtered: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
     if filtered.is_empty() {
         return Ok(Vec::new());
     }
@@ -108,7 +105,8 @@ fn sanitize_suggested_filename(raw: &str) -> String {
     let cleaned: String = leaf
         .chars()
         .map(|ch| {
-            if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') {
+            if ch.is_control() || matches!(ch, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+            {
                 '_'
             } else {
                 ch
@@ -263,7 +261,9 @@ fn validate_and_write_export_target(
         return Err("target path is missing a valid filename".into());
     };
     let trimmed_leaf = file_name.trim_end_matches(&['.', ' '][..]);
-    if trimmed_leaf.is_empty() || is_windows_reserved_stem(trimmed_leaf.split('.').next().unwrap_or("")) {
+    if trimmed_leaf.is_empty()
+        || is_windows_reserved_stem(trimmed_leaf.split('.').next().unwrap_or(""))
+    {
         return Err("target filename is invalid or reserved".into());
     }
     let Some(parent) = selected_path.parent() else {
@@ -363,11 +363,8 @@ pub(crate) async fn save_export_file(
             let Some(chosen) = save_path_native(&clean_name, owner_hwnd)? else {
                 return Ok(None);
             };
-            let saved = validate_and_write_export_target(
-                Path::new(&chosen),
-                &contents,
-                &protected_dirs,
-            )?;
+            let saved =
+                validate_and_write_export_target(Path::new(&chosen), &contents, &protected_dirs)?;
             Ok(Some(saved.to_string_lossy().into_owned()))
         })
         .join()
@@ -395,7 +392,10 @@ mod tests {
         assert_eq!(decode_base64("Zm9vYg==").unwrap(), b"foob");
         assert_eq!(decode_base64("Zm9vYmE=").unwrap(), b"fooba");
         assert_eq!(decode_base64("Zm9vYmFy").unwrap(), b"foobar");
-        assert_eq!(decode_base64("UEsFBg==\r\n").unwrap(), &[0x50, 0x4b, 0x05, 0x06]);
+        assert_eq!(
+            decode_base64("UEsFBg==\r\n").unwrap(),
+            &[0x50, 0x4b, 0x05, 0x06]
+        );
 
         for bad in ["abc", "====", "Zm=v", "Zm9v====", "Zm9$"] {
             assert!(decode_base64(bad).is_err(), "expected error for {bad:?}");
@@ -460,9 +460,15 @@ mod tests {
             &protected
         )
         .is_err());
-        assert!(validate_and_write_export_target(Path::new("relative.zip"), b"bad", &protected).is_err());
+        assert!(
+            validate_and_write_export_target(Path::new("relative.zip"), b"bad", &protected)
+                .is_err()
+        );
         assert!(validate_and_write_export_target(&export_dir, b"bad", &protected).is_err());
-        assert!(validate_and_write_export_target(&export_dir.join("NUL.zip"), b"bad", &protected).is_err());
+        assert!(
+            validate_and_write_export_target(&export_dir.join("NUL.zip"), b"bad", &protected)
+                .is_err()
+        );
 
         // 4. Windows NTFS junction in ancestor chain is rejected
         #[cfg(windows)]
@@ -478,8 +484,12 @@ mod tests {
                 .unwrap();
             assert!(status.status.success(), "mklink /J failed");
             let through_junc = junc.join("escape.zip");
-            let err = validate_and_write_export_target(&through_junc, b"escape", &protected).unwrap_err();
-            assert!(err.contains("symlink or reparse point"), "unexpected error: {err}");
+            let err =
+                validate_and_write_export_target(&through_junc, b"escape", &protected).unwrap_err();
+            assert!(
+                err.contains("symlink or reparse point"),
+                "unexpected error: {err}"
+            );
             assert!(!outside.join("escape.zip").exists());
             let _ = fs::remove_dir(&junc);
         }

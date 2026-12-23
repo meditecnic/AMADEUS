@@ -37,7 +37,8 @@ fn show_startup_error(message: &str) {
     unsafe {
         #[link(name = "user32")]
         extern "system" {
-            fn MessageBoxW(window: isize, text: *const u16, caption: *const u16, flags: u32) -> i32;
+            fn MessageBoxW(window: isize, text: *const u16, caption: *const u16, flags: u32)
+                -> i32;
         }
         let text: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
         let caption: Vec<u16> = "Amadeus".encode_utf16().chain(Some(0)).collect();
@@ -52,52 +53,71 @@ pub fn run() {
     tauri::Builder::default()
         // Tauri initializes plugins during build, before creating configured WebViews.
         // A rejected second instance must not create a controller and then process::exit.
-        .plugin(tauri::plugin::Builder::<_, ()>::new("instance-lock")
-            .setup(|app, _| {
-                let data_override = std::env::var_os("AMADEUS_DATA_DIR").map(PathBuf::from);
-                let runtime_dir = backend_runtime_dir(data_override.as_deref(), &app.path().app_local_data_dir()?);
-                match acquire_instance_lock(&runtime_dir) {
-                    Ok(lock) => { app.manage(lock); }
-                    Err(error) => {
-                        if cfg!(windows) && error.raw_os_error() == Some(32) {
-                            show_startup_error("Amadeus 已经在运行。");
-                        } else {
-                            show_startup_error("无法锁定数据目录，Amadeus 无法启动。");
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("instance-lock")
+                .setup(|app, _| {
+                    let data_override = std::env::var_os("AMADEUS_DATA_DIR").map(PathBuf::from);
+                    let runtime_dir = backend_runtime_dir(
+                        data_override.as_deref(),
+                        &app.path().app_local_data_dir()?,
+                    );
+                    match acquire_instance_lock(&runtime_dir) {
+                        Ok(lock) => {
+                            app.manage(lock);
                         }
-                        std::process::exit(1);
+                        Err(error) => {
+                            if cfg!(windows) && error.raw_os_error() == Some(32) {
+                                show_startup_error("Amadeus 已经在运行。");
+                            } else {
+                                show_startup_error("无法锁定数据目录，Amadeus 无法启动。");
+                            }
+                            std::process::exit(1);
+                        }
                     }
-                }
-                Ok(())
-            })
-            .build())
+                    Ok(())
+                })
+                .build(),
+        )
         // Spawn the backend right after acquiring the single-instance lock so Python
         // initialization overlaps with WebView2 controller creation instead of waiting for it.
-        .plugin(tauri::plugin::Builder::<_, ()>::new("backend-bootstrap")
-            .setup(|app, _| {
-                let startup = Arc::new(BackendStartup::default());
-                app.manage(Arc::clone(&startup));
-                let data_override = std::env::var_os("AMADEUS_DATA_DIR").map(PathBuf::from);
-                let runtime_dir = backend_runtime_dir(data_override.as_deref(), &app.path().app_local_data_dir()?);
-                let logs = runtime_dir.join("logs");
-                backend_logs::rotate(&logs);
-                let data_dir = match backend_data_dir(app) {
-                    Ok(path) => path,
-                    Err(error) => {
-                        fail_backend_startup(&startup, &logs, error.to_string());
-                        return Ok(());
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("backend-bootstrap")
+                .setup(|app, _| {
+                    let startup = Arc::new(BackendStartup::default());
+                    app.manage(Arc::clone(&startup));
+                    let data_override = std::env::var_os("AMADEUS_DATA_DIR").map(PathBuf::from);
+                    let runtime_dir = backend_runtime_dir(
+                        data_override.as_deref(),
+                        &app.path().app_local_data_dir()?,
+                    );
+                    let logs = runtime_dir.join("logs");
+                    backend_logs::rotate(&logs);
+                    let data_dir = match backend_data_dir(app) {
+                        Ok(path) => path,
+                        Err(error) => {
+                            fail_backend_startup(&startup, &logs, error.to_string());
+                            return Ok(());
+                        }
+                    };
+                    let result = generate_local_token()
+                        .map_err(Into::into)
+                        .and_then(|token| {
+                            start_backend(app, &data_dir, &logs, token, Arc::clone(&startup))
+                        });
+                    match result {
+                        Ok(backend) => {
+                            app.manage(backend);
+                        }
+                        Err(error) => fail_backend_startup(
+                            &startup,
+                            &logs,
+                            format!("unable to start backend: {error}"),
+                        ),
                     }
-                };
-                let result = generate_local_token()
-                    .map_err(Into::into)
-                    .and_then(|token| start_backend(app, &data_dir, &logs, token, Arc::clone(&startup)));
-                match result {
-                    Ok(backend) => { app.manage(backend); }
-                    Err(error) => fail_backend_startup(&startup, &logs,
-                        format!("unable to start backend: {error}")),
-                }
-                Ok(())
-            })
-            .build())
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![

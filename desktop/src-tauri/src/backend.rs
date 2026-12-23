@@ -1,9 +1,9 @@
 use std::fs;
 #[cfg(not(windows))]
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
 #[cfg(not(windows))]
 use std::io::Read;
+use std::io::{self, BufRead, BufReader, Write};
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -37,7 +37,10 @@ pub(crate) fn generate_local_token() -> io::Result<String> {
         }
         // BCRYPT_USE_SYSTEM_PREFERRED_RNG; NTSTATUS success is non-negative.
         if BCryptGenRandom(0, bytes.as_mut_ptr(), bytes.len() as u32, 0x2) < 0 {
-            return Err(io::Error::new(io::ErrorKind::Other, "local token generation failed"));
+            return Err(io::Error::new(
+                io::ErrorKind::Other,
+                "local token generation failed",
+            ));
         }
     }
     #[cfg(not(windows))]
@@ -95,7 +98,9 @@ impl BackendStartup {
 }
 
 fn parse_backend_ready(line: &str, child_pid: u32) -> Result<u16, String> {
-    let json = line.strip_prefix(READY_PREFIX).ok_or("READY prefix missing")?;
+    let json = line
+        .strip_prefix(READY_PREFIX)
+        .ok_or("READY prefix missing")?;
     let value: serde_json::Value = serde_json::from_str(json).map_err(|_| "READY invalid JSON")?;
     if value["version"].as_u64() != Some(1) {
         return Err("READY version mismatch".into());
@@ -149,7 +154,10 @@ fn read_backend_stdout(
 
 pub(crate) fn fail_backend_startup(startup: &BackendStartup, logs: &Path, reason: String) {
     let _ = fs::create_dir_all(logs);
-    let _ = writeln!(CappedLog::open(&logs.join("backend-startup.log")), "AMADEUS_BACKEND_FAILED {reason}");
+    let _ = writeln!(
+        CappedLog::open(&logs.join("backend-startup.log")),
+        "AMADEUS_BACKEND_FAILED {reason}"
+    );
     startup.finish(Err(reason));
 }
 
@@ -157,7 +165,7 @@ pub(crate) fn fail_backend_startup(startup: &BackendStartup, logs: &Path, reason
 fn create_backend_job() -> io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::JobObjects::{
-        CreateJobObjectW, SetInformationJobObject, JobObjectExtendedLimitInformation,
+        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     // An unnamed, non-inheritable handle belongs only to this desktop process.
@@ -170,9 +178,12 @@ fn create_backend_job() -> io::Result<std::os::windows::io::OwnedHandle> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
     let configured = unsafe {
-        SetInformationJobObject(job.as_raw_handle(), JobObjectExtendedLimitInformation,
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
             (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            std::mem::size_of_val(&limits) as u32)
+            std::mem::size_of_val(&limits) as u32,
+        )
     };
     if configured == 0 {
         return Err(io::Error::last_os_error());
@@ -184,8 +195,12 @@ fn create_backend_job() -> io::Result<std::os::windows::io::OwnedHandle> {
 fn assign_backend_job(job: &std::os::windows::io::OwnedHandle, child: &Child) -> io::Result<()> {
     use std::os::windows::io::AsRawHandle;
     // SAFETY: Both borrowed handles remain valid throughout the call.
-    if unsafe { windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
-        job.as_raw_handle(), child.as_raw_handle()) } == 0
+    if unsafe {
+        windows_sys::Win32::System::JobObjects::AssignProcessToJobObject(
+            job.as_raw_handle(),
+            child.as_raw_handle(),
+        )
+    } == 0
     {
         return Err(io::Error::last_os_error());
     }
@@ -233,7 +248,10 @@ pub(crate) fn stop_backend_and_release_lock(app: &tauri::AppHandle) {
 }
 
 #[tauri::command]
-pub(crate) async fn restart_app(window: tauri::WebviewWindow, app: tauri::AppHandle) -> Result<(), String> {
+pub(crate) async fn restart_app(
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+) -> Result<(), String> {
     if window.label() != "main" {
         return Err("restart is only available to the main window".into());
     }
@@ -255,11 +273,17 @@ pub(crate) fn start_backend(
     let logs = logs.to_path_buf();
     let stdout_log = CappedLog::open(&logs.join("backend-stdout.log"));
     let mut stderr_log = CappedLog::open(&logs.join("backend-stderr.log"));
-    let backend = app.path().resource_dir()?.join("backend/amadeus-backend.exe");
+    let backend = app
+        .path()
+        .resource_dir()?
+        .join("backend/amadeus-backend.exe");
     let mut command = Command::new(backend);
     command
         .env("AMADEUS_DATA_DIR", &data_dir)
-        .env("AMADEUS_APP_VERSION", app.package_info().version.to_string())
+        .env(
+            "AMADEUS_APP_VERSION",
+            app.package_info().version.to_string(),
+        )
         .env("AMADEUS_LOCAL_API_TOKEN", &token)
         .env("AMADEUS_PARENT_PID", std::process::id().to_string())
         .env("BACKEND_PORT", "0")
@@ -268,8 +292,14 @@ pub(crate) fn start_backend(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     command.env_remove("AMADEUS_LOCATION_FILE");
-    if std::env::var_os("AMADEUS_DATA_DIR").filter(|value| !value.is_empty()).is_none() {
-        command.env("AMADEUS_LOCATION_FILE", app.path().app_local_data_dir()?.join("data-location.json"));
+    if std::env::var_os("AMADEUS_DATA_DIR")
+        .filter(|value| !value.is_empty())
+        .is_none()
+    {
+        command.env(
+            "AMADEUS_LOCATION_FILE",
+            app.path().app_local_data_dir()?.join("data-location.json"),
+        );
     }
     command.env("AMADEUS_INSTALL_DIR", app.path().resource_dir()?);
     #[cfg(windows)]
@@ -286,9 +316,17 @@ pub(crate) fn start_backend(
     }
     let started = Instant::now();
     let pid = child.id();
-    let stdout = child.stdout.take().expect("stdout was configured as a pipe");
-    let mut stderr = child.stderr.take().expect("stderr was configured as a pipe");
-    std::thread::spawn(move || { let _ = io::copy(&mut stderr, &mut stderr_log); });
+    let stdout = child
+        .stdout
+        .take()
+        .expect("stdout was configured as a pipe");
+    let mut stderr = child
+        .stderr
+        .take()
+        .expect("stderr was configured as a pipe");
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut stderr, &mut stderr_log);
+    });
     let backend = Arc::new(BackendProcess {
         child: Mutex::new(Some(child)),
         #[cfg(windows)]
@@ -327,9 +365,14 @@ mod tests {
     #[cfg(windows)]
     fn lifetime_probe() -> (Child, std::os::windows::io::OwnedHandle) {
         let job = create_backend_job().unwrap();
-        let mut child = Command::new("cmd.exe").args(["/C", "more >NUL"])
-            .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null())
-            .creation_flags(0x0800_0000).spawn().unwrap();
+        let mut child = Command::new("cmd.exe")
+            .args(["/C", "more >NUL"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .unwrap();
         if let Err(error) = assign_backend_job(&job, &child) {
             let _ = child.kill();
             let _ = child.wait();
@@ -360,7 +403,10 @@ mod tests {
     #[test]
     fn concurrent_stops_close_stdin_and_finish_only_once() {
         let (child, job) = lifetime_probe();
-        let backend = Arc::new(BackendProcess { child: Mutex::new(Some(child)), _job: job });
+        let backend = Arc::new(BackendProcess {
+            child: Mutex::new(Some(child)),
+            _job: job,
+        });
         let other = Arc::clone(&backend);
         let started = Instant::now();
         let stopping = std::thread::spawn(move || other.stop());
@@ -368,24 +414,49 @@ mod tests {
         stopping.join().unwrap();
         backend.stop();
         assert!(backend.child.lock().unwrap().is_none());
-        assert!(started.elapsed() < Duration::from_secs(4), "stdin EOF did not stop the probe");
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "stdin EOF did not stop the probe"
+        );
     }
 
     #[test]
     fn ready_parser_checks_version_pid_and_port() {
-        assert_eq!(parse_backend_ready(
-            "AMADEUS_BACKEND_READY {\"version\":1,\"port\":54321,\"pid\":42}\n", 42), Ok(54321));
+        assert_eq!(
+            parse_backend_ready(
+                "AMADEUS_BACKEND_READY {\"version\":1,\"port\":54321,\"pid\":42}\n",
+                42
+            ),
+            Ok(54321)
+        );
         for (json, expected) in [
-            (r#"{"version":2,"port":54321,"pid":42}"#, "READY version mismatch"),
-            (r#"{"version":1,"port":54321,"pid":43}"#, "READY pid mismatch"),
-            (r#"{"version":1,"port":0,"pid":42}"#, "READY port out of range"),
-            (r#"{"version":1,"port":65536,"pid":42}"#, "READY port out of range"),
+            (
+                r#"{"version":2,"port":54321,"pid":42}"#,
+                "READY version mismatch",
+            ),
+            (
+                r#"{"version":1,"port":54321,"pid":43}"#,
+                "READY pid mismatch",
+            ),
+            (
+                r#"{"version":1,"port":0,"pid":42}"#,
+                "READY port out of range",
+            ),
+            (
+                r#"{"version":1,"port":65536,"pid":42}"#,
+                "READY port out of range",
+            ),
             ("{broken", "READY invalid JSON"),
         ] {
-            assert_eq!(parse_backend_ready(&format!("{READY_PREFIX}{json}"), 42), Err(expected.into()));
+            assert_eq!(
+                parse_backend_ready(&format!("{READY_PREFIX}{json}"), 42),
+                Err(expected.into())
+            );
         }
-        assert_eq!(parse_backend_ready(r#"{"version":1,"port":54321,"pid":42}"#, 42),
-            Err("READY prefix missing".into()));
+        assert_eq!(
+            parse_backend_ready(r#"{"version":1,"port":54321,"pid":42}"#, 42),
+            Err("READY prefix missing".into())
+        );
     }
 
     #[test]
@@ -403,13 +474,20 @@ mod tests {
     fn stdout_eof_is_failure_even_when_log_writes_fail() {
         struct BrokenLog;
         impl Write for BrokenLog {
-            fn write(&mut self, _: &[u8]) -> io::Result<usize> { Err(io::ErrorKind::Other.into()) }
-            fn flush(&mut self) -> io::Result<()> { Ok(()) }
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(io::ErrorKind::Other.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
         }
         let mut output = &b"access log\nmore logs\n"[..];
         let (sender, receiver) = mpsc::channel();
         read_backend_stdout(&mut output, BrokenLog, 42, sender);
         assert!(output.is_empty());
-        assert_eq!(receiver.recv().unwrap(), Err("stdout EOF before READY".into()));
+        assert_eq!(
+            receiver.recv().unwrap(),
+            Err("stdout EOF before READY".into())
+        );
     }
 }

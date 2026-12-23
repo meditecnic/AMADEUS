@@ -23,7 +23,9 @@ pub(crate) fn backend_stopped_for_update(window: tauri::WebviewWindow) -> bool {
 }
 
 #[tauri::command]
-pub(crate) async fn check_update(webview: tauri::Webview) -> Result<Option<serde_json::Value>, String> {
+pub(crate) async fn check_update(
+    webview: tauri::Webview,
+) -> Result<Option<serde_json::Value>, String> {
     if webview.label() != "main" {
         return Err("updates are only available to the main window".into());
     }

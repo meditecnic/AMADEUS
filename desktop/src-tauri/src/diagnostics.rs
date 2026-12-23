@@ -246,9 +246,12 @@ fn collect_startup_diagnostics(
     extra_secrets: &[&str],
 ) -> StartupDiagnostics {
     let log_dir = runtime_dir.join("logs");
-    let startup_log_tail = read_redacted_log_tail(&log_dir.join("backend-startup.log"), extra_secrets);
-    let stderr_log_tail = read_redacted_log_tail(&log_dir.join("backend-stderr.log"), extra_secrets);
-    let stdout_log_tail = read_redacted_log_tail(&log_dir.join("backend-stdout.log"), extra_secrets);
+    let startup_log_tail =
+        read_redacted_log_tail(&log_dir.join("backend-startup.log"), extra_secrets);
+    let stderr_log_tail =
+        read_redacted_log_tail(&log_dir.join("backend-stderr.log"), extra_secrets);
+    let stdout_log_tail =
+        read_redacted_log_tail(&log_dir.join("backend-stdout.log"), extra_secrets);
     let raw_summary = extract_last_error_summary(
         startup_state_err,
         &startup_log_tail,
@@ -334,8 +337,14 @@ mod tests {
         fs::create_dir_all(&root).unwrap();
         let path = root.join("backend-stderr.log");
         assert_eq!(
-            read_redacted_log_tail_with_limits(&path, &[], STARTUP_DIAG_READ_WINDOW_BYTES, 80, 8192)
-                .unwrap(),
+            read_redacted_log_tail_with_limits(
+                &path,
+                &[],
+                STARTUP_DIAG_READ_WINDOW_BYTES,
+                80,
+                8192
+            )
+            .unwrap(),
             ""
         );
 
@@ -345,9 +354,14 @@ mod tests {
         }
         fs::write(&path, &content).unwrap();
 
-        let capped_lines =
-            read_redacted_log_tail_with_limits(&path, &[], STARTUP_DIAG_READ_WINDOW_BYTES, 10, 8192)
-                .unwrap();
+        let capped_lines = read_redacted_log_tail_with_limits(
+            &path,
+            &[],
+            STARTUP_DIAG_READ_WINDOW_BYTES,
+            10,
+            8192,
+        )
+        .unwrap();
         assert_eq!(capped_lines.lines().count(), 10);
         assert!(capped_lines.contains("line-119"));
         assert!(!capped_lines.contains("line-109"));
@@ -363,9 +377,14 @@ mod tests {
         let huge_path = root.join("huge.log");
         let huge = "日志".repeat(200);
         fs::write(&huge_path, huge).unwrap();
-        let tail =
-            read_redacted_log_tail_with_limits(&huge_path, &[], STARTUP_DIAG_READ_WINDOW_BYTES, 80, 64)
-                .unwrap();
+        let tail = read_redacted_log_tail_with_limits(
+            &huge_path,
+            &[],
+            STARTUP_DIAG_READ_WINDOW_BYTES,
+            80,
+            64,
+        )
+        .unwrap();
         assert!(tail.len() <= 64);
         assert!(!tail.is_empty());
 
@@ -382,7 +401,9 @@ mod tests {
         let log_path = root.join("large-boundary.log");
         let mut content = String::new();
         for idx in 0..90 {
-            content.push_str(&format!("prefix_line_{idx:03}_safe_padding_value_0123456789abcdef\n"));
+            content.push_str(&format!(
+                "prefix_line_{idx:03}_safe_padding_value_0123456789abcdef\n"
+            ));
         }
         content.push_str(&format!(
             "auth Authorization: Bearer secret_8k_boundary_token_xyz sk-secret8kboundarytoken123 token={live_token} {}\n",
@@ -620,7 +641,10 @@ mod tests {
 
         let cut = capped_file("cut.log", "SAFE_LINE ok\n\"token\": \"cutSecretFrag");
         let window = read_log_window(&cut, STARTUP_DIAG_READ_WINDOW_BYTES).unwrap();
-        assert!(window.ends_with("SAFE_LINE ok\n"), "complete lines must survive");
+        assert!(
+            window.ends_with("SAFE_LINE ok\n"),
+            "complete lines must survive"
+        );
         assert!(!window.contains("cutSecretFrag"));
         let tail = read_redacted_log_tail(&cut, &[]);
         assert!(tail.ends_with("SAFE_LINE ok"));

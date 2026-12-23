@@ -13,25 +13,35 @@ pub(crate) fn backend_data_dir(app: &tauri::AppHandle) -> tauri::Result<PathBuf>
     if let Some(path) = std::env::var_os("AMADEUS_DATA_DIR").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(path));
     }
-    Ok(resolve_data_location(&app.path().app_local_data_dir()?.join("data"))?)
+    Ok(resolve_data_location(
+        &app.path().app_local_data_dir()?.join("data"),
+    )?)
 }
 
 fn resolve_data_location(default: &Path) -> io::Result<PathBuf> {
     let file = default.parent().unwrap().join("data-location.json");
-    let invalid = |path: &Path, detail: &str| io::Error::new(io::ErrorKind::InvalidData,
-        format!("data_location_missing: {}: {detail}", path.display()));
+    let invalid = |path: &Path, detail: &str| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("data_location_missing: {}: {detail}", path.display()),
+        )
+    };
     match fs::symlink_metadata(&file) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(default.to_path_buf()),
         Err(error) => return Err(invalid(&file, &error.to_string())),
         Ok(meta) if metadata_is_link_or_reparse(&meta) => {
             return Err(invalid(&file, "refusing symlink or reparse point"));
         }
-        Ok(_) => {},
+        Ok(_) => {}
     }
     let text = fs::read_to_string(&file).map_err(|e| invalid(&file, &e.to_string()))?;
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|e| invalid(&file, &e.to_string()))?;
-    let path = value["path"].as_str().map(PathBuf::from)
-        .filter(|path| path.is_absolute()).ok_or_else(|| invalid(&file, "invalid absolute path"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| invalid(&file, &e.to_string()))?;
+    let path = value["path"]
+        .as_str()
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| invalid(&file, "invalid absolute path"))?;
     let path_meta = match fs::symlink_metadata(&path) {
         Ok(meta) => meta,
         Err(_) => return Err(invalid(&path, "directory does not exist")),
@@ -43,15 +53,17 @@ fn resolve_data_location(default: &Path) -> io::Result<PathBuf> {
         return Err(invalid(&path, "directory does not exist"));
     }
     let marker_path = path.join("amadeus-data.json");
-    let marker_meta = fs::symlink_metadata(&marker_path)
-        .map_err(|e| invalid(&path, &e.to_string()))?;
+    let marker_meta =
+        fs::symlink_metadata(&marker_path).map_err(|e| invalid(&path, &e.to_string()))?;
     if metadata_is_link_or_reparse(&marker_meta) || !marker_meta.is_file() {
-        return Err(invalid(&path, "refusing symlink or non-regular data marker"));
+        return Err(invalid(
+            &path,
+            "refusing symlink or non-regular data marker",
+        ));
     }
-    let marker = fs::read_to_string(&marker_path)
-        .map_err(|e| invalid(&path, &e.to_string()))?;
-    let marker: serde_json::Value = serde_json::from_str(&marker)
-        .map_err(|e| invalid(&path, &e.to_string()))?;
+    let marker = fs::read_to_string(&marker_path).map_err(|e| invalid(&path, &e.to_string()))?;
+    let marker: serde_json::Value =
+        serde_json::from_str(&marker).map_err(|e| invalid(&path, &e.to_string()))?;
     if marker["format"].as_u64() != Some(1) {
         return Err(invalid(&path, "unsupported data marker"));
     }
@@ -119,8 +131,12 @@ mod tests {
 
     #[test]
     fn missing_or_invalid_location_never_creates_empty_data() {
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-        let base = std::env::temp_dir().join(format!("amadeus-location-{}-{nonce}", std::process::id()));
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let base =
+            std::env::temp_dir().join(format!("amadeus-location-{}-{nonce}", std::process::id()));
         fs::create_dir_all(&base).unwrap();
         let default = base.join("data");
         let target = base.join("missing-target");
@@ -159,16 +175,12 @@ mod tests {
 
         let blocked_ancestor = PathBuf::from("alpha").join("logs");
         let under_link = blocked_ancestor.join("backend.log");
-        let err = check_chain_with(&under_link, |anc| {
-            Ok(anc == blocked_ancestor.as_path())
-        })
-        .unwrap_err();
+        let err =
+            check_chain_with(&under_link, |anc| Ok(anc == blocked_ancestor.as_path())).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
 
-        let err_leaf = check_chain_with(&under_link, |anc| {
-            Ok(anc == under_link.as_path())
-        })
-        .unwrap_err();
+        let err_leaf =
+            check_chain_with(&under_link, |anc| Ok(anc == under_link.as_path())).unwrap_err();
         assert_eq!(err_leaf.kind(), io::ErrorKind::InvalidInput);
     }
 
@@ -190,7 +202,11 @@ mod tests {
             .replace('"', "\\\"");
         let location_raw = format!("{{\"path\":\"{escaped_custom}\"}}");
         assert!(!location_raw.as_bytes().starts_with(&[0xEF, 0xBB, 0xBF]));
-        fs::write(local_app.join("data-location.json"), location_raw.as_bytes()).unwrap();
+        fs::write(
+            local_app.join("data-location.json"),
+            location_raw.as_bytes(),
+        )
+        .unwrap();
 
         assert_eq!(resolve_data_location(&default_data).unwrap(), custom_data);
 
@@ -213,8 +229,13 @@ mod tests {
                 format!("{{\"path\":\"{escaped_junc}\"}}"),
             )
             .unwrap();
-            let err = resolve_data_location(&default_data).unwrap_err().to_string();
-            assert!(err.contains("symlink or reparse point"), "unexpected error: {err}");
+            let err = resolve_data_location(&default_data)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                err.contains("symlink or reparse point"),
+                "unexpected error: {err}"
+            );
             let _ = fs::remove_dir(&junc_data);
         }
 

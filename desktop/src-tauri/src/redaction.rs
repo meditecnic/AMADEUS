@@ -95,9 +95,7 @@ fn redact_home_paths(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
     while i < bytes.len() {
-        if bytes[i].is_ascii_alphabetic()
-            && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric())
-        {
+        if bytes[i].is_ascii_alphabetic() && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
             let rest = &text[i + 1..];
             let prefix_len = if starts_with_ascii_case_insensitive(rest, ":\\\\users\\\\") {
                 Some(10usize)
@@ -195,7 +193,8 @@ fn redact_bearer_and_userinfo(text: &str) -> String {
             }
         }
 
-        let at_ident_start = i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
+        let at_ident_start =
+            i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
         if at_ident_start && starts_with_ascii_case_insensitive(&text[i..], "bearer") {
             let mut ws_end = i + 6;
             while ws_end < bytes.len() && (bytes[ws_end] == b' ' || bytes[ws_end] == b'\t') {
@@ -232,8 +231,10 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
     while i < bytes.len() {
-        let at_word_start =
-            i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_' && bytes[i - 1] != b'-');
+        let at_word_start = i == 0
+            || (!bytes[i - 1].is_ascii_alphanumeric()
+                && bytes[i - 1] != b'_'
+                && bytes[i - 1] != b'-');
         let at_ident_start =
             i == 0 || (!bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_');
 
@@ -244,7 +245,10 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
             let mut val_end = text.len();
             for (offset, ch) in text[val_start..].char_indices() {
                 if ch.is_whitespace()
-                    || matches!(ch, '"' | '\'' | '`' | '<' | '>' | '&' | '#' | ')' | ']' | '}')
+                    || matches!(
+                        ch,
+                        '"' | '\'' | '`' | '<' | '>' | '&' | '#' | ')' | ']' | '}'
+                    )
                 {
                     val_end = val_start + offset;
                     break;
@@ -280,7 +284,9 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
                 if rest.starts_with(prefix) {
                     let mut end = i + prefix.len();
                     while end < bytes.len()
-                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+                        && (bytes[end].is_ascii_alphanumeric()
+                            || bytes[end] == b'_'
+                            || bytes[end] == b'-')
                     {
                         end += 1;
                     }
@@ -339,7 +345,9 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
             if rest.starts_with("bce-v3/") {
                 let mut mid = i + 7;
                 while mid < bytes.len()
-                    && (bytes[mid].is_ascii_alphanumeric() || bytes[mid] == b'_' || bytes[mid] == b'-')
+                    && (bytes[mid].is_ascii_alphanumeric()
+                        || bytes[mid] == b'_'
+                        || bytes[mid] == b'-')
                 {
                     mid += 1;
                 }
@@ -365,14 +373,18 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
                 if p1 - (i + 3) >= 10 && p1 < bytes.len() && bytes[p1] == b'.' {
                     let mut p2 = p1 + 1;
                     while p2 < bytes.len()
-                        && (bytes[p2].is_ascii_alphanumeric() || bytes[p2] == b'_' || bytes[p2] == b'-')
+                        && (bytes[p2].is_ascii_alphanumeric()
+                            || bytes[p2] == b'_'
+                            || bytes[p2] == b'-')
                     {
                         p2 += 1;
                     }
                     if p2 - (p1 + 1) >= 10 && p2 < bytes.len() && bytes[p2] == b'.' {
                         let mut p3 = p2 + 1;
                         while p3 < bytes.len()
-                            && (bytes[p3].is_ascii_alphanumeric() || bytes[p3] == b'_' || bytes[p3] == b'-')
+                            && (bytes[p3].is_ascii_alphanumeric()
+                                || bytes[p3] == b'_'
+                                || bytes[p3] == b'-')
                         {
                             p3 += 1;
                         }
@@ -388,7 +400,9 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
             for prefix in ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_"] {
                 if rest.starts_with(prefix) {
                     let mut end = i + prefix.len();
-                    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+                    while end < bytes.len()
+                        && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_')
+                    {
                         end += 1;
                     }
                     if end - (i + prefix.len()) >= 8 {
@@ -410,7 +424,9 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
             if hex32 - i == 32 && hex32 < bytes.len() && bytes[hex32] == b'.' {
                 let mut end = hex32 + 1;
                 while end < bytes.len()
-                    && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
+                    && (bytes[end].is_ascii_alphanumeric()
+                        || bytes[end] == b'_'
+                        || bytes[end] == b'-')
                 {
                     end += 1;
                 }
@@ -453,11 +469,14 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
                 }
                 if cursor < bytes.len() && (bytes[cursor] == b':' || bytes[cursor] == b'=') {
                     cursor += 1;
-                    while cursor < bytes.len() && (bytes[cursor] == b' ' || bytes[cursor] == b'\t') {
+                    while cursor < bytes.len() && (bytes[cursor] == b' ' || bytes[cursor] == b'\t')
+                    {
                         cursor += 1;
                     }
                     let val_start = cursor;
-                    if val_start < bytes.len() && (bytes[val_start] == b'"' || bytes[val_start] == b'\'') {
+                    if val_start < bytes.len()
+                        && (bytes[val_start] == b'"' || bytes[val_start] == b'\'')
+                    {
                         let quote = bytes[val_start];
                         let mut scan = val_start + 1;
                         let mut escaped = false;
@@ -506,7 +525,10 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
                         let mut val_end = text.len();
                         for (offset, ch) in text[val_start..].char_indices() {
                             if ch.is_whitespace()
-                                || matches!(ch, '&' | ',' | ';' | '"' | '\'' | ')' | ']' | '}' | '<' | '>')
+                                || matches!(
+                                    ch,
+                                    '&' | ',' | ';' | '"' | '\'' | ')' | ']' | '}' | '<' | '>'
+                                )
                             {
                                 val_end = val_start + offset;
                                 break;
@@ -529,7 +551,15 @@ fn redact_prefixed_keys_and_pairs(text: &str) -> String {
                                     if ch.is_whitespace()
                                         || matches!(
                                             ch,
-                                            '&' | ',' | ';' | '"' | '\'' | ')' | ']' | '}' | '<' | '>'
+                                            '&' | ','
+                                                | ';'
+                                                | '"'
+                                                | '\''
+                                                | ')'
+                                                | ']'
+                                                | '}'
+                                                | '<'
+                                                | '>'
                                         )
                                     {
                                         cred_end = cred_start + offset;
@@ -804,7 +834,10 @@ mod tests {
             redact_prefixed_keys_and_pairs("api_key=\"esc\\\"aped\\秘密"),
             "api_key=\"[REDACTED]"
         );
-        assert_eq!(redact_prefixed_keys_and_pairs("api_key=\"\nok"), "api_key=\"\nok");
+        assert_eq!(
+            redact_prefixed_keys_and_pairs("api_key=\"\nok"),
+            "api_key=\"\nok"
+        );
         assert_eq!(
             redact_prefixed_keys_and_pairs("token=\"[REDACTED]"),
             "token=\"[REDACTED]"
@@ -816,7 +849,13 @@ mod tests {
             None,
             None,
         );
-        assert!(!redacted.contains("halfWritten"), "leaked fragment in {redacted}");
-        assert!(redacted.ends_with("[REDACTED]"), "residue after mask in {redacted}");
+        assert!(
+            !redacted.contains("halfWritten"),
+            "leaked fragment in {redacted}"
+        );
+        assert!(
+            redacted.ends_with("[REDACTED]"),
+            "residue after mask in {redacted}"
+        );
     }
 }
