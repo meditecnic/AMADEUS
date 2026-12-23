@@ -518,7 +518,10 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
                 for m in user_msgs
             ]
             assert sum(image_part_counts) == 3
-            assert all(ATTACHMENT_DATA_END in m["content"][0]["text"] for m in user_msgs if isinstance(m["content"], list))
+            for content in (m["content"] for m in user_msgs if isinstance(m["content"], list)):
+                kinds = [part["type"] for part in content]
+                after = content[len(kinds) - kinds[::-1].index("image_url"):]
+                assert after[0]["text"] == ATTACHMENT_DATA_END, "whose wish counts is said after the pictures"
             assert image_part_counts[0] == 0
             assert "shot-0.png" in str(user_msgs[0]["content"])
             assert not any("image_url" in json.dumps(m) for m in fourth_messages if m["role"] == "system")

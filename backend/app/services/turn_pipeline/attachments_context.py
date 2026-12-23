@@ -49,7 +49,7 @@ def _image_part(mime: str, raw: bytes) -> dict[str, Any]:
 
 
 def _document_block(row: dict[str, Any], document: documents.Document, attached: Collection[int]) -> str:
-    block = _wrap_text_attachment(row, document.text) if document.chars else f"[文档附件：{row['name']}]"
+    block = _wrap_text_attachment(row, document.text) if document.chars else f"[文档附件：{_label(row)}]"
     unseen = [number for number in document.pictured if number not in attached]
     if unseen:
         block += f"\n[第 {'、'.join(map(str, unseen))} 页还有图片或扫描内容，没有附上，看不到]"
@@ -58,15 +58,21 @@ def _document_block(row: dict[str, Any], document: documents.Document, attached:
 
 def _format_attachment_block(blocks: list[str]) -> str:
     body = "\n\n".join(blocks)
-    return f"{ATTACHMENT_DATA_MARKER}\n{ATTACHMENT_DATA_RULES}\n{body}\n{ATTACHMENT_DATA_END}"
+    return f"{ATTACHMENT_DATA_MARKER}\n{ATTACHMENT_DATA_RULES}\n{body}"
+
+
+def _label(row: dict[str, Any]) -> str:
+    """A file's name on one line, without the signs the blocks around it are built from."""
+    return " ".join(str(row["name"]).split()).translate(str.maketrans('"<>[]', "'＜＞［］"))
 
 
 def _wrap_text_attachment(row: dict[str, Any], text: str) -> str:
-    name = str(row["name"]).replace('"', "'")
-    kind = str(row["kind"])
+    # Both ends carry the start of the attachment's id, which nothing written in the file can know.
+    mark = str(row["id"])[:8]
     pages = row.get("pages")
     pages_attr = f' pages="{pages}"' if isinstance(pages, int) and pages > 0 else ""
-    return f'<attachment name="{name}" kind="{kind}"{pages_attr}>\n{text}\n</attachment>'
+    return (f'<attachment id="{mark}" name="{_label(row)}" kind="{row["kind"]}"{pages_attr}>\n'
+            f'{text}\n</attachment id="{mark}">')
 
 
 async def build_attachment_history(
@@ -165,7 +171,7 @@ async def build_attachment_history(
 
         for item in attached_rows:
             mime = str(item["mime"])
-            name = str(item["name"])
+            name = _label(item)
             is_current_item = str(item["id"]) in current_ids
             if item["kind"] == "image":
                 if not sendable(item):
@@ -225,9 +231,10 @@ async def build_attachment_history(
         combined_text = "\n\n".join(parts_text)
 
         if image_parts:
-            msg["content"] = [{"type": "text", "text": combined_text}, *image_parts]
+            msg["content"] = [{"type": "text", "text": combined_text}, *image_parts,
+                              {"type": "text", "text": ATTACHMENT_DATA_END}]
         else:
-            msg["content"] = combined_text
+            msg["content"] = f"{combined_text}\n{ATTACHMENT_DATA_END}"
 
         result_history.append(msg)
 

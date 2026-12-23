@@ -364,6 +364,7 @@ class TurnState:
         self.turn_identity_mode: str | None = None
         self.active_history = []
         self.drawn: list[dict] = []
+        self.sources: list[dict] = []
         self.compiled_prompt = None
         self.pending_user = None
 
