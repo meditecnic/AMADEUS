@@ -3,9 +3,12 @@ import { apiFetch } from '../apiBase';
 import type { Message } from '../hooks/useAmadeusWS';
 import { audioPlayer, useAudioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
+import { keptVoicePath, type KeptVoice } from './keptVoices';
 import { formatReplayError, type ReplayStatus } from './MessageMenu';
 import { DEFAULT_VOICE_SERVICE } from './VoiceOutputGroup';
 import type { SoundSettings } from './WorkstationSystemMenu';
+
+type MessageNotice = { text: string; kind: 'info' | 'error' };
 
 const AUDIO_INFO_REASONS = new Set(['action_only', 'tts_absent']);
 
@@ -47,6 +50,7 @@ export interface WorkstationPlaybackController {
   fadeOutAndStop: (ms?: number) => void;
   hasActiveOrPendingPlayback: () => boolean;
   replayMessage: (message: Message) => Promise<void>;
+  playKept: (voice: KeptVoice, onFault: (text: string) => void) => Promise<void>;
   applySettingsAudio: (patch: PlaybackSettingsPatch) => void;
   setVoice: (patch: { enableTts?: boolean; sovitsUrl?: string }) => void;
 }
@@ -68,7 +72,7 @@ export function useWorkstationPlayback({
   assetPackRevision: number;
   activeConversationIdRef: MutableRefObject<string | null>;
   flagIfRelocating: (response: Response) => Promise<void>;
-  pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
+  pushMessageNotice: (notice: MessageNotice) => void;
 }): WorkstationPlaybackController {
   const [enableTts, setEnableTts] = useState(() => {
     try { return localStorage.getItem('amadeus_pc_enable_tts') === 'true'; } catch { return false; }
@@ -222,25 +226,23 @@ export function useWorkstationPlayback({
     isPlaying || Boolean(replayStatus) || Boolean(audioPlayer.hasPendingPlayback?.())
   ), [isPlaying, replayStatus]);
 
-  const replayMessage = useCallback(async (message: Message) => {
-    const convId = activeConversationIdRef.current;
-    if (!convId || !message.dbId || relocating) return;
+  /** Plays a line read from the server; whatever was playing stops first. */
+  const playFetched = useCallback(async (
+    target: Omit<ReplayStatus, 'phase'>, path: string, method: 'GET' | 'POST', onFault: (notice: MessageNotice) => void,
+  ) => {
     stopAllPlayback();
     const runId = replayRunIdRef.current;
     const controller = new AbortController();
     replayAbortRef.current = controller;
-    setReplayStatus({ conversationId: convId, messageId: message.id, phase: 'loading' });
+    setReplayStatus({ ...target, phase: 'loading' });
     try {
-      const response = await apiFetch(
-        `/api/conversations/${encodeURIComponent(convId)}/messages/${message.dbId}/replay?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
-        { method: 'POST', signal: controller.signal },
-      );
+      const response = await apiFetch(path, { method, signal: controller.signal });
       if (replayRunIdRef.current !== runId) return;
       if (!response.ok) {
         await flagIfRelocating(response);
         const detail = (await response.json().catch(() => null))?.detail as { code?: string; reason?: string } | undefined;
         setReplayStatus(null);
-        pushMessageNotice(formatReplayError(detail?.reason === 'no_reference' ? 'no_reference' : detail?.code));
+        onFault(formatReplayError(detail?.reason === 'no_reference' ? 'no_reference' : detail?.code));
         return;
       }
       const data = await response.json() as { source?: 'original' | 'synthesized'; segments?: string[] };
@@ -248,11 +250,11 @@ export function useWorkstationPlayback({
       const segments = Array.isArray(data.segments) ? data.segments.filter((s): s is string => typeof s === 'string' && s.length > 0) : [];
       if (!segments.length) {
         setReplayStatus(null);
-        pushMessageNotice({ text: '这条回复没有可播放的语音。', kind: 'info' });
+        onFault({ text: '这条回复没有可播放的语音。', kind: 'info' });
         return;
       }
       replayPlayingRef.current = true;
-      setReplayStatus({ conversationId: convId, messageId: message.id, phase: 'playing', source: data.source });
+      setReplayStatus({ ...target, phase: 'playing', source: data.source });
       const finishReplay = () => {
         if (replayRunIdRef.current === runId) {
           replayPlayingRef.current = false;
@@ -266,11 +268,29 @@ export function useWorkstationPlayback({
     } catch (error) {
       if ((error as { name?: string })?.name === 'AbortError' || replayRunIdRef.current !== runId) return;
       setReplayStatus(null);
-      pushMessageNotice({ text: '连不上语音服务，暂时无法重播。', kind: 'error' });
+      onFault({ text: '连不上语音服务，暂时无法重播。', kind: 'error' });
     } finally {
       if (replayAbortRef.current === controller) replayAbortRef.current = null;
     }
-  }, [activeConversationIdRef, flagIfRelocating, pushMessageNotice, relocating, sessionId, stopAllPlayback, worldline]);
+  }, [flagIfRelocating, stopAllPlayback]);
+
+  const replayMessage = useCallback(async (message: Message) => {
+    const convId = activeConversationIdRef.current;
+    if (!convId || !message.dbId || relocating) return;
+    await playFetched(
+      { conversationId: convId, messageId: message.id },
+      `/api/conversations/${encodeURIComponent(convId)}/messages/${message.dbId}/replay?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
+      'POST', pushMessageNotice,
+    );
+  }, [activeConversationIdRef, playFetched, pushMessageNotice, relocating, sessionId, worldline]);
+
+  const playKept = useCallback(async (voice: KeptVoice, onFault: (text: string) => void) => {
+    await playFetched(
+      { keptId: voice.id },
+      keptVoicePath({ sessionId, worldline: voice.worldline }, `/${encodeURIComponent(voice.id)}/audio`),
+      'GET', (notice) => onFault(notice.text),
+    );
+  }, [playFetched, sessionId]);
 
   const applySettingsAudio = useCallback((patch: PlaybackSettingsPatch) => {
     setEnableBgm(patch.enableBgm);
@@ -342,6 +362,7 @@ export function useWorkstationPlayback({
     fadeOutAndStop,
     hasActiveOrPendingPlayback,
     replayMessage,
+    playKept,
     applySettingsAudio,
     setVoice,
   };

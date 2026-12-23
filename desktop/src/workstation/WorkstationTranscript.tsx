@@ -14,7 +14,9 @@ import { ReplyEndNote, type EndingActions } from './ReplyEndNote';
 import { SheetSlip } from './sheets/SheetSlip';
 import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
+import type { KeepState } from './keptVoices';
 import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
+import { VoiceMarks } from './VoiceMarks';
 
 type Worldline = 'steins_gate' | 'beta';
 
@@ -166,7 +168,7 @@ export const UserLine = memo(function UserLine({
 export const KurisuLine = memo(function KurisuLine({
   message, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
   act, actDetail, activityBusy, voicing, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
-  onTruncateRequest, onOpenMemory,
+  onTruncateRequest, onOpenMemory, keep, voiceOn, onKeep,
 }: {
   message: Message;
   replay: ReplayStatus | null;
@@ -194,7 +196,12 @@ export const KurisuLine = memo(function KurisuLine({
   onCopy: (text: string, label: string) => void;
   onTruncateRequest: (target: TruncateTarget) => void;
   onOpenMemory: (request: MemoryOpenRequest) => void;
+  keep: KeepState;
+  /** Her voice is on; without it only a line already kept or playing carries the voice marks. */
+  voiceOn: boolean;
+  onKeep: (message: Message) => void;
 }) {
+  const ownReplay = replay?.messageId === message.id ? replay : null;
   return (
     <article className={`ws2-line ws2-line-kurisu${arriving ? ' ws2-arrive' : ''}`} data-message-id={message.id}>
       <header>
@@ -222,6 +229,16 @@ export const KurisuLine = memo(function KurisuLine({
         translationScope={message.translationScope}
         speakingId={speakingId}
         arriving={sentences}
+        tail={message.dbId && !message.streaming && (voiceOn || keep !== 'open' || ownReplay) ? (
+          <VoiceMarks
+            replay={ownReplay}
+            keep={keep}
+            disabled={disabled}
+            onKeep={() => onKeep(message)}
+            onPlay={() => onReplay(message)}
+            onStop={onStopReplay}
+          />
+        ) : null}
       />
       {sheets.map((sheet) => (sheet.kind === 'text' ? (
         <SheetSlip
@@ -235,19 +252,6 @@ export const KurisuLine = memo(function KurisuLine({
       <SourcesNote sheets={sheets.filter((sheet) => sheet.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
       {message.ending && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
-      {replay?.messageId === message.id && (
-        <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
-          {replay.phase === 'loading' ? (
-            <span>正在准备语音…</span>
-          ) : (
-            <>
-              <span className="ws2-replay-tag">{replay.source === 'original' ? '原声' : '补合成'}</span>
-              <span>正在重播</span>
-            </>
-          )}
-          <button type="button" onClick={onStopReplay}>停止</button>
-        </div>
-      )}
       {!message.streaming && message.memoryRefs ? (
         <ReferencedMarks messageId={message.id} refs={message.memoryRefs} onOpen={onOpenMemory} />
       ) : null}

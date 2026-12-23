@@ -33,7 +33,8 @@ import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updat
 import { StageColumn, type StagePreview } from '../workstation/StageColumn';
 import { conversationNo } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
-import { TruncateConfirmDialog } from '../workstation/MessageMenu';
+import { useKeptVoices } from '../workstation/keptVoices';
+import { TruncateConfirmDialog, formatReplayError } from '../workstation/MessageMenu';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
 import { routeLookup } from '../workstation/stage2/searchPool';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
@@ -276,6 +277,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     flagIfRelocating,
     pushMessageNotice,
   });
+  const onKeepFault = useCallback((code: string | undefined, step: 'keep' | 'drop') => pushMessageNotice(
+    step === 'keep' && code ? formatReplayError(code) : { text: step === 'keep' ? '没存下来，请稍后再试。' : '没能取消，请稍后再试。', kind: 'error' },
+  ), [pushMessageNotice]);
+  const keptVoices = useKeptVoices({ sessionId, worldline, paused: locked || isMemoryOpen, onError: onKeepFault });
   // The quiet update check, once per run; a waiting version is marked on the 系统 key and under 关于.
   const updates = useUpdates();
   const updateMark = updateWaiting(updates);
@@ -1132,6 +1137,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
             if (sendChat('接着说')) transcriptRef.current?.scrollToLatest();
             else pushMessageNotice({ kind: 'error', text: '现在发不出去，请稍后再试。' });
           } : undefined}
+          keepOf={(message) => (activeConversationId && message.dbId ? keptVoices.stateOf(activeConversationId, message.dbId) : 'open')}
+          voiceOn={playback.enableTts}
+          onKeep={(message) => { if (activeConversationId && message.dbId) void keptVoices.toggle(activeConversationId, message.dbId); }}
           onReplay={(targetMsg) => { stopVoice(); void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}
@@ -1303,6 +1311,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
               onClose={closeMemory}
               controlRef={memoryControlRef}
               link={memoryLink}
+              voice={{
+                keptId: playback.replayStatus?.keptId ?? null,
+                heard: playback.replayStatus?.phase === 'playing' && playback.isPlaying,
+                play: (line, onFault) => { stopVoice(); void playback.playKept(line, onFault); },
+                stop: () => playback.stopReplay(true),
+              }}
               revisit={memoryPresence.shown.revisit}
             />
           </Suspense>
