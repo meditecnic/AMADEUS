@@ -214,10 +214,12 @@ export function entryFor(row: { id: string; base_url?: string | null; catalog_id
 }
 
 /** Chat models first: drop the obvious embedding, speech, image and moderation ids from a discovered list. */
+export function isChatModel(id: string): boolean {
+  return !/(?:^|[._:/-])(?:embed(?:ding)?s?|whisper|tts|asr|stt|speech|audio|dall-e|image|moderation|rerank(?:er)?|transcribe|realtime)(?:[._:/-]|$)/i.test(id);
+}
+
 export function chatModels(ids: string[]): string[] {
-  const skip = /(embed|embedding|whisper|tts|speech|audio|dall-e|image|vision-preview|moderation|rerank|transcribe|realtime)/i;
-  const kept = ids.filter((id) => !skip.test(id));
-  return kept.length ? kept : ids;
+  return ids.filter(isChatModel);
 }
 
 /** The model to suggest from a discovered list. */

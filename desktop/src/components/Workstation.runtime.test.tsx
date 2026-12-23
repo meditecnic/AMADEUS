@@ -243,7 +243,7 @@ describe('Workstation provider runtime changes', () => {
     expect(await screen.findByText('会话列表加载失败')).toBeInTheDocument();
     expect(screen.queryByText('暂无历史会话')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '重试' }));
-    expect(await screen.findByText('Default Conversation')).toBeInTheDocument();
+    expect(await screen.findByText('默认会话')).toBeInTheDocument();
     expect(screen.queryByText('会话列表加载失败')).not.toBeInTheDocument();
     expect(listRequests).toBe(2);
   });
@@ -766,13 +766,13 @@ describe('Workstation provider runtime changes', () => {
       }));
       render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
       fireEvent.click(screen.getAllByRole('button', { name: '展开会话列表' })[0]);
-      await screen.findByText('Default Conversation');
+      await screen.findByText('默认会话');
       if (outcome !== 'inactive') {
         act(() => wsSpies.useAmadeusWS.mock.lastCall![0].onConversationSwitched({ conversationId: 'conversation-one' }));
       }
       // Radix DropdownMenu opens on pointer-down or Enter, not on a synthetic click.
-      fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 Default Conversation' }), { key: 'Enter' });
-      fireEvent.click(screen.getByRole('menuitem', { name: '删除 Default Conversation' }));
+      fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 默认会话' }), { key: 'Enter' });
+      fireEvent.click(screen.getByRole('menuitem', { name: '删除 默认会话' }));
       fireEvent.click(screen.getByRole('button', { name: outcome === 'cancel' ? '取消' : '删除会话' }));
       if (outcome === 'cancel') {
         expect(deleteRequest).not.toHaveBeenCalled();
@@ -782,7 +782,7 @@ describe('Workstation provider runtime changes', () => {
       if (outcome === 'refresh-fails' || outcome === 'success') {
         await waitFor(() => expect(resetToDraft).toHaveBeenCalledTimes(1));
         expect(screen.queryByText('open transcript')).toBeNull();
-        expect(screen.queryByText('Default Conversation')).toBeNull();
+        expect(screen.queryByText('默认会话')).toBeNull();
         expect(wsSpies.useAmadeusWS.mock.lastCall![0].conversationId).toBeNull();
         expect(wsSpies.switchConversation).not.toHaveBeenCalled();
         if (outcome === 'refresh-fails') {
@@ -825,9 +825,9 @@ describe('Workstation provider runtime changes', () => {
     }));
     render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     fireEvent.click(screen.getAllByRole('button', { name: '展开会话列表' })[0]);
-    await screen.findByText('Default Conversation');
-    fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 Default Conversation' }), { key: 'Enter' });
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除 Default Conversation' }));
+    await screen.findByText('默认会话');
+    fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 默认会话' }), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除 默认会话' }));
     expect(screen.getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
     const option = screen.getByRole('checkbox', { name: /^同时忘掉只在这段对话里提过的事/ });
     expect(option).not.toBeChecked();
@@ -860,7 +860,7 @@ describe('Workstation provider runtime changes', () => {
     )));
     const onWorldlineChange = vi.fn();
     const { rerender, container, unmount } = render(<Workstation worldline="steins_gate" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />);
-    await waitFor(() => expect(screen.getByText('Default Conversation')).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('默认会话')).toBeTruthy());
     fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: 'source draft' } });
     fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
     fireEvent.click(screen.getByRole('button', { name: '跃迁至 β' }));
@@ -878,7 +878,7 @@ describe('Workstation provider runtime changes', () => {
     rerender(<Workstation worldline="beta" onWorldlineChange={onWorldlineChange} onLogout={vi.fn()} />);
     expect(wsSpies.switchWorldline).toHaveBeenCalledTimes(1);
     expect((screen.getByLabelText('输入消息') as HTMLTextAreaElement).value).toBe('');
-    expect(screen.queryByText('Default Conversation')).toBeNull();
+    expect(screen.queryByText('默认会话')).toBeNull();
     unmount();
     context.mockRestore();
     Reflect.deleteProperty(HTMLElement.prototype, 'animate');

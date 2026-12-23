@@ -1,4 +1,6 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
+import type { MemoryFailure } from '../protocol.generated';
+import { retryFailedJob } from '../memory-space/archiveApi';
 import { BilingualMessage } from '../components/BilingualMessage';
 import type { Message } from '../hooks/useAmadeusWS';
 import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
@@ -8,6 +10,7 @@ import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/Sen
 import { ErrorText } from './logParts';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { DIVERGENCE } from './Nixie';
+import { ReplyEndNote, type EndingActions } from './ReplyEndNote';
 import { SheetSlip } from './sheets/SheetSlip';
 import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
@@ -93,6 +96,34 @@ export function ErrorLine({ message }: { message: Message }) {
   );
 }
 
+function MemoryRetry({ failure, scope }: { failure: MemoryFailure; scope: ThumbnailScope }) {
+  const [attempt, setAttempt] = useState<{ failure: MemoryFailure; state: 'sending' | 'sent' | 'error' }>();
+  const state = attempt?.failure === failure ? attempt.state : undefined;
+  if (state === 'sent') return null;
+
+  const retry = async () => {
+    if (scope.worldline !== 'steins_gate' && scope.worldline !== 'beta') return;
+    setAttempt({ failure, state: 'sending' });
+    const result = await retryFailedJob({
+      sessionId: scope.sessionId, worldline: scope.worldline, identityMode: failure.identity_mode,
+    }, failure.job_id);
+    const sent = result.type === 'ok' && result.payload.job_id === failure.job_id
+      && ['pending', 'processing', 'completed'].includes(String(result.payload.state));
+    setAttempt({ failure, state: sent ? 'sent' : 'error' });
+  };
+
+  return (
+    <div className="ws2-replay-bar">
+      <span role="status">{state === 'error' ? '没能重试，请稍后再试。' : '这句没记下来'}</span>
+      {failure.retryable && (
+        <button type="button" disabled={state === 'sending'} onClick={retry}>
+          {state === 'sending' ? '正在重试…' : '再试'}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export const UserLine = memo(function UserLine({
   message, replay, disabled, speaker, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
 }: {
@@ -125,6 +156,7 @@ export const UserLine = memo(function UserLine({
           {message.content}
         </p>
       )}
+      {message.memoryFailure && thumbnailScope && <MemoryRetry failure={message.memoryFailure} scope={thumbnailScope} />}
       <RecordedMarks messageId={message.id} changes={message.memoryRecorded} onOpen={onOpenMemory} />
     </article>
   );
@@ -132,7 +164,7 @@ export const UserLine = memo(function UserLine({
 
 export const KurisuLine = memo(function KurisuLine({
   message, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
-  act, actDetail, activityBusy, voicing, canStopVoice, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
+  act, actDetail, activityBusy, voicing, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
@@ -152,6 +184,7 @@ export const KurisuLine = memo(function KurisuLine({
   activityBusy: boolean;
   voicing: boolean;
   canStopVoice: boolean;
+  endingActions?: EndingActions;
   onPin: (sheet: TextSheet, from: HTMLElement) => void;
   onRegenerate?: (message: Message) => void;
   onReplay: (message: Message) => void;
@@ -200,6 +233,7 @@ export const KurisuLine = memo(function KurisuLine({
       ) : null))}
       <SourcesNote sheets={sheets.filter((sheet) => sheet.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
+      {message.ending && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
       {replay?.messageId === message.id && (
         <div className="ws2-replay-bar" data-testid="replay-status-bar" role="status">
           {replay.phase === 'loading' ? (

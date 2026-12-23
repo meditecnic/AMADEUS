@@ -1000,6 +1000,8 @@ async def process_diary_job(
             cleaned = (
                 strip_emotion_tags(raw_content).strip() if role == "assistant" else raw_content
             )
+            if role == "assistant" and not cleaned:
+                continue
             masked, blocked = redact_user_text(cleaned)
             if blocked:
                 continue

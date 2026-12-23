@@ -443,7 +443,11 @@ async def _transition_owned(
         )
         row = await cur.fetchone()
         assert row is not None
-        return _row_to_job(row, worldline=worldline)
+        result = _row_to_job(row, worldline=worldline)
+        if result["state"] == "failed" and result["pipeline_version"] == PIPELINE_VERSION:
+            from app.services.memory_v11.events import publish_failure
+            await publish_failure(result)
+        return result
     except LeaseLostError:
         raise
     except Exception:
@@ -608,7 +612,7 @@ def _sanitize_assistant_context(
     if blocked:
         return None
     if keep_tail:
-        return context[-max_chars:]
+        return context[-max_chars:] or None
     return context[:max_chars] or None
 
 
@@ -1008,6 +1012,131 @@ async def _deleted_source_suppressed(job: Mapping[str, Any], worldline: str) -> 
         await db.close()
 
 
+async def _acquire_job_lease(
+    job: dict[str, Any], *, wl: str, lease_owner: str
+) -> tuple[dict[str, Any], bool]:
+    """Ensure this worker holds a valid lease for ``job``."""
+    owns = (
+        job["state"] == "processing"
+        and job.get("lease_owner") == lease_owner
+        and job.get("lease_expires_at")
+        and str(job["lease_expires_at"]) > _iso()
+    )
+    if not owns:
+        claimed = await claim_memory_job(job_id=job["job_id"], lease_owner=lease_owner, worldline=wl)
+        if claimed is None:
+            return (await get_memory_job(job["job_id"], worldline=wl)) or job, False
+        job = claimed
+    if job.get("lease_owner") != lease_owner or job["state"] != "processing":
+        return (await get_memory_job(job["job_id"], worldline=wl)) or job, False
+    return job, True
+
+
+async def _select_job_candidates(
+    job: Mapping[str, Any], *, wl: str, redacted: str
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    """Select local same-scope stable facts and unresolved observations before completion."""
+    from app.services.memory_v11.reconciliation_select import select_reconciliation_candidates
+    from app.services.memory_v11.retrieval import select_unresolved_observations
+
+    frozen_candidates = list(await select_reconciliation_candidates(
+        session_id=job["session_id"], worldline=wl,
+        identity_mode=job["identity_mode"], source_text=redacted,
+    ) or [])
+    candidates = _candidate_payload_for_completion(frozen_candidates)
+    candidate_allowlist = [str(item["fact_id"]) for item in frozen_candidates]
+
+    frozen_unresolved = list(await select_unresolved_observations(
+        session_id=job["session_id"], worldline=wl, identity_mode=job["identity_mode"],
+        conversation_id=job["conversation_id"],
+        current_source_message_id=int(job["source_message_id"]), query=redacted,
+    ) or [])
+    unresolved_observations = [
+        {**{k: v for k, v in item.items() if k not in {"source_message_ids", "observation_id"}}, "observation_index": index}
+        for index, item in enumerate(frozen_unresolved, 1)
+    ]
+    reanalysis_allowlist = [str(item["observation_id"]) for item in frozen_unresolved]
+    return (
+        frozen_candidates, candidates, candidate_allowlist,
+        frozen_unresolved, unresolved_observations, reanalysis_allowlist,
+    )
+
+
+async def _apply_nonempty_completion(
+    job: Mapping[str, Any],
+    *,
+    wl: str,
+    redacted: str,
+    source: Mapping[str, Any],
+    expected_truncate: int,
+    observations: list[dict[str, Any]],
+    operations: list[dict[str, Any]],
+    frozen_candidates: list[dict[str, Any]],
+    frozen_unresolved: list[dict[str, Any]],
+    candidate_allowlist: list[str],
+    reanalysis_allowlist: list[str],
+) -> dict[str, Any]:
+    """Translate indexed completion items and commit them atomically with a receipt."""
+    from app.services.memory_v11.reconciler import apply_validated_memory_operations
+
+    source_id = int(job["source_message_id"])
+    observations, operations = _translate_completion(
+        observations, operations, frozen_candidates, frozen_unresolved, source_id,
+    )
+    fp = hashlib.sha256(f"{job['session_id']}:{source_id}:{redacted}".encode("utf-8")).hexdigest()
+    source_evidence = [{
+        "source_message_id": source_id,
+        "conversation_id": job["conversation_id"],
+        "source_role": "user",
+        "source_fingerprint": fp,
+        "source_created_at": source.get("created_at") or _iso(),
+        "excerpt": redacted[:200],
+    }]
+    return await apply_validated_memory_operations(
+        session_id=job["session_id"], worldline=wl, identity_mode=job["identity_mode"],
+        observations=observations, operations=operations, source_evidence=source_evidence,
+        candidate_allowlist=candidate_allowlist, reanalysis_allowlist=reanalysis_allowlist,
+        processing_receipt={
+            "conversation_id": job["conversation_id"],
+            "source_message_id": source_id,
+            "pipeline_version": job["pipeline_version"],
+            "attempt_no": int(job["attempt_count"] or 1),
+            "truncate_cursor": expected_truncate,
+        },
+    )
+
+
+async def _record_empty_receipt(
+    job: Mapping[str, Any], *, wl: str, scope: Mapping[str, Any], expected_truncate: int
+) -> None:
+    """Commit a receipt-only transaction for a valid empty completion."""
+    from app.services.conversation_erasure import validate_ingest_sources
+    from app.services.memory_v11.receipts import (
+        RECEIPT_KIND_EMPTY,
+        has_ingest_receipt,
+        insert_ingest_receipt,
+    )
+
+    source_id = int(job["source_message_id"])
+    receipt_args = dict(
+        session_id=job["session_id"], conversation_id=job["conversation_id"],
+        identity_mode=job["identity_mode"], source_message_id=source_id,
+        pipeline_version=job["pipeline_version"],
+    )
+    db = await get_db(wl, "memory")
+    try:
+        await db.execute("BEGIN IMMEDIATE")
+        await validate_ingest_sources(db, **scope, source_message_ids=[source_id], expected_truncate=expected_truncate)
+        if not await has_ingest_receipt(db, **receipt_args):
+            await insert_ingest_receipt(db, **receipt_args, receipt_kind=RECEIPT_KIND_EMPTY)
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    finally:
+        await db.close()
+
+
 async def process_memory_job(
     *,
     job_id: str,
@@ -1025,80 +1154,38 @@ async def process_memory_job(
     if found is None:
         raise KeyError(f"job not found: {job_id}")
     job, wl = found
-
     if job["state"] in {"completed", "cancelled"}:
         return job
 
-    # Must acquire or already hold a valid lease as this owner.
-    owns = (
-        job["state"] == "processing"
-        and job.get("lease_owner") == lease_owner
-        and job.get("lease_expires_at")
-        and str(job["lease_expires_at"]) > _iso()
-    )
-    if not owns:
-        claimed = await claim_memory_job(
-            job_id=job_id, lease_owner=lease_owner, worldline=wl
-        )
-        if claimed is None:
-            # Another worker holds a valid lease — do not process.
-            return (await get_memory_job(job_id, worldline=wl)) or job
-        job = claimed
-
-    if job.get("lease_owner") != lease_owner or job["state"] != "processing":
-        return (await get_memory_job(job_id, worldline=wl)) or job
+    job, leased = await _acquire_job_lease(job, wl=wl, lease_owner=lease_owner)
+    if not leased:
+        return job
 
     if job["pipeline_version"] == DIARY_PIPELINE_VERSION:
         from app.services.memory_v11.diary_generation import process_diary_job
 
         return await process_diary_job(
-            job=job,
-            worldline=wl,
-            lease_owner=lease_owner,
-            diary_completion=diary_completion,
+            job=job, worldline=wl, lease_owner=lease_owner, diary_completion=diary_completion,
         )
 
-    # A user deletion suppresses this entire source window across pipelines.
-    # Check before ordinary receipt replay so the reason is recorded even for
-    # a source which already had a successful original ingest receipt.
-    if await _deleted_source_suppressed(job, wl):
-        return await _transition_owned(job_id=job_id, worldline=wl,
-                                       lease_owner=lease_owner, state="completed")
-
-    # P1-B + S3F-1 (D28): durable-receipt precheck for the CURRENT job source
-    # cursor (dedicated full-cursor receipt OR current-pipeline legacy
-    # observation proof). If the receipt exists, the Memory transaction already
-    # committed atomically; converge to completed WITHOUT re-running selectors
-    # or the provider. This closes the window where Memory commits but the job
-    # crashes before state='completed'.
-    if await _current_source_already_applied(
-        session_id=job["session_id"],
-        worldline=wl,
-        identity_mode=job["identity_mode"],
-        conversation_id=job["conversation_id"],
-        source_message_id=int(job["source_message_id"]),
-        pipeline_version=job["pipeline_version"],
-    ):
+    async def transition(state: str, **extra: Any) -> dict[str, Any]:
         return await _transition_owned(
-            job_id=job_id,
-            worldline=wl,
-            lease_owner=lease_owner,
-            state="completed",
+            job_id=job_id, worldline=wl, lease_owner=lease_owner, state=state, **extra,
         )
 
-    completion_fn: MemoryCompletionFn = memory_completion or default_memory_completion
+    if await _deleted_source_suppressed(job, wl) or await _current_source_already_applied(
+        session_id=job["session_id"], worldline=wl, identity_mode=job["identity_mode"],
+        conversation_id=job["conversation_id"],
+        source_message_id=int(job["source_message_id"]), pipeline_version=job["pipeline_version"],
+    ):
+        return await transition("completed")
 
-    from app.services.conversation_erasure import truncate_cursor, validate_ingest_sources
+    from app.services.conversation_erasure import truncate_cursor
     from app.services.memory_v11.contracts import MemoryValidationError
 
+    completion_fn: MemoryCompletionFn = memory_completion or default_memory_completion
     scope = {key: job[key] for key in ("session_id", "identity_mode", "conversation_id")}
-
-    async def reject_stale(code: str) -> dict[str, Any]:
-        return await _transition_owned(
-            job_id=job_id, worldline=wl, lease_owner=lease_owner,
-            state="requeue" if code == "conversation_truncated" else "cancelled",
-            error_code=MemoryJobErrorCode.SOURCE_MISSING.value if code == "source_erased" else None,
-        )
+    attempt_count = int(job["attempt_count"] or 0)
 
     try:
         cursor_db = await get_db(wl, "memory")
@@ -1106,272 +1193,86 @@ async def process_memory_job(
             expected_truncate = await truncate_cursor(cursor_db, **scope)
         finally:
             await cursor_db.close()
+
+        async def fail_or_retry(error_code: str) -> dict[str, Any]:
+            return await transition(
+                "failed_or_retry", error_code=error_code,
+                attempt_count=attempt_count, expected_truncate=expected_truncate,
+            )
+
+        async def reject_stale(code: str) -> dict[str, Any]:
+            return await transition(
+                "requeue" if code == "conversation_truncated" else "cancelled",
+                error_code=MemoryJobErrorCode.SOURCE_MISSING.value if code == "source_erased" else None,
+            )
+
         source = await _load_user_source(
-            session_id=job["session_id"],
-            worldline=wl,
-            conversation_id=job["conversation_id"],
-            source_message_id=int(job["source_message_id"]),
+            session_id=job["session_id"], worldline=wl,
+            conversation_id=job["conversation_id"], source_message_id=int(job["source_message_id"]),
         )
         if source is None:
-            return await _transition_owned(
-                job_id=job_id,
-                worldline=wl,
-                lease_owner=lease_owner,
-                state="cancelled",
-                error_code=MemoryJobErrorCode.SOURCE_MISSING.value,
-            )
+            return await transition("cancelled", error_code=MemoryJobErrorCode.SOURCE_MISSING.value)
 
         redacted, blocked = redact_user_text(source["content"])
         if blocked:
-            # Masking failed: complete without provider calls or Memory receipts/writes.
-            return await _transition_owned(
-                job_id=job_id,
-                worldline=wl,
-                lease_owner=lease_owner,
-                state="completed",
-            )
+            return await transition("completed")
 
-        # §6.1: local same-scope candidate selection BEFORE the single completion.
-        # Allowlist is frozen to these IDs only (no post-completion widening).
-        # D18: bounded unresolved-observation context is selected locally too;
-        # it rides the SAME single completion (no second model call).
         try:
-            from app.services.memory_v11.reconciliation_select import (
-                select_reconciliation_candidates,
-            )
-            from app.services.memory_v11.retrieval import (
-                select_unresolved_observations,
-            )
-
-            selected_rows = await select_reconciliation_candidates(
-                session_id=job["session_id"],
-                worldline=wl,
-                identity_mode=job["identity_mode"],
-                source_text=redacted,
-            )
-            frozen_candidates = list(selected_rows or [])
-            candidates = _candidate_payload_for_completion(frozen_candidates)
-            candidate_allowlist = [str(item["fact_id"]) for item in frozen_candidates]
-
-            unresolved_rows = await select_unresolved_observations(
-                session_id=job["session_id"],
-                worldline=wl,
-                identity_mode=job["identity_mode"],
-                conversation_id=job["conversation_id"],
-                current_source_message_id=int(job["source_message_id"]),
-                query=redacted,
-            )
-            frozen_unresolved = list(unresolved_rows or [])
-            unresolved_observations = [
-                {**{k: v for k, v in item.items() if k not in {"source_message_ids", "observation_id"}}, "observation_index": index}
-                for index, item in enumerate(frozen_unresolved, 1)
-            ]
-            reanalysis_allowlist = [
-                str(item["observation_id"]) for item in frozen_unresolved
-            ]
+            (
+                frozen_candidates, candidates, candidate_allowlist,
+                frozen_unresolved, unresolved_observations, reanalysis_allowlist,
+            ) = await _select_job_candidates(job, wl=wl, redacted=redacted)
         except Exception:
-            # Selection failure: never call provider; use existing failed_or_retry path.
-            return await _transition_owned(
-                job_id=job_id,
-                worldline=wl,
-                lease_owner=lease_owner,
-                state="failed_or_retry",
-                error_code=MemoryJobErrorCode.VALIDATION_FAILED.value,
-                permanent=False,
-                attempt_count=int(job["attempt_count"] or 0),
-                expected_truncate=expected_truncate,
-            )
+            return await fail_or_retry(MemoryJobErrorCode.VALIDATION_FAILED.value)
 
         try:
             completion_payload = await completion_fn(
-                session_id=job["session_id"],
-                worldline=wl,
-                identity_mode=job["identity_mode"],
-                conversation_id=job["conversation_id"],
-                source_message_id=int(job["source_message_id"]),
-                source_created_at=source.get("created_at"),
-                user_text=redacted,
+                session_id=job["session_id"], worldline=wl, identity_mode=job["identity_mode"],
+                conversation_id=job["conversation_id"], source_message_id=int(job["source_message_id"]),
+                source_created_at=source.get("created_at"), user_text=redacted,
                 previous_assistant_text=source.get("previous_assistant_text"),
                 assistant_reply_text=source.get("assistant_reply_text"),
-                provider_id=job["provider_id"],
-                model_id=job["model_id"],
+                provider_id=job["provider_id"], model_id=job["model_id"],
                 pipeline_version=job["pipeline_version"],
-                candidates=candidates,
-                unresolved_observations=unresolved_observations,
+                candidates=candidates, unresolved_observations=unresolved_observations,
             )
         except Exception:
-            return await _transition_owned(
-                job_id=job_id,
-                worldline=wl,
-                lease_owner=lease_owner,
-                state="failed_or_retry",
-                error_code=MemoryJobErrorCode.PROVIDER_UNAVAILABLE.value,
-                permanent=False,
-                attempt_count=int(job["attempt_count"] or 0),
-                expected_truncate=expected_truncate,
-            )
+            return await fail_or_retry(MemoryJobErrorCode.PROVIDER_UNAVAILABLE.value)
         if not isinstance(completion_payload, Mapping):
-            return await _transition_owned(
-                job_id=job_id,
-                worldline=wl,
-                lease_owner=lease_owner,
-                state="failed_or_retry",
-                error_code=MemoryJobErrorCode.INVALID_JSON.value,
-                permanent=False,
-                attempt_count=int(job["attempt_count"] or 0),
-                expected_truncate=expected_truncate,
-            )
+            return await fail_or_retry(MemoryJobErrorCode.INVALID_JSON.value)
 
-        # S3F-2A: strict container/item/count validation BEFORE any receipt /
-        # source_evidence / reconciler work. A provider response that already
-        # succeeded but violated a deterministic local contract is not worth
-        # retrying with the same schema → permanent failed(validation_failed).
-        # Note: stable/unresolved selectors have already run before the provider
-        # under the one-call architecture; they are not re-run here, and the
-        # provider is never called a second time.
+        # Malformed model output needs a fresh, user-requested attempt.
         try:
-            observations, operations = _validate_completion_collections(
-                completion_payload
-            )
+            observations, operations = _validate_completion_collections(completion_payload)
         except ValueError:
-            return await _transition_owned(
-                job_id=job_id,
-                worldline=wl,
-                lease_owner=lease_owner,
-                state="failed_or_retry",
-                error_code=MemoryJobErrorCode.VALIDATION_FAILED.value,
-                permanent=True,
-                attempt_count=int(job["attempt_count"] or 0),
-                expected_truncate=expected_truncate,
+            return await transition(
+                "failed", error_code=MemoryJobErrorCode.VALIDATION_FAILED.value,
+                attempt_count=attempt_count, expected_truncate=expected_truncate,
             )
 
-        applied = {}
-        if observations or operations:
-            observations, operations = _translate_completion(
-                observations, operations, frozen_candidates, frozen_unresolved,
-                int(job["source_message_id"]),
-            )
-            from app.services.memory_v11.reconciler import (
-                apply_validated_memory_operations,
-            )
+        applied: dict[str, Any] = {}
+        try:
+            if observations or operations:
+                applied = await _apply_nonempty_completion(
+                    job, wl=wl, redacted=redacted, source=source, expected_truncate=expected_truncate,
+                    observations=observations, operations=operations,
+                    frozen_candidates=frozen_candidates, frozen_unresolved=frozen_unresolved,
+                    candidate_allowlist=candidate_allowlist, reanalysis_allowlist=reanalysis_allowlist,
+                )
+            else:
+                await _record_empty_receipt(job, wl=wl, scope=scope, expected_truncate=expected_truncate)
+        except Exception as exc:
+            if isinstance(exc, MemoryValidationError) and exc.code in ("source_erased", "conversation_truncated"):
+                return await reject_stale(exc.code)
+            default_code = "operation_failed" if (observations or operations) else MemoryJobErrorCode.VALIDATION_FAILED.value
+            return await fail_or_retry(exc.code if isinstance(exc, MemoryValidationError) else default_code)
 
-            fp = hashlib.sha256(
-                f"{job['session_id']}:{job['source_message_id']}:{redacted}".encode(
-                    "utf-8"
-                )
-            ).hexdigest()
-            source_evidence = [
-                {
-                    "source_message_id": int(job["source_message_id"]),
-                    "conversation_id": job["conversation_id"],
-                    "source_role": "user",
-                    "source_fingerprint": fp,
-                    # Persisted message created_at (S3D-4 narrow fix); fall back
-                    # to processing time only when the value is unusable.
-                    "source_created_at": source.get("created_at") or _iso(),
-                    "excerpt": redacted[:200],
-                }
-            ]
-            try:
-                # S3F-1 D28: the reconciler receives the live-job receipt cursor
-                # and inserts a provider_nonempty receipt inside its own atomic
-                # semantic transaction (after semantic writes, before commit).
-                applied = await apply_validated_memory_operations(
-                    session_id=job["session_id"],
-                    worldline=wl,
-                    identity_mode=job["identity_mode"],
-                    observations=observations,
-                    operations=operations,
-                    source_evidence=source_evidence,
-                    candidate_allowlist=candidate_allowlist,
-                    reanalysis_allowlist=reanalysis_allowlist,
-                    processing_receipt={
-                        "conversation_id": job["conversation_id"],
-                        "source_message_id": int(job["source_message_id"]),
-                        "pipeline_version": job["pipeline_version"],
-                        "attempt_no": int(job["attempt_count"] or 1),
-                        "truncate_cursor": expected_truncate,
-                    },
-                )
-            except Exception as exc:
-                if isinstance(exc, MemoryValidationError) and exc.code in ("source_erased", "conversation_truncated"):
-                    return await reject_stale(exc.code)
-                return await _transition_owned(
-                    job_id=job_id,
-                    worldline=wl,
-                    lease_owner=lease_owner,
-                    state="failed_or_retry",
-                    error_code=exc.code if isinstance(exc, MemoryValidationError) else "operation_failed",
-                    permanent=False,
-                    attempt_count=int(job["attempt_count"] or 0),
-                    expected_truncate=expected_truncate,
-                )
-        else:
-            # S3F-1 D28: valid EMPTY completion → receipt-only Memory
-            # transaction (no fake observations). Receipt commit and the job
-            # completion CAS stay separate on purpose: a crash between them is
-            # the replay window the durable receipt now closes.
-            from app.services.memory_v11.receipts import (
-                RECEIPT_KIND_EMPTY,
-                has_ingest_receipt,
-                insert_ingest_receipt,
-            )
-
-            db = await get_db(wl, "memory")
-            try:
-                await db.execute("BEGIN IMMEDIATE")
-                await validate_ingest_sources(
-                    db, **scope, source_message_ids=[int(job["source_message_id"])],
-                    expected_truncate=expected_truncate,
-                )
-                # Final full-cursor check under the write lock (idempotent).
-                if not await has_ingest_receipt(
-                    db,
-                    session_id=job["session_id"],
-                    conversation_id=job["conversation_id"],
-                    identity_mode=job["identity_mode"],
-                    source_message_id=int(job["source_message_id"]),
-                    pipeline_version=job["pipeline_version"],
-                ):
-                    await insert_ingest_receipt(
-                        db,
-                        session_id=job["session_id"],
-                        conversation_id=job["conversation_id"],
-                        identity_mode=job["identity_mode"],
-                        source_message_id=int(job["source_message_id"]),
-                        pipeline_version=job["pipeline_version"],
-                        receipt_kind=RECEIPT_KIND_EMPTY,
-                    )
-                await db.commit()
-            except Exception as exc:
-                await db.rollback()
-                if isinstance(exc, MemoryValidationError) and exc.code in ("source_erased", "conversation_truncated"):
-                    return await reject_stale(exc.code)
-                return await _transition_owned(
-                    job_id=job_id,
-                    worldline=wl,
-                    lease_owner=lease_owner,
-                    state="failed_or_retry",
-                    error_code=MemoryJobErrorCode.VALIDATION_FAILED.value,
-                    permanent=False,
-                    attempt_count=int(job["attempt_count"] or 0),
-                    expected_truncate=expected_truncate,
-                )
-            finally:
-                await db.close()
-
-        completed = await _transition_owned(
-            job_id=job_id,
-            worldline=wl,
-            lease_owner=lease_owner,
-            state="completed",
-        )
+        completed = await transition("completed")
         from app.services.memory_v11.events import publish_recorded
         publish_recorded(completed, applied or {})
         return completed
     except LeaseLostError:
-        current = await get_memory_job(job_id, worldline=wl)
-        return current or job
+        return (await get_memory_job(job_id, worldline=wl)) or job
 
 
 async def list_due_job_ids(

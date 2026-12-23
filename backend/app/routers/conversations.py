@@ -49,6 +49,7 @@ async def _erase(*args, **kwargs):
 class ConversationCreate(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
     worldline: str = "steins_gate"
+    reuse_empty: bool = False
     title: str | None = Field(default=None, max_length=200)
     provider_id: str | None = None
     model_id: str | None = Field(default=None, max_length=200)
@@ -141,6 +142,7 @@ async def create_conversation(request: ConversationCreate):
         title=request.title,
         provider_id=provider_id,
         model_id=provider.model_id,
+        reuse_empty=request.reuse_empty,
         identity_mode=identity_mode,
     )
 
@@ -244,12 +246,18 @@ async def get_conversation_messages(
 ):
     wl = normalize_worldline(worldline)
     try:
-        await conversation_service.require_owned(conversation_id, session_id, wl)
+        record = await conversation_service.require_owned(conversation_id, session_id, wl)
     except ConversationNotFound as exc:
         raise _not_found(exc) from exc
 
     async def read_history():
         rows = await models.get_session_messages(session_id, worldline=wl, conversation_id=conversation_id)
+        from app.services.memory_v11.events import failed_by_message
+
+        failures = await failed_by_message(session_id, wl, record["identity_mode"], conversation_id)
+        for row in rows:
+            if row["role"] == "user" and row["id"] in failures:
+                row["memory_failure"] = failures[row["id"]]
         return rows, await sheets.for_conversation(wl, conversation_id)
 
     slot = registry.slot(wl, session_id, conversation_id)
@@ -367,7 +375,7 @@ async def upload_attachment(
     if registry.sealed(wl, session_id, conversation_id):
         raise _conflict("conversation_erasure_pending")
     mime = attachments.normalize_mime(request.headers.get("content-type"))
-    if mime not in attachments.EXTENSIONS:
+    if mime not in attachments.UPLOAD_MIMES:
         raise HTTPException(status_code=415, detail={"code": "unsupported_attachment"})
     try:
         clean_name = attachments.sanitize_name(name)
@@ -403,6 +411,7 @@ async def upload_attachment(
             pages=prepared.pages,
             chars=prepared.chars,
             thumbnail=prepared.thumbnail,
+            cut=prepared.cut,
         )
 
 
@@ -463,7 +472,7 @@ async def attachment_thumbnail(
 
 @router.post("/{conversation_id}/regenerate", status_code=status.HTTP_202_ACCEPTED)
 async def regenerate_reply(conversation_id: str, request: RegenerateRequest, session_id: str, worldline: str = "steins_gate"):
-    from app.services import attachments
+    from app.services import attachments, sheets
     from app.services.chat_turn_queue import ChatTurn, Replacement
 
     wl = normalize_worldline(worldline)
@@ -485,6 +494,8 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
         files = (await attachments.raw_for_messages(wl, conversation_id, [user["id"]])).get(user["id"], [])
         if any(not attachments.describe(file)["available"] for file in files):
             raise _conflict("stale_message")
+        had_reply = bool(rows[1]["content"]
+                         or (await sheets.for_conversation(wl, conversation_id)).get(request.message_id))
         epoch = await models.get_conversation_content_epoch(session_id, wl, conversation_id)
         session = sessions.get(session_id)
         if not session:
@@ -501,7 +512,8 @@ async def regenerate_reply(conversation_id: str, request: RegenerateRequest, ses
             raise _conflict("turn_busy")
         identity = normalize_identity_mode(record["identity_mode"])
         target = Replacement(user["id"], request.message_id, epoch, record.get("provider_id"),
-                             record.get("model_id"), tuple(file["id"] for file in files))
+                             record.get("model_id"), tuple(file["id"] for file in files),
+                             had_reply=had_reply)
         turn = queue.register(ChatTurn(
             str(uuid4()), owner, wl, identity, conversation_id, user["content"], outbox,
             queued=False, revision=binding.generation,

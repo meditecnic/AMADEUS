@@ -26,6 +26,7 @@ import memoryUnavailable from './scenarios/memory-unavailable.json';
 import memoryError from './scenarios/memory-error.json';
 import type { MemorySeed } from './memory';
 import type { DataSeed } from './data';
+import type { ReplyEnding } from '../protocol.generated';
 import dataCorrupt from './scenarios/data-corrupt.json';
 import dataRestoreFailed from './scenarios/data-restore-failed.json';
 import updateAvailable from './scenarios/update-available.json';
@@ -66,6 +67,11 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   drafting?: boolean;
   erasureStuck?: boolean;
 };
+/** In every scenario a line containing `trigger` gets only the first `sentences` of the reply; `ending` says why. */
+export const brokenReplies: ReadonlyArray<{ trigger: string; sentences: number; ending: ReplyEnding }> = [
+  { trigger: '[MOCK_LIMIT]', sentences: 1, ending: { reason: 'length' } },
+  { trigger: '[MOCK_BALANCE]', sentences: 0, ending: { reason: 'balance', detail: 'Insufficient Balance' } },
+];
 type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
   extends?: string;
   login?: Partial<Scenario['login']>;

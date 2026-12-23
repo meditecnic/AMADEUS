@@ -30,8 +30,8 @@ import { DataPanel, formatBackupDetail } from './DataPanel';
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const BACKUPS = [
-  { id: '20261108T224512000000Z-manual', time: '2026-11-08T22:45:12+00:00', reason: 'manual', size: 18_874_368, app_version: '0.1.0', can_restore: true },
-  { id: '20261024T030000000000Z-weekly', time: null, reason: 'weekly', size: 0, app_version: null, can_restore: false, detail: 'Backup validation failed' },
+  { id: '20261108T224512000000Z-manual', time: '2026-11-08T22:45:12+00:00', reason: 'manual', size: 18_874_368, app_version: '0.1.0', can_restore: true, attachments: { count: 3, missing: 0 } as { count: number; missing: number } | null },
+  { id: '20261024T030000000000Z-weekly', time: null, reason: 'weekly', size: 0, app_version: null, can_restore: false, detail: 'Backup validation failed', attachments: null },
 ];
 
 type CallRecord = { url: string; method: string; body?: any; hasBody: boolean };
@@ -41,6 +41,8 @@ let locationHandler: ((url: string, method: string, body: any) => Promise<Respon
 let exportDisposition: string | null;
 type ClearReply = { cleared: number; kept: { id: string; reason: string }[]; failed: { id: string; reason: string }[] };
 let clearReply: (rows: typeof BACKUPS) => ClearReply;
+let backupRows: typeof BACKUPS;
+let filesBytes: number;
 
 beforeEach(() => {
   calls = [];
@@ -58,9 +60,12 @@ beforeEach(() => {
   shellMock.saveBlob.mockReset();
   shellMock.saveFile.mockReset().mockResolvedValue(null);
 
-  let rows = [...BACKUPS];
+  backupRows = BACKUPS;
+  filesBytes = 0;
+  let rows: typeof BACKUPS | null = null;
   let passcodeSet = false;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    rows ??= backupRows;
     const url = String(input);
     const method = init?.method ?? 'GET';
     const hasBody = init?.body !== undefined && init?.body !== null;
@@ -68,7 +73,7 @@ beforeEach(() => {
     calls.push({ url, method, body, hasBody });
     if (url === '/api/auth/state') return json(200, { passcode_set: passcodeSet });
     if (url === '/api/auth/passcode' && method === 'PUT') { passcodeSet = body.new !== null; return json(200, { status: 'success' }); }
-    if (url === '/api/data/status') return json(200, { status: 'ok', detail: null, backups: rows });
+    if (url === '/api/data/status') return json(200, { status: 'ok', detail: null, backups: rows, backup_attachments_bytes: rows.some((row) => row.attachments) ? filesBytes : 0 });
     if (url.startsWith('/api/data/export?') && method === 'GET') {
       return new Response(new Uint8Array([0x50, 0x4b, 0x05, 0x06]), {
         status: 200,
@@ -113,7 +118,7 @@ describe('DataPanel clearing automatic backups', () => {
     expect(screen.getByText('每周、升级前、恢复前的 1 份；手动的不动')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '清掉自动备份' }));
     const dialog = screen.getByRole('alertdialog', { name: '清掉自动备份？' });
-    expect(dialog).toHaveTextContent('每周、升级前、恢复前自动做的备份会删掉，里面留着的旧对话和记忆副本也一起没了。');
+    expect(dialog).toHaveTextContent('每周、升级前、恢复前自动做的备份会删掉，里面留着的旧对话、记忆、图片和文件也一起没了。');
     expect(dialog).toHaveTextContent('手动备份不受影响。');
     expect(dialog).toHaveTextContent('还原要用的会留着：已安排恢复的那份、升级没做完要用的那份、留着恢复前原始数据的那份。删不掉的会一份份列出来。');
     expect(calls.some((call) => call.url === '/api/data/backups/clear-automatic')).toBe(false);
@@ -143,6 +148,41 @@ describe('DataPanel clearing automatic backups', () => {
 });
 
 describe('DataPanel', () => {
+  const backupSection = async () => {
+    mount();
+    await screen.findByRole('list', { name: '备份' });
+    return screen.getByRole('region', { name: /^备份/ });
+  };
+
+  it('says the images and files are in the backups, and counts what they take once', async () => {
+    filesBytes = 1_073_741_824;
+    const section = await backupSection();
+    expect(section).toHaveTextContent('2 份 · 一共 1.02 GB');
+    expect(section).toHaveTextContent('聊天里的图片和文件也在备份里，几份备份共用一份，占 1.00 GB。');
+    expect(section).toHaveTextContent('换电脑时，把数据目录里的 backups 文件夹整个拷到新电脑的数据目录，就能在那边恢复。');
+    fireEvent.click(within(section).getByRole('button', { name: /^删除 2026-11-0/ }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: '删除' }));
+    await waitFor(() => expect(section).toHaveTextContent('1 份 · 一共 0 B'));
+    expect(section).toHaveTextContent('聊天里的图片和文件也会一起备份。');
+  });
+
+  it('says so when the files in the backups are the ones in use', async () => {
+    const section = await backupSection();
+    expect(section).toHaveTextContent('2 份 · 一共 18.0 MB');
+    expect(section).toHaveTextContent('聊天里的图片和文件也在备份里，和正在用的是同一份，不另占地方。');
+  });
+
+  it.each([
+    [null, '不含图片和文件', '这份备份里没有图片和文件：电脑上还在的能打开，已经删掉的回不来。'],
+    [{ count: 5, missing: 2 }, '缺 2 个图片或文件', '有 2 个图片或文件已经找不到了，恢复后打不开。'],
+  ])('says on the row and before restoring what will not open afterwards: %o', async (attachments, onRow, onSlip) => {
+    backupRows = [{ ...BACKUPS[0], attachments }];
+    const section = await backupSection();
+    expect(within(section).getByRole('listitem')).toHaveTextContent(onRow);
+    fireEvent.click(within(section).getByRole('button', { name: /^恢复到/ }));
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(onSlip);
+  });
+
   it('says in one line that remembered content goes to the chosen model provider (moved here from the archive floor)', async () => {
     mount();
     const note = await screen.findByTestId('data-memory-disclosure');

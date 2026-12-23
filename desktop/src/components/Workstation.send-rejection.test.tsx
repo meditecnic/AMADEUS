@@ -436,7 +436,11 @@ describe('preserve draft and attachments on send rejection or pre-acceptance dis
     }
   });
 
-  it('shows the reply that was only stored after the reconnected session had been read', async () => {
+  it.each([
+    { content: '[EMO:neutral] 届いてるわ。', reason: undefined, expected: '届いてるわ。' },
+    { content: '[EMO:neutral] 届いてるわ。', reason: 'cut', expected: '没说完：服务商那边中途断了。' },
+    { content: '', reason: 'empty', expected: '没有回复：模型没有给出能用的内容' },
+  ])('shows the reply stored after reconnecting ($reason)', async ({ content, reason, expected }) => {
     await mountInConversation();
     fireEvent.change(input(), { target: { value: '断线前问的' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '发送' })); });
@@ -451,7 +455,7 @@ describe('preserve draft and attachments on send rejection or pre-acceptance dis
     vi.mocked(fetch).mockImplementation(async (req, init) => (String(req).includes('/messages?')
       ? json([
         { id: 1, role: 'user', content: '断线前问的', turn_id: again.send_id },
-        { id: 2, role: 'assistant', content: '[EMO:neutral] 届いてるわ。', turn_id: again.send_id },
+        { id: 2, role: 'assistant', content, turn_id: again.send_id, ending: reason ? { reason } : undefined },
       ])
       : answered(req, init)));
     await act(async () => {
@@ -462,7 +466,8 @@ describe('preserve draft and attachments on send rejection or pre-acceptance dis
     });
     await flush(100);
 
-    expect(transcriptText()).toContain('届いてるわ。');
+    expect(transcriptText()).toContain(expected);
+    if (content) expect(transcriptText().split('届いてるわ。')).toHaveLength(2);
     expect(transcriptText().split('断线前问的')).toHaveLength(2);
   });
 

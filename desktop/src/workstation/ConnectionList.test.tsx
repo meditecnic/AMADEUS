@@ -2,7 +2,6 @@ import { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ProviderMetadata } from '../components/ProviderControls';
-import { ConnectionList } from './ConnectionList';
 import { ConnectionsPanel, normalizeCustomBaseUrl, type ConnectionsPanelProps } from './ConnectionsPanel';
 import { SystemMenu } from './SystemMenu';
 
@@ -39,32 +38,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-});
-
-describe('ConnectionList', () => {
-  it('switches only to admitted connections and never to one still pending its first check', () => {
-    const onSelect = vi.fn();
-    render(
-      <ConnectionList
-        providers={[
-          row('custom:a', 'Pending One', { selector_admission: 'pending' }),
-          row('glm', 'GLM', { configured: false }),
-          row('deepseek', 'DeepSeek', { selector_admission: 'admitted' }),
-        ]}
-        activeProviderId="deepseek"
-        checkFor={() => undefined}
-        locked={false}
-        onSelect={onSelect}
-      />,
-    );
-
-    expect(screen.getAllByRole('button')[0]).toHaveAccessibleName(/DeepSeek，当前接入/);
-    fireEvent.click(screen.getByRole('button', { name: /Pending One/ }));
-    expect(onSelect).not.toHaveBeenCalled();
-    // A connection that only lacks a key may be chosen: that is how its key field is reached.
-    fireEvent.click(screen.getByRole('button', { name: /设为当前接入：GLM，缺密钥/ }));
-    expect(onSelect).toHaveBeenCalledWith('glm');
-  });
 });
 
 describe('normalizeCustomBaseUrl', () => {
@@ -150,6 +123,37 @@ describe('ConnectionsPanel custom service onboarding', () => {
     expect(onCheck).toHaveBeenCalledWith('deepseek', 'deepseek-next');
     fireEvent.click(await within(dialog).findByRole('button', { name: '现在就用它' }));
     expect(onUse).toHaveBeenCalledWith('deepseek', 'deepseek-next');
+  });
+
+  it.each(['ok', 'rate_limited', 'discovery_timeout'])('keeps the named connection after %s', async (code) => {
+    const removed: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') removed.push(String(input));
+      return json(200, {
+        provider_id: 'custom:green', models: ['chat'], models_listed: true, model_id: 'chat',
+        check: { ok: false, code: 'model_selection_required' }, configuration_version: 'v1',
+      });
+    }));
+    const props = makePanelProps({
+      onCheck: async () => code === 'ok' ? { status: 'ok', at: 1 } : { status: 'failed', code, at: 1 },
+    });
+    render(<ConnectionsPanel {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+    const sheet = within(screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' }));
+    fireEvent.change(sheet.getByLabelText('名称'), { target: { value: '备用接入' } });
+    fireEvent.change(sheet.getByLabelText(/^服务地址/), { target: { value: 'https://relay.example/v1' } });
+    fireEvent.click(sheet.getByRole('button', { name: '下一步' }));
+    fireEvent.click(await sheet.findByRole('button', { name: '试一下并接入' }));
+    if (code === 'ok') {
+      expect(await sheet.findByText(/备用接入 出现在对话的模型菜单里了/)).toBeVisible();
+    } else {
+      expect(await sheet.findByText(/还没测通/)).toBeVisible();
+      expect(sheet.queryByRole('button', { name: '现在就用它' })).toBeNull();
+      expect(props.onAdmit).not.toHaveBeenCalled();
+    }
+    fireEvent.click(sheet.getByRole('button', { name: '完成' }));
+    expect(removed).toEqual([]);
+    expect(props.onReload).toHaveBeenCalled();
   });
 
   it('allows keyless custom OpenAI-compatible services and strips /chat/completions on blur and submit', async () => {

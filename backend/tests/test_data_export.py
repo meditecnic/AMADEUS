@@ -64,6 +64,17 @@ def test_conversation_scopes_unicode_roundtrip(export_store, format, scope, expe
     assert ids == expected
 
 
+def test_a_question_without_a_reply_exports_the_reason_and_no_empty_line(export_store):
+    seed_conversation('sg', 'a')
+    with closing(sqlite3.connect(_db_path('sg', 'history'))) as conn, conn:
+        conn.execute("""INSERT INTO messages(session_id,conversation_id,role,content,ending)
+                        VALUES('owner','a','assistant','','{"reason":"balance"}')""")
+    exported = unpack(PreparedExport('conversations', 'json', 'sg', 'a').prepare())['sg/conversations.json']
+    question, reply = json.loads(exported)['conversations'][0]['messages']
+    assert 'ending' not in question and reply['ending'] == {'reason': 'balance'}
+    assert '### assistant' not in unpack(PreparedExport('conversations', 'md', 'sg', 'a').prepare())['sg/conversations.md']
+
+
 def test_single_conversation_snapshot_includes_wal_and_ignores_later_writes(export_store):
     seed_conversation('sg', 'a', 'committed')
     seed_conversation('sg', 'b', 'other conversation')

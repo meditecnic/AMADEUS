@@ -115,9 +115,8 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
 
     expect(socket.closeCalled).toBe(true);
     expect(result.current.messages.some((message) => message.content.includes('前の返事'))).toBe(true);
-    expect(result.current.messages.some((message) => (
-      message.systemError && message.content.includes('这一问中断了')
-    ))).toBe(true);
+    expect(result.current.messages.find((message) => message.turnId === 't' && message.role === 'assistant')?.ending)
+      .toEqual({ reason: 'interrupted' });
     unmount();
   });
 

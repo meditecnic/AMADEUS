@@ -356,3 +356,110 @@ async def test_turn_cancel_drops_late_events_and_never_completes():
     await running
 
     assert [event["type"] for event in events] == ["turn.started", "turn.cancelled"]
+
+
+@pytest.mark.asyncio
+async def test_batch_translation_fires_first_segment_immediately_and_batches_rest():
+    events: list[dict] = []
+    single_calls: list[str] = []
+    batch_calls: list[list[int]] = []
+    first_ready_seen = asyncio.Event()
+
+    async def emit(event: dict) -> None:
+        events.append(event)
+        if event.get("type") == "segment.ready" and event.get("segment_id") == 0:
+            first_ready_seen.set()
+
+    async def translate(text: str) -> str:
+        single_calls.append(text)
+        return f"single:{text}"
+
+    async def translate_batch(segments: list[Segment]) -> dict[int, str]:
+        batch_calls.append([s.id for s in segments])
+        return {s.id: f"batch:{s.text}" for s in segments}
+
+    async def synthesize(_text: str, _emotion: str) -> bytes:
+        return b"audio"
+
+    pipeline = SegmentPipeline(
+        TurnIdentity("conversation", "turn", 1),
+        emit=emit,
+        translate=translate,
+        translate_batch=translate_batch,
+        batch_window=5.0,
+        synthesize=synthesize,
+    )
+    await pipeline.start()
+    pipeline.submit(Segment(0, "一。"))
+    # First sentence must commit without waiting for subsequent segments or batch_window.
+    await asyncio.wait_for(first_ready_seen.wait(), timeout=0.5)
+    pipeline.submit(Segment(1, "二。"))
+    pipeline.submit(Segment(2, "三。"))
+    await pipeline.finish(segment_count=3)
+
+    assert single_calls == ["一。"]
+    assert batch_calls == [[1, 2]]
+    ready = [e for e in events if e["type"] == "segment.ready"]
+    assert [e["zh"] for e in ready] == ["single:一。", "batch:二。", "batch:三。"]
+
+
+@pytest.mark.asyncio
+async def test_batch_translation_isolates_missing_item_and_batch_failure():
+    # 1. Partial batch response: valid items keep batch result, only missing item falls back.
+    events: list[dict] = []
+    single_calls: list[str] = []
+
+    async def translate_partial(text: str) -> str:
+        single_calls.append(text)
+        if text == "二。":
+            raise RuntimeError("boom")
+        return f"single:{text}"
+
+    async def batch_missing_one(segments: list[Segment]) -> dict[int, str]:
+        return {s.id: f"batch:{s.text}" for s in segments if s.id != 2}
+
+    async def synthesize(_text: str, _emotion: str) -> bytes:
+        return b"audio"
+
+    pipeline = SegmentPipeline(
+        TurnIdentity("conversation", "turn", 1),
+        emit=events.append,
+        translate=translate_partial,
+        translate_batch=batch_missing_one,
+        translation_retries=0,
+        synthesize=synthesize,
+    )
+    await pipeline.run([Segment(0, "零。"), Segment(1, "一。"), Segment(2, "二。"), Segment(3, "三。")])
+
+    ready = [e for e in events if e["type"] == "segment.ready"]
+    assert [(e["segment_id"], e["zh"], e.get("translation_error")) for e in ready] == [
+        (0, "single:零。", None),
+        (1, "batch:一。", None),
+        (2, "", "translation_unavailable"),
+        (3, "batch:三。", None),
+    ]
+    assert single_calls == ["零。", "二。"]
+
+    # 2. Whole batch failure: falls back independently per segment so one failing sentence does not break others.
+    events2: list[dict] = []
+
+    async def batch_raises(_segments: list[Segment]) -> dict[int, str]:
+        raise ConnectionError("batch_down")
+
+    pipeline2 = SegmentPipeline(
+        TurnIdentity("conversation", "turn", 2),
+        emit=events2.append,
+        translate=translate_partial,
+        translate_batch=batch_raises,
+        translation_retries=0,
+        synthesize=synthesize,
+    )
+    await pipeline2.run([Segment(0, "零。"), Segment(1, "一。"), Segment(2, "二。"), Segment(3, "三。")])
+
+    ready2 = [e for e in events2 if e["type"] == "segment.ready"]
+    assert [(e["segment_id"], e["zh"], e.get("translation_error")) for e in ready2] == [
+        (0, "single:零。", None),
+        (1, "single:一。", None),
+        (2, "", "translation_unavailable"),
+        (3, "single:三。", None),
+    ]

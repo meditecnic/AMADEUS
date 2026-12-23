@@ -477,6 +477,185 @@ async def _revalidate(
     return kept
 
 
+def _exclude_injected_facts(
+    facts: list[dict[str, Any]], exclude_fact_ids: frozenset[str]
+) -> tuple[list[dict[str, Any]], int]:
+    """Drop facts already injected this turn along with same-fingerprint duplicates."""
+    if not exclude_fact_ids:
+        return facts, 0
+    excluded_keys = {_identity_key(row) for row in facts if row["fact_id"] in exclude_fact_ids}
+    kept = [
+        row for row in facts
+        if row["fact_id"] not in exclude_fact_ids and _identity_key(row) not in excluded_keys
+    ]
+    return kept, len(facts) - len(kept)
+
+
+async def _load_query_vectors(
+    scope: MemoryScope,
+    facts: list[dict[str, Any]],
+    needs: Sequence[str],
+    *,
+    embedder: QueryEmbedder | None,
+    lexical_only: bool,
+) -> tuple[dict[str, list[float] | None], dict[tuple[str, int], list[float]], bool]:
+    """Resolve embeddings and encode recall needs; lexical_only skips embedder completely."""
+    if not facts or lexical_only:
+        return {need: None for need in needs}, {}, False
+
+    resolved = _resolve_embedder(embedder)
+    compatible: dict[tuple[str, int], list[float]] = {}
+    query_vectors: dict[str, list[float] | None] = {}
+    degraded = False
+    try:
+        embedding_rows = await _load_version_embeddings(
+            worldline=scope.worldline,
+            fact_versions=[(row["fact_id"], row["version_no"]) for row in facts],
+        )
+    except Exception:
+        embedding_rows = {}
+        degraded = True
+
+    if resolved is None:
+        return query_vectors, compatible, True
+
+    for key, payload in embedding_rows.items():
+        vector = _compatible_vector(
+            model=str(payload.get("model") or ""),
+            dimensions=int(payload.get("dimensions") or 0),
+            vector_blob=payload.get("vector") or b"",
+            embedder=resolved,
+        )
+        if vector is not None:
+            compatible[key] = vector
+    if not compatible:
+        degraded = True
+    for need in needs:
+        try:
+            query_vectors[need] = await resolved.encode_query(need)
+        except Exception:
+            query_vectors[need] = None
+            degraded = True
+    return query_vectors, compatible, degraded
+
+
+def _rank_need_candidates(
+    need: str,
+    facts: list[dict[str, Any]],
+    *,
+    query_vector: list[float] | None,
+    compatible: dict[tuple[str, int], list[float]],
+    limit: int,
+    min_shared_bigrams: int,
+) -> list[dict[str, Any]]:
+    """Rank lexical and vector candidates for one need and merge them."""
+    pool = (
+        [row for row in facts if shared_bigram_count(need=need, display=row["display_text"]) >= min_shared_bigrams]
+        if min_shared_bigrams > 0
+        else facts
+    )
+    scored_lexical = [
+        (score, row)
+        for row in pool
+        if (score := structured_score(
+            need=need, display=row["display_text"],
+            semantic_json=row.get("semantic_json"), topic_id=row.get("topic_id"),
+        )) > 0
+    ]
+    scored_lexical.sort(key=lambda pair: (-pair[0], -float(pair[1].get("confidence") or 0.0), str(pair[1]["fact_id"])))
+    structured = [row for _, row in scored_lexical[:limit]]
+
+    vector_ranked: list[dict[str, Any]] = []
+    if query_vector is not None:
+        scored_vec = [
+            (float(_cosine(query_vector, stored)), row)
+            for row in pool
+            if (stored := compatible.get((row["fact_id"], row["version_no"]))) is not None
+        ]
+        scored_vec.sort(key=lambda pair: (-pair[0], str(pair[1]["fact_id"])))
+        vector_ranked = [row for _, row in scored_vec[:limit]]
+    return _alternate_merge(structured, vector_ranked, limit=limit)
+
+
+def _pack_need_candidates(
+    per_need: list[list[dict[str, Any]]], limits: RecallLimits
+) -> tuple[dict[str, dict[str, Any]], list[list[str]], list[int]]:
+    """Assign deduplicated mN refs round-robin across needs up to the unique cap."""
+    unique: dict[str, dict[str, Any]] = {}
+    packed_refs: list[list[str]] = [[] for _ in per_need]
+    omitted = [0 for _ in per_need]
+    identity_to_ref: dict[str, str] = {}
+
+    for rank in range(limits.per_need_candidates):
+        for group_index, pool in enumerate(per_need):
+            if rank >= len(pool):
+                continue
+            item = pool[rank]
+            key = _identity_key(item)
+            ref = identity_to_ref.get(key)
+            if ref is None:
+                if len(unique) >= limits.total_unique_candidates:
+                    omitted[group_index] += 1
+                    continue
+                ref = f"m{len(unique) + 1}"
+                identity_to_ref[key] = ref
+                unique[ref] = item
+            packed_refs[group_index].append(ref)
+    return unique, packed_refs, omitted
+
+
+def _recall_status(
+    records: dict[str, str], groups: Sequence[RecallGroup], *, degraded: bool
+) -> RecallStatus:
+    if degraded:
+        return "degraded"
+    if records or any(group.generated_count > 0 for group in groups):
+        return "ok"
+    return "empty"
+
+
+def _fit_token_budget(
+    records: dict[str, str],
+    groups: list[RecallGroup],
+    *,
+    limits: RecallLimits,
+    degraded: bool,
+) -> tuple[dict[str, str], list[RecallGroup], int]:
+    """Drop tail refs in reverse round-robin order until the rendered block fits the token budget."""
+    token_omitted = 0
+    while records:
+        status = _recall_status(records, groups, degraded=degraded)
+        if estimate_tokens(_render_block(status=status, groups=groups, records=records)) <= limits.token_budget:
+            break
+        drop_ref = next(
+            (
+                group.candidate_refs[rank]
+                for rank in range(limits.per_need_candidates - 1, -1, -1)
+                for group in reversed(groups)
+                if rank < len(group.candidate_refs)
+            ),
+            None,
+        )
+        if drop_ref is None:
+            break
+        records = {ref: text for ref, text in records.items() if ref != drop_ref}
+        token_omitted += 1
+        groups = [
+            RecallGroup(
+                need_index=g.need_index,
+                need_text=g.need_text,
+                candidate_refs=tuple(ref for ref in g.candidate_refs if ref != drop_ref),
+                generated_count=g.generated_count,
+                truncated=g.truncated or drop_ref in g.candidate_refs,
+                omitted_due_to_budget=g.omitted_due_to_budget,
+                omitted_due_to_lifecycle=g.omitted_due_to_lifecycle,
+                omitted_refs_due_to_token_budget=g.omitted_refs_due_to_token_budget + (1 if drop_ref in g.candidate_refs else 0),
+            )
+            for g in groups
+        ]
+    return records, groups, token_omitted
+
+
 async def _recall_body(
     *,
     scope: MemoryScope,
@@ -496,275 +675,66 @@ async def _recall_body(
     try:
         facts = await _load_scoped_facts(scope)
     except Exception as exc:
-        # Type name only: exception text/traceback may carry fact content.
         logger.warning("recall: scoped fact load failed (%s)", type(exc).__name__)
         return RecallResult(status="unavailable", diagnostics={"reason": "db"})
 
-    excluded_count = 0
-    if exclude_fact_ids:
-        # Facts already injected this turn are not candidates again; neither
-        # are same-fingerprint duplicates of them (they would repeat a card).
-        excluded_keys = {
-            _identity_key(row) for row in facts if row["fact_id"] in exclude_fact_ids
-        }
-        kept_facts = [
-            row
-            for row in facts
-            if row["fact_id"] not in exclude_fact_ids
-            and _identity_key(row) not in excluded_keys
-        ]
-        excluded_count = len(facts) - len(kept_facts)
-        facts = kept_facts
-
-    # lexical_only: explicit bigram/structured-only switch. Never resolves the
-    # default embedder, never loads embeddings, never calls encode_query, so
-    # it cannot lazy-load the embedding model. Not reported as "degraded".
-    resolved = None if lexical_only else _resolve_embedder(embedder)
-    query_vectors: dict[str, list[float] | None] = {}
-    compatible: dict[tuple[str, int], list[float]] = {}
-    degraded = False
-    if facts and not lexical_only:
-        try:
-            embedding_rows = await _load_version_embeddings(
-                worldline=scope.worldline,
-                fact_versions=[(row["fact_id"], row["version_no"]) for row in facts],
-            )
-        except Exception:
-            embedding_rows = {}
-            degraded = True
-        if resolved is None:
-            degraded = True
-        else:
-            for key, payload in embedding_rows.items():
-                vector = _compatible_vector(
-                    model=str(payload.get("model") or ""),
-                    dimensions=int(payload.get("dimensions") or 0),
-                    vector_blob=payload.get("vector") or b"",
-                    embedder=resolved,
-                )
-                if vector is not None:
-                    compatible[key] = vector
-            if not compatible:
-                degraded = True
-            for need in request.needs:
-                try:
-                    query_vectors[need] = await resolved.encode_query(need)
-                except Exception:
-                    query_vectors[need] = None
-                    degraded = True
-    else:
-        query_vectors = {need: None for need in request.needs}
-
-    per_need: list[list[dict[str, Any]]] = []
-    generated_counts: list[int] = []
-    for need in request.needs:
-        # Admission gate (optional): a fact must share at least N distinct
-        # bigrams with the need. Vector similarity only ranks admitted facts;
-        # it can never admit a fact on its own.
-        pool = facts
-        if min_shared_bigrams > 0:
-            pool = [
-                row
-                for row in facts
-                if shared_bigram_count(need=need, display=row["display_text"])
-                >= min_shared_bigrams
-            ]
-        structured_ranked = sorted(
-            pool,
-            key=lambda row: (
-                -structured_score(
-                    need=need,
-                    display=row["display_text"],
-                    semantic_json=row.get("semantic_json"),
-                    topic_id=row.get("topic_id"),
-                ),
-                -float(row.get("confidence") or 0.0),
-                str(row["fact_id"]),
-            ),
+    facts, excluded_count = _exclude_injected_facts(facts, exclude_fact_ids)
+    query_vectors, compatible, degraded = await _load_query_vectors(
+        scope, facts, request.needs, embedder=embedder, lexical_only=lexical_only,
+    )
+    per_need = [
+        _rank_need_candidates(
+            need, facts, query_vector=query_vectors.get(need), compatible=compatible,
+            limit=limits.per_need_candidates, min_shared_bigrams=min_shared_bigrams,
         )
-        structured = [
-            row
-            for row in structured_ranked
-            if structured_score(
-                need=need,
-                display=row["display_text"],
-                semantic_json=row.get("semantic_json"),
-                topic_id=row.get("topic_id"),
-            )
-            > 0
-        ][: limits.per_need_candidates]
-        qvec = query_vectors.get(need)
-        vector_ranked: list[dict[str, Any]] = []
-        if qvec is not None:
-            scored = []
-            for row in pool:
-                stored = compatible.get((row["fact_id"], row["version_no"]))
-                if stored is None:
-                    continue
-                scored.append((float(_cosine(qvec, stored)), row))
-            scored.sort(key=lambda pair: (-pair[0], str(pair[1]["fact_id"])))
-            vector_ranked = [row for _, row in scored[: limits.per_need_candidates]]
-        merged = _alternate_merge(structured, vector_ranked, limit=limits.per_need_candidates)
-        generated_counts.append(len(merged))
-        per_need.append(merged)
-
-    unique: dict[str, dict[str, Any]] = {}
-    packed_refs: list[list[str]] = [[] for _ in request.needs]
-    omitted = [0 for _ in request.needs]
-    identity_to_ref: dict[str, str] = {}
-    next_ref = 1
-
-    def assign_ref(item: dict[str, Any]) -> str:
-        nonlocal next_ref
-        key = _identity_key(item)
-        existing = identity_to_ref.get(key)
-        if existing:
-            return existing
-        ref = f"m{next_ref}"
-        next_ref += 1
-        identity_to_ref[key] = ref
-        unique[ref] = item
-        return ref
-
-    for rank in range(limits.per_need_candidates):
-        for group_index, pool in enumerate(per_need):
-            if rank >= len(pool):
-                continue
-            if len(unique) >= limits.total_unique_candidates and _identity_key(pool[rank]) not in identity_to_ref:
-                omitted[group_index] += 1
-                continue
-            packed_refs[group_index].append(assign_ref(pool[rank]))
+        for need in request.needs
+    ]
+    unique, packed_refs, omitted = _pack_need_candidates(per_need, limits)
 
     packed_before_lifecycle = [list(refs) for refs in packed_refs]
     ranked_source = dict(unique)
-    sent_items = list(unique.values())
-    sent_items = await _revalidate(scope, sent_items, snapshot, live_snapshot)
+    sent_items = await _revalidate(scope, list(unique.values()), snapshot, live_snapshot)
     valid_ids = {_identity_key(item) for item in sent_items}
-    unique = {
-        ref: item for ref, item in unique.items() if _identity_key(item) in valid_ids
-    }
-    packed_refs = [
-        [ref for ref in refs if ref in unique] for refs in packed_refs
-    ]
-    packed_after_lifecycle = [list(refs) for refs in packed_refs]
+    unique = {ref: item for ref, item in unique.items() if _identity_key(item) in valid_ids}
+    packed_after_lifecycle = [[ref for ref in refs if ref in unique] for refs in packed_refs]
 
     records = {ref: unique[ref]["display_text"] for ref in unique}
-    ranked_items: list[dict[str, Any]] = []
-    for ref, item in ranked_source.items():
-        need_indexes = [
-            index + 1
-            for index, refs in enumerate(packed_before_lifecycle)
-            if ref in refs
-        ]
-        ranked_items.append(
-            {
-                "ref": ref,
-                **item,
-                "need_indexes": need_indexes,
-            }
+    groups = [
+        RecallGroup(
+            need_index=index + 1,
+            need_text=need,
+            candidate_refs=tuple(sent),
+            generated_count=len(per_need[index]),
+            truncated=omitted[index] > 0,
+            omitted_due_to_budget=omitted[index],
+            omitted_due_to_lifecycle=max(0, len(per_need[index]) - len(sent) - omitted[index]),
         )
-    groups = []
-    for index, need in enumerate(request.needs):
-        sent = packed_refs[index]
-        generated = generated_counts[index]
-        capacity_omitted = omitted[index]
-        lifecycle_omitted = max(0, generated - len(sent) - capacity_omitted)
-        groups.append(
-            RecallGroup(
-                need_index=index + 1,
-                need_text=need,
-                candidate_refs=tuple(sent),
-                generated_count=generated,
-                truncated=capacity_omitted > 0,
-                omitted_due_to_budget=capacity_omitted,
-                omitted_due_to_lifecycle=lifecycle_omitted,
-            )
-        )
-
-    unique_token_omitted = [0]
-
-    def fit_budget(current_records: dict[str, str], current_groups: list[RecallGroup]) -> tuple[dict[str, str], list[RecallGroup]]:
-        while True:
-            status: RecallStatus = "ok"
-            if degraded:
-                status = "degraded"
-            generated_any = any(group.generated_count > 0 for group in current_groups)
-            if not current_records:
-                if degraded:
-                    status = "degraded"
-                elif generated_any:
-                    status = "ok"
-                else:
-                    status = "empty"
-            block = _render_block(status=status, groups=current_groups, records=current_records)
-            if estimate_tokens(block) <= limits.token_budget or not current_records:
-                return current_records, current_groups
-            # Drop the last whole fact in reverse round-robin order.
-            drop_ref = None
-            for rank in range(limits.per_need_candidates - 1, -1, -1):
-                for group in reversed(current_groups):
-                    if rank < len(group.candidate_refs):
-                        drop_ref = group.candidate_refs[rank]
-                        break
-                if drop_ref:
-                    break
-            if drop_ref is None:
-                return current_records, current_groups
-            current_records = {ref: text for ref, text in current_records.items() if ref != drop_ref}
-            unique_token_omitted[0] += 1
-            new_groups = []
-            for group in current_groups:
-                refs = tuple(ref for ref in group.candidate_refs if ref != drop_ref)
-                extra = 1 if drop_ref in group.candidate_refs else 0
-                new_groups.append(
-                    RecallGroup(
-                        need_index=group.need_index,
-                        need_text=group.need_text,
-                        candidate_refs=refs,
-                        generated_count=group.generated_count,
-                        truncated=group.truncated or extra > 0,
-                        omitted_due_to_budget=group.omitted_due_to_budget,
-                        omitted_due_to_lifecycle=group.omitted_due_to_lifecycle,
-                        omitted_refs_due_to_token_budget=group.omitted_refs_due_to_token_budget + extra,
-                    )
-                )
-            current_groups = new_groups
-
-    records, groups = fit_budget(records, groups)
-    sent_refs = set(records)
-    ranked_items = [item for item in ranked_items if item.get("ref") in sent_refs]
-    status: RecallStatus = "ok"
-    generated_any = any(group.generated_count > 0 for group in groups)
-    if degraded:
-        status = "degraded"
-    if not records:
-        if degraded:
-            status = "degraded"
-        elif generated_any:
-            status = "ok"
-        else:
-            status = "empty"
+        for index, (need, sent) in enumerate(zip(request.needs, packed_after_lifecycle))
+    ]
+    records, groups, unique_token_omitted = _fit_token_budget(
+        records, groups, limits=limits, degraded=degraded,
+    )
+    ranked_items = [
+        {
+            "ref": ref,
+            **item,
+            "need_indexes": [idx + 1 for idx, refs in enumerate(packed_before_lifecycle) if ref in refs],
+        }
+        for ref, item in ranked_source.items()
+        if ref in records
+    ]
+    status = _recall_status(records, groups, degraded=degraded)
     block = _render_block(status=status, groups=groups, records=records)
-    elapsed_ms = int((time.perf_counter() - started) * 1000)
     diagnostics = {
-        "elapsed_ms": elapsed_ms,
+        "elapsed_ms": int((time.perf_counter() - started) * 1000),
         "generated": [
             {
                 "need_index": group.need_index,
                 "generated_count": group.generated_count,
                 "generated_candidates": [_diagnostic_candidate(item) for item in per_need[index]],
-                "after_capacity_candidates": [
-                    _diagnostic_candidate(ranked_source[ref])
-                    for ref in packed_before_lifecycle[index]
-                ],
-                "after_lifecycle_candidates": [
-                    _diagnostic_candidate(ranked_source[ref])
-                    for ref in packed_after_lifecycle[index]
-                ],
-                "sent_candidates": [
-                    _diagnostic_candidate(ranked_source[ref])
-                    for ref in group.candidate_refs
-                ],
+                "after_capacity_candidates": [_diagnostic_candidate(ranked_source[ref]) for ref in packed_before_lifecycle[index]],
+                "after_lifecycle_candidates": [_diagnostic_candidate(ranked_source[ref]) for ref in packed_after_lifecycle[index]],
+                "sent_candidates": [_diagnostic_candidate(ranked_source[ref]) for ref in group.candidate_refs],
                 "sent_refs": list(group.candidate_refs),
                 "truncated": group.truncated,
                 "omitted_due_to_budget": group.omitted_due_to_budget,
@@ -779,17 +749,13 @@ async def _recall_body(
         "in_scope_count": len(facts),
         "excluded_count": excluded_count,
         "lexical_only": lexical_only,
-        "unique_omitted_due_to_token_budget": unique_token_omitted[0],
+        "unique_omitted_due_to_token_budget": unique_token_omitted,
         "unique_omitted_due_to_capacity": sum(group.omitted_due_to_budget for group in groups),
         "unique_omitted_due_to_lifecycle": sum(group.omitted_due_to_lifecycle for group in groups),
     }
     return RecallResult(
-        status=status,
-        groups=tuple(groups),
-        records=records,
-        block=block,
-        diagnostics=diagnostics,
-        ranked_items=ranked_items,
+        status=status, groups=tuple(groups), records=records,
+        block=block, diagnostics=diagnostics, ranked_items=ranked_items,
     )
 
 

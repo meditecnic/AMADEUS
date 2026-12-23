@@ -856,6 +856,7 @@ class IncrementalJapaneseSegmenter:
 
 EventEmitter = Callable[[dict], object]
 TextOperation = Callable[..., Awaitable[str]]
+BatchTextOperation = Callable[[list[Segment]], Awaitable[dict[int, str]]]
 AudioOperation = Callable[[str, str], Awaitable[bytes]]
 TtsObserver = Callable[[TurnIdentity, Segment, bytes | None, str | None], object]
 TurnObserver = Any
@@ -877,6 +878,9 @@ class SegmentPipeline:
         emit: EventEmitter,
         translate: TextOperation,
         synthesize: AudioOperation,
+        translate_batch: BatchTextOperation | None = None,
+        batch_window: float = 0.15,
+        max_batch_size: int = 4,
         tts_concurrency: int = 2,
         tts_retries: int = 1,
         translation_retries: int = 1,
@@ -888,6 +892,13 @@ class SegmentPipeline:
         self.identity = identity
         self._emit_callback = emit
         self._translate = translate
+        self._translate_batch = translate_batch
+        self._batch_window = max(0.0, batch_window)
+        self._max_batch_size = max(2, max_batch_size)
+        self._first_segment_submitted = False
+        self._pending_batch: list[tuple[Segment, asyncio.Future[tuple[str, str | None]]]] = []
+        self._batch_timer: asyncio.Task | None = None
+        self._batch_tasks: set[asyncio.Task] = set()
         try:
             translate_params = inspect.signature(translate).parameters
         except (TypeError, ValueError):
@@ -928,6 +939,7 @@ class SegmentPipeline:
         self._segment_tasks: set[asyncio.Task] = set()
         self._voice_tasks: set[asyncio.Task] = set()
         self._voice_stopped = False
+        self._sealed = False
         self._cancelled = False
         self._cancel_event_sent = False
         self._complete_event_sent = False
@@ -942,6 +954,11 @@ class SegmentPipeline:
     def has_translation_errors(self) -> bool:
         """Whether any committed segment exhausted its translation attempts."""
         return self._translation_error_count > 0
+
+    @property
+    def shown(self) -> int:
+        """How many sentences the client has been sent, from the first on."""
+        return self._next_text_id
 
     @property
     def voice_stopped(self) -> bool:
@@ -976,7 +993,84 @@ class SegmentPipeline:
             raise RuntimeError("segment pipeline has not started")
         if self._cancelled:
             return
-        self._segment_tasks.add(asyncio.create_task(self._process(segment)))
+        if self._translate_batch is None or not self._first_segment_submitted:
+            self._first_segment_submitted = True
+            self._segment_tasks.add(asyncio.create_task(self._process(segment)))
+            return
+        future: asyncio.Future[tuple[str, str | None]] = asyncio.get_running_loop().create_future()
+        self._segment_tasks.add(asyncio.create_task(self._process(segment, translation_future=future)))
+        self._pending_batch.append((segment, future))
+        if len(self._pending_batch) >= self._max_batch_size:
+            self._flush_pending_batch()
+        elif self._batch_timer is None:
+            self._batch_timer = asyncio.create_task(self._batch_timer_fire())
+
+    async def _batch_timer_fire(self) -> None:
+        try:
+            if self._batch_window > 0:
+                await asyncio.sleep(self._batch_window)
+        except asyncio.CancelledError:
+            return
+        finally:
+            self._batch_timer = None
+        if not self._cancelled:
+            self._flush_pending_batch()
+
+    def _flush_pending_batch(self) -> None:
+        timer = self._batch_timer
+        self._batch_timer = None
+        if timer is not None and not timer.done():
+            timer.cancel()
+        if not self._pending_batch:
+            return
+        batch = list(self._pending_batch)
+        self._pending_batch.clear()
+        task = asyncio.create_task(self._resolve_batch(batch))
+        self._batch_tasks.add(task)
+        task.add_done_callback(self._batch_tasks.discard)
+
+    async def _resolve_batch(
+        self,
+        batch: list[tuple[Segment, asyncio.Future[tuple[str, str | None]]]],
+    ) -> None:
+        def _set(fut: asyncio.Future[tuple[str, str | None]], value: tuple[str, str | None]) -> None:
+            if not fut.done():
+                fut.set_result(value)
+
+        if len(batch) == 1 or self._translate_batch is None:
+            seg, fut = batch[0]
+            _set(fut, await self._translate_safe(seg))
+            return
+
+        missing: list[tuple[Segment, asyncio.Future[tuple[str, str | None]]]] = []
+        try:
+            translated = await asyncio.wait_for(
+                self._translate_batch([seg for seg, _ in batch]),
+                timeout=self._translation_timeout,
+            )
+        except asyncio.CancelledError:
+            for _, fut in batch:
+                if not fut.done():
+                    fut.cancel()
+            raise
+        except Exception:
+            # Batch-level failure falls back per segment so one failing item never
+            # breaks its neighbors.
+            translated = {}
+
+        for seg, fut in batch:
+            zh = translated.get(seg.id) if isinstance(translated, dict) else None
+            if isinstance(zh, str) and zh.strip():
+                _set(fut, (zh.strip(), None))
+            else:
+                missing.append((seg, fut))
+
+        if missing:
+            async def _fallback(item: tuple[Segment, asyncio.Future[tuple[str, str | None]]]) -> None:
+                seg, fut = item
+                _set(fut, await self._translate_safe(seg))
+
+            await asyncio.gather(*(_fallback(item) for item in missing))
 
     async def finish(
         self,
@@ -984,11 +1078,15 @@ class SegmentPipeline:
         segment_count: int | None = None,
         emit_completed: bool = True,
     ) -> None:
+        self._flush_pending_batch()
+        if self._batch_tasks:
+            await asyncio.gather(*list(self._batch_tasks), return_exceptions=True)
         if self._segment_tasks:
             await asyncio.gather(*self._segment_tasks, return_exceptions=True)
         completed_count = segment_count
         if completed_count is None:
             completed_count = self._next_text_id
+        self._batch_tasks.clear()
         self._segment_tasks.clear()
         if emit_completed:
             await self.complete(segment_count=completed_count)
@@ -1044,15 +1142,27 @@ class SegmentPipeline:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
+    def seal(self) -> None:
+        """Nothing more is shown from here on; cancel() still has to end the work under way."""
+        self._sealed = True
+
     async def cancel(self, *, reason: str | None = "user_turn_cancel") -> None:
         if self._cancelled:
             return
-        self._cancelled = True
-        tasks = [*self._segment_tasks, *self._voice_tasks]
+        self._cancelled = self._sealed = True
+        if self._batch_timer is not None and not self._batch_timer.done():
+            self._batch_timer.cancel()
+        self._batch_timer = None
+        for _, fut in self._pending_batch:
+            if not fut.done():
+                fut.cancel()
+        self._pending_batch.clear()
+        tasks = [*self._batch_tasks, *self._segment_tasks, *self._voice_tasks]
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+        self._batch_tasks.clear()
         await self._stop_heartbeat()
         if not self._cancel_event_sent:
             self._cancel_event_sent = True
@@ -1064,16 +1174,30 @@ class SegmentPipeline:
                     # Broad on purpose: injected observer, arbitrary failure types.
                     _log_observer_failure("turn_terminal", exc)
 
-    async def _process(self, segment: Segment) -> None:
-        translation_task = asyncio.create_task(self._translate_safe(segment))
+    async def _process(
+        self,
+        segment: Segment,
+        *,
+        translation_future: asyncio.Future[tuple[str, str | None]] | None = None,
+    ) -> None:
+        translation_task = (
+            None
+            if translation_future is not None
+            else asyncio.create_task(self._translate_safe(segment))
+        )
         voice_task = asyncio.create_task(self._synthesize_safe(segment))
         self._voice_tasks.add(voice_task)
         try:
             try:
-                translation, translation_error = await translation_task
+                if translation_future is not None:
+                    translation, translation_error = await translation_future
+                else:
+                    assert translation_task is not None
+                    translation, translation_error = await translation_task
             except asyncio.CancelledError:
                 voice_task.cancel()
-                await asyncio.gather(translation_task, voice_task, return_exceptions=True)
+                to_await = [voice_task] if translation_task is None else [translation_task, voice_task]
+                await asyncio.gather(*to_await, return_exceptions=True)
                 raise
             # Text commits as soon as translation finishes; never wait for TTS.
             await self._submit_text(segment, translation, translation_error)
@@ -1087,9 +1211,11 @@ class SegmentPipeline:
                     raise
                 audio, audio_error = None, "voice_stopped"
         except asyncio.CancelledError:
-            translation_task.cancel()
+            if translation_task is not None:
+                translation_task.cancel()
             voice_task.cancel()
-            await asyncio.gather(translation_task, voice_task, return_exceptions=True)
+            to_await = [voice_task] if translation_task is None else [translation_task, voice_task]
+            await asyncio.gather(*to_await, return_exceptions=True)
             raise
         finally:
             self._voice_tasks.discard(voice_task)
@@ -1168,10 +1294,10 @@ class SegmentPipeline:
         self, segment: Segment, translation: str, translation_error: str | None
     ) -> None:
         """Commit ordered text (segment.ready) without waiting for audio."""
-        if self._cancelled:
+        if self._sealed:
             return
         async with self._text_lock:
-            if self._cancelled:
+            if self._sealed:
                 return
             self._text_buffer[segment.id] = (segment, translation, translation_error)
             while self._next_text_id in self._text_buffer:
@@ -1202,10 +1328,10 @@ class SegmentPipeline:
         self, segment: Segment, audio: bytes | None, audio_error: str | None
     ) -> None:
         """Commit ordered audio on its own cursor; never blocks text."""
-        if self._cancelled:
+        if self._sealed:
             return
         async with self._audio_lock:
-            if self._cancelled:
+            if self._sealed:
                 return
             self._audio_buffer[segment.id] = (segment, audio, audio_error)
             while self._next_audio_id in self._audio_buffer:

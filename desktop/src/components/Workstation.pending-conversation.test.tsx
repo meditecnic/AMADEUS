@@ -127,6 +127,7 @@ const json = (body: unknown, status = 200) => ({ ok: status < 400, status,
 let rows: typeof oldRow[];
 let httpDown: boolean;
 let postCount: number;
+let emptyAvailable: boolean;
 let historyCount: number;
 let patchCount: number;
 let deleteCount: number;
@@ -140,6 +141,8 @@ const failedHistory = new Set<string>();
 const statusHistory = new Map<string, number>();
 const heldHistory = new Map<string, Promise<void>>();
 let heldProviders: Promise<void> | null = null;
+let heldSearch: Promise<void> | null = null;
+let refreshSearchSnippet = '旧匹配结果。';
 let flashThinkingControl: Record<string, unknown> | null = null;
 
 beforeEach(() => {
@@ -150,10 +153,11 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_enable_tts', 'false');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+  emptyAvailable = false;
   FakeWebSocket.instances = []; rows = [oldRow]; httpDown = false; postCount = 0; historyCount = 0; patchCount = 0; deleteCount = 0;
   FakeWebSocket.autoReady = true; FakeWebSocket.autoSwitch = true; FakeWebSocket.autoRuntime = true; afterPost = null; missingHistory.clear();
   failedHistory.clear(); heldHistory.clear(); statusHistory.clear(); playback.playing = false;
-  heldProviders = null; flashThinkingControl = null;
+  heldProviders = null; heldSearch = null; refreshSearchSnippet = '旧匹配结果。'; flashThinkingControl = null;
   listQueryCount = 0; assistantHistory = null; historyByConversation.clear(); wireHistory.clear();
   vi.stubGlobal('WebSocket', FakeWebSocket);
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
@@ -165,6 +169,7 @@ beforeEach(() => {
     if (url === '/api/conversations' && init?.method === 'POST') {
       postCount++;
       if (httpDown) throw new TypeError('Failed to fetch');
+      if (emptyAvailable && JSON.parse(String(init.body)).reuse_empty && rows.some(row => row.id === 'new')) return json(newRow, 201);
       const created = { ...newRow, id: postCount === 1 ? 'new' : `new-${postCount}`, ...JSON.parse(String(init.body)) };
       rows = [created, ...rows]; afterPost?.(); return json(created, 201);
     }
@@ -208,6 +213,17 @@ beforeEach(() => {
       ],
     });
     if (url.startsWith('/api/conversations?')) {
+      if (new URL(url, 'http://localhost').searchParams.get('query') === '早班') {
+        await new Promise(resolve => setTimeout(resolve, 600));
+        return json([{ ...oldRow, match_snippet: '赶早班车。' }]);
+      }
+      if (new URL(url, 'http://localhost').searchParams.get('query') === '车站') {
+        return json([{ ...oldRow, match_snippet: '明天在车站见。' }]);
+      }
+      if (new URL(url, 'http://localhost').searchParams.get('query') === '回信') {
+        if (heldSearch) await heldSearch;
+        return json([{ ...oldRow, match_snippet: refreshSearchSnippet }]);
+      }
       listQueryCount++;
       return json(url.includes('worldline=beta') ? [] : rows);
     }
@@ -256,6 +272,73 @@ async function recover() {
   if (FakeWebSocket.autoReady) expect(screen.getByLabelText('输入消息')).toBeEnabled();
   return socket;
 }
+
+it('finds dialogue beyond the title and clears its excerpt without changing the open conversation', async () => {
+  await startOld(false);
+  const search = screen.getByLabelText('搜索会话');
+  fireEvent.change(search, { target: { value: '早班' } });
+  await flush(260);
+  fireEvent.change(search, { target: { value: '车站' } });
+  await flush(800);
+  expect(screen.queryByText('赶早班车。')).toBeNull();
+  expect(screen.getByText('明天在车站见。')).toBeInTheDocument();
+  fireEvent.click(screen.getByLabelText('清除搜索'));
+  expect(screen.queryByText('明天在车站见。')).toBeNull();
+  expect(active()).toBe('old');
+});
+
+it('keeps prior search results visible while refreshing the same query after a conversation list update', async () => {
+  await startOld(false);
+  const search = screen.getByLabelText('搜索会话');
+  fireEvent.change(search, { target: { value: '回信' } });
+  await flush(260);
+  expect(screen.getByText('旧匹配结果。')).toBeInTheDocument();
+
+  let releaseRefresh!: () => void;
+  heldSearch = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+  refreshSearchSnippet = '新匹配结果。';
+  rows = [{ ...oldRow, last_active_at: '2026-10-23T00:05:00Z' }];
+  const listsBefore = listQueryCount;
+  act(() => {
+    latest().emit({ type: 'turn.completed', conversation_id: 'old', turn_id: 'reply', generation: 2 });
+  });
+  await flush(300);
+  expect(listQueryCount).toBeGreaterThan(listsBefore);
+  await flush(200);
+  expect(screen.getByText('旧匹配结果。')).toBeInTheDocument();
+  expect(screen.queryByText('正在搜索…')).toBeNull();
+
+  releaseRefresh();
+  await flush(50);
+  expect(screen.getByText('新匹配结果。')).toBeInTheDocument();
+  expect(screen.queryByText('旧匹配结果。')).toBeNull();
+});
+
+it('opens the same empty conversation on repeated New clicks', async () => {
+  await startOld(false);
+  emptyAvailable = true;
+  for (let i = 0; i < 2; i++) {
+    fireEvent.click(newButton());
+    await flush(400);
+  }
+  expect(rows.map(row => row.id)).toEqual(['new', 'old']);
+  expect(active()).toBe('new');
+});
+
+it('localizes both automatic titles and keeps a matching manual title', async () => {
+  rows = [oldRow, newRow, { ...newRow, id: 'first', is_default: true, title: 'Default Conversation' },
+    { ...newRow, id: 'named', title_source: 'manual' }];
+  await startOld(false);
+  const title = (id: string) => document.querySelector(`[data-conversation-id="${id}"] .conversation-title`);
+  expect(title('first')).toHaveTextContent('默认会话');
+  expect(title('new')).toHaveTextContent('新会话');
+  expect(title('named')).toHaveTextContent('New Conversation');
+  fireEvent.change(screen.getByLabelText('搜索会话'), { target: { value: 'Conversation' } });
+  await flush(260);
+  expect(title('first')).toHaveTextContent('默认会话');
+  expect(title('new')).toHaveTextContent('新会话');
+  expect(title('named')).toHaveTextContent('New Conversation');
+});
 
 it('A regression: a successful offline create must become the target after reconnect', async () => {
   await startOld();
@@ -555,8 +638,8 @@ it('abandons a 404 auth target and reauthenticates the source without replacing 
 it('deleting the pending target restores the still-open source', async () => {
   await startOld(); FakeWebSocket.autoReady = false;
   fireEvent.click(newButton()); await flush(300); await recover();
-  fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 New Conversation' }), { key: 'Enter' });
-  fireEvent.click(screen.getByRole('menuitem', { name: '删除 New Conversation' }));
+  fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 新会话' }), { key: 'Enter' });
+  fireEvent.click(screen.getByRole('menuitem', { name: '删除 新会话' }));
   fireEvent.click(screen.getByRole('button', { name: '删除会话' })); await flush(100);
   expect(deleteCount).toBe(1);
   act(() => latest().open());

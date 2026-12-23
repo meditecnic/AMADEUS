@@ -20,7 +20,7 @@ import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
 import { SettingsOverlay } from '../workstation/SettingsOverlay';
-import { refreshCapabilities } from '../workstation/capabilities';
+import { refreshCapabilities, serviceName } from '../workstation/capabilities';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
@@ -1045,6 +1045,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conv.conversations}
           activeId={conv.pendingConversation?.conversationId ?? activeConversationId}
+          searchResults={conv.searchResults}
           searchQuery={conv.conversationSearch}
           onSearchChange={conv.setConversationSearch}
           onSelect={(conversation) => {
@@ -1055,7 +1056,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             }
             void conv.selectConversation(conversation);
           }}
-          onNew={() => { if (!relocating) void conv.createConversation(defaultIdentityMode); }}
+          onNew={() => { if (!relocating) void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }); }}
           onRename={(conversation, title) => conv.renameConversation(conversation, title)}
           onTogglePin={conv.toggleConversationPin}
           onDelete={(conversation) => { conv.requestDeleteConversation(conversation); }}
@@ -1112,6 +1113,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
               kind: 'error', text: error.message === 'turn_busy' ? '她正在回复，请稍后再试。' : '未能重新生成，请核对最新消息和附件。',
             }));
           } : undefined}
+          onContinue={!submitBlocked ? () => {
+            playback.stopAllPlayback();
+            if (sendChat('接着说')) transcriptRef.current?.scrollToLatest();
+            else pushMessageNotice({ kind: 'error', text: '现在发不出去，请稍后再试。' });
+          } : undefined}
           onReplay={(targetMsg) => { void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}
@@ -1138,7 +1144,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           retryCount={retryCount}
           retryMax={retry?.max ?? 5}
           needsApiKey={providerRuntime.needsApiKey}
-          activeProviderLabel={providerRuntime.activeProvider?.display_name || providerRuntime.activeProviderId}
+          activeProviderLabel={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           onOpenConnections={openConnectionsAt}
           onReconnect={reconnect}
         />
@@ -1148,7 +1154,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           dataRelocation={dataRelocation}
           onRelocationChange={setDataRelocation}
           providerGone={providerRuntime.providerGone}
-          activeProviderDisplayName={providerRuntime.activeProvider?.display_name}
+          activeProviderDisplayName={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           activeProviderId={providerRuntime.activeProviderId}
           reconnectStopped={reconnectStopped}
           reconnecting={reconnecting}

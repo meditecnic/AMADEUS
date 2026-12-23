@@ -15,7 +15,9 @@ from app.services.provider_adapters import (
     apply_thinking_and_effort,
     iter_provider_lines,
     model_http_client,
+    post_completion,
 )
+from app.services.reply_ending import MissingKeyError, require_whole
 
 
 class DeepSeekTranslationError(RuntimeError):
@@ -145,7 +147,7 @@ class DeepSeekService(LLMInterface):
         """
         effective_api_key = api_key or self.api_key
         if not effective_api_key:
-            raise ValueError("DEEPSEEK_API_KEY is not configured.")
+            raise MissingKeyError("DEEPSEEK_API_KEY is not configured.")
 
         messages = build_stream_messages(
             self.build_persona_messages,
@@ -191,8 +193,9 @@ class DeepSeekService(LLMInterface):
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise ProviderRequestError("deepseek", response.status_code)
-                
+                    raise ProviderRequestError("deepseek", response.status_code, response.text, effective_api_key)
+
+                finish_reason = None
                 async for line in iter_provider_lines(response):
                     usage.started = True
                     if not line:
@@ -200,11 +203,17 @@ class DeepSeekService(LLMInterface):
                     if line.startswith("data: "):
                         data_str = line[6:]
                         if data_str.strip() == "[DONE]":
+                            finish_reason = finish_reason or "stop"
                             break
                         try:
                             chunk_data = json.loads(data_str)
                             usage.observe(chunk_data)
+                            if chunk_data.get("error"):
+                                raise ProviderRequestError(
+                                    "deepseek", response.status_code, data_str, effective_api_key,
+                                )
                             if "choices" in chunk_data and len(chunk_data["choices"]) > 0:
+                                finish_reason = chunk_data["choices"][0].get("finish_reason") or finish_reason
                                 delta = chunk_data["choices"][0].get("delta", {})
                                 content = chat_text(delta.get("content")) or None
                                 tool_calls = delta.get("tool_calls")
@@ -213,6 +222,8 @@ class DeepSeekService(LLMInterface):
                                     yield {"content": content, "tool_calls": tool_calls, **({"replay": replay} if replay else {})}
                         except json.JSONDecodeError:
                             continue
+                if not isolated:
+                    require_whole(finish_reason)
 
     async def compress_history(
         self,
@@ -277,42 +288,30 @@ class DeepSeekService(LLMInterface):
                 print(f"[DeepSeek] Failed to compress history: {type(e).__name__}")
                 return ""
 
-    async def translate_to_zh(
+    async def _post_translation_messages(
         self,
-        text: str,
+        messages: list[dict[str, str]],
+        *,
         api_key: Optional[str] = None,
         model: Optional[str] = None,
-        context: Optional[Mapping[str, Any]] = None,
     ) -> str:
-        """
-        Translate Japanese response (without emo tag) to Chinese.
-        """
         effective_api_key = api_key or self.api_key
         if not effective_api_key:
             print("[DeepSeek] API Key not configured; skipping translation.", flush=True)
             return ""
-
-        if not text.strip():
-            return ""
-
-        from app.domain.subtitle_glossary_prompt import build_translation_messages
-
-        # Q87 Slice B PROMPT-ENVELOPE: system (guards+glossary) + user (<source>).
-        messages = build_translation_messages(text, context=context)
-
         headers = {
             **model_headers(),
             "Authorization": f"Bearer {effective_api_key}",
-            "Content-Type": "application/json"
+            "Content-Type": "application/json",
         }
         payload = {
             "model": model or self.model,
             "messages": messages,
-            "temperature": 0.3
+            "temperature": 0.3,
         }
         if model_catalog.control_for("deepseek", payload["model"]) is not None:
             apply_thinking_and_effort(payload, "disabled")
-        
+
         async with usage_call("deepseek", model or self.model) as usage, model_http_client(
             self, httpx.AsyncClient, timeout=15.0,
         ) as (client, request_options):
@@ -334,6 +333,46 @@ class DeepSeekService(LLMInterface):
             except Exception as e:
                 print(f"[DeepSeek] Translation failed: {type(e).__name__}", flush=True)
                 raise RuntimeError("translation_unavailable") from e
+
+    async def translate_to_zh(
+        self,
+        text: str,
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> str:
+        """
+        Translate Japanese response (without emo tag) to Chinese.
+        """
+        if not text.strip():
+            return ""
+
+        from app.domain.subtitle_glossary_prompt import build_translation_messages
+
+        # Q87 Slice B PROMPT-ENVELOPE: system (guards+glossary) + user (<source>).
+        messages = build_translation_messages(text, context=context)
+        return await self._post_translation_messages(messages, api_key=api_key, model=model)
+
+    async def translate_batch_to_zh(
+        self,
+        items: list[tuple[int, str, Optional[str]]],
+        api_key: Optional[str] = None,
+        model: Optional[str] = None,
+        context: Optional[Mapping[str, Any]] = None,
+    ) -> dict[int, str]:
+        """Translate multiple Japanese segments in one completion."""
+        valid = [(item_id, text, emotion) for item_id, text, emotion in items if text.strip()]
+        if not valid:
+            return {}
+
+        from app.domain.subtitle_glossary_prompt import (
+            build_batch_translation_messages,
+            parse_batch_translation_response,
+        )
+
+        messages = build_batch_translation_messages(valid, context=context)
+        raw = await self._post_translation_messages(messages, api_key=api_key, model=model)
+        return parse_batch_translation_response(raw, [item_id for item_id, _, _ in valid])
 
     async def complete_json(
         self,
@@ -367,8 +406,8 @@ class DeepSeekService(LLMInterface):
         async with usage_call("deepseek", model or self.model) as usage, model_http_client(
             self, httpx.AsyncClient, timeout=30.0,
         ) as (client, request_options):
-            response = await client.post(
-                f"{self.base_url}/chat/completions",
+            response = await post_completion(
+                client, f"{self.base_url}/chat/completions", model=payload["model"],
                 headers=headers,
                 json=payload,
                 **request_options,

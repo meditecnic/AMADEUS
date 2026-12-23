@@ -4,6 +4,8 @@ import type {
   ChatSessionRuntimeUpdated,
   Emotion,
   IdentityMode,
+  MemoryFailure,
+  ReplyEnding,
   Worldline,
 } from '../../protocol.generated';
 import type { AttachmentRecord } from '../../workstation/composer/attachmentApi';
@@ -120,12 +122,15 @@ export interface Message {
   memoryRefs?: MemoryRefs;
   /** memory.recorded from this user line, merged by record id. In memory only. */
   memoryRecorded?: MemoryChange[];
+  memoryFailure?: MemoryFailure;
   /** Files or images attached to this user line. */
   attachments?: SentAttachment[];
   /** What she handed over with this reply (turn.completed, or the saved history): the sources of a lookup, … */
   sheets?: Sheet[];
   /** Lookups this reply asked for that could not run, by what you could do about it (status `reason`). */
   lookupMissed?: LookupMiss[];
+  /** Why this reply is not whole, or, without any words, why there is none. */
+  ending?: ReplyEnding;
 }
 
 export interface LeavingLine {
@@ -152,10 +157,12 @@ export interface HistoryMessageRow {
   id?: number;
   role: string;
   turn_id?: string | null;
+  memory_failure?: MemoryFailure;
   content: string;
   translation?: string | null;
   sheets?: Sheet[];
   attachments?: AttachmentRecord[];
+  ending?: ReplyEnding;
 }
 
 export interface ConversationTurnState extends Pick<ChatConversationTurnState, 'running' | 'queued'> {

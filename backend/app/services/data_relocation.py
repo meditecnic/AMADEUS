@@ -114,7 +114,7 @@ async def drain(request_task):
         await asyncio.gather(*pending, return_exceptions=True)
     from app.services.conversations import conversation_service
     if conversation_service._title_tasks:
-        await asyncio.gather(*conversation_service._title_tasks, return_exceptions=True)
+        await asyncio.gather(*conversation_service._title_tasks.values(), return_exceptions=True)
     # Voice disconnect cancels its VAD task; retain and drain its actual threads.
     from app.services.speech import speech_service
     await speech_service.drain_pending()

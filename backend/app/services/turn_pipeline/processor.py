@@ -23,6 +23,7 @@ from app.services.model_catalog import ModelUnavailableError, model_catalog
 from app.services.prompt_compiler import compile_for_session
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.provider_runtime import deepseek_service, provider_registry
+from app.services.reply_ending import ReplyCutOff, ReplyEnding
 from app.services.search import search_service
 from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surface
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
@@ -40,13 +41,14 @@ from app.services.turn_pipeline.session_state import (
 from app.services.turn_pipeline.translation import (
     _build_translation_context,
     repair_turn_translation,
+    supports_batch_translation,
+    translate_batch_with_provider,
     translate_with_provider,
 )
 
 # Normal turns finish far sooner; one provider read already allows 120 seconds.
 TURN_TIMEOUT_SECONDS = 300.0
 
-_NO_REPLY_JA = "ごめん。応答を正しく生成できなかった。もう一度試して。"
 
 
 async def _previous_user_interaction(session: SessionState, before_id=None) -> datetime | None:
@@ -141,7 +143,7 @@ class TurnDelivery:
         self.pending_neutral_tts: list[str] = []
         self.full_ja_text = ""
         self.history_content = ""
-        self.used_recovery_fallback = False
+        self.ending: ReplyEnding | None = None
 
     async def start(self, session, send_queue, epoch, turn_id, conversation_id,
                     user_msg, turn_provider, turn_identity_mode, start_turn_deadline):
@@ -161,6 +163,8 @@ class TurnDelivery:
                 }))
             if payload.get("type") == "turn.completed" and self.turn_sheets:
                 payload["sheets"] = self.turn_sheets
+            if payload.get("type") == "turn.completed" and self.ending is not None:
+                payload["ending"] = self.ending.as_dict()
             delivered = await send_queue.put((epoch, payload))
             if payload["type"] == "turn.completed":
                 self.completion_delivered = delivered is not False
@@ -191,6 +195,32 @@ class TurnDelivery:
             return await translate_with_provider(
                 turn_provider,
                 text,
+                session.api_key,
+                context=context or None,
+            )
+
+        async def translate_segment_batch(segments: list[Segment]) -> dict[int, str]:
+            first_id = segments[0].id
+            prior_ja = (
+                [item.text for item in self.streamed_segments[:first_id]]
+                if first_id > 0
+                else None
+            )
+            emotions = {item.emotion for item in segments}
+            shared_emotion = next(iter(emotions)) if len(emotions) == 1 else None
+            context = _build_translation_context(
+                emotion_tag=shared_emotion,
+                identity_mode=turn_identity_mode,
+                user_turn=user_msg,
+                prior_ja=prior_ja,
+            )
+            items = [
+                (item.id, item.text, None if shared_emotion is not None else item.emotion)
+                for item in segments
+            ]
+            return await translate_batch_with_provider(
+                turn_provider,
+                items,
                 session.api_key,
                 context=context or None,
             )
@@ -229,6 +259,11 @@ class TurnDelivery:
             turn_identity,
             emit=emit_segment_event,
             translate=translate_segment,
+            translate_batch=(
+                translate_segment_batch
+                if supports_batch_translation(turn_provider)
+                else None
+            ),
             synthesize=synthesize_segment,
             tts_concurrency=2,
             tts_retries=1,
@@ -276,18 +311,28 @@ class TurnDelivery:
         while self.pending_neutral_tts:
             self._deliver(self.pending_neutral_tts.pop(0), emotion)
 
-    async def finish(self, session, final_emotion, *, answered: bool):
+    def last_said(self) -> Segment | None:
+        """The end of what she has said, once nothing more comes."""
+        assert self.streaming_splitter is not None
+        self._submit(self.streaming_splitter.finish(), "neutral")
+        return self.streamed_segments[-1] if self.streamed_segments else None
+
+    @property
+    def all_on_screen(self) -> bool:
+        """The answer is over and every sentence of it is shown; at most its voice is still to come."""
+        return self.segment_pipeline is not None and 0 < self.segment_count <= self.segment_pipeline.shown
+
+    def on_screen(self) -> tuple[str, str]:
+        """What the client has been sent of her words, as history keeps it, and its translation."""
+        if self.segment_pipeline is None or not (shown := self.streamed_segments[:self.segment_pipeline.shown]):
+            return "", ""
+        text = "".join(segment.text for segment in shown)
+        return f"[EMO:{shown[-1].emotion}] {text}", self.segment_pipeline.translation_text
+
+    async def finish(self, final_emotion):
         assert self.segment_pipeline is not None and self.streaming_splitter is not None
         self._submit(self.streaming_splitter.finish(), final_emotion)
         self._deliver_labels(final_emotion)
-        if not self.streamed_segments and session.turn and session.turn.replacement:
-            session.turn.reason = "failed"
-            await self.segment_pipeline.cancel(reason=None)
-            return
-        if not answered or not self.streamed_segments:
-            self.used_recovery_fallback = not self.streamed_segments
-            self._deliver(_NO_REPLY_JA, "disappointed")
-            print("[Recovery] nothing to show, said so instead", flush=True)
         self.segment_count = len(self.streamed_segments)
         await self.segment_pipeline.finish(segment_count=self.segment_count, emit_completed=False)
         self.full_ja_text = "".join(segment.text for segment in self.streamed_segments)
@@ -521,56 +566,54 @@ class TurnState:
         session, user_msg = self.session, self.user_msg
         send_queue, epoch, delivery = self.send_queue, self.epoch, self.delivery
         if self.conversation_id is not None and session.conversation_id == self.conversation_id:
-            if delivery.full_ja_text.strip():
-                async with conversation_admission(self.turn_worldline, session.session_id, self.conversation_id):
-                    if (
-                        session.worldline == self.turn_worldline and session.conversation_id == self.conversation_id
-                        and await history_erasure_cursor(
+            async with conversation_admission(self.turn_worldline, session.session_id, self.conversation_id):
+                if (
+                    session.worldline == self.turn_worldline and session.conversation_id == self.conversation_id
+                    and await history_erasure_cursor(
+                        self.turn_worldline, session.session_id, self.conversation_id,
+                    ) == self.expected_erasure
+                ):
+                    self.assistant_message_id = await models.save_message(
+                        session.session_id, "assistant", delivery.history_content, worldline=self.turn_worldline,
+                        turn_id=self.turn_id, revision=session.revision, conversation_id=self.conversation_id,
+                        translation=delivery.history_translation or None, ending=delivery.ending,
+                        delivered_image_ids=self.offered_image_ids,
+                    )
+                    if self.assistant_message_id is not None:
+                        delivery.turn_sheets = await sheets.store(
                             self.turn_worldline, session.session_id, self.conversation_id,
-                        ) == self.expected_erasure
-                    ):
-                        self.assistant_message_id = await models.save_message(
-                            session.session_id, "assistant", delivery.history_content, worldline=self.turn_worldline,
-                            turn_id=self.turn_id, revision=session.revision, conversation_id=self.conversation_id,
-                            translation=delivery.history_translation or None,
-                            delivered_image_ids=() if delivery.used_recovery_fallback else self.offered_image_ids,
+                            int(self.assistant_message_id), handed_over,
                         )
-                        if self.assistant_message_id is not None:
-                            delivery.turn_sheets = await sheets.store(
-                                self.turn_worldline, session.session_id, self.conversation_id,
-                                int(self.assistant_message_id), handed_over,
-                            )
-                if self.assistant_message_id is None:
-                    self.interrupted_history_settled = True
-                    if delivery.segment_pipeline is not None:
-                        await delivery.segment_pipeline.cancel(reason="superseded_generation")
-                    await send_queue.put((epoch, {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"}))
-                    return
-                await self.archive_voice()
-                session.append_message(
-                    {
-                        "role": "assistant",
-                        "content": delivery.history_content,
-                        "id": int(self.assistant_message_id),
-                    }
-                )
-                if isinstance(self.user_message_id, int) and self.user_message_id > 0:
-                    _schedule_background_task(session, self.enqueue_memory(turn_record))
-            else:
-                session.append_message({"role": "assistant", "content": delivery.history_content, "id": None})
+            if self.assistant_message_id is None:
+                self.interrupted_history_settled = True
+                if delivery.segment_pipeline is not None:
+                    await delivery.segment_pipeline.cancel(reason="superseded_generation")
+                await send_queue.put((epoch, {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"}))
+                return
+            await self.archive_voice()
+            session.append_message(
+                {
+                    "role": "assistant",
+                    "content": delivery.history_content,
+                    "id": int(self.assistant_message_id),
+                }
+            )
+            if isinstance(self.user_message_id, int) and self.user_message_id > 0:
+                _schedule_background_task(session, self.enqueue_memory(turn_record))
 
             from app.services.conversations import conversation_service
 
-            conversation_service.schedule_auto_title(
-                self.conversation_id,
-                session.session_id,
-                session.worldline,
-                user_text=user_msg,
-                assistant_text=delivery.history_content,
-                api_key=session.api_key,
-                provider_snapshot=self.turn_provider,
-                expected_erasure=self.expected_erasure,
-            )
+            if self.conversation_id is not None:
+                conversation_service.schedule_auto_title(
+                    self.conversation_id,
+                    session.session_id,
+                    session.worldline,
+                    user_text=user_msg,
+                    assistant_text=delivery.history_content,
+                    api_key=session.api_key,
+                    provider_snapshot=self.turn_provider,
+                    expected_erasure=self.expected_erasure,
+                )
 
         await self.complete(final_emotion, turn_record, turn_deadline, report_history_saved)
 
@@ -675,22 +718,23 @@ async def processor_loop(
         await turn.prepare_context()
         requests = turn.requests()
         await requests.prepare()
-        final_text, final_emotion, emo_tag_found = await requests.generate()
-        if session.turn and session.turn.replacement and not final_text.strip():
-            if turn.delivery.segment_pipeline is not None:
-                await turn.delivery.segment_pipeline.cancel(reason=None)
-            session.turn.reason = "failed"
-            return
+        _, final_emotion, emo_tag_found = await requests.generate()
+        ending = turn.delivery.ending = requests.ending
+        await turn.delivery.finish(final_emotion)
+        if not turn.delivery.full_ja_text.strip() and not turn.drawn:
+            raise ReplyCutOff(ending or ReplyEnding("empty"))
+        replacement = session.turn.replacement if session.turn else None
+        if replacement and replacement.had_reply and ending is not None and ending.reason != "length":
+            # A whole reply is not given up for a piece of one.
+            raise ReplyCutOff(ending)
         _update_emotion(session, final_emotion, emo_tag_found)
-        await turn.delivery.finish(session, final_emotion, answered=requests.answered)
         lifecycle.stop_deadline()
-        if session.turn and session.turn.replacement:
+        if replacement:
             from app.services.erasure_runs import commit_replacement
 
-            if turn.delivery.full_ja_text.strip():
-                await commit_replacement(turn, requests.handed_over(), lifecycle.report_history_saved)
-                if turn.assistant_message_id:
-                    await turn.archive_voice()
+            await commit_replacement(turn, requests.handed_over(), lifecycle.report_history_saved)
+            if turn.assistant_message_id:
+                await turn.archive_voice()
             return
         await turn.persist(
             final_emotion, requests.handed_over(), requests.turn_record,

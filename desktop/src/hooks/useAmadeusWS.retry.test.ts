@@ -273,9 +273,7 @@ describe('useAmadeusWS automatic reconnection', () => {
     expect(h.result.current.status).toBe('CLOSED');
     expect(h.result.current.retry).toBeNull();
     expect(h.result.current.isThinking).toBe(false);
-    expect(h.result.current.messages.filter((message) => message.systemError)).toEqual([
-      expect.objectContaining({ content: '这一问中断了，没有收到回复。请再发一次。' }),
-    ]);
+    expect(h.result.current.messages.at(-1)).toMatchObject({ content: '', ending: { reason: 'interrupted' } });
     expect(h.result.current.messages.every((message) => !message.streaming)).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
     const sent = socket.sent.length;

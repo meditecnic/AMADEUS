@@ -357,10 +357,10 @@ async def _connect_provider(body: ProviderConnect):
     try:
         if body.base_url:
             base_url = normalize_custom_base_url(body.base_url)
+            name = (body.display_name or "").strip()
             rows = [row for row in await list_provider_configurations(enabled_only=True)
-                    if is_custom_profile_id(str(row["provider_id"])) and row["base_url"] == base_url]
-            # Same address and same label is the same connection. A label also adopts an unlabelled profile at
-            # the address (made before labels existed); no label never takes over a labelled one.
+                    if is_custom_profile_id(str(row["provider_id"])) and row["base_url"] == base_url
+                    and (not name or row["display_name"] == name)]
             existing = next((row for row in rows if row.get("catalog_id") == body.catalog_id), None)
             if existing is None and body.catalog_id is not None:
                 existing = next((row for row in rows if row.get("catalog_id") is None), None)
@@ -380,6 +380,8 @@ async def _connect_provider(body: ProviderConnect):
         old_definition = definitions.get(provider_id)
         old_adapter = _definition(provider_id).adapter if old_definition else None
         old_key = credential_store.get(provider_id)
+        if body.base_url and existing and body.api_key is not None and old_key:
+            raise HTTPException(409, detail={"code": "connection_exists", "step": "save"})
     except HTTPException:
         raise
     except ValueError as exc:
@@ -459,7 +461,14 @@ async def _connect_provider(body: ProviderConnect):
         checked = bool(model) and (not keep_selection or verify_kept)
         if checked:
             step = "check"
-            await check_selected_model_chat(provider_id, ChatCheckRequest(model_id=model))
+            try:
+                await check_selected_model_chat(provider_id, ChatCheckRequest(model_id=model))
+            except HTTPException as exc:
+                if exc.status_code not in (429, 504) or old_key or keep_selection:
+                    raise
+                return {"provider_id": provider_id, "models": models, "models_listed": models_listed,
+                        "model_id": model, "check": {"ok": False, "code": "check_pending"},
+                        "configuration_version": saved["configuration_version"]}
             if not keep_selection:
                 saved = await update_provider_selector_admission(provider_id, "admitted", saved["configuration_version"])
                 if saved is None:
