@@ -6,7 +6,6 @@ import asyncio
 import logging
 import sqlite3
 import uuid
-from collections.abc import Mapping
 from datetime import datetime, timezone
 from collections.abc import Mapping
 from itertools import chain, repeat
@@ -30,7 +29,7 @@ from app.services.conversation_erasure import ErasureProgress, history_erasure_c
 logger = logging.getLogger(__name__)
 DEFAULT_CONVERSATION_TITLE = "Default Conversation"
 NEW_CONVERSATION_TITLE = "New Conversation"
-RECENT_RUNTIME_SECONDS = 0.5
+RECENT_RUNTIME_SECONDS = 0.1
 
 
 class ConversationNotFound(LookupError):

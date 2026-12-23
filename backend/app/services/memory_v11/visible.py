@@ -142,4 +142,3 @@ async def load_visible_memory_rows(db, session_id: str, identity_mode: str):
         )
     ).fetchall()
     return fact_rows, exp_rows, topic_rows
-
