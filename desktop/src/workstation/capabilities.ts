@@ -8,10 +8,10 @@ import { ApiError } from './dataApi';
  * provider and model shares a single copy.
  */
 
-export type CapabilityName = 'vision' | 'ocr' | 'web_search' | 'web_fetch' | 'voice_input' | 'sheets';
-export const CAPABILITY_NAMES: CapabilityName[] = ['vision', 'ocr', 'web_search', 'web_fetch', 'voice_input', 'sheets'];
+export type CapabilityName = 'vision' | 'web_search' | 'web_fetch' | 'voice_input' | 'sheets';
+export const CAPABILITY_NAMES: CapabilityName[] = ['vision', 'web_search', 'web_fetch', 'voice_input', 'sheets'];
 export const CAPABILITY_LABEL: Record<CapabilityName, string> = {
-  vision: '看图', ocr: '读文件', web_search: '联网搜索', web_fetch: '读网页', voice_input: '语音输入', sheets: '图纸',
+  vision: '看图', web_search: '联网搜索', web_fetch: '读网页', voice_input: '语音输入', sheets: '图纸',
 };
 
 export interface CapabilityEntry {
@@ -23,7 +23,7 @@ export interface CapabilityEntry {
 export interface CapabilityManifest {
   provider_id: string;
   model: string;
-  model_supports: { image_input: boolean | null; pdf_input: boolean | null; source: 'models_dev' | 'unknown' };
+  model_supports: { image_input: boolean | null; source: 'models_dev' | 'unknown' };
   capabilities: Record<CapabilityName, CapabilityEntry>;
 }
 
@@ -44,23 +44,21 @@ export interface CapabilityHint {
 const SERVICE: Record<string, string> = {
   deepseek: 'DeepSeek', tavily: 'Tavily', firecrawl: 'Firecrawl', tinyfish: 'TinyFish', exa: 'Exa', gemini_native: 'Gemini',
 };
-export const serviceName = (id: string) => SERVICE[id] ?? id;
+export const serviceName = (id: string) => SERVICE[id] ?? (id.startsWith('custom:') ? '自定义接入' : id);
 
 const OFF_REASON: Record<string, string> = {
   not_open: '还没开放',
   search_disabled: '联网已在设置里关掉',
   no_search_key: '还没填搜索服务的密钥',
-  no_deepseek_key: '还没填 DeepSeek 的密钥',
   model_text_only: '这个模型只读文字',
   model_no_tools: '这个模型不会用工具，没法自己去查',
-  model_reads_images: '模型自己能看图，不用另外识别',
   model_absent: '本机语音模型还没下载',
   model_downloading: '本机语音模型正在下载',
   speech_runtime_missing: '本机缺语音识别运行库',
 };
 const offText = (reason: string | null) => (reason ? OFF_REASON[reason] ?? `用不了（${reason}）` : '用不了');
 
-export function capabilityHint(name: CapabilityName, entry: CapabilityEntry | undefined, failed = false): CapabilityHint {
+export function capabilityHint(name: CapabilityName, entry: CapabilityEntry | undefined, failed = false, recipient?: (id: string) => string): CapabilityHint {
   const label = CAPABILITY_LABEL[name];
   if (!entry) {
     return {
@@ -69,7 +67,7 @@ export function capabilityHint(name: CapabilityName, entry: CapabilityEntry | un
       sendsTo: [],
     };
   }
-  const sendsTo = entry.sends_to.map(serviceName);
+  const sendsTo = entry.sends_to.map(recipient ?? serviceName);
   const names = sendsTo.join('、');
   if (entry.state === 'off' || entry.state === 'unavailable') {
     return { name, label, usable: false, tone: 'off', text: offText(entry.reason), sendsTo: [] };
@@ -189,7 +187,7 @@ export interface Capabilities {
 const subscribe = (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; };
 const snapshot = () => version;
 
-export function useCapabilities(providerId: string | null | undefined, model: string | null | undefined): Capabilities {
+export function useCapabilities(providerId: string | null | undefined, model: string | null | undefined, providerName?: string): Capabilities {
   const key = providerId && model ? keyOf(providerId, model) : null;
   useSyncExternalStore(subscribe, snapshot, snapshot);
   const slot = key ? slots.get(key) ?? EMPTY : EMPTY;
@@ -203,7 +201,10 @@ export function useCapabilities(providerId: string | null | undefined, model: st
     ? slot.manifest
     : null;
   const failed = Boolean(key && !stale && slot.failed);
-  const hint = useCallback((name: CapabilityName) => capabilityHint(name, manifest?.capabilities[name], failed), [manifest, failed]);
+  const hint = useCallback((name: CapabilityName) => capabilityHint(
+    name, manifest?.capabilities[name], failed,
+    (id) => id === providerId && providerName ? providerName : serviceName(id),
+  ), [manifest, failed, providerId, providerName]);
   const refresh = useCallback(() => {
     refreshCapabilities(providerId ?? undefined);
   }, [providerId]);

@@ -69,10 +69,8 @@ export interface Tray {
 }
 
 export interface ScopedTray extends Tray {
-  itemsIn: (scope: string) => TrayItem[];
   markMaterializing: (fromScope: string | null, toScope?: string | null) => void;
   commitMaterialize: (fromScope: string, toScope: string) => void;
-  markUploaded: (scope: string, itemId: string, record: AttachmentRecord) => boolean;
   setError: (scope: string, message: string) => void;
   failItem: (scope: string, itemId: string, message: string) => void;
   releaseScope: (scope: string, itemIds?: ReadonlySet<string>) => Array<{ name: string; size: number; preview: string }>;
@@ -96,15 +94,15 @@ const extOf = (name: string) => {
   return dot > 0 && dot < name.length - 1 ? name.slice(dot + 1).slice(0, 4).toUpperCase() : 'FILE';
 };
 
+/** Only a model that sees images can read it: a picture, or a scanned document, which has pages but no text. */
+export const needsEyes = (item: Pick<TrayItem, 'kind' | 'pages' | 'chars'>) => (
+  item.kind === 'image' || (item.kind === 'file' && Boolean(item.pages) && item.chars === 0)
+);
+
 export function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-/** Legacy prototype helper: names attachments when a side-channel line has no words. */
-export function attachmentsLine(items: Array<{ kind: SentAttachment['kind']; name: string }>): string {
-  return items.map((item) => (item.kind === 'paste' ? '（一段粘贴的文字）' : `「${item.name}」`)).join('');
 }
 
 export function formatChars(chars: number): string {
@@ -125,6 +123,14 @@ export function uploadedItem(item: TrayItem, record: AttachmentRecord): TrayItem
     available: record.available,
     phase: 'ready',
   };
+}
+
+/** An attachment the server already holds, put on the tray again. */
+export function storedItem(record: AttachmentRecord): TrayItem {
+  return uploadedItem({
+    id: `tray-${++serial}`, kind: record.kind, name: record.name, size: record.size, phase: 'ready',
+    ...(record.kind === 'file' ? { ext: extOf(record.name) } : {}),
+  }, record);
 }
 
 export function toSentAttachment(item: TrayItem): SentAttachment {
@@ -466,7 +472,6 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     commit(next);
   }, [commit]);
 
-  const itemsIn = useCallback((targetScope: string) => traysRef.current.get(targetScope)?.items ?? EMPTY_ITEMS, []);
 
   const forSend = useCallback(() => (
     (traysRef.current.get(activeScopeRef.current)?.items ?? EMPTY_ITEMS).map(toSentAttachment)
@@ -499,10 +504,8 @@ export function useComposerTray(scopeKey: string, transport?: TrayTransport): Sc
     clearError,
     release,
     forSend,
-    itemsIn,
     markMaterializing,
     commitMaterialize,
-    markUploaded,
     setError,
     failItem,
     releaseScope,

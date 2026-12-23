@@ -11,6 +11,7 @@ import { isUserMessageTooLong } from '../useMessageTruncate';
 
 const withUnsent = (current: string, text: string) => {
   if (!current.trim()) return text;
+  if (!text.trim()) return current;
   return current.trim() === text.trim() ? current : `${text}\n\n${current}`;
 };
 

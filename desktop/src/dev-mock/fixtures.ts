@@ -1,8 +1,12 @@
 export const fixedTime = '2026-10-17T12:00:00.000Z';
 export const model = {
   id: 'deepseek-chat', request_id: 'deepseek-chat', display_name: 'Mock Chat',
-  lifecycle: 'stable', callable: true, source: 'manifest', thinking_control: null as null | Record<string, unknown>,
+  lifecycle: 'stable', callable: true, source: 'manifest', takes_images: false, takes_tools: true,
+  thinking_control: null as null | Record<string, unknown>,
 };
+const VISION_MODELS = /gemini|gpt-4|gpt-5|gpt-6|claude|vl|vision|deepseek-flash|deepseek-v4-flash/i;
+/** The mock's guess from the model name; the backend reads the models.dev snapshot. */
+export const takes = (modelId: string) => ({ takes_images: VISION_MODELS.test(modelId), takes_tools: !/reasoner/.test(modelId) });
 export const providers = [{
   id: 'deepseek', display_name: 'Mock DeepSeek', default_model: model.id,
   source: 'builtin', configured: true, credential_required: true, model_discovery: true,
@@ -73,7 +77,8 @@ const LOOKUP_ASKED = /搜一下|查一下|搜索一下|调查一下|\bsearch\b|\
 export function mockLookup(content: string, search: typeof searchSettings, turnId: string) {
   if (!search.enabled || !LOOKUP_ASKED.test(content)) return null;
   const keyed = search.order.find((id) => id !== 'gemini_native' && search.providers[id].configured);
-  const via = keyed ? search.providers[keyed].label : search.deepseek_search_fallback.enabled ? 'DeepSeek' : null;
+  const via = keyed ? search.providers[keyed].label
+    : search.keyless_fallback.enabled ? 'Tavily' : search.deepseek_search_fallback.enabled ? 'DeepSeek' : null;
   if (!via) {
     const reason = search.deepseek_search_fallback.visible ? 'enable_deepseek_search' : 'add_search_key';
     return { reason, sheet: null };
@@ -109,13 +114,11 @@ export const voiceInputSettings = () => ({
   deepseek_asr_fallback: { enabled: false, visible: true, available: true, sends_to: 'deepseek' as const },
 });
 
-const VISION_MODELS = /gemini|gpt-4|gpt-5|gpt-6|claude|vl|vision|deepseek-flash|deepseek-v4-flash/i;
-
-/** GET /api/capabilities: the mock's guess from the model name; the backend reads the models.dev snapshot. */
+/** GET /api/capabilities. */
 export function capabilityManifest(providerId: string, modelId: string, search: typeof searchSettings) {
   const entry = (state: 'ready' | 'via' | 'off' | 'unavailable', reason: string | null, sendsTo: string[] = []) =>
     ({ state, sends_to: sendsTo, reason: reason as string | null });
-  const vision = VISION_MODELS.test(modelId);
+  const { takes_images: vision, takes_tools: tools } = takes(modelId);
   const keyed: string[] = search.order.filter((id) => search.providers[id].configured && id !== 'gemini_native');
   const after = [
     ...(!keyed.length && search.keyless_fallback.enabled ? ['tavily'] : []),
@@ -123,19 +126,18 @@ export function capabilityManifest(providerId: string, modelId: string, search: 
   ];
   const searchVia = [...keyed, ...after];
   const fetchVia = [...keyed.filter((id) => id === 'tinyfish' || id === 'tavily'), ...after];
-  const lookup = (via: string[]) => (!search.enabled ? entry('off', 'search_disabled')
+  const lookup = (via: string[]) => (!tools ? entry('off', 'model_no_tools') : !search.enabled ? entry('off', 'search_disabled')
     : via.length ? entry('ready', null, via) : entry('off', 'no_search_key'));
   return {
     provider_id: providerId,
     model: modelId,
-    model_supports: { image_input: vision, pdf_input: vision, source: 'models_dev' as const },
+    model_supports: { image_input: vision, source: 'models_dev' as const },
     capabilities: {
       vision: vision ? entry('ready', null) : entry('off', 'model_text_only'),
-      ocr: vision ? entry('off', 'model_reads_images') : entry('via', null, ['deepseek']),
       web_search: lookup(searchVia),
       web_fetch: lookup(fetchVia),
       voice_input: entry('off', 'model_absent'),
-      sheets: entry('ready', null),
+      sheets: tools ? entry('ready', null) : entry('off', 'model_no_tools'),
     },
   };
 }

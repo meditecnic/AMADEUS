@@ -6,7 +6,7 @@ import { CAPABILITY_NAMES, revalidateCapabilities, useCapabilities, type Capabil
 import './capabilities.css';
 
 const GLYPH: Record<CapabilityName, AbilityGlyphKind> = {
-  vision: 'vision', ocr: 'file', web_search: 'web', web_fetch: 'link', voice_input: 'mic', sheets: 'sheet',
+  vision: 'vision', web_search: 'web', web_fetch: 'link', voice_input: 'mic', sheets: 'sheet',
 };
 
 function destinationLabel(hint: CapabilityHint): string {
@@ -21,7 +21,7 @@ export function CapabilityGroup({ providerId, modelId, providerName, modelName }
   providerName: string;
   modelName: string;
 }) {
-  const capabilities = useCapabilities(providerId, modelId);
+  const capabilities = useCapabilities(providerId, modelId, providerName);
   const refreshKey = useSystemMenuRefreshKey('connections');
   useEffect(() => { if (refreshKey) revalidateCapabilities(); }, [refreshKey]);
   const hints = CAPABILITY_NAMES.map(capabilities.hint);

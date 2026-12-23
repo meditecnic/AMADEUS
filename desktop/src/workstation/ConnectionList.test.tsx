@@ -82,7 +82,8 @@ describe('ConnectionsPanel custom service onboarding', () => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(json(200, { catalog_verified_at: '2026-12-09T06:00:00Z' }))
       .mockResolvedValueOnce(json(502, { detail: { code: 'model_catalog_refresh_failed' } }));
-    vi.stubGlobal('fetch', fetcher);
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => (
+      String(input).endsWith('/api/voice/input') ? Promise.resolve(json(404, {})) : fetcher(input, init)));
     const onReload = vi.fn(async () => undefined);
     render(<ConnectionsPanel {...makePanelProps({ onReload })} />);
     expect(fetcher).not.toHaveBeenCalled();
@@ -125,8 +126,9 @@ describe('ConnectionsPanel custom service onboarding', () => {
     fireEvent.click(next);
 
     expect(await within(dialog).findByRole('button', { name: '模型' })).toHaveTextContent('muse-ember-1.1');
-    expect(fetcher.mock.calls[0][0]).toBe('/api/providers/connect');
-    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual({
+    const sent = fetcher.mock.calls.filter(([, init]) => init?.method === 'POST');
+    expect(sent[0][0]).toBe('/api/providers/connect');
+    expect(JSON.parse(String(sent[0][1]?.body))).toEqual({
       base_url: 'https://api.meta.ai/v1', display_name: 'Meta', catalog_id: 'meta', api_key: 'fake-key',
     });
   });
@@ -148,6 +150,37 @@ describe('ConnectionsPanel custom service onboarding', () => {
     expect(onCheck).toHaveBeenCalledWith('deepseek', 'deepseek-next');
     fireEvent.click(await within(dialog).findByRole('button', { name: '现在就用它' }));
     expect(onUse).toHaveBeenCalledWith('deepseek', 'deepseek-next');
+  });
+
+  it.each(['ok', 'rate_limited', 'discovery_timeout'])('keeps the named connection after %s', async (code) => {
+    const removed: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') removed.push(String(input));
+      return json(200, {
+        provider_id: 'custom:green', models: ['chat'], models_listed: true, model_id: 'chat',
+        check: { ok: false, code: 'model_selection_required' }, configuration_version: 'v1',
+      });
+    }));
+    const props = makePanelProps({
+      onCheck: async () => code === 'ok' ? { status: 'ok', at: 1 } : { status: 'failed', code, at: 1 },
+    });
+    render(<ConnectionsPanel {...props} />);
+    fireEvent.click(screen.getByRole('button', { name: '其他 OpenAI 兼容服务' }));
+    const sheet = within(screen.getByRole('dialog', { name: '接入 OpenAI 兼容服务' }));
+    fireEvent.change(sheet.getByLabelText('名称'), { target: { value: '备用接入' } });
+    fireEvent.change(sheet.getByLabelText(/^服务地址/), { target: { value: 'https://relay.example/v1' } });
+    fireEvent.click(sheet.getByRole('button', { name: '下一步' }));
+    fireEvent.click(await sheet.findByRole('button', { name: '试一下并接入' }));
+    if (code === 'ok') {
+      expect(await sheet.findByText(/备用接入 出现在对话的模型菜单里了/)).toBeVisible();
+    } else {
+      expect(await sheet.findByText(/还没测通/)).toBeVisible();
+      expect(sheet.queryByRole('button', { name: '现在就用它' })).toBeNull();
+      expect(props.onAdmit).not.toHaveBeenCalled();
+    }
+    fireEvent.click(sheet.getByRole('button', { name: '完成' }));
+    expect(removed).toEqual([]);
+    expect(props.onReload).toHaveBeenCalled();
   });
 
   it('allows keyless custom OpenAI-compatible services and strips /chat/completions on blur and submit', async () => {
@@ -383,6 +416,40 @@ describe('ConnectionsPanel custom service onboarding', () => {
     // Third Escape finally closes SystemMenu.
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(onSystemClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('removing a connection old conversations use asks once which model they get, and moves them before it goes', async () => {
+    const gateway = row('custom:gw', 'Local Gateway', { source: 'user_config', base_url: 'https://old.local/v1', credential_required: false });
+    const deepseek = row('deepseek', 'DeepSeek', { default_model: 'deepseek-flash' });
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === 'DELETE') calls.push(`remove ${String(input)}`);
+      return json(200, { models: [] });
+    }));
+    const onUse = vi.fn();
+    render(
+      <div className="ws2">
+        <ConnectionsPanel
+          {...makePanelProps({
+            providers: [deepseek, gateway],
+            activeProviderId: 'custom:gw',
+            onUse,
+            countConversations: async () => 3,
+            moveConversations: async (from, to) => { calls.push(`move ${from} ${to.providerId} ${to.modelId}`); },
+          })}
+        />
+      </div>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: /Local Gateway/ }));
+    fireEvent.click(screen.getByRole('button', { name: '移除这个接入' }));
+    const dialog = screen.getByRole('alertdialog', { name: '移除「Local Gateway」？' });
+    expect(await within(dialog).findByText(/有 3 段对话在用它/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '这些对话以后改用' }));
+    fireEvent.click(screen.getByRole('option', { name: /DeepSeek/ }));
+    expect(within(dialog).getByText(/之前的内容会发给「DeepSeek/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '移除' }));
+    await waitFor(() => expect(onUse).toHaveBeenCalledWith('deepseek', 'deepseek-flash'));
+    expect(calls).toEqual(['move custom:gw deepseek deepseek-flash', 'remove /api/providers/custom-profiles/custom%3Agw']);
   });
 
   it('P2: successfully removing a non-active custom connection still plays ConfirmDialog exit transition after row unmounts', async () => {

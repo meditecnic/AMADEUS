@@ -6,6 +6,7 @@ import pytest
 from app.services import model_usage as accounting
 from app.services.deepseek import DeepSeekService
 from app.services.provider_adapters import GeminiAdapter, OpenAICompatibleAdapter, OpenAIResponsesAdapter
+from app.services.reply_ending import ReplyCutOff
 from test_model_usage import rows, usage_store  # noqa: F401
 
 
@@ -29,7 +30,7 @@ def stream_event(kind, *, usage=None, text='reply'):
         return ({'type': 'response.completed', 'response': {'usage': usage}} if usage is not None
                 else {'type': 'response.output_text.delta', 'delta': text})
     if kind == 'gemini':
-        return {'candidates': [{'content': {'parts': [{'text': text}]}}],
+        return {'candidates': [{'content': {'parts': [{'text': text}]}, 'finishReason': 'STOP'}],
                 **({'usageMetadata': usage} if usage is not None else {})}
     return {'choices': [{'delta': {'content': text}}], **({'usage': usage} if usage is not None else {})}
 
@@ -138,7 +139,9 @@ async def test_stream_body_start_controls_truncated_call_accounting(kind, text, 
 @pytest.mark.asyncio
 async def test_empty_200_stream_does_not_create_a_call(kind, usage_store, monkeypatch):
     adapter = adapter_for(kind, lambda req: httpx.Response(200, content=b''), monkeypatch)
-    assert [chunk async for chunk in adapter.get_chat_stream([], api_key='test-key')] == []
+    with pytest.raises(ReplyCutOff):
+        async for _ in adapter.get_chat_stream([], api_key='test-key'):
+            pytest.fail('an empty body has no chunks')
     assert rows(usage_store) == []
 
 

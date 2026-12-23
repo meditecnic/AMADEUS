@@ -398,7 +398,8 @@ test.describe('look and motion in the real browser', () => {
     await app.enter('workstation-long');
     await app.openSystemPage(/^连接/);
     const abilities = page.getByRole('list', { name: '能力' }).getByRole('listitem');
-    await expect(abilities).toHaveCount(6);
+    await expect(abilities.filter({ hasText: /^看图/ })).toHaveCount(1);
+    const all = await abilities.count();
     const keyless = page.getByRole('button', { name: '没有密钥时用 Tavily 免密钥搜索' });
     await keyless.scrollIntoViewIfNeeded();
     const was = await keyless.getAttribute('aria-pressed');
@@ -409,7 +410,7 @@ test.describe('look and motion in the real browser', () => {
 
     await keyless.click();
     await expect(keyless).toHaveAttribute('aria-pressed', was === 'true' ? 'false' : 'true');
-    await expect(abilities).toHaveCount(6);
+    await expect(abilities).toHaveCount(all);
     expect(await box(keyless)).toEqual(at);
     release();
   });

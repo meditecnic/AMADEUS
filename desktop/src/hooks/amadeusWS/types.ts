@@ -4,6 +4,8 @@ import type {
   ChatSessionRuntimeUpdated,
   Emotion,
   IdentityMode,
+  MemoryFailure,
+  ReplyEnding,
   Worldline,
 } from '../../protocol.generated';
 import type { AttachmentRecord } from '../../workstation/composer/attachmentApi';
@@ -18,6 +20,8 @@ export interface PendingConversationTarget {
   providerId: string;
   model: string;
 }
+
+export type LeftOut = 'vision_degraded' | 'history_trimmed';
 
 export interface UseAmadeusWSParams {
   /** false keeps the socket closed (a workstation drawn ahead under the login terminal); default true. */
@@ -83,8 +87,8 @@ export interface UseAmadeusWSParams {
   onUnsent?: (unsent: { worldline: string; conversationId: string; content: string }) => void;
   /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
   onLocalSend?: (messageId: string) => void;
-  /** Non-vision model degraded historical images to text placeholders for this turn. */
-  onVisionDegraded?: () => void;
+  /** Something of the conversation did not go to the model this time. */
+  onLeftOut?: (what: LeftOut) => void;
   /** Backend-normalized config after config_update (e.g. reasoning_effort aliases). */
   onConfigApplied?: (details: {
     reasoningEffort?: string | null;
@@ -118,12 +122,30 @@ export interface Message {
   memoryRefs?: MemoryRefs;
   /** memory.recorded from this user line, merged by record id. In memory only. */
   memoryRecorded?: MemoryChange[];
+  memoryFailure?: MemoryFailure;
   /** Files or images attached to this user line. */
   attachments?: SentAttachment[];
   /** What she handed over with this reply (turn.completed, or the saved history): the sources of a lookup, … */
   sheets?: Sheet[];
   /** Lookups this reply asked for that could not run, by what you could do about it (status `reason`). */
   lookupMissed?: LookupMiss[];
+  /** Why this reply is not whole, or, without any words, why there is none. */
+  ending?: ReplyEnding;
+}
+
+export interface LeavingLine {
+  id: string;
+  worldline: 'steins_gate' | 'beta';
+  conversationId: string;
+  content: string;
+  attachments: SentAttachment[];
+}
+
+export interface LineElsewhere extends LeavingLine {
+  attachmentIds: readonly string[];
+  voicePreviewId: string | null;
+  /** The conversation did not take it. `away`: nothing on screen has said so. */
+  onRejected: (away: boolean) => void;
 }
 
 export interface LookupMiss {
@@ -135,10 +157,12 @@ export interface HistoryMessageRow {
   id?: number;
   role: string;
   turn_id?: string | null;
+  memory_failure?: MemoryFailure;
   content: string;
   translation?: string | null;
   sheets?: Sheet[];
   attachments?: AttachmentRecord[];
+  ending?: ReplyEnding;
 }
 
 export interface ConversationTurnState extends Pick<ChatConversationTurnState, 'running' | 'queued'> {
@@ -201,13 +225,25 @@ export interface UseAmadeusWSReturn {
   conversationTurns: Readonly<Record<string, ConversationTurnState>>;
   regenerate?: (messageId: number) => Promise<void>;
   regenerating?: boolean;
-  withdrawTurn: (taskId: string) => boolean;
+  /** Takes a queued line back; what it held goes back where it was written. */
+  withdrawTurn: (taskId: string, text?: string) => boolean;
   sendChat: (
     content: string,
     onAccepted?: () => void,
     onRejected?: () => void,
-    options?: { attachmentIds?: readonly string[]; attachments?: SentAttachment[]; voicePreviewId?: string | null },
+    options?: {
+      attachmentIds?: readonly string[]; attachments?: SentAttachment[]; voicePreviewId?: string | null;
+      /** The line `showLine` already shows. */
+      lineId?: string;
+    },
   ) => boolean;
+  /** Shows a line in its conversation before it can go out, while its files are still on the way. */
+  showLine?: (line: Omit<LeavingLine, 'id'>) => string;
+  hideLine?: (lineId: string) => void;
+  /** The open conversation has such a line. */
+  lineLeaving?: boolean;
+  /** Sends a shown line to its conversation, on screen or not, once there is a connection to send it over. */
+  sendElsewhere?: (line: LineElsewhere) => void;
   /** Same gate sendChat uses, without side effects. Optional so existing test doubles keep compiling. */
   canSendChat?: (content: string, attachmentIds?: readonly string[]) => boolean;
   stopVoice: () => void;

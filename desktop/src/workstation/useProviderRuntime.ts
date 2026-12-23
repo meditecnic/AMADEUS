@@ -16,7 +16,7 @@ import type {
   SetRuntimeRequest,
   SetRuntimeResult,
 } from '../hooks/useAmadeusWS';
-import { refreshCapabilities } from './capabilities';
+import { refreshCapabilities, serviceName } from './capabilities';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from './ConnectionCheck';
 import { runtimeErrorText } from './errorCopy';
 import { adoptShelves, shelved, useModelShelf } from './modelShelf';
@@ -566,7 +566,7 @@ export function useProviderRuntime({
     if (kind === 'model' && (!target.model || target.model === originModelId)) return null;
     if (kind === 'thinking' && (target.reasoningEffort === undefined || (!queued && target.reasoningEffort === reasoningEffort))) return null;
 
-    const providerName = (id: string) => providersRef.current.find((row) => row.id === id)?.display_name || id;
+    const providerName = (id: string) => providersRef.current.find((row) => row.id === id)?.display_name || serviceName(id);
     const modelName = (providerId: string, modelId: string) => {
       if (providerId === activeProviderIdRef.current) {
         const hit = availableModels.find((row) => row.id === modelId);
@@ -795,7 +795,7 @@ export function useProviderRuntime({
   ));
   const needsApiKey = credentialChecked && Boolean(activeProvider) && !credentialConfigured;
   const activeCheck = checkFor(activeProviderId, activeModelId);
-  const activeProviderName = activeProvider?.display_name || activeProviderId;
+  const activeProviderName = activeProvider?.display_name || serviceName(activeProviderId);
   const modelAlert: ModelAlert | null = needsApiKey
     ? {
       label: '填写密钥',

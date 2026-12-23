@@ -66,6 +66,20 @@ export interface WsErrorFrame {
   recoverable?: boolean;
 }
 
+export interface MemoryFailure {
+  job_id: string;
+  identity_mode: IdentityMode;
+  retryable: boolean;
+}
+
+/** Why a reply is not whole, or why there is none. A reply that finished has no ending. The client says it in words and offers what to do next; she never does. */
+export interface ReplyEnding {
+  /** stopped: turn.cancel. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app. */
+  reason: 'stopped' | 'interrupted' | 'length' | 'cut' | 'timeout' | 'unreachable' | 'no_key' | 'key_rejected' | 'balance' | 'rate_limited' | 'too_long' | 'refused' | 'no_images' | 'model_missing' | 'provider_down' | 'provider_error' | 'attachment' | 'empty' | 'failed';
+  /** The provider's own words, shortened, without keys or URL parameters. */
+  detail?: string;
+}
+
 export interface SourceItem {
   title: string;
   site: string;
@@ -126,8 +140,11 @@ export interface ChatSend {
   type: 'chat.send';
   content: string;
   conversation_id?: string;
+  worldline?: Worldline;
   attachment_ids?: string[];
   voice_preview_id?: string;
+  /** The client's own id for this line, up to 80 letters, digits and hyphens; it becomes the turn's id. Sent again with the same id after a lost connection, a line that is already in the conversation is accepted with `repeated` and not said twice. */
+  send_id?: string;
 }
 
 export interface ChatTurnCancel {
@@ -268,6 +285,8 @@ export interface ChatTurnAccepted {
   queued: boolean;
   conversation_id: string;
   worldline: Worldline;
+  /** This send_id had arrived before. No turn starts. */
+  repeated?: true;
 }
 
 export interface ChatConversationTurnState {
@@ -338,6 +357,7 @@ export interface ChatTurnCompleted {
   turn_id: string;
   generation: number;
   segment_count: number;
+  ending?: ReplyEnding;
   sheets?: Sheet[];
 }
 
@@ -346,6 +366,7 @@ export interface ChatTurnCancelled {
   conversation_id: string | null;
   turn_id: string;
   generation: number;
+  ending?: ReplyEnding;
   /** Why an accepted chat task ended unsent: stopped (turn.cancel or another stop), withdrawn (turn.withdraw), erased (its conversation was deleted, truncated or forgotten; its text must not be offered again), failed (it failed before its message was stored, whether or not turn.started was sent; the client may offer its text again). */
   reason?: 'stopped' | 'withdrawn' | 'erased' | 'failed';
 }
@@ -355,6 +376,7 @@ export interface ChatTurnHistorySaved {
   conversation_id: string;
   turn_id: string;
   generation: number;
+  ending?: ReplyEnding;
 }
 
 /** Every sheet the running reply has drawn so far, sent again as they grow. Each frame replaces the one before; turn.completed carries the final list. */
@@ -372,6 +394,14 @@ export interface ChatMemoryReferenced {
   turn_id: string;
   generation: number;
   items: MemoryReferencedItem[];
+}
+
+export interface ChatMemoryFailed {
+  type: 'memory.failed';
+  conversation_id: string;
+  source_message_id: number;
+  turn_id: string;
+  failure: MemoryFailure;
 }
 
 export interface ChatMemoryRecorded {
@@ -413,6 +443,7 @@ export type ChatServerMessage =
   | ChatTurnHistorySaved
   | ChatTurnSheets
   | ChatMemoryReferenced
+  | ChatMemoryFailed
   | ChatMemoryRecorded
   | ChatConfigApplied
   | ChatStatus

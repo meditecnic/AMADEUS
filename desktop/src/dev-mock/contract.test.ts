@@ -39,7 +39,7 @@ const ZIP_MAGIC = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x00, 0x00]);
 
 /**
  * Only the deprecated legacy singleton custom-provider route is unimplemented in dev-mock;
- * every other endpoint declared in contracts/protocol.v1.json (68/69) is exercised below.
+ * every other endpoint declared in contracts/protocol.v1.json (69/70) is exercised below.
  */
 const UNIMPLEMENTED_IN_DEV_MOCK = new Set(['PATCH /api/providers/custom/configuration']);
 
@@ -412,6 +412,11 @@ function exerciseScenario(
       '/api/conversations/{conversation_id}/messages',
       `/api/conversations/${sampleConvId}/messages?${convQuery}`,
     );
+    callRest('GET', '/api/conversations/count', '/api/conversations/count?session_id=default&provider_id=deepseek');
+    callRest('POST', '/api/conversations/move-runtime', '/api/conversations/move-runtime', {
+      body: { session_id: 'default', from_provider_id: 'removed-provider', provider_id: 'deepseek', model_id: 'deepseek-chat' },
+      validateRequest: true,
+    });
     callRest('PATCH', '/api/conversations/{conversation_id}', `/api/conversations/${sampleConvId}?${convQuery}`, {
       body: { title: 'Contract Title', is_pinned: true },
       validateRequest: true,
@@ -500,7 +505,7 @@ function exerciseScenario(
         '/api/conversations/{conversation_id}/truncate',
         `/api/conversations/${sampleConvId}/truncate?${convQuery}`,
         {
-          body: { from_message_id: userMsg.id, expected_last_message_id: lastMsg.id },
+          body: { from_message_id: userMsg.id, expected_last_message_id: lastMsg.id, keep_attachments: [] },
           validateRequest: true,
         },
       );
@@ -1091,7 +1096,7 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     expect(frames.length).toBeGreaterThan(0);
   });
 
-  it('achieves complete 2xx HTTP endpoint (68/69) and /ws/chat frame coverage across all 30 scenarios', () => {
+  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 30 scenarios', () => {
     const observedHttpSuccess = new Set<string>();
     const observedWsS2c = new Set<string>();
     for (const name of ALL_SCENARIO_NAMES) {

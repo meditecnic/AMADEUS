@@ -442,7 +442,8 @@ describe('Workstation S4-DS dark-only chrome', () => {
     await waitFor(() => expect(screen.getByText('AMADEUS')).toBeInTheDocument());
     const aperture = await screen.findByRole('button', { name: /^MEMORY$/i });
     fireEvent.click(aperture);
-    expect(await screen.findByTestId('memory-space')).toBeInTheDocument();
+    // The page is a chunk of its own: on a busy machine its first import takes longer than the default second.
+    expect(await screen.findByTestId('memory-space', {}, { timeout: 10_000 })).toBeInTheDocument();
     await waitFor(() => {
       expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/memory/chart'))).toBe(true);
     });

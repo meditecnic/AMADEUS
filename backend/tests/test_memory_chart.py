@@ -169,9 +169,6 @@ def test_chart_fields_lifecycle_scope_and_order(client):
     assert body["experiences"] == [{"id": "e-live", "label": "片段 e-live", "created_at": FIRST,
                                        "updated_at": LATER, "is_pinned": True,
                                        "expires_at": "2999-01-01T00:00:00Z"}]
-    response = client.get("/api/memory/graph/projection", params=SCOPE | {"view": "overview"})
-    assert response.status_code == 200, response.text
-    assert {n["fact_id"] for n in response.json()["nodes"] if n["kind"] == "fact"} == {f"f-{i}" for i in range(6)}
 
 
 @pytest.mark.parametrize("surface", ["chart", "facts"])

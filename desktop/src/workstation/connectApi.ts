@@ -75,6 +75,17 @@ export const updateProfile = (id: string, change: { display_name?: string; base_
 export const removeProfile = (id: string) =>
   call<unknown>(`/api/providers/custom-profiles/${encodeURIComponent(id)}`, { method: 'DELETE' });
 
+export const countConversations = async (sessionId: string, providerId: string) => (
+  await call<{ count: number }>(
+    `/api/conversations/count?session_id=${encodeURIComponent(sessionId)}&provider_id=${encodeURIComponent(providerId)}`,
+  )
+).count;
+
+export const moveConversations = (sessionId: string, from: string, providerId: string, modelId: string) =>
+  call<{ moved: number }>('/api/conversations/move-runtime', json('POST', {
+    session_id: sessionId, from_provider_id: from, provider_id: providerId, model_id: modelId,
+  }));
+
 export const saveKey = (providerId: string, key: string) =>
   call<unknown>(`/api/providers/${encodeURIComponent(providerId)}/credentials`, json('POST', { api_key: key }));
 
@@ -110,6 +121,8 @@ export function connectError(failure: unknown, step?: 'save' | 'list' | 'check')
     return { title: '读不到模型列表', fix: '服务商回了一个看不懂的错误。检查服务地址，稍后再试。' };
   }
   switch (code) {
+    case 'connection_exists':
+      return { title: '这个接入已存在', fix: '换个名称，或在原接入里点「更换」修改密钥。' };
     case 'address_unreachable':
       return { title: '连不上这个地址', fix: '检查服务地址是否写对（通常以 /v1 结尾）、网络或代理是否通畅；本机服务要先开着。' };
     case 'rate_limited':

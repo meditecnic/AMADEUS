@@ -1,6 +1,6 @@
 """What each stage 2 ability can do right now for one provider and model.
 
-Every ability has its own judge (`_vision`, `_ocr`, …, gathered in `JUDGES`). A judge sees the provider, the model and
+Every ability has its own judge (`_vision`, `_web_search`, …, gathered in `JUDGES`). A judge sees the provider, the model and
 what the catalog says the model supports, and answers with `entry()`.
 """
 
@@ -11,14 +11,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.db import get_provider_configuration
-from app.services import credentials
 from app.services.model_catalog import is_user_custom_provider, model_catalog
-from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 from app.services.speech import speech_service
 from app.services.turn_tool_orchestrator import refused_tools
 
-ABILITIES = ("vision", "ocr", "web_search", "web_fetch", "voice_input", "sheets")
+ABILITIES = ("vision", "web_search", "web_fetch", "voice_input", "sheets")
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,17 +43,6 @@ async def _vision(context: AbilityContext) -> dict[str, Any]:
         return entry("off", "model_text_only")
     # A model the catalog does not know yet gets the image too; its service refuses if it cannot take one.
     return entry("ready", sends_to=[context.provider_id])
-
-
-async def _ocr(context: AbilityContext) -> dict[str, Any]:
-    has_deepseek_key = bool(
-        (credentials.credential_store.get("deepseek") or "").strip()
-        or (deepseek_service.api_key or "").strip()
-    )
-    if not has_deepseek_key:
-        return entry("off", "no_deepseek_key")
-    state = "ready" if context.provider_id == "deepseek" else "via"
-    return entry(state, sends_to=["deepseek"])
 
 
 async def _web_search(context: AbilityContext) -> dict[str, Any]:
@@ -100,7 +87,6 @@ async def _sheets(context: AbilityContext) -> dict[str, Any]:
 
 JUDGES: dict[str, Judge] = {
     "vision": _vision,
-    "ocr": _ocr,
     "web_search": _web_search,
     "web_fetch": _web_fetch,
     "voice_input": _voice_input,
@@ -132,7 +118,6 @@ async def capability_manifest(provider_id: str, model: str) -> dict[str, Any]:
     found = model_catalog.metadata_for(provider_id, model, saved)
     supports = {
         "image_input": found.image_input if found else None,
-        "pdf_input": found.pdf_input if found else None,
         "source": "models_dev" if found else "unknown",
     }
     context = AbilityContext(provider_id, model, supports,

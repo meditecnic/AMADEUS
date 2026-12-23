@@ -249,36 +249,35 @@ async def seal(worldline: str, session_id: str, conversation_id: str, reason: st
     return slot
 
 
-async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
-    from app import config, models
+async def _refresh_cache(
+    worldline: str, session_id: str, conversation_id: str
+) -> tuple[ConversationSlot, ContentCache]:
+    from app import models
+    from app.services.history_window import stored
 
     epoch = await models.get_conversation_content_epoch(session_id, worldline, conversation_id)
     slot = registry.slot(worldline, session_id, conversation_id)
     cache = slot.cache
-    summary = await models.get_latest_summary(
-        session_id, worldline=worldline, conversation_id=conversation_id,
-    ) or ""
     if cache is None or cache.content_epoch != epoch:
-        if epoch and not summary and await models.has_replaced_reply(session_id, worldline, conversation_id):
-            history = await models.get_messages_after(session_id, worldline, conversation_id, 0)
-        else:
-            history = await models.get_recent_messages(
-                session_id, limit=config.HISTORY_RAW_KEEP_MESSAGES, worldline=worldline,
-                conversation_id=conversation_id,
-            )
-        cache = ContentCache(epoch, history, summary)
+        cache = ContentCache(epoch, *await stored(session_id, worldline, conversation_id))
     else:
         cache.append(await models.get_messages_after(
             session_id, worldline, conversation_id, cache.tail_id,
         ))
-        cache.memory_summary = summary
+        cache.memory_summary, reach = await models.get_summary_and_reach(session_id, worldline, conversation_id)
+        cache.history = [row for row in cache.history if (row.get("id") or reach + 1) > reach]
     registry.use_cache(slot, cache)
     slot.content_epoch = epoch
+    return slot, cache
+
+
+async def refresh_cache(worldline: str, session_id: str, conversation_id: str) -> ConversationSlot:
+    slot, _ = await _refresh_cache(worldline, session_id, conversation_id)
     return slot
 
 
 async def load_turn_state(state, worldline: str, conversation_id: str) -> None:
-    cache = (await refresh_cache(worldline, state.session_id, conversation_id)).cache
+    _, cache = await _refresh_cache(worldline, state.session_id, conversation_id)
     state.history = copy.deepcopy(cache.history)
     state.memory_summary = cache.memory_summary
     state.content_epoch = cache.content_epoch
@@ -296,7 +295,7 @@ def keep_turn_emotion(slot: ConversationSlot, state) -> None:
 
 
 async def reset_window(worldline: str, session_id: str, conversation_id: str) -> None:
-    cache = (await refresh_cache(worldline, session_id, conversation_id)).cache
+    _, cache = await _refresh_cache(worldline, session_id, conversation_id)
     cache.history = []
     cache.no_emo_tags = 0
     cache.fallback_emotion = None

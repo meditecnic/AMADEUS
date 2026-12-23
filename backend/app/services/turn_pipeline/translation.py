@@ -5,7 +5,7 @@ from typing import Any
 from app import models
 from app.domain.subtitle_glossary_rewrite import apply_subtitle_glossary_rewrites
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
-from app.services.turn_pipeline.session_state import SessionState
+from app.services.turn_pipeline.session_state import SessionState, TurnSendQueue
 
 
 def _supported_kwargs(callable_obj, values: dict) -> dict:
@@ -83,7 +83,7 @@ async def repair_turn_translation(
     worldline: str,
     turn_id: str,
     generation: int,
-    send_queue: asyncio.Queue,
+    send_queue: TurnSendQueue,
     translate: Callable[[str], Awaitable[str]],
     timeout: float = 15.0,
     deadline: float | None = None,

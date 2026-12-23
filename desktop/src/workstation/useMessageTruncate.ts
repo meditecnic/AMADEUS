@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type MutableRefObject } from 'react';
 import { apiFetch } from '../apiBase';
 import type { ConversationSummary } from '../components/HistorySidebar';
 import type { HistoryMessageRow, UseAmadeusWSReturn } from '../hooks/useAmadeusWS';
+import type { AttachmentRecord } from './composer/attachmentApi';
 import {
   formatTruncateError,
   resolveTruncateFromHistory,
@@ -45,7 +46,8 @@ export interface UseMessageTruncateParams {
   canSendChat?: UseAmadeusWSReturn['canSendChat'];
   sendChat: UseAmadeusWSReturn['sendChat'];
   scrollTranscriptToLatest: () => void;
-  preserveEditDraft: (editedText: string, noticeText?: string) => void;
+  preserveEditDraft: (editedText: string, noticeText?: string, attachments?: readonly AttachmentRecord[]) => void;
+  canRead: (attachments: readonly AttachmentRecord[]) => boolean;
   lockComposerHandoff: () => void;
 }
 
@@ -89,6 +91,7 @@ export function useMessageTruncate({
   sendChat,
   scrollTranscriptToLatest,
   preserveEditDraft,
+  canRead,
   lockComposerHandoff,
 }: UseMessageTruncateParams): MessageTruncateController {
   const [target, setTarget] = useState<TruncateTarget | null>(null);
@@ -114,7 +117,8 @@ export function useMessageTruncate({
     const currentTarget = target;
     const convId = activeConversationIdRef.current;
     if (!currentTarget || !convId || busy || relocating) return;
-    if (editedText && isUserMessageTooLong(editedText)) {
+    const edited = currentTarget.mode === 'edit' ? editedText ?? '' : null;
+    if (edited && isUserMessageTooLong(edited)) {
       setError(`消息太长了，请分几次发（上限 ${MAX_USER_MESSAGE_LENGTH} 字）。`);
       return;
     }
@@ -127,15 +131,15 @@ export function useMessageTruncate({
       || queuedTurnsCount > 0
     );
     if (activeReplyBusy) {
-      if (currentTarget.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
+      if (edited !== null) failedEditDraftRef.current = edited;
       setError(formatTruncateError('conversation_busy', queuedTurnsCount > 0));
       return;
     }
     const closeAndReloadStale = () => {
       failedEditDraftRef.current = null;
       setTarget(null);
-      if (currentTarget.mode === 'edit' && editedText) {
-        preserveEditDraft(editedText);
+      if (edited !== null) {
+        preserveEditDraft(edited);
         pushMessageNotice({ text: '对话内容刚刚有更新，改好的话已留在输入框里，请重新选择消息后再确认。', kind: 'info' });
       } else {
         pushMessageNotice({ text: '对话内容刚刚有更新，请重新选择消息后再确认。', kind: 'info' });
@@ -155,7 +159,7 @@ export function useMessageTruncate({
         || latestWorldlineRef.current !== wl
       ) return;
       if (!rows) {
-        if (currentTarget.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
+        if (edited !== null) failedEditDraftRef.current = edited;
         setError('回退对话时连接失败，请稍后再试。');
         return;
       }
@@ -168,13 +172,15 @@ export function useMessageTruncate({
         verified.deletedTurns !== currentTarget.deletedTurns
         || verified.fromMessageId !== currentTarget.fromMessageId
         || (verified.deletedAttachments ?? 0) !== (currentTarget.deletedAttachments ?? 0)
+        || String(verified.keptAttachments ?? []) !== String(currentTarget.keptAttachments ?? [])
       ) {
         if (hasInflightRefresh) hydrateMessageIds?.(rows, true);
-        if (currentTarget.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
+        if (edited !== null) failedEditDraftRef.current = edited;
         setTarget(verified);
         setError(formatTruncateError('conversation_changed'));
         return;
       }
+      const kept = verified.keptAttachments ?? [];
       stopAllPlayback();
       if (isPlaying) stopVoice();
 
@@ -186,6 +192,7 @@ export function useMessageTruncate({
           body: JSON.stringify({
             from_message_id: verified.fromMessageId,
             expected_last_message_id: verified.expectedLastMessageId,
+            ...(kept.length ? { keep_attachments: kept } : {}),
           }),
         },
       );
@@ -196,11 +203,14 @@ export function useMessageTruncate({
         if (code === 'conversation_changed') {
           closeAndReloadStale();
         } else {
-          if (currentTarget.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
+          if (edited !== null) failedEditDraftRef.current = edited;
           setError(formatTruncateError(code, queuedTurnsCount > 0));
         }
         return;
       }
+      const attachments: AttachmentRecord[] = kept.length
+        ? (await response.json().catch(() => null))?.attachments ?? []
+        : [];
       failedEditDraftRef.current = null;
       messageHistoryReadRef.current += 1;
       applyTruncate?.(verified.fromMessageId);
@@ -208,11 +218,16 @@ export function useMessageTruncate({
       setError(null);
       scheduleConversationRefresh();
 
-      if (currentTarget.mode === 'edit' && editedText) {
+      if (edited !== null) {
+        const allHere = attachments.length === kept.length;
         const restoreEditDraft = () => preserveEditDraft(
-          editedText,
-          '已回到这句之前，但消息未能发出，改好的话已留在输入框里。',
+          edited,
+          allHere
+            ? '已回到这句之前，但消息未能发出，改好的话已留在输入框里。'
+            : '已回到这句之前，但附件没有带过来。改好的话已留在输入框里，请重新添加附件再发。',
+          attachments,
         );
+        const attachmentIds = attachments.map((item) => item.id);
         const readyToSend = (
           !conversationBusy
           && conversationReconnectEpoch === null
@@ -220,12 +235,14 @@ export function useMessageTruncate({
           && sessionState !== 'unknown'
           && !providerGone
           && !relocating
-          && (!canSendChat || canSendChat(editedText))
+          && allHere
+          && canRead(attachments)
+          && (!canSendChat || canSendChat(edited, attachmentIds))
         );
         try {
-          if (readyToSend && sendChat(editedText, undefined, () => {
+          if (readyToSend && sendChat(edited, undefined, () => {
             if (activeConversationIdRef.current === convId) restoreEditDraft();
-          })) {
+          }, ...(attachments.length ? [{ attachmentIds, attachments }] : []))) {
             scrollTranscriptToLatest();
             lockComposerHandoff();
             return;
@@ -235,7 +252,7 @@ export function useMessageTruncate({
         restoreEditDraft();
       }
     } catch {
-      if (currentTarget.mode === 'edit' && editedText) failedEditDraftRef.current = editedText;
+      if (edited !== null) failedEditDraftRef.current = edited;
       setError('回退对话时连接失败，请稍后再试。');
     } finally {
       setBusy(false);

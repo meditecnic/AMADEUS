@@ -4,7 +4,6 @@ import { useState } from 'react';
 import { Workstation } from './Workstation';
 import { SHIFT_TIMING } from '../workstation/WorldlineShift';
 import { resetShiftStageForTests } from '../workstation/shiftStage';
-import { setStage2Source } from '../workstation/stage2/source';
 
 vi.mock('../hooks/useAudioPlayer', () => ({
   useAudioPlayer: () => ({ currentVolume: 0, isPlaying: false }),
@@ -267,7 +266,6 @@ describe('Workstation worldline shift WebSocket disconnect recovery', () => {
     localStorage.setItem('amadeus_pc_enable_tts', 'false');
     localStorage.setItem('amadeus_pc_history_collapsed', 'false');
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1920 });
-    setStage2Source(null);
 
     FakeWebSocket.instances = [];
     FakeWebSocket.holdWorldlineSwitch = false;
@@ -345,10 +343,9 @@ describe('Workstation worldline shift WebSocket disconnect recovery', () => {
         return json({
           provider_id: 'deepseek',
           model: 'deepseek-flash',
-          model_supports: { image_input: false, pdf_input: false, source: 'unknown' },
+          model_supports: { image_input: false, source: 'unknown' },
           capabilities: {
             vision: { state: 'unavailable', sends_to: [], reason: null },
-            ocr: { state: 'unavailable', sends_to: [], reason: null },
             web_search: { state: 'off', sends_to: [], reason: null },
             web_fetch: { state: 'off', sends_to: [], reason: null },
             voice_input: { state: 'off', sends_to: [], reason: null },
@@ -477,7 +474,7 @@ describe('Workstation worldline shift WebSocket disconnect recovery', () => {
     fireEvent.click(screen.getByRole('button', { name: /^世界线 STEINS;GATE/ }));
     await flush(50);
     fireEvent.click(screen.getByRole('button', { name: '跃迁至 β' }));
-    await flush(SHIFT_TIMING.cssHold + SHIFT_TIMING.cssExit + 200);
+    await flush(SHIFT_TIMING.cssHold + SHIFT_TIMING.exit + 200);
 
     expect(screen.queryByRole('status', { name: '世界线跃迁：β' })).toBeNull();
     expect(onWorldlineChanged).toHaveBeenCalledWith('beta');

@@ -209,7 +209,7 @@ async def test_worker_process_due_creates_fact_and_source_replay_is_idempotent(i
 
 
 @pytest.mark.asyncio
-async def test_transient_failure_exhaustion_is_retryable_while_malformed_is_permanent(isolated_store):
+async def test_exhausted_and_malformed_responses_allow_manual_retry(isolated_store):
     cid1, mid1 = await _seed_user_message("s-fail", "我喜欢猫")
     cid2, mid2 = await _seed_user_message("s-fail", "我喜欢狗")
     j_transient = await jobs.enqueue_memory_job(
@@ -258,7 +258,7 @@ async def test_transient_failure_exhaustion_is_retryable_while_malformed_is_perm
     )
     assert retried["state"] == "pending"
 
-    # Malformed (>8 observations) fails permanently with retryable=False and zero writes.
+    # Invalid output stops automatic retries before any write.
     async def too_many(**_kwargs):
         return {
             "observations": [
@@ -277,7 +277,7 @@ async def test_transient_failure_exhaustion_is_retryable_while_malformed_is_perm
 
     bad = await jobs.process_memory_job(job_id=j_malformed["job_id"], memory_completion=too_many)
     assert bad["state"] == "failed"
-    assert bad["retryable"] is False
+    assert bad["retryable"] is True
     # Wrong-scope retry must be rejected.
     with pytest.raises(PermissionError):
         await jobs.retry_memory_job(

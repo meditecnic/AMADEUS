@@ -122,7 +122,7 @@ def outbound(monkeypatch):
         captured.append((request.url, payload))
         reply = MESSAGES[0]["content"]
         if request.url.path.endswith(":streamGenerateContent"):
-            event = {"candidates": [{"content": {"parts": [{"text": reply}]}}]}
+            event = {"candidates": [{"content": {"parts": [{"text": reply}]}, "finishReason": "STOP"}]}
         elif request.url.path.endswith("/responses"):
             event = {"type": "response.output_text.delta", "delta": reply}
         else:
@@ -260,7 +260,7 @@ async def test_japanese_renderer_stream_prefers_low_tier(monkeypatch):
         is_renderer = any(JAPANESE_RENDERER_SYSTEM_PROMPT in text for text in system_texts)
         reply = MESSAGES[0]["content"] if is_renderer else "[EMO:neutral] This result checks out."
         if request.url.path.endswith(":streamGenerateContent"):
-            event = {"candidates": [{"content": {"parts": [{"text": reply}]}}]}
+            event = {"candidates": [{"content": {"parts": [{"text": reply}]}, "finishReason": "STOP"}]}
         elif request.url.path.endswith("/responses"):
             event = {"type": "response.output_text.delta", "delta": reply}
         else:

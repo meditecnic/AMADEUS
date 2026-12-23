@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiFetch, wsProtocols, wsUrl } from '../../apiBase';
-import type { VoiceClientMessage, Worldline } from '../../protocol.generated';
+import type { VoiceClientMessage, VoiceError, VoiceServerMessage, Worldline } from '../../protocol.generated';
 // A file of its own: the app's CSP lets scripts, worklets included, come only from the app itself.
 import tapModule from './pcm-tap.worklet.js?url&no-inline';
 
@@ -83,7 +83,7 @@ export class VoiceSettingsError extends Error {
   }
 }
 
-function failureOf(frame: { code?: unknown; message?: unknown }): VoiceFailure {
+function failureOf(frame: VoiceError): VoiceFailure {
   const code = typeof frame.code === 'string' ? frame.code : null;
   if (code === 'stt_unavailable' && typeof frame.message === 'string') return { code, message: frame.message };
   return { code, message: (code && FAILURES[code]) || '这句没听清，语音识别出错了。' };
@@ -152,21 +152,40 @@ export const socketTranscriber: Transcriber = {
     socket.onopen = () => sendFrame({ type: 'auth' });
     socket.onmessage = (event) => {
       if (typeof event.data !== 'string') return;
-      let frame: Record<string, unknown>;
-      try { frame = JSON.parse(event.data); } catch { return; }
-      if (frame.type === 'voice.ready') {
-        ready = true;
-        sendFrame({ type: 'voice.start', sample_rate: SAMPLE_RATE, channels: 1 });
-        held.splice(0).forEach(send);
-        if (wantsEnd) commit();
-      } else if (frame.type === 'stt.final' && typeof frame.content === 'string' && frame.content.trim()) {
-        on.text({ text: frame.content, previewId: typeof frame.preview_id === 'string' ? frame.preview_id : null });
-      } else if (frame.type === 'voice.error') {
-        fail(failureOf(frame));
-      } else if (frame.type === 'pong' && ending) {
-        const done = ending;
-        close();
-        done.resolve();
+      let frame: VoiceServerMessage;
+      try {
+        const parsed: unknown = JSON.parse(event.data);
+        if (!parsed || typeof parsed !== 'object') return;
+        frame = parsed as VoiceServerMessage;
+      } catch {
+        return;
+      }
+      switch (frame.type) {
+        case 'voice.ready':
+          ready = true;
+          sendFrame({ type: 'voice.start', sample_rate: SAMPLE_RATE, channels: 1 });
+          held.splice(0).forEach(send);
+          if (wantsEnd) commit();
+          break;
+        case 'stt.final':
+          if (typeof frame.content === 'string' && frame.content.trim()) {
+            on.text({ text: frame.content, previewId: typeof frame.preview_id === 'string' ? frame.preview_id : null });
+          }
+          break;
+        case 'voice.error':
+          fail(failureOf(frame));
+          break;
+        case 'pong':
+          if (ending) {
+            const done = ending;
+            close();
+            done.resolve();
+          }
+          break;
+        case 'stt.status':
+        case 'voice.discarded':
+        case 'voice.cancelled':
+          break;
       }
     };
     socket.onclose = (event) => {
@@ -235,6 +254,7 @@ export async function openEar(): Promise<Ear | null> {
     source.connect(analyser);
     if (!audio.audioWorklet) throw new Error('no audio worklet');
     await audio.audioWorklet.addModule(tapModule);
+    if (audio.state === 'suspended') await audio.resume();
     const [mic, graph] = [stream, audio];
     let stopTap = () => undefined as void;
     return {

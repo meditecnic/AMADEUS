@@ -22,11 +22,7 @@ from app.services.turn_pipeline.session_state import SessionState
 
 REPLY = "今日はいい天気ですね。"
 TRANSLATION = "今天天气很好。"
-ABORTED_TURN_NOTICE = "この質問は途中で止まった"
-TIMEOUT_ERROR = {
-    "type": "error", "code": "upstream_timeout", "recoverable": True,
-    "message": "上游模型太久没有响应，这一轮已停止。可以稍后再试，或在设置里换一个模型。",
-}
+TIMED_OUT = ("turn.history_saved", {"reason": "timeout"})
 
 
 async def fast_reply(**kwargs):
@@ -58,8 +54,12 @@ def receive_turn(ws):
     while True:
         frame = ws.receive_json()
         frames.append(frame)
-        if frame["type"] in {"error", "turn.completed"}:
+        if frame["type"] in {"error", "turn.completed", "turn.history_saved"}:
             return frames
+
+
+def how_it_ended(frames):
+    return frames[-1]["type"], frames[-1].get("ending")
 
 
 def _turn_clock(monkeypatch):
@@ -144,16 +144,14 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                 closed.append(True)
 
         with monkeypatch.context() as mp:
-            patch_pipeline(mp, "TURN_TIMEOUT_SECONDS", 0.06)
+            patch_pipeline(mp, "TURN_TIMEOUT_SECONDS", 0.5)
             mp.setattr(type(deepseek_service), "get_chat_stream", staticmethod(hanging_stream))
             session_id = str(uuid4())
             with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
                 authenticate(ws)
                 ws.send_json({"type": "chat.send", "content": "おはよう"})
                 frames = receive_turn(ws)
-                assert frames[-1] == TIMEOUT_ERROR
-                assert frames[-2]["type"] == "turn.history_saved"
-                assert not any(frame["type"] == "turn.completed" for frame in frames)
+                assert how_it_ended(frames) == TIMED_OUT
                 ready = [frame for frame in frames if frame["type"] == "segment.ready"]
                 assert bool(ready) == partial
                 if partial:
@@ -175,20 +173,23 @@ def test_deadline_cancels_stream_preserves_text_and_allows_next_chat(
                     params={"session_id": session_id},
                 )
                 assert history.status_code == 200
-                assert ABORTED_TURN_NOTICE in str(history.json())
+                reply = history.json()[1]
+                assert reply["ending"] == {"reason": "timeout"}
+                assert reply["content"] == (f"[EMO:neutral] {''.join(f['ja'] for f in ready)}" if partial else "")
 
 
 @pytest.mark.timeout(10)
-def test_provider_stall_is_not_retried_by_guard_or_renderer(
+def test_a_provider_stall_ends_the_turn_but_a_stalled_rewrite_shows_the_draft(
     app_client, fake_providers, monkeypatch,
 ):
+    draft = "This is an English draft that needs translation."
     for renderer in (False, True):
         calls = []
 
         async def stalled(**kwargs):
             calls.append(kwargs)
             if renderer and not kwargs.get("isolated"):
-                yield {"content": "This is an English draft that needs translation.", "tool_calls": None}
+                yield {"content": draft, "tool_calls": None}
                 return
             raise ProviderStallError("no data")
 
@@ -197,7 +198,12 @@ def test_provider_stall_is_not_retried_by_guard_or_renderer(
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
                 ws.send_json({"type": "chat.send", "content": "おはよう"})
-                assert receive_turn(ws)[-1] == TIMEOUT_ERROR
+                frames = receive_turn(ws)
+        if renderer:
+            assert frames[-1]["type"] == "turn.completed"
+            assert "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready") == draft
+        else:
+            assert how_it_ended(frames) == TIMED_OUT
         assert len(calls) == (2 if renderer else 1)
         if renderer:
             assert calls[-1]["isolated"] is True
@@ -241,14 +247,14 @@ def test_deadline_cancels_unpublished_pipeline_work(app_client, fake_providers, 
         finally:
             cancelled.append(text)
 
-    patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.06)
+    patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.5)
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(two_sentences))
     monkeypatch.setattr(type(deepseek_service), "translate_to_zh", staticmethod(translate))
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
         authenticate(ws)
         ws.send_json({"type": "chat.send", "content": "おはよう"})
         frames = receive_turn(ws)
-        assert frames[-1] == TIMEOUT_ERROR
+        assert how_it_ended(frames) == TIMED_OUT
         assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [REPLY]
         assert cancelled == ["後から翻訳する文章です。"]
         # Read through a subsequent server response to expose any late old segments.
@@ -289,7 +295,7 @@ def test_deadline_includes_web_tools_and_renderer(app_client, fake_providers, mo
             with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
                 authenticate(ws)
                 ws.send_json({"type": "chat.send", "content": "この実験の考え方を説明して。"})
-                assert receive_turn(ws)[-1] == TIMEOUT_ERROR
+                assert how_it_ended(receive_turn(ws)) == TIMED_OUT
         assert cancelled == [phase]
 
 
@@ -300,16 +306,15 @@ def test_guard_retries_share_one_deadline(app_client, fake_providers, monkeypatc
     async def rejected_stream(**kwargs):
         calls.append(kwargs)
         await advance(0.12)
-        yield {"content": "system prompt internal instructions", "tool_calls": None}
+        yield {"content": "【安全と出力】", "tool_calls": None}
 
     patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.2)
-    patch_pipeline(monkeypatch, "contains_leak", lambda text: bool(text))
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(rejected_stream))
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws, monkeypatch.context() as clock:
         authenticate(ws)
         advance = app_client.portal.call(_turn_clock, clock)
         ws.send_json({"type": "chat.send", "content": "おはよう"})
-        assert receive_turn(ws)[-1] == TIMEOUT_ERROR
+        assert how_it_ended(receive_turn(ws)) == TIMED_OUT
     assert len(calls) == 2
 
 
@@ -325,7 +330,7 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
 
     async def observe_save(session_id, role, content, *args, **kwargs):
         result = await original_save(session_id, role, content, *args, **kwargs)
-        if role == "assistant" and ABORTED_TURN_NOTICE in content:
+        if role == "assistant" and kwargs.get("ending"):
             abort_saved.set()
         return result
 
@@ -363,7 +368,7 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
         params={"session_id": session_id},
     )
     assert history.status_code == 200
-    assert ABORTED_TURN_NOTICE in str(history.json())
+    assert history.json()[-1]["ending"] == {"reason": "interrupted"}
     assert session.turn_queue.active() is None
 
 
@@ -373,7 +378,7 @@ def test_deadline_stops_before_saving_completed_reply(app_client, fake_providers
     saved_replies = []
 
     async def slow_save(session_id, role, content, **kwargs):
-        if role == "assistant" and ABORTED_TURN_NOTICE not in content:
+        if role == "assistant" and not kwargs.get("ending"):
             # Advance beyond the entire turn budget, after pipeline.finish().
             await advance(0.4)
             saved_replies.append(content)
@@ -399,4 +404,4 @@ def test_deadline_stops_before_saving_completed_reply(app_client, fake_providers
         assert history.status_code == 200
         assert saved_replies == [f"[EMO:neutral] {REPLY}"]
         assert REPLY in str(history.json())
-        assert ABORTED_TURN_NOTICE not in str(history.json())
+        assert "ending" not in history.json()[-1]

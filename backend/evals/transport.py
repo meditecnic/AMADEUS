@@ -19,6 +19,16 @@ ENDPOINT = f"https://{HOST}/chat/completions"
 MODEL = "deepseek-flash"
 
 
+_HOOK_INSTALLED = False
+_ACTIVE_GUARD = None
+
+
+def _dispatch_audit(event, args):
+    guard = _ACTIVE_GUARD
+    if guard is not None:
+        guard.audit(event, args)
+
+
 class NetworkGuard:
     """Install once in the CLI, after its asyncio loop is initialized."""
 
@@ -26,9 +36,12 @@ class NetworkGuard:
         self.host = host
         self.blocked = []
         self._addresses = ContextVar("484_model_addresses", default=None)
+        self._original_getaddrinfo = None
 
     def install(self):
+        global _ACTIVE_GUARD, _HOOK_INSTALLED
         original = socket.getaddrinfo
+        self._original_getaddrinfo = original
 
         def resolve(*args, **kwargs):
             result = original(*args, **kwargs)
@@ -37,8 +50,19 @@ class NetworkGuard:
                 addresses.update(row[4][0] for row in result)
             return result
 
-        sys.addaudithook(self.audit)
+        if not _HOOK_INSTALLED:
+            sys.addaudithook(_dispatch_audit)
+            _HOOK_INSTALLED = True
+        _ACTIVE_GUARD = self
         socket.getaddrinfo = resolve
+
+    def uninstall(self):
+        global _ACTIVE_GUARD
+        if _ACTIVE_GUARD is self:
+            _ACTIVE_GUARD = None
+        if self._original_getaddrinfo is not None:
+            socket.getaddrinfo = self._original_getaddrinfo
+            self._original_getaddrinfo = None
 
     def audit(self, event, args):
         if event not in {
@@ -112,6 +136,14 @@ class DeepSeek:
         )
 
     def _complete(self, messages, limit, visible, thinking, json_output, temperature, tools, tool_choice):
+        if tools is None and thinking != "disabled" and any(message.get("tool_calls") for message in messages):
+            # The app still names its tools after a search. DeepSeek refuses such a history without the reasoning field.
+            from app.agent_tools import DRAW_SHEET_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
+            from app.services.provider_wire import shape_chat_tools, with_reasoning_content
+
+            messages = with_reasoning_content(messages)
+            tools = shape_chat_tools([WEB_SEARCH_TOOL, WEB_FETCH_TOOL, DRAW_SHEET_TOOL], "deepseek")
+            tool_choice = "none"
         if temperature is None:
             temperature = 0.1 if json_output else 0.75
         payload = thinking_payload({
@@ -142,6 +174,8 @@ class DeepSeek:
                                    headers={"Authorization": "Bearer " + self._key}) as response:
                     response.raise_for_status()
                     text, ttft, usage, finish, tool_calls, reasoning = read_chat_stream(response.iter_lines(), visible, started)
+        except httpx.HTTPStatusError as exc:
+            raise StopRun(f"transport: 服务拒绝了请求（HTTP {exc.response.status_code}），保守预留费用后停止") from None
         except (httpx.HTTPError, ValueError, TypeError, PermissionError, AttributeError, KeyError):
             raise StopRun("transport: 请求未完成，保守预留费用后停止") from None
         tier = "peak" if peak or is_peak(utc_now()) else "off_peak"

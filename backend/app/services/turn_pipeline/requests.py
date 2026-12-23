@@ -2,21 +2,27 @@ import asyncio
 import time
 
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
-from app.services import sheets
+from app.services import attachments, sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.provider_adapters import ProviderRequestError
+from app.services.reply_ending import ReplyEnding, ending_of
 from app.services.turn_pipeline.attachments_context import (
     VISION_DEGRADED_NOTICE,
     build_attachment_history,
 )
+from app.services.turn_pipeline.model_request import PROVIDER_FAILURES, reply_broke_off
 from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
 CLOSING_RETRIES = 2
 # Seconds between two looks at a sheet that is still being written.
 DRAWING_INTERVAL = 0.1
-# What endpoints answer when a model or its host does not take tools.
+# What endpoints answer when a model or its host does not take tools, and when a request is too long.
 _TOOLS_REFUSED = {400, 404, 422}
+# What they answer when it is the request itself they will not take; the same pictures would be turned down again.
+_REQUEST_REFUSED = {400, 413, 415, 422, 500}
+_TOO_LONG = {400, 413, 422}
+HISTORY_TRIMMED_NOTICE = "这段对话太长，最早的部分这次没带上。"
 
 
 def _words(content) -> str:
@@ -41,7 +47,8 @@ class TurnRequests:
         self.next_look = 0.0
         self.first_number: int | None = None
         self.tools = None
-        self.turn_record = None
+        self.ending: ReplyEnding | None = None
+        self.turn_record: orchestrator.TurnExecutionRecord
         self.outbound = TurnOutbound(execute_tool_call, person=[
             str(row.get("content") or "") for row in turn.active_history if row.get("role") == "user"
         ])
@@ -62,15 +69,14 @@ class TurnRequests:
             provider_id=self.provider.provider_id,
             model_id=self.provider.model_id,
             base_url=getattr(self.provider.adapter, "base_url", None),
-            fallback_deepseek_key=self.turn.turn_api_key if self.provider.provider_id == "deepseek" else None,
             current_user_message_id=int(message_id) if isinstance(message_id, int) and message_id > 0 else None,
             current_attachment_ids=self.turn.attachment_ids,
-            on_ocr_start=lambda: self.send_status(**orchestrator.tool_status_payload("ocr")),
         )
         if prepared_attachments.vision_degraded:
             await self.send_status(notice=VISION_DEGRADED_NOTICE, reason="vision_degraded")
         self.model_history = prepared_attachments.history
-        self.turn.current_image_ids = prepared_attachments.current_image_ids
+        self.turn.offered_image_ids = prepared_attachments.offered_image_ids
+        await self.note_offered(self.provider.provider_id)
         self.turn_record = orchestrator.TurnExecutionRecord(
             snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
             injected_fact_ids=self.turn.session.turn_injected_fact_ids,
@@ -83,13 +89,37 @@ class TurnRequests:
             recall=compiled is not None and not compiled.resident_complete,
         )
 
+    async def note_offered(self, provider_id: str | None) -> None:
+        if self.turn.offered_image_ids:
+            await attachments.offer(
+                self.turn.turn_worldline, self.turn.conversation_id, self.turn.offered_image_ids, provider_id,
+            )
+
     async def generate(self):
+        try:
+            return await self.answer()
+        except ProviderRequestError as exc:
+            if exc.status_code in _REQUEST_REFUSED:
+                await self.note_offered(None)
+            raise
+
+    async def answer(self):
         said, emotion, tagged = "", self.turn.session.last_assistant_emotion, False
         rounds = closing_rounds = 0
+        broke_off: list[ReplyEnding] = []
+        reply_broke_off.set(broke_off)
         while True:
             closing = rounds >= MAX_TOOL_ROUNDS or self.outbound.spent
             closing_rounds += closing
-            text, emotion, calls, found, message = await self.ask(emotion, closing)
+            try:
+                text, emotion, calls, found, message = await self.ask(emotion, closing)
+            except PROVIDER_FAILURES as exc:
+                last = self.turn.delivery.last_said()
+                if last is None:
+                    raise
+                # What she already said stands, and the reply ends there.
+                self.ending = ending_of(exc)
+                return said or last.text, last.emotion, tagged
             said, tagged = said + text, tagged or found
             if not calls or closing_rounds > CLOSING_RETRIES:
                 break
@@ -100,18 +130,50 @@ class TurnRequests:
             self.called.extend(await self.run_calls(message["tool_calls"]))
             rounds += 1
             await self.send_status()
+        if broke_off:
+            self.ending = broke_off[-1]
+        elif not (text.strip() or self.turn.drawn):
+            self.ending = ReplyEnding("empty")
         return said, emotion, tagged
 
     async def ask(self, emotion, closing):
         try:
-            return await self.stream(emotion, closing)
+            reply = await self.stream(emotion, closing)
         except ProviderRequestError as exc:
-            if self.tools is None or self.called or exc.status_code not in _TOOLS_REFUSED:
-                raise
-            self.tools = None
-            reply = await self.stream(emotion, False)
-            orchestrator.remember_without_tools(self.provider)
+            refusal = exc
+        else:
+            if self.tools is not None:
+                orchestrator.tools_taken(self.provider, True)
             return reply
+        long = refusal.status_code in _TOO_LONG and orchestrator.may_be_too_long(
+            self.provider, self.turn_record.request_tokens,
+        )
+        offered = self.tools is not None and not self.called and refusal.status_code in _TOOLS_REFUSED
+        # A refusal does not say which of the two it was, so only what then gets an answer is remembered.
+        tools = self.tools
+        for shorter, toolless in ((True, False), (False, True), (True, True)):
+            if (shorter and not long) or (toolless and not offered):
+                continue
+            self.tools = None if toolless else tools
+            self.turn_record.dropped_history_messages = 0
+            if long:
+                orchestrator.set_small_window(self.provider, shorter)
+            answered = False
+            try:
+                reply = await self.stream(emotion, closing)
+                answered = True
+            except ProviderRequestError as exc:
+                if exc.status_code not in _TOOLS_REFUSED | _TOO_LONG:
+                    raise
+                refusal = exc
+                continue
+            finally:
+                if long and not answered:
+                    orchestrator.set_small_window(self.provider, False)
+            if toolless:
+                orchestrator.tools_taken(self.provider, False)
+            return reply
+        raise refusal
 
     async def stream(self, emotion, closing):
         message = {}
@@ -131,7 +193,15 @@ class TurnRequests:
         )
         if not calls:
             await self.show_sheets([])
+        await self.tell_trimming()
         return text, emotion, calls, found, message
+
+    async def tell_trimming(self) -> None:
+        """Say once per conversation that the model no longer gets all of it."""
+        told = self.turn.session.trimming_told
+        if self.turn_record.dropped_history_messages and self.turn.conversation_id not in told:
+            told.add(self.turn.conversation_id)
+            await self.send_status(notice=HISTORY_TRIMMED_NOTICE, reason="history_trimmed")
 
     async def run_calls(self, calls):
         """Answer every call, in order; lookups asked for together run together."""

@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Composer, type ComposerPreview } from './Composer';
@@ -27,108 +26,34 @@ function makeTray(items: TrayItem[]): Tray {
 }
 
 describe('Composer capability gate', () => {
-  it('blocks OCR document send and explains why when no DeepSeek key is set', () => {
-    const onOpenConnections = vi.fn();
-    const tray = makeTray([{
-      id: 'att-pdf',
-      kind: 'file',
-      name: 'spec.pdf',
-      mime: 'application/pdf',
-      size: 2048,
-      ext: 'PDF',
-      phase: 'ready',
-    }]);
-    const preview: ComposerPreview = {
-      tray,
-      abilities: { vision: false, web: 'unsupported' },
-      modelName: 'DeepSeek V4 Pro',
-      visionModel: null,
-      ocr: {
-        usable: false,
-        via: false,
-        reasonText: '还没填 DeepSeek 的密钥',
-        sendsTo: [],
-        providerName: 'DeepSeek',
-        confirmed: false,
-        onConfirmChange: vi.fn(),
-      },
-      onOpenConnections,
-      onSwitchModel: vi.fn(),
-      onRestorePaste: vi.fn(),
-    };
-
-    render(
+  it('says a scanned document needs a model that sees images and offers one, while a readable one passes', () => {
+    const onSwitchModel = vi.fn();
+    const pdf = { kind: 'file', mime: 'application/pdf', size: 2048, ext: 'PDF', phase: 'ready', pages: 3 } as const;
+    const composer = (items: TrayItem[]) => (
       <Composer
         worldline="steins_gate"
         onSubmit={(e) => e.preventDefault()}
         field={<textarea aria-label="输入消息" />}
-        sendKey={<button type="submit" disabled>发送</button>}
+        sendKey={<button type="submit">发送</button>}
         model={() => <span />}
-        preview={preview}
-      />,
+        preview={{
+          tray: makeTray(items),
+          seesImages: false,
+          modelName: 'DeepSeek V4 Pro',
+          visionModel: { id: 'deepseek-flash', name: 'DeepSeek Flash' },
+          onSwitchModel,
+          onRestorePaste: vi.fn(),
+        }}
+      />
     );
 
-    const status = screen.getByRole('status');
-    expect(status.textContent).toContain('当前无法读取文档');
-    expect(status.textContent).toContain('还没填 DeepSeek 的密钥');
-    fireEvent.click(screen.getByRole('button', { name: '打开连接设置' }));
-    expect(onOpenConnections).toHaveBeenCalledTimes(1);
-  });
+    const { rerender } = render(composer([{ ...pdf, id: 'readable', name: '报告.pdf', chars: 5200 }]));
+    expect(screen.queryByText(/这条发不出去/)).toBeNull();
 
-  it('discloses both destinations and requires explicit confirmation for cross-vendor OCR', () => {
-    const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
-    const tray = makeTray([{
-      id: 'att-pptx',
-      kind: 'file',
-      name: 'slides.pptx',
-      mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-      size: 4096,
-      ext: 'PPTX',
-      phase: 'ready',
-    }]);
-
-    function Harness() {
-      const [confirmed, setConfirmed] = useState(false);
-      const preview: ComposerPreview = {
-        tray,
-        abilities: { vision: true, web: 'unsupported' },
-        modelName: 'Muse Glimmer 30B',
-        visionModel: null,
-        ocr: {
-          usable: true,
-          via: true,
-          reasonText: '经 DeepSeek 处理',
-          sendsTo: ['DeepSeek'],
-          providerName: 'OpenRouter 兼容端点',
-          confirmed,
-          onConfirmChange: setConfirmed,
-        },
-        onSwitchModel: vi.fn(),
-        onRestorePaste: vi.fn(),
-      };
-      return (
-        <Composer
-          worldline="steins_gate"
-          onSubmit={onSubmit}
-          field={<textarea aria-label="输入消息" />}
-          sendKey={<button type="submit" disabled={!confirmed}>发送</button>}
-          model={() => <span />}
-          preview={preview}
-        />
-      );
-    }
-
-    render(<Harness />);
-
-    const note = screen.getByRole('status');
-    expect(note.textContent).toContain('DeepSeek');
-    expect(note.textContent).toContain('OpenRouter 兼容端点');
-    const sendButton = screen.getByRole('button', { name: '发送' }) as HTMLButtonElement;
-    expect(sendButton.disabled).toBe(true);
-
-    const checkbox = screen.getByRole('checkbox', { name: '已知晓并同意发送' });
-    fireEvent.click(checkbox);
-    expect(sendButton.disabled).toBe(false);
+    rerender(composer([{ ...pdf, id: 'scan', name: '旧合同.pdf', chars: 0 }]));
+    expect(screen.getByRole('status').textContent).toContain('扫描件要靠看图来读');
+    fireEvent.click(screen.getByRole('button', { name: '换成 DeepSeek Flash' }));
+    expect(onSwitchModel).toHaveBeenCalledWith('deepseek-flash');
   });
 
   it('explains why images are blocked when the model reads text only and offers connection settings', () => {
@@ -143,7 +68,7 @@ describe('Composer capability gate', () => {
     }]);
     const preview: ComposerPreview = {
       tray,
-      abilities: { vision: false, web: 'unsupported' },
+      seesImages: false,
       modelName: 'DeepSeek V4 Pro',
       visionModel: null,
       visionHint: {

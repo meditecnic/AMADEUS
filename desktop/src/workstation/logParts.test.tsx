@@ -13,12 +13,12 @@ describe('ErrorText', () => {
 
   it('says a technical failure in words and keeps the original in the hover tip', async () => {
     vi.useFakeTimers();
-    const { container } = render(<p><ErrorText content="SYSTEM ERROR: Server error: deepseek request failed with status 502" /></p>);
-    expect(container.textContent).toBe('出错：服务商那边暂时出错了，这一轮没有回复。请再发一次；一直这样的话，换一个模型试试。');
-    expect(container.textContent).not.toMatch(/SYSTEM ERROR|502|Server error/);
+    const { container } = render(<p><ErrorText content="SYSTEM ERROR: Server error" /></p>);
+    expect(container.textContent).toMatch(/^出错：这一轮没有完成/);
+    expect(container.textContent).not.toMatch(/SYSTEM ERROR|Server error/);
     fireEvent.pointerMove(container.querySelector('.ws2-err-text')!, { pointerType: 'mouse' });
     await act(async () => { vi.advanceTimersByTime(1000); });
-    expect(screen.getByRole('tooltip')).toHaveTextContent('Server error: deepseek request failed with status 502');
+    expect(screen.getByRole('tooltip')).toHaveTextContent('Server error');
   });
 
   it('leaves other failure lines as they are', () => {

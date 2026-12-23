@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from test_attachments_vision_ocr import (
+from test_attachments_vision import (
     ORIGIN,
     VISION_MODEL,
     _create_conv,
@@ -102,7 +102,7 @@ def test_a_restore_brings_the_pictures_and_files_back(tmp_path, monkeypatch, dis
 
 def test_she_can_go_on_looking_at_a_picture_after_a_restore(isolated_provider_credentials, tmp_path, monkeypatch):
     owner, requests = "backup-vision", []
-    _install_fake_providers(monkeypatch, chat_requests=requests, ocr_requests=[])
+    _install_fake_providers(monkeypatch, chat_requests=requests)
 
     def say(client, content, **extra):
         with client.websocket_connect(f"/ws/chat?session_id={owner}", headers=ORIGIN) as ws:

@@ -1,4 +1,4 @@
-"""Ephemeral, scoped memory notifications; delivery is never replayed.
+"""Scoped memory notifications. Failed jobs also appear on their source history rows.
 
 memory.recorded carries conversation_id, turn_id, source_message_id and changes
 ({kind: fact|experience, id, change: create|refine|supersede, label, created_at}),
@@ -19,7 +19,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 
 from app.db import get_db
-from app.services.memory_v11.projection import _is_expired
+from app.services.memory_v11.visible import _is_expired
 
 logger = logging.getLogger(__name__)
 _subscribers: dict[tuple[str, str], set[Callable]] = {}
@@ -83,12 +83,40 @@ def publish_recorded(job: dict, applied: dict) -> None:
     if (job["state"] != "completed" or applied.get("replay") or not changes
             or not _subscribers.get(scope[:2])):
         return
-    task = asyncio.create_task(_deliver_recorded(scope, job, changes))
+    task = asyncio.create_task(_deliver(scope, job, changes))
     _pending.add(task)
     task.add_done_callback(_pending.discard)
 
 
-async def _deliver_recorded(scope, job, changes):
+def failure_info(job):
+    return {"job_id": job["job_id"], "identity_mode": job["identity_mode"], "retryable": bool(job["retryable"])}
+
+
+async def failed_by_message(session_id: str, worldline: str, identity_mode: str, conversation_id: str) -> dict:
+    from app.services.memory_v11.contracts import PIPELINE_VERSION
+
+    db = await get_db(worldline, "memory")
+    try:
+        rows = await (await db.execute(
+            """SELECT job_id, identity_mode, source_message_id, retryable FROM memory_ingest_jobs j
+               WHERE session_id=? AND identity_mode=? AND conversation_id=? AND pipeline_version=? AND state='failed'
+                 AND NOT EXISTS (SELECT 1 FROM memory_deleted_sources d
+                     WHERE d.session_id=j.session_id AND d.identity_mode=j.identity_mode
+                       AND d.conversation_id=j.conversation_id AND d.source_message_id=j.source_message_id)""",
+            (session_id, identity_mode, conversation_id, PIPELINE_VERSION),
+        )).fetchall()
+        return {row["source_message_id"]: failure_info(row) for row in rows}
+    finally:
+        await db.close()
+
+
+async def publish_failure(job: dict) -> None:
+    scope = (job["session_id"], job["worldline"], job["identity_mode"])
+    if _subscribers.get(scope[:2]):
+        await _deliver(scope, job, None)
+
+
+async def _deliver(scope, job, changes):
     try:
         from app.services.conversation_erasure import sources_erased
         from app.services.memory_v11.deleted_sources import source_is_deleted
@@ -104,10 +132,10 @@ async def _deliver_recorded(scope, job, changes):
                 conversation_id=job["conversation_id"], source_message_id=job["source_message_id"],
             ):
                 return
-            items = await describe_items(db, scope, changes)
+            items = await describe_items(db, scope, changes) if changes is not None else None
         finally:
             await db.close()
-        if not items:
+        if items == []:
             return
         history = await get_db(scope[1], "history")
         try:
@@ -121,9 +149,12 @@ async def _deliver_recorded(scope, job, changes):
             await history.close()
         if source is None or not source["turn_id"]:
             return
-        payload = {"type": "memory.recorded", "conversation_id": job["conversation_id"],
-                   "turn_id": source["turn_id"], "source_message_id": job["source_message_id"],
-                   "changes": items}
+        payload = {"conversation_id": job["conversation_id"], "turn_id": source["turn_id"],
+                   "source_message_id": job["source_message_id"]}
+        if items is None:
+            payload.update(type="memory.failed", failure=failure_info(job))
+        else:
+            payload.update(type="memory.recorded", changes=items)
         for deliver in tuple(_subscribers.get(scope[:2], ())):
             try:
                 deliver(scope[2], payload)

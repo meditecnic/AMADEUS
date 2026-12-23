@@ -325,9 +325,10 @@ def turn_frames(frames: list[dict], turn_id: str) -> list[str]:
 @pytest.fixture
 def env(app_client, monkeypatch):
     from app.routers import chat_ws, voice_ws
-    from app.services import tts_queue
+    from app.services import conversation_erasure, foreground, tts_queue
     from app.services.conversations import conversation_service
     from app.services.memory_v11 import jobs
+    from app.services.turn_pipeline import lifecycle
 
     provider = Provider()
     tts = AsyncMock(return_value=wav())
@@ -336,6 +337,12 @@ def env(app_client, monkeypatch):
     monkeypatch.setattr(type(tts_queue.tts_manager), "synthesize_async", tts)
     monkeypatch.setattr(type(conversation_service), "schedule_auto_title", lambda *_a, **_k: None)
     monkeypatch.setattr(jobs, "enqueue_memory_job", AsyncMock())
+    monkeypatch.setattr(conversation_erasure, "_HISTORY_RETRY_DELAYS", (0.01, 0.02, 0.03))
+    monkeypatch.setattr(conversation_erasure, "_SETTLE_DELAYS", (0.01, 0.02, 0.04, 0.08, 0.16, 0.32))
+    monkeypatch.setattr(conversation_erasure, "_SETTLE_MAX_DELAY", 0.32)
+    monkeypatch.setattr(lifecycle, "_SETTLE_RETRY_DELAYS", (0.0, 0.01, 0.02, 0.03, 0.05))
+    monkeypatch.setattr(foreground, "_REALIGN_DELAYS", (0.01, 0.02, 0.04, 0.08, 0.16, 0.32))
+    monkeypatch.setattr(foreground, "_REALIGN_MAX_DELAY", 0.32)
     transcript = {"text": "音声の質問"}
 
     async def transcribe(_self, pcm, sample_rate, channels):

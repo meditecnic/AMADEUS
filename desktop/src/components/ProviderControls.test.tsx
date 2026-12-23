@@ -90,6 +90,18 @@ const providers: ProviderMetadata[] = [
 afterEach(cleanup);
 
 describe('ProviderControls', () => {
+  it('keeps a missing connection id out of the model menu', () => {
+    render(<ProviderControls
+      providers={providers} activeProviderId="custom:missing" activeModelId={flashModel.id} models={[flashModel]}
+      disabled={false} loadingModels={false} thinkingValue={null} onProviderChange={vi.fn()} onModelChange={vi.fn()}
+      onThinkingChange={vi.fn()} onRefreshModels={vi.fn()} onConfigureCredential={vi.fn()}
+    />);
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('custom:missing');
+    expect(screen.queryByRole('button', { name: 'custom:missing' })).toBeNull();
+  });
+
   it('renders MiniMax M3 as a switch and M4 as a five-level menu', () => {
     const base = flashModel.thinking_control!;
     const m3: ModelCatalogEntry = {
@@ -681,6 +693,36 @@ describe('ProviderControls', () => {
     const named = screen.getByRole('option', { name: 'DeepSeek V4 Flash' });
     expect(named).toHaveAttribute('aria-description', 'deepseek-v4-flash');
     expect(screen.getByRole('option', { name: 'deepseek-v4-pro' })).not.toHaveAttribute('aria-description');
+  });
+
+  it('reads out what each model can do, and looking things up only once a search service is set up', () => {
+    const deck = (searchReady: boolean) => (
+      <ProviderControls
+        providers={providers}
+        activeProviderId="deepseek"
+        activeModelId="deepseek-v4-flash"
+        models={[
+          { ...flashModel, takes_images: true, takes_tools: true },
+          { ...flashModel, id: 'words', request_id: 'words', display_name: 'words', takes_images: false, takes_tools: false, thinking_control: null },
+        ]}
+        disabled={false}
+        loadingModels={false}
+        thinkingValue="high"
+        onProviderChange={vi.fn()}
+        onModelChange={vi.fn()}
+        onThinkingChange={vi.fn()}
+        onRefreshModels={vi.fn()}
+        onConfigureCredential={vi.fn()}
+        searchReady={searchReady}
+      />
+    );
+    const { rerender } = render(deck(false));
+    fireEvent.click(screen.getByRole('button', { name: '模型' }));
+    const flash = screen.getByRole('option', { name: 'DeepSeek V4 Flash' });
+    expect(flash).toHaveAccessibleDescription(/能看图、思考/);
+    expect(screen.getByRole('option', { name: 'words' })).toHaveAccessibleDescription('只读文字');
+    rerender(deck(true));
+    expect(flash).toHaveAccessibleDescription(/能看图、联网、思考/);
   });
 
   it('keeps a saved alias visible when discovery fails', () => {
