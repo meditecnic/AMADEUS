@@ -45,7 +45,8 @@ EXPERIENCE_CONTRACT_OVERHEAD_TOKENS: int = 180
 # Any other experience with an expiry keeps the lexical path.
 UPCOMING_EXPERIENCE_LIMIT: int = 5
 # How long after its day a plan stays in front of her, so that she can ask how it went.
-FOLLOW_UP_DAYS: int = 7
+# 0 switches that off: she asked again and again.
+FOLLOW_UP_DAYS: int = 0
 
 
 class QueryEmbedder(Protocol):

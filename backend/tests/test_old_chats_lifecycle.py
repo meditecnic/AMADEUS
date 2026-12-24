@@ -39,6 +39,7 @@ from tests.test_old_chats import (
     _talk,
     _turn,
     _write,
+    asks_how_it_went,  # noqa: F401  (fixture)
 )
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("isolated_store")]
@@ -335,6 +336,7 @@ async def test_a_plan_called_off_before_its_day_is_never_brought_up(monkeypatch)
     assert dentist not in prompt and "搬家" in prompt
 
 
+@pytest.mark.usefixtures("asks_how_it_went")
 async def test_she_is_not_asked_to_follow_up_where_her_question_would_go_unnoticed(monkeypatch):
     """Past a file, what she says never reaches the job that closes a plan: she would ask again for a week."""
     owner = f"o-{uuid4()}"
@@ -349,6 +351,7 @@ async def test_she_is_not_asked_to_follow_up_where_her_question_would_go_unnotic
     assert plan in prompt
 
 
+@pytest.mark.usefixtures("asks_how_it_went")
 async def test_two_plans_of_one_day_are_not_asked_about_together(monkeypatch):
     owner = f"o-{uuid4()}"
     checkup, repair = await _plan(owner, 1, "医院体检"), await _plan(owner, 1, "修自行车")
@@ -360,6 +363,7 @@ async def test_her_gate_text_is_never_said_aloud():
     assert exposes_prompt(FOLLOW_UP_RULE)
 
 
+@pytest.mark.usefixtures("asks_how_it_went")
 @pytest.mark.parametrize("turn", ["with a file", "again"])
 async def test_a_reply_with_a_file_or_asked_for_again_brings_up_no_plan(turn):
     from app.services.prompt_compiler import compile_for_session
