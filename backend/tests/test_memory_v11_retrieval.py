@@ -582,7 +582,7 @@ def _plan(day: str) -> dict:
 async def test_221_upcoming_plans_enter_without_shared_words(isolated_store):
     """[221] "我下周有什么事来着" shares no words with a dated plan; plans not yet due still enter.
 
-    Nearest first, at most UPCOMING_EXPERIENCE_LIMIT; past plans and undated unrelated rows stay out.
+    Nearest first, at most UPCOMING_EXPERIENCE_LIMIT; plans long past and undated unrelated rows stay out.
     """
     from app.services.memory_v11 import retrieval
 
@@ -590,9 +590,9 @@ async def test_221_upcoming_plans_enter_without_shared_words(isolated_store):
     now = "2026-11-11T02:00:00+00:00"
     await _seed_experience(
         session_id=session_id,
-        display_text="用户计划在2026年11月6日（周五）下午去取订好的替代件",
-        semantic=_plan("2026-11-06"),
-        expires_at="2026-11-06T23:59:59+08:00",
+        display_text="用户计划在2026年11月2日（周一）下午去取订好的替代件",
+        semantic=_plan("2026-11-02"),
+        expires_at="2026-11-02T23:59:59+08:00",
     )
     await _seed_experience(session_id=session_id, display_text="数学の本を読んでいる")
     later = []

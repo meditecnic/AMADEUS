@@ -100,35 +100,34 @@ DRAW_SHEET_TOOL = {
 # remains with the model; the rule makes the required order and personal scope clear.
 MEMORY_RECALL_DECISION_RULE = (
     "[MEMORY READ GATE]\n"
-    "Decide whether memory is needed before writing any reply. Call recall_memory "
-    "when the reply depends on stable personal information the user shared in "
-    "earlier conversations and that answer is not reliably present in the active "
-    "conversation. This includes indirect questions about the user's own habits, "
-    "preferences, restrictions, relationships, possessions, or pets—for example, "
-    "their current morning drink, food they avoid, or what kind of animal their "
-    "'little one' is. If recall is needed, the first response must contain only the "
-    "recall_memory tool call. Do not emit [EMO:], advice, a clarification, or other "
-    "text before that call. Split a multi-fact question into one to three standalone, "
-    "atomic needs. Read first before guessing, saying you do not know, claiming there "
-    "is no record, judging that you cannot tell, or asking the user to repeat known "
-    "personal information. Do not read for general knowledge, current public "
-    "information, operational instructions, translation of quoted text, or an answer "
-    "already reliably available in the active conversation."
+    "Decide before writing any reply whether you have to look back. Call recall_memory only when the reply needs "
+    "something from an earlier conversation that is not in front of you: the user asks or hints at what either of you "
+    "said, did, promised or joked about before, or asks about their own life (habits, tastes, people, pets, things) "
+    "and the answer is neither among what you remember about them nor in this conversation. Then the first response "
+    "contains only the call: no [EMO:], advice, clarification or other text before it. Look before saying that you do "
+    "not remember, that there is no record or that you cannot tell, and before asking them to repeat it. "
+    "Looking back keeps them waiting for your voice, so do not do it for greetings, small talk, feelings, news they "
+    "are telling you now, work on a task, code or a text, general knowledge, translation, or anything already here."
+)
+
+# Only while a plan whose day has passed is among the recent things in the prompt.
+FOLLOW_UP_RULE = (
+    "[FOLLOW-UP GATE]\n"
+    "One of the recent things above is a plan of the user whose day has passed, and you do not know how it went. Ask "
+    "about it only when the message leaves room for it: a greeting, small talk, being bored, or the user bringing it "
+    "up. When the message is a question, a task, code, a text to translate or write, something that weighs on them, or "
+    "a wish to be left alone, reply to that and stop there: do not mention the plan and do not add the question at the "
+    "end. Never ask twice in one conversation."
 )
 
 # The same category-level requirements, written for the tool-schema surface.
 RECALL_MEMORY_TOOL_DESCRIPTION = (
-    "Read a small set of stored user facts before any visible reply when the answer "
-    "depends on stable personal information learned in earlier conversations and is "
-    "not reliably available in the active conversation. This includes indirect "
-    "questions about the user's habits, preferences, restrictions, relationships, "
-    "possessions, or pets. When this tool is needed, call it before emitting [EMO:], "
-    "advice, clarification, or other text. Submit one to three standalone, atomic "
-    "information needs for a multi-fact question. Read before guessing, saying you do "
-    "not know, claiming there is no record, or judging that you cannot tell. Do not "
-    "browse or enumerate the Memory store. Do not use for general knowledge, current "
-    "public information, operational instructions, quoted-text translation, or an "
-    "answer already reliably available in the active conversation."
+    "Look back through your earlier conversations with the user: returns the lines you both really said, with their "
+    "dates, and other facts you noted about the user. Use it when the reply needs something said, done, promised or "
+    "joked about before, or something about the user's own life, that is not in front of you. Call it before [EMO:] or "
+    "any other text, and before saying you do not remember. Not for greetings, small talk, feelings, what the user is "
+    "telling you now, work on a task, general knowledge, or an answer already in this conversation. If the first look "
+    "finds nothing, one more with other words or a day is enough."
 )
 
 RECALL_MEMORY_TOOL = {
@@ -142,6 +141,7 @@ RECALL_MEMORY_TOOL = {
             "properties": {
                 "needs": {
                     "type": "array",
+                    "description": "What you want to know: one to three standalone sentences, one thing each.",
                     "minItems": 1,
                     "maxItems": 3,
                     "items": {
@@ -149,9 +149,29 @@ RECALL_MEMORY_TOOL = {
                         "minLength": 1,
                         "maxLength": 160,
                     },
-                }
+                },
+                "words": {
+                    "type": "array",
+                    "description": (
+                        "Short words that must have been in those lines, matched letter for letter: names, things, "
+                        "places, numbers, not whole sentences. The user's lines are in the language they write in, "
+                        "yours are in Japanese with a Chinese translation, so give each thing in the user's language "
+                        "and in Japanese, and add other names it may have gone by (小黑, クロ, 猫). Shorter finds more: 车 "
+                        "also finds 自行车 and 火车, 火车 finds only itself. May be left empty when you give a day."
+                    ),
+                    "maxItems": 10,
+                    "items": {"type": "string", "minLength": 1, "maxLength": 40},
+                },
+                "from": {
+                    "type": "string",
+                    "description": "Only from this local day on, as YYYY-MM-DD, when the user speaks of a time.",
+                },
+                "to": {
+                    "type": "string",
+                    "description": "Only up to and including this local day, as YYYY-MM-DD. Same as from for one day.",
+                },
             },
-            "required": ["needs"],
+            "required": ["needs", "words"],
         },
     },
 }

@@ -346,6 +346,7 @@ class MemorySupplement:
 
 class _PromptExperience(RetrievedMemory):
     experience_id: str
+    came_due: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,6 +362,10 @@ class CompiledPrompt:
     resident_fact_ids: tuple[str, ...] = ()
     supplement_fact_ids: tuple[str, ...] = ()
     resident_complete: bool = True
+    # There is something recall_memory could find that is not in this prompt.
+    can_look_back: bool = False
+    # A plan whose day has passed is in this prompt, and she has not heard how it went.
+    can_follow_up: bool = False
     experience_ids: tuple[str, ...] = ()
     diary_ids: tuple[str, ...] = ()
     supplement_text: str = ""
@@ -395,6 +400,8 @@ class PromptInputs:
     resident_profile: ResidentProfile | None = None
     memory_supplement: MemorySupplement | None = None
     diaries: list[PromptDiary] = field(default_factory=list)
+    # When and what about: the conversations before this one, in ``episodic`` as its last rows.
+    earlier_talks: bool = False
 
 
 class PromptCompiler:
@@ -443,10 +450,12 @@ class PromptCompiler:
             resident = ResidentProfile(facts=[], candidate_count=0)
         candidate_count = resident.candidate_count
         tool_capable = bool(resident.tool_capable)
+        old_lines = inputs.earlier_talks or bool(inputs.working_summary.strip())
         resident_items = self._fit_resident(
             list(resident.facts),
             candidate_count=candidate_count,
             tool_capable=tool_capable,
+            old_lines=old_lines,
         )
         supplement_result = (
             inputs.memory_supplement.result
@@ -462,7 +471,7 @@ class PromptCompiler:
         def render_core() -> str:
             return self._format_resident_profile(
                 resident_items,
-                complete=len(resident_items) >= candidate_count,
+                complete=len(resident_items) >= candidate_count and not (old_lines and tool_capable),
                 tool_capable=tool_capable,
                 identity_mode=mode,
             )
@@ -563,6 +572,8 @@ class PromptCompiler:
             resident_fact_ids=resident_ids,
             supplement_fact_ids=supplement_ids,
             resident_complete=len(resident_items) >= candidate_count,
+            can_look_back=old_lines or len(resident_items) < candidate_count,
+            can_follow_up=any(isinstance(item, _PromptExperience) and item.came_due for item in episodic_items),
             inputs=inputs,
         )
 
@@ -591,12 +602,13 @@ class PromptCompiler:
         *,
         candidate_count: int,
         tool_capable: bool,
+        old_lines: bool = False,
     ) -> list[dict[str, Any]]:
         remaining = list(facts)
         while remaining:
             section = self._format_resident_profile(
                 remaining,
-                complete=len(remaining) >= candidate_count,
+                complete=len(remaining) >= candidate_count and not (old_lines and tool_capable),
                 tool_capable=tool_capable,
             )
             if self.token_counter(section) <= self.BUDGETS["core"]:
@@ -766,6 +778,7 @@ async def _select_v11_prompt_memories(
                 confidence=float(row.get("confidence") or 1.0),
                 importance=0.5,
                 pinned=False,
+                came_due=bool(row.get("came_due")),
             )
             for row in exp_rows
             if str(row.get("display_text") or "").strip()
@@ -778,6 +791,19 @@ async def _select_v11_prompt_memories(
             type(__import__("sys").exc_info()[1]).__name__,
         )
     return episodes
+
+
+async def _earlier_talks(scope: Any, conversation_id: str | None) -> list[RetrievedMemory]:
+    """The conversations before this one, as rows that tell her there is something to look back at."""
+    from app.services import old_chats
+
+    try:
+        lines = await old_chats.directory(scope, conversation_id=conversation_id)
+    except Exception as exc:
+        logger.warning("prompt: earlier conversations not listed (%s)", type(exc).__name__)
+        return []
+    return [RetrievedMemory(id=-index, kind="episodic", content=line, score=0.0)
+            for index, line in enumerate(lines, 1)]
 
 
 async def _select_v11_resident_profile(
@@ -1166,6 +1192,7 @@ async def compile_for_session(
         worldline=normalize_worldline(session.worldline),
         identity_mode=mode,  # type: ignore[arg-type]
     )
+    earlier = await _earlier_talks(scope, getattr(session, "conversation_id", None))
     resident = await _select_v11_resident_profile(
         scope=scope,
         tool_capable=provider_tool_capable(provider),
@@ -1199,7 +1226,7 @@ async def compile_for_session(
         worldline=session.worldline,
         base_identity=base_identity or "You are Amadeus Kurisu.",
         emotion=emotion,
-        episodic=episodes,
+        episodic=[*episodes, *earlier],
         web_evidence=[],
         working_summary=session.memory_summary,
         recent_history=session.history,
@@ -1212,6 +1239,7 @@ async def compile_for_session(
         resident_profile=resident,
         memory_supplement=supplement,
         diaries=diaries,
+        earlier_talks=bool(earlier),
     ))
     session.turn_compiled_prompt = compiled
     set_turn_injected_fact_ids(session, compiled.injected_fact_ids)

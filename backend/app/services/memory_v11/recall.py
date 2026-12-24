@@ -128,6 +128,15 @@ class RecallResult:
     # True when this turn's prompt already injected stable facts; selects the
     # notice wording for invalid/unavailable/unsupported blocks.
     facts_injected: bool = False
+    # Lines from earlier conversations (services/old_chats.py), found and as last read.
+    passages: tuple[Any, ...] = ()
+    conversations: str = ""
+
+    @property
+    def text(self) -> str:
+        """What the model reads: the old lines, then facts if there are any or the look itself failed."""
+        facts = self.block if self.records or self.status in NOTICE_STATUSES or not self.conversations else ""
+        return "\n\n".join(part for part in (self.conversations, facts) if part)
 
 
 def estimate_tokens(text: str) -> int:
@@ -179,7 +188,7 @@ def normalize_needs(raw: Sequence[str]) -> tuple[str, ...]:
 def parse_recall_arguments(raw: Any) -> RecallRequest:
     if not isinstance(raw, dict):
         raise ValueError("not_object")
-    if set(raw.keys()) - {"needs"}:
+    if set(raw.keys()) - {"needs", "words", "from", "to"}:
         raise ValueError("extra_fields")
     needs = raw.get("needs")
     if not isinstance(needs, list):

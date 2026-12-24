@@ -99,13 +99,13 @@ def _stub_embedder_not_loaded():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("injected", [True, False])
-@pytest.mark.parametrize("case", ["erasure", "snapshot_changed", "invalid_json", "too_many", "too_large", "no_needs"])
+@pytest.mark.parametrize("case", ["erasure", "snapshot_changed", "invalid_json", "too_large", "no_needs"])
 async def test_execute_recall_notices_follow_injected_ids(injected, case):
     """[A8] unavailable / invalid notices from execute_recall."""
     session = _session()
     record = _record(session, injected)
     raw = {
-        "invalid_json": "{", "too_many": json.dumps(_needs(*"abcd")), "no_needs": "{}",
+        "invalid_json": "{", "no_needs": "{}",
         "too_large": json.dumps(_needs("x" * 5000)),
     }.get(case, json.dumps(_needs("pet")))
     session.erasure_pending = case == "erasure"

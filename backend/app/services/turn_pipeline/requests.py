@@ -80,13 +80,15 @@ class TurnRequests:
         self.turn_record = orchestrator.TurnExecutionRecord(
             snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
             injected_fact_ids=self.turn.session.turn_injected_fact_ids,
+            facts_complete=self.turn.compiled_prompt is not None and self.turn.compiled_prompt.resident_complete,
+            in_view_from=min((row["id"] for row in self.turn.active_history if row.get("id")), default=None),
         )
         self.turn.session.turn_execution = self.turn_record
         compiled = self.turn.compiled_prompt
         self.tools = orchestrator.turn_tools(
             self.provider,
             web=self.search_service.is_enabled(),
-            recall=compiled is not None and not compiled.resident_complete,
+            recall=compiled is not None and compiled.can_look_back,
         )
 
     async def note_offered(self, provider_id: str | None) -> None:
@@ -221,7 +223,7 @@ class TurnRequests:
                 self.turn_record, self.turn.session, self.provider, arguments,
             )
             self.turn_record.recalls.append(result)
-            return {"content": result.block, "recall": len(self.turn_record.recalls) - 1}
+            return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
         if name not in WEB_TOOL_NAMES:
@@ -302,6 +304,6 @@ class TurnRequests:
             if "recall" in row:
                 index = row["recall"]
                 row = {key: value for key, value in row.items() if key != "recall"}
-                row["content"] = self.turn_record.recalls[index].block
+                row["content"] = self.turn_record.recalls[index].text
             rows.append(row)
         return rows
