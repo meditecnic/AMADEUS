@@ -101,7 +101,7 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
             price = _price_at(group["pricing"], row["time_utc"])
             currency = _currency(price)
             limit = price.get("max_input_tokens") if price else None
-            if not price or currency is None or not row["reported"] or (limit is not None and row["input_tokens"] >= limit):
+            if not price or currency is None or not row["reported"] or (limit is not None and row["input_tokens"] > limit):
                 group["unestimated_calls"] += 1
                 continue
             cached = min(row["cached_tokens"] or 0, row["input_tokens"])
