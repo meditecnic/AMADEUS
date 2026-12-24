@@ -1,6 +1,5 @@
-import { createContext, useContext, useRef, useState } from 'react';
+import { createContext, useContext, useRef, useState, type RefObject } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Ellipsis } from 'lucide-react';
 import type { Message } from '../hooks/useAmadeusWS';
 import { ConfirmDialog } from './ConfirmDialog';
 import { Stamp } from './Stamp';
@@ -144,43 +143,116 @@ interface MessageMenuProps {
   onCopy: (text: string, label: string) => void; onTruncateRequest: (target: TruncateTarget) => void;
 }
 
-export function MessageMenu({ message, disabled = false, onTruncateRequest, ...actions }: MessageMenuProps) {
+function EllipsisIcon() {
+  return (
+    <svg
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <circle cx="12" cy="12" r="1" />
+      <circle cx="19" cy="12" r="1" />
+      <circle cx="5" cy="12" r="1" />
+    </svg>
+  );
+}
+
+function MountedMessageDropdown({
+  message, open, onOpenChange, onTruncateRequest, triggerRef, ...actions
+}: MessageMenuProps & {
+  open: boolean;
+  onOpenChange: (next: boolean) => void;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+}) {
   const container = useOverlayRoot();
-  const triggerRef = useRef<HTMLButtonElement>(null);
   const openingDialogRef = useRef(false);
+
+  return (
+    <DropdownMenu.Root open={open} onOpenChange={onOpenChange}>
+      <DropdownMenu.Trigger asChild>
+        <span aria-hidden="true" style={{ position: 'absolute', inset: 0, pointerEvents: 'none' }} />
+      </DropdownMenu.Trigger>
+      <DropdownMenu.Portal container={container}>
+        <DropdownMenu.Content
+          className="ws2-menu ws2-msg-menu-pop" data-ws2-overlay="" side="bottom"
+          align={message.role === 'assistant' ? 'end' : 'start'} sideOffset={4} onEscapeKeyDown={keepImeEscape}
+          onPointerDownOutside={(event) => {
+            if (triggerRef.current?.contains(event.target as Node)) event.preventDefault();
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (openingDialogRef.current) { openingDialogRef.current = false; return; }
+            triggerRef.current?.focus({ preventScroll: true });
+          }}
+        >
+          <MessageMenuItems
+            message={message}
+            {...actions}
+            onTruncateRequest={(target) => {
+              openingDialogRef.current = true;
+              onTruncateRequest(target);
+            }}
+          />
+        </DropdownMenu.Content>
+      </DropdownMenu.Portal>
+    </DropdownMenu.Root>
+  );
+}
+
+export function MessageMenu({ message, disabled = false, onTruncateRequest, ...actions }: MessageMenuProps) {
+  const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   if (message.systemError || message.streaming) return null;
+
+  const toggleMenu = () => {
+    if (disabled) return;
+    setMounted(true);
+    setOpen((prev) => !prev);
+  };
 
   return (
     <div className={`ws2-msg-menu${open ? ' is-open' : ''}`}>
-      <DropdownMenu.Root open={open} onOpenChange={setOpen}>
-        <DropdownMenu.Trigger asChild>
-          <button ref={triggerRef} type="button" className="ws2-msg-more" aria-label="消息操作"
-            data-testid={`message-menu-trigger-${message.id}`} disabled={disabled}>
-            <Ellipsis size={14} strokeWidth={1.9} aria-hidden="true" />
-          </button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Portal container={container}>
-          <DropdownMenu.Content
-            className="ws2-menu ws2-msg-menu-pop" data-ws2-overlay="" side="bottom"
-            align={message.role === 'assistant' ? 'end' : 'start'} sideOffset={4} onEscapeKeyDown={keepImeEscape}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              if (openingDialogRef.current) { openingDialogRef.current = false; return; }
-              triggerRef.current?.focus({ preventScroll: true });
-            }}
-          >
-            <MessageMenuItems
-              message={message}
-              {...actions}
-              onTruncateRequest={(target) => {
-                openingDialogRef.current = true;
-                onTruncateRequest(target);
-              }}
-            />
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+      <button
+        ref={triggerRef}
+        type="button"
+        className="ws2-msg-more"
+        aria-label="消息操作"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        data-state={open ? 'open' : 'closed'}
+        data-testid={`message-menu-trigger-${message.id}`}
+        disabled={disabled}
+        onClick={toggleMenu}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            if (!disabled) {
+              setMounted(true);
+              setOpen(true);
+            }
+          }
+        }}
+      >
+        <EllipsisIcon />
+      </button>
+      {mounted && (
+        <MountedMessageDropdown
+          message={message}
+          disabled={disabled}
+          open={open}
+          onOpenChange={setOpen}
+          onTruncateRequest={onTruncateRequest}
+          triggerRef={triggerRef}
+          {...actions}
+        />
+      )}
     </div>
   );
 }

@@ -2,7 +2,11 @@ import { useCallback, useLayoutEffect, useRef, useState, type RefObject, type Ke
 
 const BOTTOM_TOLERANCE = 40;
 const READING_COOLDOWN = 150;
-type Edges = { overflow: boolean; atStart: boolean; atEnd: boolean; showJumpToLatest: boolean };
+
+function setBoolAttr(el: HTMLElement, name: string, value: boolean) {
+  const next = value ? 'true' : 'false';
+  if (el.getAttribute(name) !== next) el.setAttribute(name, next);
+}
 
 /** Viewport-only state. Scope follows the published transcript, never a pending target. */
 export function useScrollPinning({
@@ -16,7 +20,7 @@ export function useScrollPinning({
   reducedMotion: boolean;
   paused?: boolean;
 }) {
-  const [edges, setEdges] = useState<Edges>({ overflow: false, atStart: true, atEnd: true, showJumpToLatest: false });
+  const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const pinned = useRef(true);
   const lastUserScroll = useRef(-Infinity);
   const frame = useRef<number | null>(null);
@@ -33,31 +37,44 @@ export function useScrollPinning({
     pending.current = false;
   }, []);
 
+  const syncEdges = useCallback((el: HTMLDivElement | null, scrollHeight: number, clientHeight: number, scrollTop: number) => {
+    const overflow = Boolean(el && scrollHeight > clientHeight + 1);
+    const distance = el ? Math.max(0, scrollHeight - clientHeight - scrollTop) : 0;
+    const atStart = !overflow || scrollTop <= 1;
+    const atEnd = !overflow || distance <= 1;
+    if (el) {
+      // Edge flags and --ws-below feed conversation.css fades directly on the DOM so switching/scrolling never re-renders.
+      el.style.setProperty('--ws-below', `${Math.round(Math.min(distance, 400))}px`);
+      setBoolAttr(el, 'data-scroll-overflow', overflow);
+      setBoolAttr(el, 'data-scroll-start', atStart);
+      setBoolAttr(el, 'data-scroll-end', atEnd);
+    }
+    const nearBottom = distance <= BOTTOM_TOLERANCE;
+    const nextShowJump = count.current > 0 && overflow && !nearBottom;
+    setShowJumpToLatest(old => (old === nextShowJump ? old : nextShowJump));
+    return nearBottom;
+  }, []);
+
   const measure = useCallback(() => {
     const el = viewportRef.current;
-    const overflow = Boolean(el && el.scrollHeight > el.clientHeight + 1);
-    const distance = el ? Math.max(0, el.scrollHeight - el.clientHeight - el.scrollTop) : 0;
-    // Feeds --ws-below to the bottom fade in conversation.css; set on the element, not state, so scrolling never re-renders.
-    el?.style.setProperty('--ws-below', `${Math.round(Math.min(distance, 400))}px`);
-    const nearBottom = distance <= BOTTOM_TOLERANCE;
-    const next = {
-      overflow,
-      atStart: !overflow || (el?.scrollTop ?? 0) <= 1,
-      atEnd: !overflow || distance <= 1,
-      showJumpToLatest: count.current > 0 && overflow && !nearBottom,
-    };
-    setEdges(old => Object.keys(next).every(key => old[key as keyof Edges] === next[key as keyof Edges]) ? old : next);
-    return nearBottom;
-  }, [viewportRef]);
+    if (!el) return syncEdges(null, 0, 0, 0);
+    return syncEdges(el, el.scrollHeight, el.clientHeight, el.scrollTop);
+  }, [syncEdges, viewportRef]);
 
   const apply = useCallback((smooth = false) => {
     const el = viewportRef.current;
     if (!el || !enabled.current || !pinned.current) return;
-    programmatic.current = { top: Math.max(0, el.scrollHeight - el.clientHeight), smooth };
-    if (smooth && typeof el.scrollTo === 'function') el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-    else el.scrollTop = el.scrollHeight;
-    measure();
-  }, [measure, viewportRef]);
+    const scrollHeight = el.scrollHeight;
+    const clientHeight = el.clientHeight;
+    const maxTop = Math.max(0, scrollHeight - clientHeight);
+    programmatic.current = { top: maxTop, smooth };
+    if (smooth && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: scrollHeight, behavior: 'smooth' });
+    } else if (Math.abs(el.scrollTop - maxTop) > 1) {
+      el.scrollTop = scrollHeight;
+    }
+    syncEdges(el, scrollHeight, clientHeight, el.scrollTop);
+  }, [syncEdges, viewportRef]);
 
   const follow = useCallback(function followLatest() {
     if (!enabled.current || !pinned.current) { measure(); return; }
@@ -96,12 +113,14 @@ export function useScrollPinning({
   const onScroll = useCallback(() => {
     const el = viewportRef.current;
     const own = programmatic.current;
-    const isOwnScroll = Boolean(own && el && (own.smooth || Math.abs(el.scrollTop - own.top) <= 1));
+    const maxTop = el ? Math.max(0, el.scrollHeight - el.clientHeight) : 0;
+    const settled = Boolean(el && own && (Math.abs(el.scrollTop - own.top) <= 1 || (own.smooth && Math.abs(el.scrollTop - maxTop) <= 2)));
+    const isOwnScroll = Boolean(own && el && (own.smooth || settled));
     if (!isOwnScroll) onUserIntent();
     const nearBottom = measure();
     if (!isOwnScroll) pinned.current = nearBottom;
     if (!pinned.current) cancelPending();
-    if (isOwnScroll && el && own && Math.abs(el.scrollTop - own.top) <= 1) programmatic.current = null;
+    if (settled) programmatic.current = null;
   }, [cancelPending, measure, onUserIntent, viewportRef]);
 
   const onKeyDown = useCallback((event: KeyboardEvent) => {
@@ -143,5 +162,5 @@ export function useScrollPinning({
     return () => observer.disconnect();
   }, [scope, messageCount === 0, follow, viewportRef]);
 
-  return { ...edges, onScroll, onUserIntent, onKeyDown, scrollToLatest, cancelPending };
+  return { showJumpToLatest, onScroll, onUserIntent, onKeyDown, scrollToLatest, cancelPending };
 }

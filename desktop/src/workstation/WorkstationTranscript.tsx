@@ -182,11 +182,12 @@ export const UserLine = memo(function UserLine({
 });
 
 export const KurisuLine = memo(function KurisuLine({
-  message, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
+  message, lineNumber, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
   act, actDetail, activityBusy, voicing, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory, keep, voiceOn, onKeep, speakingJa,
 }: {
   message: Message;
+  lineNumber?: string;
   replay: ReplayStatus | null;
   disabled: boolean;
   worldline: Worldline;
@@ -223,7 +224,7 @@ export const KurisuLine = memo(function KurisuLine({
   const marked = Boolean(message.dbId && !message.streaming && (voiceOn || keep !== 'open' || ownReplay));
   return (
     <article className={`ws2-line ws2-line-kurisu${arriving ? ' ws2-arrive' : ''}`} data-message-id={message.id}>
-      <header>
+      <header data-line-number={lineNumber}>
         <span className="ws2-who" data-testid="speaker-assistant">
           <span className="ws2-who-name" data-testid="speaker-assistant-primary">KURISU</span>
           <span className="ws2-who-sub" data-testid="speaker-assistant-secondary">Amadeus</span>
