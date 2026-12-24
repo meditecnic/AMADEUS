@@ -84,6 +84,8 @@ export interface WorkstationComposerProps {
   capabilitiesEnabled: boolean;
   entering: boolean;
   reducedMotion: boolean;
+  /** Nothing is said yet and she can be spoken to: β's butterfly sits on the edge. */
+  perched: boolean;
   relocating: boolean;
   overlayBlocked: boolean;
   activeConversationId: string | null;
@@ -133,6 +135,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       capabilitiesEnabled,
       entering,
       reducedMotion,
+      perched,
       relocating,
       overlayBlocked,
       activeConversationId,
@@ -604,6 +607,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     return (
       <Composer
+        perched={perched && !opening && !editing}
         worldline={worldline}
         onSubmit={handleSend}
         preview={composerPreview}

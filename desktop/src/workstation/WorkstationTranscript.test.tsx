@@ -48,15 +48,17 @@ function kurisu(overrides: Partial<ComponentProps<typeof KurisuLine>> = {}): Com
 }
 
 describe('WorkstationTranscript', () => {
-  it('invites a first line once connected, and offers the key or another connection while one is missing', () => {
+  it.each([
+    ['steins_gate', '要聊点什么？'], ['beta', '链路已接通'],
+  ] as const)('%s: invites a first line once connected, and offers the key or another connection while one is missing', (worldline, invitation) => {
     const base = {
-      worldline: 'steins_gate' as const, kind: 'ready', dateLabel: '2026/12/11', dayLabel: '五',
+      worldline, kind: 'ready',
       setupPending: false, connecting: false, canReconnect: false, onReconnect: vi.fn(),
     };
     const { rerender } = render(
       <EmptyNote {...base} usable needsApiKey={false} message="" onOpenConnections={vi.fn()} />,
     );
-    expect(screen.getByRole('heading', { name: '要聊点什么？' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: invitation })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '填写密钥' })).toBeNull();
 
     const onOpenConnections = vi.fn();

@@ -124,8 +124,6 @@ export interface TranscriptPaneProps {
   onWithdrawTurn: (taskId: string, text: string | undefined) => void;
   regenerating?: boolean;
   showRunningNotice: boolean;
-  dateLabel: string;
-  dayLabel: string;
   showSetupStatus: boolean;
   sessionUsable: boolean;
   sessionConnecting: boolean;
@@ -187,8 +185,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     onWithdrawTurn,
     regenerating,
     showRunningNotice,
-    dateLabel,
-    dayLabel,
     showSetupStatus,
     sessionUsable,
     sessionConnecting,
@@ -384,8 +380,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
             <EmptyNote
               worldline={worldline}
               kind={emptyStateKind}
-              dateLabel={dateLabel}
-              dayLabel={dayLabel}
               setupPending={showSetupStatus}
               usable={sessionUsable}
               connecting={sessionConnecting || reconnecting}
