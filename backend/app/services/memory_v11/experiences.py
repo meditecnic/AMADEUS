@@ -20,9 +20,59 @@ from app.db import get_db, normalize_identity_mode, normalize_worldline
 from app.services.memory_v11.contracts import MemoryValidationError
 from app.services.memory_v11.repository import _canonical_fingerprint
 
+# More than anyone keeps open at once; each one is read again with every message.
+MAX_OPEN_PLANS = 20
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _qualifiers(semantic: Any) -> dict[str, Any]:
+    if isinstance(semantic, str):
+        try:
+            semantic = json.loads(semantic)
+        except ValueError:
+            return {}
+    qualifiers = semantic.get("qualifiers") if isinstance(semantic, dict) else None
+    return qualifiers if isinstance(qualifiers, dict) else {}
+
+
+def plan_settled(semantic: Any) -> bool:
+    """She asked how the plan went, or the user told or waved it off: she does not bring it up again."""
+    return bool(_qualifiers(semantic).get("settled"))
+
+
+async def open_plans(*, session_id: str, worldline: str, identity_mode: str, today: date, days: int) -> list[dict[str, Any]]:
+    """Dated plans not closed yet, the nearest first: still to come, or past by at most ``days``."""
+    db = await get_db(normalize_worldline(worldline), "memory")
+    try:
+        rows = await (await db.execute(
+            """SELECT experience_id, display_text, semantic_json FROM experiences
+                WHERE session_id=? AND identity_mode=? AND status='active' AND expires_at IS NOT NULL""",
+            (session_id, normalize_identity_mode(identity_mode)),
+        )).fetchall()
+    finally:
+        await db.close()
+    plans = [(day, str(row["experience_id"]), str(row["display_text"])) for row in rows
+             if (day := plan_date(row["semantic_json"])) is not None and not plan_settled(row["semantic_json"])
+             and (today - day).days <= days]
+    plans.sort(key=lambda plan: (abs((plan[0] - today).days), plan))
+    return [{"experience_id": experience_id, "text": text, "upcoming": day > today}
+            for day, experience_id, text in plans[:MAX_OPEN_PLANS]]
+
+
+async def settle_plans(*, session_id: str, worldline: str, identity_mode: str, experience_ids: list[str]) -> None:
+    db = await get_db(normalize_worldline(worldline), "memory")
+    try:
+        await db.executemany(
+            """UPDATE experiences SET semantic_json=json_set(semantic_json, '$.qualifiers.settled', json('true'))
+                WHERE experience_id=? AND session_id=? AND identity_mode=? AND status='active'""",
+            [(item, session_id, normalize_identity_mode(identity_mode)) for item in experience_ids],
+        )
+        await db.commit()
+    finally:
+        await db.close()
 
 
 def plan_date(semantic: Any) -> date | None:
@@ -30,13 +80,7 @@ def plan_date(semantic: Any) -> date | None:
 
     Only plans carry it; any other experience (with or without an expiry) gets None.
     """
-    if isinstance(semantic, str):
-        try:
-            semantic = json.loads(semantic)
-        except ValueError:
-            return None
-    qualifiers = semantic.get("qualifiers") if isinstance(semantic, dict) else None
-    raw = qualifiers.get("scheduled_date") if isinstance(qualifiers, dict) else None
+    raw = _qualifiers(semantic).get("scheduled_date")
     if not isinstance(raw, str):
         return None
     try:

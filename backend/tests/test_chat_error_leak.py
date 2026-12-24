@@ -99,7 +99,7 @@ async def test_turn_cancelled_during_compile_discards_the_unsaved_user(monkeypat
     selected = await create_selected(session.session_id, session.worldline)
     session.conversation_id = selected["id"]
 
-    async def cancel_during_compile(state, user_msg, *, provider):
+    async def cancel_during_compile(state, user_msg, **_):
         assert state.history[-1] == {"role": "user", "content": user_msg, "id": None}
         raise asyncio.CancelledError
 

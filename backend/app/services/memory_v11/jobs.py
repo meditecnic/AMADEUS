@@ -10,7 +10,7 @@ import asyncio
 import hashlib
 import logging
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable, Mapping, Sequence
 
 from app.db import get_db, normalize_identity_mode, normalize_worldline
@@ -688,6 +688,11 @@ async def _load_user_source(
         await db.close()
 
 
+def _local_day(created_at: Any) -> date:
+    grounded = _build_source_local_time(created_at)
+    return date.fromisoformat(grounded["local_date"]) if grounded else datetime.now().date()
+
+
 def _build_source_local_time(
     created_at: Any, *, local_tz: Any = None
 ) -> dict[str, Any] | None:
@@ -848,6 +853,17 @@ Rules:
 - Never output source_message_ids: the backend supplies the current user source.
 """
 
+# Only sent while there is an open plan.
+_OPEN_PLANS_RULE = """- open_plans are dated plans of the user. Add "settled_plans": [plan_index, ...] next to "observations" for
+  each one that is closed now. A plan with upcoming=true is closed only when user_text calls it off or moves it to
+  another day; the new day is an ordinary new observation. Any other plan is closed when
+  1) the assistant has asked how it went, in assistant_reply_text or previous_assistant_text (e.g. 面接はどうだったの),
+     even if the user has not answered: she asks once. For this, and only this, do read what the assistant said; or
+  2) user_text tells how it went, calls it off or does not want to talk about it.
+  Good wishes or reminders beforehand do not close a plan. Use [] when none is closed. The outcome the user tells is
+  still an ordinary observation.
+"""
+
 
 def _candidate_payload_for_completion(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Minimal fields for Memory LLM + frozen allowlist (no internal noise)."""
@@ -948,8 +964,9 @@ async def default_memory_completion(**kwargs: Any) -> Mapping[str, Any]:
         logger.warning("memory_v11 skip completion reason=required_key_missing_or_short")
         raise RuntimeError("provider_unavailable: missing or short required credential")
 
+    open_plans = list(kwargs.get("open_plans") or [])
     messages = [
-        {"role": "system", "content": _V11_MEMORY_SYSTEM},
+        {"role": "system", "content": _V11_MEMORY_SYSTEM + (_OPEN_PLANS_RULE if open_plans else "")},
         {
             "role": "user",
             "content": json.dumps(
@@ -965,6 +982,7 @@ async def default_memory_completion(**kwargs: Any) -> Mapping[str, Any]:
                     "assistant_reply_text": kwargs.get("assistant_reply_text"),
                     "candidates": candidates,
                     "unresolved_observations": unresolved,
+                    **({"open_plans": open_plans} if open_plans else {}),
                 },
                 ensure_ascii=False,
             ),
@@ -1182,6 +1200,8 @@ async def process_memory_job(
 
     from app.services.conversation_erasure import truncate_cursor
     from app.services.memory_v11.contracts import MemoryValidationError
+    from app.services.memory_v11.experiences import open_plans, settle_plans
+    from app.services.memory_v11.retrieval import FOLLOW_UP_DAYS
 
     completion_fn: MemoryCompletionFn = memory_completion or default_memory_completion
     scope = {key: job[key] for key in ("session_id", "identity_mode", "conversation_id")}
@@ -1222,6 +1242,10 @@ async def process_memory_job(
                 frozen_candidates, candidates, candidate_allowlist,
                 frozen_unresolved, unresolved_observations, reanalysis_allowlist,
             ) = await _select_job_candidates(job, wl=wl, redacted=redacted)
+            plans = await open_plans(
+                session_id=job["session_id"], worldline=wl, identity_mode=job["identity_mode"],
+                today=_local_day(source.get("created_at")), days=FOLLOW_UP_DAYS,
+            )
         except Exception:
             return await fail_or_retry(MemoryJobErrorCode.VALIDATION_FAILED.value)
 
@@ -1235,6 +1259,10 @@ async def process_memory_job(
                 provider_id=job["provider_id"], model_id=job["model_id"],
                 pipeline_version=job["pipeline_version"],
                 candidates=candidates, unresolved_observations=unresolved_observations,
+                **({"open_plans": [
+                    {"plan_index": index, "text": plan["text"], "upcoming": plan["upcoming"]}
+                    for index, plan in enumerate(plans, 1)
+                ]} if plans else {}),
             )
         except Exception:
             return await fail_or_retry(MemoryJobErrorCode.PROVIDER_UNAVAILABLE.value)
@@ -1267,6 +1295,13 @@ async def process_memory_job(
             default_code = "operation_failed" if (observations or operations) else MemoryJobErrorCode.VALIDATION_FAILED.value
             return await fail_or_retry(exc.code if isinstance(exc, MemoryValidationError) else default_code)
 
+        named = completion_payload.get("settled_plans")
+        settled = {index for index in named if type(index) is int} if isinstance(named, list) else set()
+        if plans and settled:
+            await settle_plans(
+                session_id=job["session_id"], worldline=wl, identity_mode=job["identity_mode"],
+                experience_ids=[plan["experience_id"] for index, plan in enumerate(plans, 1) if index in settled],
+            )
         completed = await transition("completed")
         from app.services.memory_v11.events import publish_recorded
         publish_recorded(completed, applied or {})

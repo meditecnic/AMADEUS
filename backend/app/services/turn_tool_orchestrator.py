@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import time
-from dataclasses import dataclass, field
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, Awaitable, TypeVar
 
 from app import config
 from app.agent_tools import DRAW_SHEET_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
 from app.db import normalize_identity_mode, normalize_worldline
+from app.services import old_chats
 from app.services.llm_interface import REPLAY_FIELDS, SEARCH_EXECUTED_HEADER
 from app.services.memory_v11.recall import (
     MAX_CALL_ARGUMENT_BYTES,
+    MAX_NEEDS,
     NOTICE_STATUSES,
     MemoryScope,
     RecallRequest,
@@ -30,6 +34,8 @@ from app.services.model_catalog import model_catalog
 from app.services.provider_registry import ProviderSnapshot
 from app.services.public_model_catalog import current_catalog
 
+logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 # After web search / tool evidence, models often mirror Chinese user input or
 # English evidence. Visible character speech must stay Japanese (ZH is subtitle).
@@ -64,6 +70,20 @@ _RESULT_CUT = "…（長いため以下略）"
 
 MAX_SHEET_BYTES = 32_768
 
+# Each look back is another round before she can speak.
+MAX_LOOK_BACKS = 3
+LOOK_BACK_TIMEOUT_SECONDS = 5.0
+_LOOK_BACK_FAILED = (
+    "Your earlier conversations cannot be read right now. Say so if it matters, and do not guess what was said."
+)
+_NOTHING_NEW = (
+    "Nothing found besides the lines you were already shown for this reply. Answer from those, or say plainly that you "
+    "do not remember; never claim that it was not said or did not happen."
+)
+_LOOKED_ENOUGH = (
+    "You have looked back enough for this reply. Answer with what you have, or say plainly that you do not remember."
+)
+
 # Models that turned a request down because it offered tools; asked again without them, they answered.
 _TOOL_REFUSALS: dict[tuple[str, str, str], tuple[int, float]] = {}
 # One refusal may be the service having a bad moment. Two in a row are believed, for a while.
@@ -81,6 +101,10 @@ class TurnExecutionRecord:
     injected_fact_ids: tuple[str, ...] = ()
     recalls: list[RecallResult] = field(default_factory=list)
     sent_recall_fact_ids: tuple[str, ...] = ()
+    # Every stable fact is in the prompt already, so only old conversations are left to look through.
+    facts_complete: bool = False
+    # The oldest line of this conversation the model still gets word for word.
+    in_view_from: int | None = None
 
     def __post_init__(self) -> None:
         self.injected_fact_ids = tuple(
@@ -219,42 +243,88 @@ def _recall_closed(record: TurnExecutionRecord, session: Any, provider: Any) -> 
     return None if snapshot_from_session(session, provider) == record.snapshot else "snapshot_changed"
 
 
+def _within_limits(arguments: dict[str, Any] | None) -> dict[str, Any] | None:
+    """A question too many is dropped, not the whole look."""
+    if not isinstance(arguments, dict) or not isinstance(arguments.get("needs"), list):
+        return arguments
+    return {**arguments, "needs": arguments["needs"][:MAX_NEEDS]}
+
+
 async def execute_recall(
     record: TurnExecutionRecord, session: Any, provider: Any, arguments: dict[str, Any] | None,
 ) -> RecallResult:
     if closed := _recall_closed(record, session, provider):
         return bind_facts_injected(unavailable_result(closed), record.facts_injected)
     try:
-        request = parse_recall_arguments(arguments)
+        request = parse_recall_arguments(_within_limits(arguments))
+        lookup = old_chats.parse(arguments or {})
     except (ValueError, TypeError) as exc:
         reason = str(exc.args[0]) if exc.args else "invalid"
         return bind_facts_injected(invalid_result(reason), record.facts_injected)
-    result = await recall_stable_facts(
-        scope=_recall_scope(record),
+    if len(record.recalls) >= MAX_LOOK_BACKS:
+        return RecallResult(status="empty", conversations=_LOOKED_ENOUGH)
+    scope = _recall_scope(record)
+    result = RecallResult(status="empty") if record.facts_complete else await recall_stable_facts(
+        scope=scope,
         request=RecallRequest(needs=tuple(request.needs)),
         snapshot=record.snapshot,
         live_snapshot=snapshot_from_session(session, provider),
         cancelled=False,
         exclude_fact_ids=record.injected_fact_ids,
     )
+    result = replace(result, **await _look_back(record, scope, lookup))
     if closed := _recall_closed(record, session, provider):
         result = unavailable_result(closed)
     return bind_facts_injected(result, record.facts_injected)
+
+
+async def _look_back(record: TurnExecutionRecord, scope: MemoryScope, lookup: old_chats.Lookup) -> dict[str, Any]:
+    seen = [message for earlier in record.recalls for passage in earlier.passages for message in passage.message_ids]
+
+    async def look() -> dict[str, Any]:
+        passages = await old_chats.find(
+            scope, lookup, conversation_id=record.snapshot.conversation_id,
+            in_view_from=record.in_view_from, seen=seen,
+        )
+        if seen and not passages:
+            return {"conversations": _NOTHING_NEW}
+        text, shown = await old_chats.render(scope, passages)
+        return {"passages": shown, "conversations": text}
+
+    return await _in_time(look()) or {"conversations": _LOOK_BACK_FAILED}
+
+
+async def _in_time(reading: Awaitable[T]) -> T | None:
+    """None when memory cannot be read now: the reply goes on without it."""
+    try:
+        async with asyncio.timeout(LOOK_BACK_TIMEOUT_SECONDS):
+            return await reading
+    except Exception as exc:
+        # The type only: the text of an error may carry what was said.
+        logger.warning("memory not read in time (%s)", type(exc).__name__)
+        return None
 
 
 async def recheck_recall(
     record: TurnExecutionRecord, session: Any, provider: Any, result: RecallResult,
 ) -> RecallResult:
     """Drop what the person deleted or changed since the recall, right before it is sent."""
-    if not result.records:
+    if not result.records and not result.passages:
         return result
     if closed := _recall_closed(record, session, provider):
         return bind_facts_injected(unavailable_result(closed), record.facts_injected)
     items = [item for item in result.ranked_items if item.get("ref") in result.records]
-    kept = await _revalidate(
+    # What cannot be checked now is not sent.
+    kept = await _in_time(_revalidate(
         _recall_scope(record), items, record.snapshot, snapshot_from_session(session, provider),
+    )) or []
+    checked = serialize_ranked_result(previous=result, kept_items=kept) if result.records else result
+    lines = result.conversations
+    if result.passages:
+        lines, _ = await _in_time(old_chats.render(_recall_scope(record), result.passages)) or (_LOOK_BACK_FAILED, ())
+    return bind_facts_injected(
+        replace(checked, passages=result.passages, conversations=lines), record.facts_injected,
     )
-    return bind_facts_injected(serialize_ranked_result(previous=result, kept_items=kept), record.facts_injected)
 
 
 def provider_message_builder(adapter: Any) -> Any:

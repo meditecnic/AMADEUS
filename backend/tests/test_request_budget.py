@@ -198,7 +198,8 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         assert SYSTEM in messages[0]["content"]
         assert sum(TAIL_REMINDER_HEADER in (row["content"] or "") for row in messages) == 1
     if kind == "short":
-        baseline = deepcopy(original)
+        # Word for word as it was; the running message only got its number.
+        baseline = [*original[:-1], {**original[-1], "id": 1}]
         assert captures[0][:-1] == baseline
         assert envelope(captures[0]) == envelope(baseline + [captures[0][-1]])
         assert getattr(session.turn_execution, "dropped_history_messages", 0) == 0

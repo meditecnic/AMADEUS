@@ -7,7 +7,7 @@ _PROMPT_TEXT = re.compile(
     r"|【(?:安全と出力|わたしについて|今の私と話し相手|今の時刻と前回から|話し方の例)】"
     r"|【(?:今回のネット検索|図面)[：】]"
     r"|【(?:あんた|あなた)について覚えていること】|【最近のやりとりと気になっていること】|【これまでの流れ】"
-    r"|</?examples?>|\bMEMORY_CANDIDATE_DATA\b|\[MEMORY READ GATE\]",
+    r"|</?examples?>|\bMEMORY_CANDIDATE_DATA\b|\[(?:MEMORY READ|FOLLOW-UP) GATE\]",
     re.IGNORECASE,
 )
 

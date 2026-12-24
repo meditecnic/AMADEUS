@@ -22,7 +22,7 @@ from app.services.memory_v11.contracts import (
     D18_UNRESOLVED_POOL_LIMIT,
     D18_UNRESOLVED_TOKEN_BUDGET,
 )
-from app.services.memory_v11.experiences import plan_date
+from app.services.memory_v11.experiences import plan_date, plan_settled
 from app.services.memory_v11.repository import list_active_stable_facts
 
 logger = logging.getLogger(__name__)
@@ -44,6 +44,9 @@ EXPERIENCE_CONTRACT_OVERHEAD_TOKENS: int = 180
 # expires_at) enter without lexical overlap, so "我下周有什么事来着" still sees them.
 # Any other experience with an expiry keeps the lexical path.
 UPCOMING_EXPERIENCE_LIMIT: int = 5
+# How long after its day a plan stays in front of her, so that she can ask how it went.
+# 0 switches that off: she asked again and again.
+FOLLOW_UP_DAYS: int = 0
 
 
 class QueryEmbedder(Protocol):
@@ -486,9 +489,10 @@ async def select_experience_candidates(
     """Read-only same-scope experience selection for prompt injection.
 
     Eligible rows: session/identity scope, status='active', and either no
-    expires_at or an expiry in the future. Expiry filtering is read behavior
-    only (no DELETE, no status rewrite, no TTL cleanup). Relevance is a
-    deterministic local signal; recency ranks but never grants eligibility.
+    expires_at or an expiry in the future; a plan stays for FOLLOW_UP_DAYS
+    after its day, until its outcome has come up. Expiry filtering is read
+    behavior only (no DELETE, no status rewrite, no TTL cleanup). Relevance is
+    a deterministic local signal; recency ranks but never grants eligibility.
 
     Deliberately no fingerprint dedupe: repeated life events are legitimate
     separate experiences; same-source idempotence already lives in S3C-1.
@@ -519,15 +523,18 @@ async def select_experience_candidates(
     prepared_query = _prepare_lexical_query(_normalized_text(query))
     eligible: list[dict[str, Any]] = []
     upcoming_fallback: list[tuple[float, dict[str, Any]]] = []
+    came_due: list[tuple[float, dict[str, Any]]] = []
     for row in rows:
         expires_at = row["expires_at"]
-        expiry_ts: float | None = None
+        planned = plan_date(row["semantic_json"]) is not None
+        if planned and plan_settled(row["semantic_json"]):
+            continue
+        left: float | None = None
         if expires_at is not None:
             try:
-                expiry_dt = datetime.fromisoformat(expires_at)
-                if expiry_dt <= now_dt:
+                left = (datetime.fromisoformat(expires_at) - now_dt).total_seconds()
+                if left <= 0 and not (planned and left > -FOLLOW_UP_DAYS * 86400):
                     continue
-                expiry_ts = expiry_dt.timestamp()
             except (TypeError, ValueError):
                 # Unparseable expiry: fail closed, never inject.
                 continue
@@ -547,11 +554,12 @@ async def select_experience_candidates(
             "created_at": str(row["created_at"] or ""),
             "expires_at": expires_at,
             "relevance": relevance,
+            "came_due": planned and left is not None and left <= 0,
         }
         if relevance > 0.0:
             eligible.append(item)
-        elif expiry_ts is not None and plan_date(row["semantic_json"]) is not None:
-            upcoming_fallback.append((expiry_ts, item))
+        elif left is not None and planned:
+            (upcoming_fallback if left > 0 else came_due).append((abs(left), item))
 
     # Rank: relevance desc, newer created_at desc, confidence desc, id tie-break.
     def _cmp_experience(
@@ -575,6 +583,9 @@ async def select_experience_candidates(
         return _cmp_experience(left[1], right[1])
 
     ranked = sorted(eligible, key=cmp_to_key(_cmp_experience))
+    # One thing to ask about at a time: what the message touches on, or else the latest.
+    if not any(item["came_due"] for item in ranked):
+        ranked.extend(item for _, item in sorted(came_due, key=cmp_to_key(_cmp_upcoming))[:1])
     if upcoming_fallback:
         upcoming_sorted = sorted(upcoming_fallback, key=cmp_to_key(_cmp_upcoming))
         ranked.extend(item for _, item in upcoming_sorted[:UPCOMING_EXPERIENCE_LIMIT])

@@ -117,10 +117,10 @@ async def _fill_resident_profile(owner: str) -> None:
         )
 
 
-def test_recall_schema_only_allows_needs():
+def test_recall_schema_asks_for_needs_words_and_days_only():
     schema = RECALL_MEMORY_TOOL["function"]["parameters"]
-    assert schema["required"] == ["needs"]
-    assert set(schema["properties"]) == {"needs"}
+    assert schema["required"] == ["needs", "words"]
+    assert set(schema["properties"]) == {"needs", "words", "from", "to"}
     assert schema.get("additionalProperties") is False
     assert RECALL_MEMORY_TOOL_NAME == "recall_memory"
 
@@ -376,15 +376,13 @@ async def test_fake_provider_two_round_recall(isolated_store, monkeypatch):
     assert any(e.get("tool") == "recall_memory" for e in notices)
     assert len(calls) == 2
     first_prompt = calls[0]["system_prompt"] or ""
-    # Dispatch 55: the only fact is resident, so recall_memory excludes it and
-    # the second round does not repeat it as a candidate.
+    # Dispatch 55: the only fact is resident, so the second round does not repeat it.
     assert "について覚えていること】" in first_prompt
     assert "- 我养了一只叫小白的猫。" in first_prompt
     second_hist = json.dumps(calls[1]["history"], ensure_ascii=False)
-    assert "MEMORY CANDIDATES" in second_hist
     assert "小白" not in second_hist
     assert [row["role"] for row in calls[1]["history"]][-3:] == ["assistant", "tool", "system"]
-    assert "fact_id" not in second_hist.split("MEMORY_CANDIDATE_DATA")[-1]
+    assert "fact_id" not in second_hist
 
 
 @pytest.mark.asyncio

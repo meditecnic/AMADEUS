@@ -453,7 +453,9 @@ class TurnState:
         target = session.turn.replacement if session.turn else None
         session.turn_previous_user_at = await _previous_user_interaction(session, target.user_id if target else None)
         session.turn_compiled_prompt = None
-        session.system_prompt = await compile_for_session(session, user_msg, provider=self.turn_provider)
+        session.system_prompt = await compile_for_session(
+            session, user_msg, provider=self.turn_provider, with_files=bool(self.attachment_ids),
+        )
         self.compiled_prompt = session.turn_compiled_prompt
         if target:
             self.user_message_id = target.user_id
@@ -473,8 +475,12 @@ class TurnState:
             **save_kwargs,
         ))
         self.user_message_id = await asyncio.shield(self.user_row)
-        if self.pending_user is not None and self.user_message_id is not None:
-            self.pending_user["id"] = int(self.user_message_id)
+        if self.user_message_id is not None:
+            # The running message knows its number everywhere, so that looking back stops before it.
+            current = next((row for row in reversed(self.active_history) if row.get("role") == "user"), None)
+            for row in (self.pending_user, current):
+                if row is not None:
+                    row["id"] = int(self.user_message_id)
 
     def requests(self) -> TurnRequests:
         return TurnRequests(
