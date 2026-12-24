@@ -32,6 +32,7 @@ import {
 import type { TruncateTarget } from '../MessageMenu';
 import type { LineEdit } from '../useMessageTruncate';
 import { Composer, type ComposerPreview } from './Composer';
+import { RestingButterfly } from './RestingButterfly';
 import { keepPreviews } from './sentPreviews';
 import { needsEyes, sentItem, toSentAttachment, uploadedItem, useComposerTray, type TrayItem } from './tray';
 import { editScopeOf, useDraftStore } from './useDraftStore';
@@ -607,7 +608,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     return (
       <Composer
-        perched={perched && !opening && !editing}
+        onEdge={perched && !opening && !editing && <RestingButterfly away={draft.inputText !== ''} />}
         worldline={worldline}
         onSubmit={handleSend}
         preview={composerPreview}
