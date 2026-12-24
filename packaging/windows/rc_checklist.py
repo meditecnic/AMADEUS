@@ -536,7 +536,7 @@ class Journey:
         return "Selected data directory via NSIS /DATADIR, checked pointer and marker, signed in through the real form."
 
     def onboarding(self):
-        self.wait("document.querySelector('.ws2-empty-head')?.textContent === '尚未接通'",
+        self.wait("document.querySelector('.ws2-empty h2')?.textContent.trim() === '尚未接通'",
                   "Missing-key guide did not appear")
         self.check_default_model()
         self.snap("01-missing-key")
@@ -689,7 +689,7 @@ class Journey:
             self.send(text, turn)
         wait_until(lambda: self.fact_count() == 34, 130, "Expected 34 separately ingested stable facts", self.tick)
         print("FIXTURE chart confirmed 34 stored facts above the resident cap", flush=True)
-        self.click(self.find('button[aria-label="新建会话"]') + " || " + self.button("新建会话", ".ws2-side"))
+        self.click(self.find('button[aria-label="新建会话"]') + " || " + self.find(".history-new-btn"))
         self.wait(f"document.querySelectorAll('{LINES}').length === 0 && !{self.find(INPUT)}?.disabled",
                   "The fresh conversation did not open")
         self.send(ASK, 1)

@@ -57,6 +57,7 @@ export function ShiftDialog({ to, onConfirm, onCancel }: {
 export function DeleteConversationDialog({
   target,
   numberOf,
+  hasKeptVoices,
   returnFocus,
   busy,
   error,
@@ -67,6 +68,7 @@ export function DeleteConversationDialog({
 }: {
   target: ConversationSummary | null;
   numberOf: (id: string) => string | undefined;
+  hasKeptVoices: (id: string) => boolean;
   returnFocus: (id: string) => ReadonlyArray<HTMLElement | null | undefined>;
   busy: boolean;
   error: string | null;
@@ -91,7 +93,7 @@ export function DeleteConversationDialog({
           onConfirm={onConfirm}
           onCancel={onCancel}
         >
-          <p>「{shown.title}」的聊天记录以及这段对话对应的手记都将被永久删除。</p>
+          <p>「{shown.title}」的聊天记录和手记会永久删除{hasKeptVoices(shown.id) && '，存下的语音会保留'}。</p>
           <label className="ws2-dialog-check">
             <input
               type="checkbox"
@@ -101,12 +103,9 @@ export function DeleteConversationDialog({
             />
             <span>
               同时忘掉只在这段对话里提过的事
-              <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
+              <small>你确认、改过或置顶的记忆会保留。</small>
             </span>
           </label>
-          <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'delete-diary-note'}>
-            无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
-          </p>
           <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
         </ConfirmDialog>
       )}

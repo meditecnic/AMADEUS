@@ -12,7 +12,7 @@ const pane = (messages: Message[], over: Partial<TranscriptPaneProps> = {}) => (
     reducedMotion paused={false} relocating={false} userHudLabel="冈部" lastAssistantId={messages[messages.length - 1]?.id}
     replayStatus={null} isPlaying={false} speakingId={null} keepOf={() => 'open'} voiceOn={false} onKeep={() => {}} onReplay={() => {}} onStopReplay={() => {}}
     onStopVoice={() => {}} onTruncateRequest={() => {}} onOpenMemory={() => {}} pushMessageNotice={() => {}}
-    queuedTurns={[]} queuedTexts={undefined} onWithdrawTurn={() => {}} showRunningNotice={false} dateLabel="" dayLabel=""
+    queuedTurns={[]} queuedTexts={undefined} onWithdrawTurn={() => {}} showRunningNotice={false}
     showSetupStatus={false} sessionUsable sessionConnecting={false} reconnecting={false} linkLost={false}
     reconnectStopped={false} reconnectStopMessage={null} retryCount="" retryMax={0} needsApiKey={false}
     activeProviderLabel="" onOpenConnections={() => {}} onReconnect={() => {}}

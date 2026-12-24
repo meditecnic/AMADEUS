@@ -27,11 +27,8 @@ async function editLine(page: Page, text: string, changed: string) {
 async function expectTruncateDialog(page: Page, mode: 'rollback' | 'edit', turns: number) {
   const dialog = page.getByRole('alertdialog', { name: mode === 'edit' ? '修改这句并重新发送？' : '回到这一轮？' });
   await expect(dialog).toBeVisible();
-  await expect(dialog).toContainText(mode === 'edit'
-    ? `将删除从这句起的 ${turns} 轮对话，再用修改后的内容重新发送。`
-    : `将删除之后的 ${turns} 轮对话，只保留到这一轮为止。`);
-  await expect(dialog).toContainText(`她会忘掉只在这 ${turns} 轮里说过的事，相关的手记与摘要也会同步清除。`);
-  await expect(dialog).toContainText('你置顶、手动确认或手动修改过的记忆会保留。此操作无法撤销。');
+  await expect(dialog).toContainText(`${mode === 'edit' ? '从这句起的' : '之后的'} ${turns} 轮对话会删除，只在里面提过的事她也会忘掉。`);
+  await expect(dialog).toContainText('你确认、改过或置顶的记忆会保留。');
   await expect(dialog).toContainText(`不可撤回${turns} 轮`);
   return dialog;
 }

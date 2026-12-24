@@ -244,7 +244,7 @@ export function TruncateConfirmDialog({
   onConfirm: () => void; onCancel: () => void;
 }) {
   const isEdit = target.mode === 'edit';
-  const { deletedAttachments = 0, keptAttachments = [] } = target;
+  const { deletedAttachments = 0 } = target;
 
   return (
     <ConfirmDialog
@@ -259,19 +259,10 @@ export function TruncateConfirmDialog({
       onCancel={onCancel}
     >
       <p>
-        {isEdit
-          ? `将删除从这句起的 ${target.deletedTurns} 轮对话，再用修改后的内容重新发送。`
-          : `将删除之后的 ${target.deletedTurns} 轮对话，只保留到这一轮为止。`}
+        {isEdit ? '从这句起的' : '之后的'} {target.deletedTurns} 轮对话会删除，只在里面提过的事她也会忘掉。
+        {deletedAttachments > 0 && `其中 ${deletedAttachments} 个附件也会删除。`}
       </p>
-      <p>她会忘掉只在这 {target.deletedTurns} 轮里说过的事，相关的手记与摘要也会同步清除。</p>
-      {keptAttachments.length > 0 && <p>这句带的 {keptAttachments.length} 个附件会跟着一起重发。</p>}
-      {deletedAttachments > 0 && (
-        <p>
-          这 {target.deletedTurns} 轮中的 {deletedAttachments} 个附件文件会被永久删除（备份不含附件文件，无法从备份恢复）。
-        </p>
-      )}
-      <p className="ws2-dialog-hint">你置顶、手动确认或手动修改过的记忆会保留。此操作无法撤销。</p>
-      <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
+      <p className="ws2-dialog-hint">你确认、改过或置顶的记忆会保留。{BACKUP_RESIDUE_NOTE}</p>
     </ConfirmDialog>
   );
 }

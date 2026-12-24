@@ -1,0 +1,40 @@
+/* The perch is the middle of the frame's upper edge: the end of the body is 51.1% across and 73.5% down the picture. */
+.ws2-fly {
+  --pose: rotate(-5deg) perspective(650px) rotateX(50deg);
+  position: absolute; left: calc(50% - 104px); top: -94px; z-index: 1; width: 204px; height: 128px; pointer-events: none;
+}
+.ws2-fly b { position: absolute; inset: 0; background: url('/assets/sheet/specimen-6.webp') 0 0 / 100% 100%; transform: var(--pose); transform-origin: 51.1% 70%; }
+.ws2-fly .shade { inset: auto 14% 22%; height: 9px; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .75), transparent); transform: none; }
+.ws2-fly .feelers { clip-path: polygon(38.5% 0, 64.5% 0, 64.5% 9%, 53% 32%, 49.4% 32%, 38.5% 9%); }
+.ws2-fly .body { clip-path: polygon(47.6% 28%, 54.6% 28%, 54.4% 100%, 47.6% 100%); filter: brightness(1.12); }
+.ws2-fly .wing { transform: var(--pose) rotateY(calc(var(--side) * 44deg)); }
+.ws2-fly .l { --side: 1; clip-path: polygon(0 0, 38.5% 0, 38.5% 12%, 48.4% 36%, 48.4% 100%, 0 100%); }
+.ws2-fly .r { --side: -1; clip-path: polygon(100% 0, 64% 0, 64% 12%, 53.8% 36%, 53.8% 100%, 100% 100%); }
+
+.ws2-composer:has(textarea:not(:placeholder-shown)) .ws2-fly { opacity: 0; visibility: hidden; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Up and across are eased apart, so it leaves and lands along a curve. */
+  .ws2-fly { transition: translate .9s cubic-bezier(.3, .1, .3, 1) .25s, transform .9s cubic-bezier(.2, .7, .3, 1) .25s, opacity .3s linear .25s, visibility 0s .25s; }
+  @starting-style { .ws2-fly { translate: 0 -150px; transform: translateX(-130px) rotate(-14deg) scale(.7); opacity: 0; } }
+  .ws2-composer:has(textarea:not(:placeholder-shown)) .ws2-fly {
+    translate: 0 -250px; transform: translateX(190px) rotate(18deg) scale(.55);
+    transition: translate .85s cubic-bezier(.25, .5, .5, 1), transform .85s cubic-bezier(.5, 0, .8, .6), opacity .35s linear .5s, visibility 0s .85s;
+  }
+  .ws2-fly .shade { transition: opacity .3s linear .9s; }
+  @starting-style { .ws2-fly .shade { opacity: 0; } }
+  .ws2-composer:has(textarea:not(:placeholder-shown)) .ws2-fly .shade { opacity: 0; transition: opacity .1s linear; }
+  .ws2-fly .wing { animation: ws2-fly-land .11s ease-in-out .25s 8 alternate, ws2-fly-rest 6.4s 2.4s infinite; }
+  .ws2-composer:has(textarea:not(:placeholder-shown)) .ws2-fly .wing { animation: ws2-fly-off .09s ease-in-out 10 alternate; }
+}
+@media (prefers-reduced-motion: reduce) { .ws2-fly { transition: opacity var(--dur-reduced-fade) linear, visibility 0s var(--dur-reduced-fade); } }
+
+@keyframes ws2-fly-land { to { transform: var(--pose) rotateY(calc(var(--side) * 12deg)); } }
+@keyframes ws2-fly-off { from { transform: var(--pose) rotateY(calc(var(--side) * 64deg)); } to { transform: var(--pose) rotateY(calc(var(--side) * 10deg)); } }
+/* two slow openings, then a long stillness */
+@keyframes ws2-fly-rest {
+  0%, 44%, 100% { transform: var(--pose) rotateY(calc(var(--side) * 44deg)); animation-timing-function: ease-in-out; }
+  12% { transform: var(--pose) rotateY(calc(var(--side) * 63deg)); animation-timing-function: ease-in-out; }
+  23% { transform: var(--pose) rotateY(calc(var(--side) * 42deg)); animation-timing-function: ease-in-out; }
+  33% { transform: var(--pose) rotateY(calc(var(--side) * 58deg)); animation-timing-function: ease-in-out; }
+}

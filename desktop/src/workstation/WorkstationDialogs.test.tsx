@@ -44,6 +44,7 @@ describe('WorkstationDialogs', () => {
       <DeleteConversationDialog
         target={target}
         numberOf={() => 'No.07'}
+        hasKeptVoices={() => false}
         returnFocus={() => []}
         busy={false}
         error={null}
@@ -65,6 +66,7 @@ describe('WorkstationDialogs', () => {
       <DeleteConversationDialog
         target={{ id: 'c1', title: '实验记录' } as ConversationSummary}
         numberOf={() => undefined}
+        hasKeptVoices={() => false}
         returnFocus={() => []}
         busy
         error="删除失败"

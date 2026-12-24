@@ -8,6 +8,7 @@ interface ForgetConversationModalProps {
   title: string;
   /** The conversation's number in the list (No.07), for the stamp. */
   no?: string;
+  hasKeptVoices?: boolean;
   busy: boolean;
   error?: string | null;
   leaving?: boolean;
@@ -19,6 +20,7 @@ interface ForgetConversationModalProps {
 export const ForgetConversationModal: React.FC<ForgetConversationModalProps> = ({
   title,
   no,
+  hasKeptVoices,
   busy,
   error,
   leaving = false,
@@ -41,7 +43,7 @@ export const ForgetConversationModal: React.FC<ForgetConversationModalProps> = (
       onCancel={onClose}
       onConfirm={() => onConfirm(forgetLongTerm)}
     >
-      <p>将清空“{title}”中的消息与摘要，但保留会话本身。</p>
+      <p>「{title}」的聊天记录会清空{hasKeptVoices && '，存下的语音会保留'}。</p>
       <label className="ws2-dialog-check">
         <input
           type="checkbox"
@@ -52,14 +54,9 @@ export const ForgetConversationModal: React.FC<ForgetConversationModalProps> = (
         <span>
           {/* Same wording as the delete dialog's option in Workstation. */}
           同时忘掉只在这段对话里提过的事
-          <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
+          <small>手记也一起删。你确认、改过或置顶的记忆会保留。</small>
         </span>
       </label>
-      <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'forget-diary-note'}>
-        {forgetLongTerm
-          ? '这段对话对应的手记也会一并删除，无法恢复。'
-          : '她已写下的手记会保留；若勾选上方选项，这段对话的手记也会一并删除。'}
-      </p>
       <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
     </ConfirmDialog>
   );

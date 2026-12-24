@@ -46,7 +46,7 @@ test.describe('session list', () => {
     await sidebar.getByRole('button', { name: '会话操作 第二次实验记录' }).click();
     await page.getByRole('menuitem', { name: '清空 第二次实验记录' }).click();
     const clear = page.getByRole('alertdialog', { name: '清空聊天记录？' });
-    await expect(clear).toContainText('将清空“第二次实验记录”中的消息与摘要，但保留会话本身。');
+    await expect(clear).toContainText('「第二次实验记录」的聊天记录会清空。');
     await clear.getByRole('button', { name: '清空会话内容' }).click();
     await expect(clear).toHaveCount(0);
     await expect(app.line('今天的实验进展如何？')).toHaveCount(0);
