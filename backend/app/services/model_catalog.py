@@ -31,7 +31,6 @@ _REQUEST_MODES = {
     "reasoning_effort",
     "gemini_thinking_level",
 }
-_COMPATIBILITY_SCOPES = {"official_direct"}
 _LIVE_DISPLAY_KEYS = ("name", "display_name")
 # Chat effort encodings in magpie internal/gateway/chat.go, decide.go and gemini_level_body.go @ 639629c.
 _THINKING_OBJECT = ("deepseek", "zhipuai", "zai", "minimax", "moonshotai", "xiaomi")
@@ -357,17 +356,12 @@ class ModelCatalog:
         else:
             raise ValueError("disclosed_version must be a non-empty string or null")
         compatibility_of = raw.get("compatibility_of")
-        compatibility_scope = raw.get("compatibility_scope")
-        if compatibility_of is None and compatibility_scope is None:
+        if compatibility_of is None:
             alias_of = None
-        elif (
-            isinstance(compatibility_of, str)
-            and compatibility_of.strip()
-            and compatibility_scope in _COMPATIBILITY_SCOPES
-        ):
+        elif isinstance(compatibility_of, str) and compatibility_of.strip():
             alias_of = compatibility_of.strip()
         else:
-            raise ValueError("invalid compatibility alias fields")
+            raise ValueError("compatibility_of must be a non-empty string or null")
         preferred = raw.get("preferred", False)
         if not isinstance(preferred, bool):
             raise ValueError("preferred must be boolean")
