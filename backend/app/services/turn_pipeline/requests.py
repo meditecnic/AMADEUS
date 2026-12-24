@@ -4,6 +4,7 @@ import time
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.services import attachments, sheets
 from app.services import turn_tool_orchestrator as orchestrator
+from app.services.prompt_compiler import recompile_without_tools
 from app.services.provider_adapters import ProviderRequestError
 from app.services.reply_ending import ReplyEnding, ending_of
 from app.services.turn_pipeline.attachments_context import (
@@ -48,6 +49,7 @@ class TurnRequests:
         self.first_number: int | None = None
         self.tools = None
         self.ending: ReplyEnding | None = None
+        self.looking_back = asyncio.Lock()
         self.turn_record: orchestrator.TurnExecutionRecord
         self.outbound = TurnOutbound(execute_tool_call, person=[
             str(row.get("content") or "") for row in turn.active_history if row.get("role") == "user"
@@ -157,6 +159,8 @@ class TurnRequests:
             if (shorter and not long) or (toolless and not offered):
                 continue
             self.tools = None if toolless else tools
+            if toolless:
+                recompile_without_tools(self.turn.session)
             self.turn_record.dropped_history_messages = 0
             if long:
                 orchestrator.set_small_window(self.provider, shorter)
@@ -219,11 +223,13 @@ class TurnRequests:
         arguments = orchestrator.call_arguments(call)
         if name == RECALL_MEMORY_TOOL_NAME:
             await self.send_status(**orchestrator.tool_status_payload(name))
-            result = await orchestrator.execute_recall(
-                self.turn_record, self.turn.session, self.provider, arguments,
-            )
-            self.turn_record.recalls.append(result)
-            return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
+            # One at a time: each look counts towards the limit and skips what the ones before it showed.
+            async with self.looking_back:
+                result = await orchestrator.execute_recall(
+                    self.turn_record, self.turn.session, self.provider, arguments,
+                )
+                self.turn_record.recalls.append(result)
+                return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
         if name not in WEB_TOOL_NAMES:

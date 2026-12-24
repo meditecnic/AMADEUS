@@ -400,8 +400,8 @@ class PromptInputs:
     resident_profile: ResidentProfile | None = None
     memory_supplement: MemorySupplement | None = None
     diaries: list[PromptDiary] = field(default_factory=list)
-    # When and what about: the conversations before this one, in ``episodic`` as its last rows.
-    earlier_talks: bool = False
+    # When and what about: the conversations before this one, a map for looking back. First to give way.
+    earlier_talks: list[RetrievedMemory] = field(default_factory=list)
 
 
 class PromptCompiler:
@@ -450,7 +450,9 @@ class PromptCompiler:
             resident = ResidentProfile(facts=[], candidate_count=0)
         candidate_count = resident.candidate_count
         tool_capable = bool(resident.tool_capable)
-        old_lines = inputs.earlier_talks or bool(inputs.working_summary.strip())
+        old_lines = bool(inputs.earlier_talks or inputs.working_summary.strip())
+        # Without a way to look, titles would only be something to guess from.
+        talk_items = list(inputs.earlier_talks) if tool_capable else []
         resident_items = self._fit_resident(
             list(resident.facts),
             candidate_count=candidate_count,
@@ -484,7 +486,7 @@ class PromptCompiler:
             ) + "\n\n" + address,
             "core": render_core(),
             "episodic": self._render_whole_items(
-                episodic_items, self._format_episodic_memory, self.BUDGETS["episodic"],
+                [*episodic_items, *talk_items], self._format_episodic_memory, self.BUDGETS["episodic"],
             ),
             "diaries": self._render_whole_items(
                 diary_items, self._format_diaries, self.BUDGETS["diaries"],
@@ -511,7 +513,12 @@ class PromptCompiler:
                 sections[name] for name in self.SECTION_ORDER if sections[name]
             )) + (self.token_counter(supplement_text) if supplement_text else 0) > self.input_budget
 
-        # Yield order: supplement -> diaries -> working summary -> episodic -> resident facts.
+        # Yield order: earlier talks -> supplement -> diaries -> working summary -> episodic -> resident facts.
+        while over_budget() and talk_items:
+            talk_items = talk_items[:-1]
+            sections["episodic"] = self._render_whole_items(
+                [*episodic_items, *talk_items], self._format_episodic_memory, self.BUDGETS["episodic"],
+            )
         while over_budget() and supplement_items:
             supplement_items = supplement_items[:-1]
             supplement_text = self._render_supplement(supplement_result, supplement_items)
@@ -750,7 +757,7 @@ async def _select_v11_prompt_memories(
     identity_mode: str,
     user_message: str,
     limit: int = 24,
-) -> list[RetrievedMemory]:
+) -> list[_PromptExperience]:
     """v11 prompt experiences.
 
     Experiences fail-soft independently (D52). v11 stable facts come from the
@@ -760,7 +767,7 @@ async def _select_v11_prompt_memories(
     del limit
     from app.services.memory_v11.retrieval import select_experience_candidates
 
-    episodes: list[RetrievedMemory] = []
+    episodes: list[_PromptExperience] = []
     try:
         exp_rows = await select_experience_candidates(
             session_id=session_id,
@@ -804,6 +811,23 @@ async def _earlier_talks(scope: Any, conversation_id: str | None) -> list[Retrie
         return []
     return [RetrievedMemory(id=-index, kind="episodic", content=line, score=0.0)
             for index, line in enumerate(lines, 1)]
+
+
+async def _may_follow_up(session: Any, with_files: bool) -> bool:
+    """Only where it is noticed that she asked, so that she asks once.
+
+    What she says past a file or a web page never reaches the background job, and a replaced reply gets no job.
+    """
+    if with_files or getattr(getattr(session, "turn", None), "replacement", None):
+        return False
+    from app.db import get_db
+    from app.services.memory_v11.material import material_start
+
+    db = await get_db(session.worldline, "history")
+    try:
+        return await material_start(db, str(getattr(session, "conversation_id", None) or "")) is None
+    finally:
+        await db.close()
 
 
 async def _select_v11_resident_profile(
@@ -1150,6 +1174,7 @@ async def _self_familiarity(
 
 async def compile_for_session(
     session, user_message: str, provider: Any = None, *, sent_message_ids: Iterable[int] | None = None,
+    with_files: bool = False,
 ) -> str:
     """Build a turn prompt without loading the heavyweight embedding model.
 
@@ -1192,6 +1217,8 @@ async def compile_for_session(
         worldline=normalize_worldline(session.worldline),
         identity_mode=mode,  # type: ignore[arg-type]
     )
+    if any(item.came_due for item in episodes) and not await _may_follow_up(session, with_files):
+        episodes = [item for item in episodes if not item.came_due]
     earlier = await _earlier_talks(scope, getattr(session, "conversation_id", None))
     resident = await _select_v11_resident_profile(
         scope=scope,
@@ -1226,7 +1253,7 @@ async def compile_for_session(
         worldline=session.worldline,
         base_identity=base_identity or "You are Amadeus Kurisu.",
         emotion=emotion,
-        episodic=[*episodes, *earlier],
+        episodic=[*episodes],
         web_evidence=[],
         working_summary=session.memory_summary,
         recent_history=session.history,
@@ -1239,7 +1266,7 @@ async def compile_for_session(
         resident_profile=resident,
         memory_supplement=supplement,
         diaries=diaries,
-        earlier_talks=bool(earlier),
+        earlier_talks=earlier,
     ))
     session.turn_compiled_prompt = compiled
     set_turn_injected_fact_ids(session, compiled.injected_fact_ids)
@@ -1249,7 +1276,6 @@ async def compile_for_session(
 async def recompile_session_diaries(session, sent_message_ids: Iterable[int]) -> str:
     """Re-select only the diary section after history trimming, keeping retrieved memories."""
     from app.db import normalize_worldline
-    from app.services.session_manager import set_turn_injected_fact_ids
 
     prev = getattr(session, "turn_compiled_prompt", None)
     if prev is None or prev.inputs is None:
@@ -1265,7 +1291,22 @@ async def recompile_session_diaries(session, sent_message_ids: Iterable[int]) ->
     )
     if diaries == prev.inputs.diaries:
         return prev.text
-    compiled = prompt_compiler.compile_with_report(replace(prev.inputs, diaries=diaries))
+    return _recompile(session, replace(prev.inputs, diaries=diaries))
+
+
+def recompile_without_tools(session) -> None:
+    """The provider turned the tools down: the prompt no longer speaks of looking anything up in memory."""
+    prev = getattr(session, "turn_compiled_prompt", None)
+    if prev is None or prev.inputs is None or prev.inputs.resident_profile is None:
+        return
+    resident = replace(prev.inputs.resident_profile, tool_capable=False)
+    session.system_prompt = _recompile(session, replace(prev.inputs, resident_profile=resident))
+
+
+def _recompile(session, inputs: PromptInputs) -> str:
+    from app.services.session_manager import set_turn_injected_fact_ids
+
+    compiled = prompt_compiler.compile_with_report(inputs)
     session.turn_compiled_prompt = compiled
     set_turn_injected_fact_ids(session, compiled.injected_fact_ids)
     if getattr(session, "turn_execution", None) is not None:

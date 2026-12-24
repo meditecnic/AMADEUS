@@ -20,6 +20,9 @@ from app.db import get_db, normalize_identity_mode, normalize_worldline
 from app.services.memory_v11.contracts import MemoryValidationError
 from app.services.memory_v11.repository import _canonical_fingerprint
 
+# More than anyone keeps open at once; each one is read again with every message.
+MAX_OPEN_PLANS = 20
+
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -40,8 +43,8 @@ def plan_settled(semantic: Any) -> bool:
     return bool(_qualifiers(semantic).get("settled"))
 
 
-async def due_plans(*, session_id: str, worldline: str, identity_mode: str, today: date, days: int) -> list[dict[str, str]]:
-    """Plans whose day has come within ``days`` and whose outcome has not come up yet, oldest first."""
+async def open_plans(*, session_id: str, worldline: str, identity_mode: str, today: date, days: int) -> list[dict[str, Any]]:
+    """Dated plans not closed yet, the nearest first: still to come, or past by at most ``days``."""
     db = await get_db(normalize_worldline(worldline), "memory")
     try:
         rows = await (await db.execute(
@@ -51,10 +54,12 @@ async def due_plans(*, session_id: str, worldline: str, identity_mode: str, toda
         )).fetchall()
     finally:
         await db.close()
-    due = [(day, str(row["experience_id"]), str(row["display_text"])) for row in rows
-           if (day := plan_date(row["semantic_json"])) is not None and not plan_settled(row["semantic_json"])
-           and 0 <= (today - day).days <= days]
-    return [{"experience_id": experience_id, "text": text} for _, experience_id, text in sorted(due)]
+    plans = [(day, str(row["experience_id"]), str(row["display_text"])) for row in rows
+             if (day := plan_date(row["semantic_json"])) is not None and not plan_settled(row["semantic_json"])
+             and (today - day).days <= days]
+    plans.sort(key=lambda plan: (abs((plan[0] - today).days), plan))
+    return [{"experience_id": experience_id, "text": text, "upcoming": day > today}
+            for day, experience_id, text in plans[:MAX_OPEN_PLANS]]
 
 
 async def settle_plans(*, session_id: str, worldline: str, identity_mode: str, experience_ids: list[str]) -> None:

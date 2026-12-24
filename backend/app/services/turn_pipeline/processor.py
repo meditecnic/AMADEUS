@@ -453,7 +453,9 @@ class TurnState:
         target = session.turn.replacement if session.turn else None
         session.turn_previous_user_at = await _previous_user_interaction(session, target.user_id if target else None)
         session.turn_compiled_prompt = None
-        session.system_prompt = await compile_for_session(session, user_msg, provider=self.turn_provider)
+        session.system_prompt = await compile_for_session(
+            session, user_msg, provider=self.turn_provider, with_files=bool(self.attachment_ids),
+        )
         self.compiled_prompt = session.turn_compiled_prompt
         if target:
             self.user_message_id = target.user_id

@@ -7,7 +7,7 @@ import json
 import logging
 import time
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import Any, Awaitable, TypeVar
 
 from app import config
 from app.agent_tools import DRAW_SHEET_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
@@ -35,6 +35,7 @@ from app.services.provider_registry import ProviderSnapshot
 from app.services.public_model_catalog import current_catalog
 
 logger = logging.getLogger(__name__)
+T = TypeVar("T")
 
 # After web search / tool evidence, models often mirror Chinese user input or
 # English evidence. Visible character speech must stay Japanese (ZH is subtitle).
@@ -74,6 +75,10 @@ MAX_LOOK_BACKS = 3
 LOOK_BACK_TIMEOUT_SECONDS = 5.0
 _LOOK_BACK_FAILED = (
     "Your earlier conversations cannot be read right now. Say so if it matters, and do not guess what was said."
+)
+_NOTHING_NEW = (
+    "Nothing found besides the lines you were already shown for this reply. Answer from those, or say plainly that you "
+    "do not remember; never claim that it was not said or did not happen."
 )
 _LOOKED_ENOUGH = (
     "You have looked back enough for this reply. Answer with what you have, or say plainly that you do not remember."
@@ -275,17 +280,28 @@ async def execute_recall(
 
 async def _look_back(record: TurnExecutionRecord, scope: MemoryScope, lookup: old_chats.Lookup) -> dict[str, Any]:
     seen = [message for earlier in record.recalls for passage in earlier.passages for message in passage.message_ids]
+
+    async def look() -> dict[str, Any]:
+        passages = await old_chats.find(
+            scope, lookup, conversation_id=record.snapshot.conversation_id,
+            in_view_from=record.in_view_from, seen=seen,
+        )
+        if seen and not passages:
+            return {"conversations": _NOTHING_NEW}
+        return {"passages": tuple(passages), "conversations": await old_chats.render(scope, passages)}
+
+    return await _in_time(look()) or {"conversations": _LOOK_BACK_FAILED}
+
+
+async def _in_time(reading: Awaitable[T]) -> T | None:
+    """None when memory cannot be read now: the reply goes on without it."""
     try:
         async with asyncio.timeout(LOOK_BACK_TIMEOUT_SECONDS):
-            passages = await old_chats.find(
-                scope, lookup, conversation_id=record.snapshot.conversation_id,
-                in_view_from=record.in_view_from, seen=seen,
-            )
-            return {"passages": tuple(passages), "conversations": await old_chats.render(scope, passages)}
+            return await reading
     except Exception as exc:
         # The type only: the text of an error may carry what was said.
-        logger.warning("look back failed (%s)", type(exc).__name__)
-        return {"conversations": _LOOK_BACK_FAILED}
+        logger.warning("memory not read in time (%s)", type(exc).__name__)
+        return None
 
 
 async def recheck_recall(
@@ -297,11 +313,14 @@ async def recheck_recall(
     if closed := _recall_closed(record, session, provider):
         return bind_facts_injected(unavailable_result(closed), record.facts_injected)
     items = [item for item in result.ranked_items if item.get("ref") in result.records]
-    kept = await _revalidate(
+    # What cannot be checked now is not sent.
+    kept = await _in_time(_revalidate(
         _recall_scope(record), items, record.snapshot, snapshot_from_session(session, provider),
-    )
+    )) or []
     checked = serialize_ranked_result(previous=result, kept_items=kept) if result.records else result
-    lines = await old_chats.render(_recall_scope(record), result.passages) if result.passages else result.conversations
+    lines = result.conversations
+    if result.passages:
+        lines = await _in_time(old_chats.render(_recall_scope(record), result.passages)) or _LOOK_BACK_FAILED
     return bind_facts_injected(
         replace(checked, passages=result.passages, conversations=lines), record.facts_injected,
     )

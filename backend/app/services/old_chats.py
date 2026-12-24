@@ -5,8 +5,10 @@ History is the only record. Every look reads it afresh, so what is erased there 
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta, timezone
@@ -15,6 +17,7 @@ from typing import Any, Iterable, Sequence
 
 from app.db import get_db
 from app.domain.emotion_tags import strip_emotion_tags
+from app.services.conversation_slots import registry
 from app.services.memory_v11.jobs import redact_user_text
 from app.services.memory_v11.material import said_with_material
 from app.services.memory_v11.recall import MemoryScope
@@ -113,27 +116,27 @@ async def find(
     limits = await _limits(scope)
     history = await get_db(scope.worldline, "history")
     try:
-        await _read_material(history, scope, limits)
         shown = set(seen)
 
         async def open_rows(wanted: Lookup) -> list[Any]:
             rows = await _matching(history, scope, wanted, conversation_id, in_view_from)
-            await _forget_replies(history, limits, {str(row["conversation_id"]) for row in rows})
+            talks = {str(row["conversation_id"]) for row in rows}
+            await _read_material(history, scope, limits, talks)
+            await _forget_replies(history, limits, talks)
             return [row for row in rows if _open(row, limits) and int(row["id"]) not in shown]
 
-        found = _ranked(await open_rows(lookup), lookup.words) if lookup.words else []
-        if not found and (not lookup.words or lookup.narrow):
-            # The right day with the wrong words: what was said then is the better answer.
-            return _days(await open_rows(replace(lookup, words=())))
         passages: list[Passage] = []
-        for row, words in found:
+        for row, words in _ranked(await open_rows(lookup), lookup.words) if lookup.words else ():
             if len(passages) == MAX_PASSAGES:
                 break
-            if int(row["id"]) in shown:
+            if int(row["id"]) in shown or not _shows(row, words):
                 continue
             ids = await _neighbours(history, row, conversation_id, in_view_from)
             passages.append(Passage(str(row["conversation_id"]), ids, words))
             shown.update(ids)
+        if not passages and (not lookup.words or lookup.narrow):
+            # The right day with the wrong words: what was said then is the better answer.
+            return _days(await open_rows(replace(lookup, words=())))
         return passages
     finally:
         await history.close()
@@ -145,8 +148,9 @@ async def render(scope: MemoryScope, passages: Sequence[Passage], now: datetime 
     blocks: list[tuple[str, str]] = []
     history = await get_db(scope.worldline, "history")
     try:
-        await _read_material(history, scope, limits)
-        await _forget_replies(history, limits, {passage.conversation_id for passage in passages})
+        talks = {passage.conversation_id for passage in passages}
+        await _read_material(history, scope, limits, talks)
+        await _forget_replies(history, limits, talks)
         for passage in passages:
             marks = ",".join("?" * len(passage.message_ids))
             rows = await (await history.execute(
@@ -179,10 +183,8 @@ async def directory(scope: MemoryScope, *, conversation_id: str | None) -> list[
     limits = await _limits(scope)
     history = await get_db(scope.worldline, "history")
     try:
-        await _read_material(history, scope, limits)
         rows = list(await (await history.execute(
-            """SELECT c.id, c.title, c.title_source, MAX(m.created_at) AS at,
-                      (SELECT MIN(id) FROM messages WHERE conversation_id=c.id AND role='assistant') AS first_reply
+            """SELECT c.id, c.title, c.title_source, MAX(m.created_at) AS at
                  FROM conversations c JOIN messages m ON m.conversation_id=c.id AND m.role='user'
                 WHERE c.session_id=? AND c.identity_mode=? AND c.id!=?
                 GROUP BY c.id ORDER BY at DESC, c.id""",
@@ -190,6 +192,7 @@ async def directory(scope: MemoryScope, *, conversation_id: str | None) -> list[
         )).fetchall())
         rows = [row for row in rows if str(row["id"]) not in limits.sealed]
         rows = rows[:DIRECTORY_ROWS] + rows[DIRECTORY_ROWS:][-1:]
+        await _read_material(history, scope, limits, (str(row["id"]) for row in rows))
         lines = []
         for index, row in enumerate(rows):
             title = _title(row, limits)
@@ -240,19 +243,28 @@ async def _limits(scope: MemoryScope) -> _Limits:
             limits.forgotten[str(row["conversation_id"])].add(int(row["source_message_id"]))
     finally:
         await memory.close()
+    # An erasure waits for running replies before it is stored; the conversation is closed from the first moment.
+    limits.sealed.update(key[2] for key in registry.sealed_keys() if key[:2] == (scope.worldline, scope.session_id))
     return limits
 
 
-async def _read_material(history: Any, scope: MemoryScope, limits: _Limits) -> None:
+async def _read_material(history: Any, scope: MemoryScope, limits: _Limits, conversations: Iterable[str]) -> None:
     """From a conversation's first file or web page on, her replies may carry its words."""
+    markers = _material_markers()
+    # Old rows carry the file or the page inside the person's own message.
+    inline = " OR ".join(["instr(content, ?)"] * len(markers))
     rows = await (await history.execute(
-        """SELECT conversation_id, MIN(message_id) AS start FROM (
+        f"""SELECT conversation_id, MIN(message_id) AS start FROM (
                SELECT conversation_id, message_id FROM attachments
                 WHERE session_id=? AND message_id IS NOT NULL
                   AND (kind!='image' OR delivered IS NULL OR delivered!=0)
                UNION ALL
                SELECT conversation_id, message_id FROM message_sheets WHERE session_id=? AND kind='sources'
-           ) GROUP BY conversation_id""", (scope.session_id, scope.session_id),
+               UNION ALL
+               SELECT conversation_id, id FROM messages
+                WHERE conversation_id IN (SELECT value FROM json_each(?)) AND role='user' AND ({inline})
+           ) GROUP BY conversation_id""",
+        (scope.session_id, scope.session_id, json.dumps(sorted(set(conversations))), *markers),
     )).fetchall()
     limits.material = {str(row["conversation_id"]): int(row["start"]) for row in rows}
 
@@ -330,6 +342,12 @@ def _ranked(rows: list[Any], words: tuple[str, ...]) -> list[tuple[Any, tuple[st
     return matched
 
 
+def _shows(row: Any, words: tuple[str, ...]) -> bool:
+    """Whether one of the words is still there once secrets are masked: a guessed password finds nothing."""
+    text, blocked = redact_user_text(f"{_own_words(row)}\n{row['translation'] or ''}")
+    return not blocked and any(word in _plain(text) for word in words)
+
+
 def _days(rows: list[Any]) -> list[Passage]:
     talks: dict[str, list[int]] = defaultdict(list)
     for row in rows:
@@ -383,8 +401,10 @@ def _shorten(text: str, words: tuple[str, ...], limit: int) -> str:
     """A long message is cut to the part around the first word that was looked for."""
     if len(text) <= limit:
         return text
-    plain = text.lower()
+    plain = _plain(text)
     at = min((found for word in words if (found := plain.find(word)) >= 0), default=0)
+    if len(plain) != len(text):
+        at = bisect_left(range(len(text)), at, key=lambda end: len(_plain(text[:end])))
     start = max(0, min(at - limit // 3, len(text) - limit))
     return f"{CUT if start else ''}{text[start:start + limit].strip()}{CUT if start + limit < len(text) else ''}"
 
@@ -407,10 +427,12 @@ def _title(row: Any, limits: _Limits) -> str:
     from app.services.conversations import DEFAULT_CONVERSATION_TITLE, NEW_CONVERSATION_TITLE
 
     title = _SPACE.sub(" ", str(row["title"] or "")).strip()
-    start = limits.material.get(str(row["id"]))
-    # The automatic title is written from the first exchange, her reply included.
-    borrowed = row["title_source"] == "auto" and start is not None and start <= (row["first_reply"] or start)
-    if title in ("", DEFAULT_CONVERSATION_TITLE, NEW_CONVERSATION_TITLE) or borrowed:
+    # A title may name what was forgotten, and an automatic one is written from an exchange nobody recorded,
+    # her reply included, so it may name what was in a file or on a page.
+    closed = str(row["id"]) in limits.forgotten or (
+        row["title_source"] == "auto" and str(row["id"]) in limits.material
+    )
+    if title in ("", DEFAULT_CONVERSATION_TITLE, NEW_CONVERSATION_TITLE) or closed:
         return ""
     text, blocked = redact_user_text(title)
     return "" if blocked else _shorten(text, (), DIRECTORY_LINE)

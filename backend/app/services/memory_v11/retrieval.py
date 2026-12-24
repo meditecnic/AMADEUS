@@ -582,8 +582,9 @@ async def select_experience_candidates(
         return _cmp_experience(left[1], right[1])
 
     ranked = sorted(eligible, key=cmp_to_key(_cmp_experience))
-    # One thing to ask about at a time, the latest.
-    ranked.extend(item for _, item in sorted(came_due, key=cmp_to_key(_cmp_upcoming))[:1])
+    # One thing to ask about at a time: what the message touches on, or else the latest.
+    if not any(item["came_due"] for item in ranked):
+        ranked.extend(item for _, item in sorted(came_due, key=cmp_to_key(_cmp_upcoming))[:1])
     if upcoming_fallback:
         upcoming_sorted = sorted(upcoming_fallback, key=cmp_to_key(_cmp_upcoming))
         ranked.extend(item for _, item in upcoming_sorted[:UPCOMING_EXPERIENCE_LIMIT])

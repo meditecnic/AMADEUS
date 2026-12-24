@@ -161,17 +161,8 @@ def _observation(text, **extra):
     }
 
 
-@pytest.mark.parametrize("kind", ["fact", "fragment"])
-async def test_a_deleted_memory_closes_the_lines_it_came_from(kind, monkeypatch):
-    owner = f"o-{uuid4()}"
-    conversation, ids = await _talk(
-        owner, ("最近在学吉他", "へえ、意外。", "哦，真没想到。"), ("我讨厌芹菜", "セロリ嫌い、子供ね。", "讨厌芹菜，小孩子呢。"),
-        ("才不是", "はいはい。", "好好好。"),
-    )
-    extra = {} if kind == "fact" else {"memory_class": "episodic"}
-    await _remember(owner, conversation, ids[1], _observation("用户讨厌芹菜", **extra), monkeypatch)
-    assert "我讨厌芹菜" in await _look(owner, "芹菜")
-
+async def _forget(owner, kind):
+    """The person deletes the one fact or fragment she keeps about them."""
     table, key = ("stable_facts", "fact_id") if kind == "fact" else ("experiences", "experience_id")
     db = await get_db(SG, "memory")
     try:
@@ -184,6 +175,19 @@ async def test_a_deleted_memory_closes_the_lines_it_came_from(kind, monkeypatch)
     else:
         await delete_experience(**scope, experience_id=row[0])
 
+
+@pytest.mark.parametrize("kind", ["fact", "fragment"])
+async def test_a_deleted_memory_closes_the_lines_it_came_from(kind, monkeypatch):
+    owner = f"o-{uuid4()}"
+    conversation, ids = await _talk(
+        owner, ("最近在学吉他", "へえ、意外。", "哦，真没想到。"), ("我讨厌芹菜", "セロリ嫌い、子供ね。", "讨厌芹菜，小孩子呢。"),
+        ("才不是", "はいはい。", "好好好。"),
+    )
+    extra = {} if kind == "fact" else {"memory_class": "episodic"}
+    await _remember(owner, conversation, ids[1], _observation("用户讨厌芹菜", **extra), monkeypatch)
+    assert "我讨厌芹菜" in await _look(owner, "芹菜")
+
+    await _forget(owner, kind)
     assert "芹菜" not in await _look(owner, "芹菜", "セロリ")
     beside = await _look(owner, "吉他", "才不是")
     assert "吉他" in beside and "芹菜" not in beside and "セロリ" not in beside
@@ -257,8 +261,9 @@ async def test_asking_for_more_than_allowed_still_looks():
     assert "周末去看了钟表展" in result.text
 
 
-async def _first_request(owner, monkeypatch, message="在吗"):
-    """What the model is sent for one turn in a new conversation: (system prompt, offered tools)."""
+async def _requests(owner, monkeypatch, message="在吗", *, conversation=None, refuses_tools=False):
+    """Every request of one turn, in a new conversation or in ``conversation``, as the provider gets it."""
+    from app.services.provider_adapters import ProviderRequestError
     from app.services.provider_runtime import deepseek_service
     from app.services.turn_pipeline.processor import processor_loop
     from tests.test_memory_v11_resident_turn import _patch_turn_side_effects, _processor_session
@@ -267,14 +272,24 @@ async def _first_request(owner, monkeypatch, message="在吗"):
 
     async def stream(**kwargs):
         calls.append(kwargs)
+        if refuses_tools and kwargs["tools"]:
+            raise ProviderRequestError("no tools here", status_code=400)
         yield {"content": "[EMO:neutral] いるわよ。", "tool_calls": None}
 
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(stream))
     _patch_turn_side_effects(monkeypatch, [deepseek_service])
     session = await _processor_session(owner, provider_id="deepseek", model="deepseek-v4-flash")
+    if conversation:
+        session.conversation_id = conversation
     session.append_message({"role": "user", "content": message, "id": None})
     await processor_loop(session, message, asyncio.Queue(), session.current_epoch)
-    return calls[0]["system_prompt"], [tool["function"]["name"] for tool in calls[0]["tools"]]
+    return calls
+
+
+async def _first_request(owner, monkeypatch, message="在吗", **turn):
+    """What the model is sent first: (system prompt, offered tools)."""
+    first = (await _requests(owner, monkeypatch, message, **turn))[0]
+    return first["system_prompt"], [tool["function"]["name"] for tool in first["tools"]]
 
 
 async def test_someone_new_is_offered_no_look_back(monkeypatch):
@@ -314,11 +329,11 @@ async def test_a_title_written_from_a_file_is_not_listed(monkeypatch):
     assert "QH-7720" not in prompt and "帮我看看这个" in prompt
 
 
-async def _plan(owner, days_ago):
+async def _plan(owner, days_ago, event="面试"):
     day = (datetime.now().astimezone() - timedelta(days=days_ago)).date()
-    conversation, ids = await _talk(owner, ("那天下午面试，有点慌", "大丈夫よ。", "没事的。"))
-    text = f"用户计划在{day.year}年{day.month}月{day.day}日下午面试"
-    semantic = {"subject": "user", "predicate": "plans", "object": {"event": "面试"}, "polarity": "positive",
+    conversation, ids = await _talk(owner, (f"那天下午{event}，有点慌", "大丈夫よ。", "没事的。"))
+    text = f"用户计划在{day.year}年{day.month}月{day.day}日下午{event}"
+    semantic = {"subject": "user", "predicate": "plans", "object": {"event": event}, "polarity": "positive",
                 "qualifiers": {"scheduled_date": day.isoformat()}}
     await _remember(owner, conversation, ids[0], _observation(text, memory_class="episodic", semantic=semantic), None)
     return text
@@ -341,7 +356,7 @@ async def test_once_the_outcome_came_up_she_is_not_reminded_again(monkeypatch):
     asked = []
 
     async def completion(**kwargs):
-        asked.append(kwargs.get("due_plans"))
+        asked.append(kwargs.get("open_plans"))
         return {"observations": [], "settled_plans": [1]}
 
     job = await jobs.enqueue_memory_job(
@@ -349,7 +364,7 @@ async def test_once_the_outcome_came_up_she_is_not_reminded_again(monkeypatch):
         source_message_id=ids[0], provider_id="deepseek", model_id="m",
     )
     assert (await jobs.process_memory_job(job_id=job["job_id"], memory_completion=completion))["state"] == "completed"
-    assert asked == [[{"plan_index": 1, "text": text}]]
+    assert asked == [[{"plan_index": 1, "text": text, "upcoming": False}]]
     prompt, _ = await _first_request(owner, monkeypatch, "今天好冷")
     assert text not in prompt
 
