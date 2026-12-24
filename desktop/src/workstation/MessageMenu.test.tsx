@@ -267,11 +267,10 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     const trigger = screen.getByTestId('message-menu-trigger-a1');
     trigger.focus(); fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name: '回到这里…' }));
-    expect(screen.getByText(/将删除之后的 1 轮对话/)).toBeInTheDocument();
-    expect(screen.getByText(/她会忘掉只在这 1 轮里说过的事/)).toBeInTheDocument();
-    expect(screen.getByText(/你置顶、手动确认或手动修改过的记忆会保留/)).toBeInTheDocument();
-    expect(screen.getByText(/此操作无法撤销/)).toBeInTheDocument();
-    expect(screen.queryByText(/附件文件会被永久删除/)).not.toBeInTheDocument();
+    expect(screen.getByText(/之后的 1 轮对话会删除/)).toBeInTheDocument();
+    expect(screen.getByText(/只在里面提过的事她也会忘掉/)).toBeInTheDocument();
+    expect(screen.getByText(/你确认、改过或置顶的记忆会保留/)).toBeInTheDocument();
+    expect(screen.queryByText(/附件也会删除/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
     await waitFor(() => expect(wsMock.applyTruncate).toHaveBeenCalledWith(12));
     expect(callOrder[0]).toBe('stopAll');
@@ -285,7 +284,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     const trigger = screen.getByTestId('message-menu-trigger-a1');
     trigger.focus(); fireEvent.keyDown(trigger, { key: 'Enter' });
     fireEvent.click(screen.getByRole('menuitem', { name: '回到这里…' }));
-    expect(screen.getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
+    expect(screen.getByText(new RegExp(BACKUP_RESIDUE_NOTE))).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
     await waitFor(() => expect(screen.getByText('她正在回复这一轮，请先停掉当前回复后再试。')).toBeInTheDocument());
     expect(wsMock.applyTruncate).not.toHaveBeenCalled();
@@ -621,8 +620,8 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).queryByRole('textbox')).not.toBeInTheDocument();
     expect(within(dialog).getByText('2 轮')).toBeInTheDocument();
-    expect(within(dialog).getByText(/将删除从这句起的 2 轮对话/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/她会忘掉只在这 2 轮里说过的事/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/从这句起的 2 轮对话会删除/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/只在里面提过的事她也会忘掉/)).toBeInTheDocument();
     expect(composer).toHaveValue('改好的第二句');
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect(wsMock.stopAll).not.toHaveBeenCalled();
@@ -803,7 +802,7 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
     expect(await within(dialog).findByText('对话内容刚刚有更新，请刷新画面确认后再试。')).toBeInTheDocument();
     expect(within(dialog).getByText('1 轮')).toBeInTheDocument();
-    expect(within(dialog).getByText(/将删除之后的 1 轮对话/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/之后的 1 轮对话会删除/)).toBeInTheDocument();
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
 
     // 3) Re-confirming after seeing the verified 1 turn sends truncate and succeeds (200, deletes 1 turn).
@@ -902,8 +901,8 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
 
     const dialog = await screen.findByRole('alertdialog');
     expect(within(dialog).getByText('3 轮')).toBeInTheDocument();
-    expect(within(dialog).getByText(/将删除从这句起的 3 轮对话/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/她会忘掉只在这 3 轮里说过的事/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/从这句起的 3 轮对话会删除/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/只在里面提过的事她也会忘掉/)).toBeInTheDocument();
     expect(screen.getByLabelText('输入消息')).toHaveValue('保留改句零输出回归');
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
     expect(wsMock.stopAll).not.toHaveBeenCalled();
@@ -942,8 +941,8 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     openAction('a1', '回到这里…');
     const dialog = screen.getByRole('alertdialog');
     expect(within(dialog).getByText('4 轮')).toBeInTheDocument();
-    expect(within(dialog).getByText(/将删除之后的 4 轮对话/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/她会忘掉只在这 4 轮里说过的事/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/之后的 4 轮对话会删除/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/只在里面提过的事她也会忘掉/)).toBeInTheDocument();
   });
 
   it('preserves edited text and existing composer draft on truncate 409 and network error', async () => {
@@ -1084,10 +1083,9 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
 
     openAction('a1', '回到这里…');
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText(/1 个附件文件会被永久删除/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/备份不含附件文件，无法从备份恢复/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/1 个附件也会删除/)).toBeInTheDocument();
     expect(within(dialog).queryByText(/跟着一起重发/)).not.toBeInTheDocument();
-    expect(within(dialog).getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
+    expect(within(dialog).getByText(new RegExp(BACKUP_RESIDUE_NOTE))).toBeInTheDocument();
   });
 
   it('omits attachment deletion warning on edit-and-resend when no truncated turn has attachments', async () => {
@@ -1095,10 +1093,10 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
 
     editLine('u1', '改好的第一句');
     const dialog = await screen.findByRole('alertdialog');
-    expect(within(dialog).getByText(/将删除从这句起的 2 轮对话/)).toBeInTheDocument();
-    expect(within(dialog).queryByText(/附件文件会被永久删除/)).not.toBeInTheDocument();
+    expect(within(dialog).getByText(/从这句起的 2 轮对话会删除/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/附件也会删除/)).not.toBeInTheDocument();
     expect(within(dialog).queryByText(/跟着一起重发/)).not.toBeInTheDocument();
-    expect(within(dialog).getByText(BACKUP_RESIDUE_NOTE)).toBeInTheDocument();
+    expect(within(dialog).getByText(new RegExp(BACKUP_RESIDUE_NOTE))).toBeInTheDocument();
   });
 
   it('re-prompts with updated attachment warning when history verification discovers an attachment in truncated turns', async () => {
@@ -1124,11 +1122,11 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
 
     openAction('a1', '回到这里…');
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).queryByText(/附件文件会被永久删除/)).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/附件也会删除/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));
     expect(await within(dialog).findByText('对话内容刚刚有更新，请刷新画面确认后再试。')).toBeInTheDocument();
-    expect(within(dialog).getByText(/1 个附件文件会被永久删除/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/1 个附件也会删除/)).toBeInTheDocument();
     expect(callOrder.filter((call) => call.startsWith('truncate:'))).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: '确认回到这里' }));

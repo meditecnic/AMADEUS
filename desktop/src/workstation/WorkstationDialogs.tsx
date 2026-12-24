@@ -1,7 +1,7 @@
 import type { ConversationSummary } from '../components/HistorySidebar';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { ConfirmDialog } from './ConfirmDialog';
-import { BACKUP_RESIDUE_NOTE, KEPT_VOICES_NOTE } from './erasureCopy';
+import { BACKUP_RESIDUE_NOTE } from './erasureCopy';
 import { Stamp } from './Stamp';
 
 export function UnplugDialog({ open, replying, onConfirm, onCancel }: {
@@ -93,7 +93,7 @@ export function DeleteConversationDialog({
           onConfirm={onConfirm}
           onCancel={onCancel}
         >
-          <p>「{shown.title}」的聊天记录以及这段对话对应的手记都将被永久删除。</p>
+          <p>「{shown.title}」的聊天记录和手记会永久删除{hasKeptVoices(shown.id) && '，存下的语音会保留'}。</p>
           <label className="ws2-dialog-check">
             <input
               type="checkbox"
@@ -103,13 +103,9 @@ export function DeleteConversationDialog({
             />
             <span>
               同时忘掉只在这段对话里提过的事
-              <small>你手动确认、修改或置顶的记忆，以及其他对话也提过的事会保留。</small>
+              <small>你确认、改过或置顶的记忆会保留。</small>
             </span>
           </label>
-          <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'delete-diary-note'}>
-            无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
-          </p>
-          {hasKeptVoices(shown.id) && <p className="ws2-dialog-hint">{KEPT_VOICES_NOTE}</p>}
           <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
         </ConfirmDialog>
       )}
