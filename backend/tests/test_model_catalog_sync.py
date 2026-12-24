@@ -170,7 +170,6 @@ def test_official_compatibility_cannot_be_attached_to_custom_manifest():
                                 "display_name": "old-id",
                                 "lifecycle": "deprecated",
                                 "compatibility_of": "local-model",
-                                "compatibility_scope": "official_direct",
                                 "thinking_control": None,
                             },
                         ]
