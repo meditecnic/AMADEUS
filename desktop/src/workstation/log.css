@@ -42,14 +42,10 @@
   border-left: 1px solid var(--log-rule); border-right: 1px solid var(--log-rule);
 }
 /* --first is the height of an entry's first line box, so the name and the mark sit level with it */
-.ws2-line {
-  --first: 31.5px; position: relative; max-width: 620px; margin-bottom: 24px;
-  content-visibility: auto; contain-intrinsic-block-size: auto 120px; overflow-clip-margin: 160px;
-}
-.ws2-line-kurisu { contain-intrinsic-block-size: auto 140px; }
+.ws2-line { --first: 31.5px; position: relative; max-width: 620px; margin-bottom: 24px; }
 /* yours keep clear of her text column on the left too, however long, so the two hands never start level */
-.ws2-line-user { --first: 28px; align-self: flex-end; max-width: min(calc(100% - var(--log-right) - max(40px, 9%)), 520px); margin-right: var(--log-right); contain-intrinsic-block-size: auto 64px; }
-.ws2-line-error { --first: 25px; contain-intrinsic-block-size: auto 64px; }
+.ws2-line-user { --first: 28px; align-self: flex-end; max-width: min(calc(100% - var(--log-right) - max(40px, 9%)), 520px); margin-right: var(--log-right); }
+.ws2-line-error { --first: 25px; }
 
 /* Each entry's mark on the rule: hers a filled lozenge, yours a ring, a failed turn a cross. */
 .ws2-line::before {

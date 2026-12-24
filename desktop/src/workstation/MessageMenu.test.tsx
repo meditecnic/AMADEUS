@@ -226,8 +226,7 @@ describe('resolveTruncateTarget & MessageMenu keyboard access', () => {
 
     closedTrigger.focus();
     fireEvent.keyDown(closedTrigger, { key: 'ArrowDown' });
-    const menu = screen.getByRole('menu');
-    expect(menu).toBeInTheDocument();
+    const menu = screen.getByRole('menu', { name: '消息操作' });
     expect(screen.getByTestId('message-menu-trigger-a1')).toHaveAttribute('aria-expanded', 'true');
 
     fireEvent.keyDown(menu, { key: 'Escape' });

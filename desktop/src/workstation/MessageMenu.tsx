@@ -180,6 +180,7 @@ function MountedMessageDropdown({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal container={container}>
         <DropdownMenu.Content
+          aria-label="消息操作" aria-labelledby={undefined}
           className="ws2-menu ws2-msg-menu-pop" data-ws2-overlay="" side="bottom"
           align={message.role === 'assistant' ? 'end' : 'start'} sideOffset={4} onEscapeKeyDown={keepImeEscape}
           onPointerDownOutside={(event) => {
