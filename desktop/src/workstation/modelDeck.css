@@ -19,7 +19,7 @@
   transform-origin: 0 50%; transform: scaleX(0); animation: ws2-deck-rule 520ms var(--ease-main) 60ms forwards;
 }
 @keyframes ws2-deck-rule { 60% { transform: scaleX(1); opacity: 1; } to { transform: scaleX(1); opacity: .35; } }
-.ws2[data-wl='beta'] .ws2-deck .ws2-picker-searchrow::after { background: #ffb06e; box-shadow: 0 0 6px rgba(255, 154, 74, .7); }
+.ws2[data-wl='beta'] .ws2-deck .ws2-picker-searchrow::after { background: var(--ws-accent); box-shadow: 0 0 6px rgba(var(--ws-accent-rgb), .7); }
 .ws2[data-wl='beta'] .ws2-deck::after {
   content: ''; position: absolute; left: 0; right: 0; top: 0; height: 22%; pointer-events: none;
   background: linear-gradient(180deg, transparent, rgba(255, 170, 100, .07) 70%, rgba(255, 190, 130, .18));
@@ -43,8 +43,8 @@
   transition: transform 300ms cubic-bezier(.3, 1.35, .55, 1), opacity var(--dur-quick) var(--ease-press);
 }
 .ws2 .ws2-deck-tab::before { content: ''; position: absolute; left: -6px; top: 9px; bottom: 9px; width: 2px; background: var(--ws-ink); }
-.ws2[data-wl='beta'] .ws2-deck-tab { clip-path: none; border-radius: 3px; background: rgba(233, 138, 79, .12); box-shadow: inset 0 0 0 1px rgba(255, 176, 110, .55), 0 0 12px rgba(233, 138, 79, .25); }
-.ws2[data-wl='beta'] .ws2-deck-tab::before { background: #ffb06e; box-shadow: 0 0 6px rgba(255, 154, 74, .8); }
+.ws2[data-wl='beta'] .ws2-deck-tab { clip-path: none; border-radius: 3px; background: rgba(var(--ws-accent-rgb), .12); box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .55), 0 0 12px rgba(var(--ws-accent-rgb), .25); }
+.ws2[data-wl='beta'] .ws2-deck-tab::before { background: var(--ws-accent); box-shadow: 0 0 6px rgba(var(--ws-accent-rgb), .8); }
 .ws2 .ws2-deck-tab.is-off { opacity: 0; }
 
 .ws2 .ws2-deck-tile {
@@ -63,7 +63,7 @@
 .ws2 .ws2-deck-tile.is-current::after {
   content: ''; position: absolute; right: 6px; bottom: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--ws-ink);
 }
-.ws2[data-wl='beta'] .ws2-deck-tile.is-current::after { background: #ffb06e; box-shadow: 0 0 5px rgba(255, 154, 74, .9); }
+.ws2[data-wl='beta'] .ws2-deck-tile.is-current::after { background: var(--ws-accent); box-shadow: 0 0 5px rgba(var(--ws-accent-rgb), .9); }
 /* without a key: the mark faded, a small key in the corner; nothing red until you look at it */
 .ws2 .ws2-deck-tile.needs-key .ws2-pmark { opacity: .38; filter: grayscale(1); }
 .ws2 .ws2-deck-tile .key { position: absolute; right: 4px; bottom: 4px; width: 10px; height: 10px; fill: none; stroke: var(--ws-ink-3); stroke-width: 1.1; stroke-linecap: round; }
@@ -88,14 +88,14 @@
 .ws2 .ws2-deck .ws2-picker-list li > .marks { flex: none; display: inline-flex; gap: 4px; top: auto; right: auto; }
 .ws2 .ws2-deck .ws2-picker-list li:has(> .marks) { padding-right: 12px; }
 .ws2 .ws2-deck .ws2-picker-list li .check { flex: none; top: auto; right: auto; margin: 0 1px 0 2px; }
-.ws2[data-wl='beta'] .ws2-deck .ws2-picker-list li .check { background: #ffb06e; box-shadow: 0 0 5px rgba(255, 154, 74, .9); }
+.ws2[data-wl='beta'] .ws2-deck .ws2-picker-list li .check { background: var(--ws-accent); box-shadow: 0 0 5px rgba(var(--ws-accent-rgb), .9); }
 /* the highlight glides from row to row instead of jumping */
 .ws2 .ws2-deck .ws2-deck-glide {
   position: absolute; left: 0; right: 0; top: 0; z-index: 0; min-height: 0; padding: 0; pointer-events: none;
   background: rgba(255, 255, 255, .05); box-shadow: inset 2px 0 0 var(--ws-ink-2);
   transition: transform 170ms var(--ease-main), height 170ms var(--ease-main);
 }
-.ws2[data-wl='beta'] .ws2-deck .ws2-deck-glide { background: rgba(233, 138, 79, .09); box-shadow: inset 2px 0 0 #ffb06e; }
+.ws2[data-wl='beta'] .ws2-deck .ws2-deck-glide { background: rgba(var(--ws-accent-rgb), .09); box-shadow: inset 2px 0 0 var(--ws-accent); }
 .ws2 .ws2-deck .ws2-picker-list li[role='option'] > * { position: relative; z-index: 1; }
 .ws2 .ws2-deck .ws2-picker-list li[role='option']::before { z-index: 1; }
 
@@ -106,7 +106,7 @@
 }
 .ws2 .ws2-deck.is-held .ws2-deck-num { display: inline-grid; animation: ws2-deck-num 140ms var(--ease-main) calc(14ms * var(--i, 0)) backwards; }
 @keyframes ws2-deck-num { from { opacity: 0; transform: scale(.7); } }
-.ws2[data-wl='beta'] .ws2-deck-num { color: #ffb06e; box-shadow: inset 0 0 0 1px rgba(255, 176, 110, .5); }
+.ws2[data-wl='beta'] .ws2-deck-num { color: var(--ws-accent); box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .5); }
 
 /* a connection without its key, when looked at */
 .ws2 .ws2-deck-keyless { display: grid; justify-items: center; gap: 14px; padding: 26px 16px 28px; }
@@ -118,7 +118,7 @@
 }
 .ws2 .ws2-deck-cta svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
 .ws2 .ws2-deck-cta:is(:hover, :focus-visible) { outline: none; filter: brightness(1.1); }
-.ws2[data-wl='beta'] .ws2-deck-cta { clip-path: none; border-radius: 3px; background: #ffb06e; color: #1a0f08; box-shadow: 0 0 10px rgba(255, 154, 74, .35); }
+.ws2[data-wl='beta'] .ws2-deck-cta { clip-path: none; border-radius: 3px; background: var(--ws-accent); color: #1a0f08; box-shadow: 0 0 10px rgba(var(--ws-accent-rgb), .35); }
 
 /* ---------- foot ---------- */
 

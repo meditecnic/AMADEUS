@@ -156,9 +156,9 @@ function LineCard({ line, current, aim, busy, ledger, onAim, onShift }: {
           {here ? (
             <span className="here"><Stamp className="ws2-wlc-stamp" tilt={-5}>当前所在</Stamp><span className="ws2-sr-only">当前所在</span></span>
           ) : (
-            <button type="button" className="ws2-m-btn armed" disabled={busy} onClick={onShift}
+            <button type="button" className="here ws2-wlc-key" aria-label={`跃迁至 ${CARD_NAME[line]}`} disabled={busy} onClick={onShift}
               onFocus={() => onAim(true)} onBlur={() => onAim(false)}>
-              跃迁至 {CARD_NAME[line]}
+              <Stamp className="ws2-wlc-stamp" tilt={4}>跃迁</Stamp>
             </button>
           )}
         </div>
@@ -183,7 +183,7 @@ export function WorldlinePanel({ worldline, busy, onShift, ledger = {} }: {
   const aiming = aim && !busy;
   const other: Worldline = worldline === 'beta' ? 'steins_gate' : 'beta';
   return (
-    <div className={`ws2-wl${aiming ? ' aiming' : ''}`} data-target={other === 'beta' ? 'beta' : 'sg'}>
+    <div className={`ws2-wl${aiming ? ' aiming' : ''}`}>
       <div className="ws2-wl-pair">
         {LINES.map((line) => (
           <LineCard

@@ -30,10 +30,11 @@ import { type DataRelocationState } from '../workstation/DataPanel';
 import { useRestoreFailure } from '../workstation/RestoreNotice';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
-import { StageColumn, type StagePreview } from '../workstation/StageColumn';
-import { conversationNo } from '../workstation/numbering';
+import { StageColumn } from '../workstation/StageColumn';
+import { conversationNo, nextConversationNumber } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
-import { TruncateConfirmDialog } from '../workstation/MessageMenu';
+import { useKeptVoices } from '../workstation/keptVoices';
+import { TruncateConfirmDialog, formatReplayError } from '../workstation/MessageMenu';
 import { focusConnectionRow, focusConnectionsTarget } from '../workstation/connections/connectionFocus';
 import { routeLookup } from '../workstation/stage2/searchPool';
 import { SearchSettingsContext, useSearchSettings } from '../workstation/useSearchSettings';
@@ -276,6 +277,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     flagIfRelocating,
     pushMessageNotice,
   });
+  const onKeepFault = useCallback((code: string | undefined, step: 'keep' | 'drop') => pushMessageNotice(
+    step === 'keep' && code ? formatReplayError(code) : { text: step === 'keep' ? '没存下来，请稍后再试。' : '没能取消，请稍后再试。', kind: 'error' },
+  ), [pushMessageNotice]);
+  const keptVoices = useKeptVoices({ sessionId, worldline, paused: locked || isMemoryOpen, onError: onKeepFault });
   // The quiet update check, once per run; a waiting version is marked on the 系统 key and under 关于.
   const updates = useUpdates();
   const updateMark = updateWaiting(updates);
@@ -696,6 +701,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }, duration);
   }, []);
 
+  const speakingConversationId = playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId;
   convBridgeRef.current = {
     status,
     sessionState,
@@ -712,7 +718,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     resetToDraft,
     hydrateMessageIds,
     invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
-    speakingConversationId: playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId,
+    speakingConversationId,
     stopAllPlayback: playback.stopAllPlayback,
     cancelPendingScroll: () => transcriptRef.current?.cancelPendingScroll(),
     clearLocalSend: () => transcriptRef.current?.clearLocalSend(),
@@ -825,6 +831,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
     : showSetupStatus ? '未连接 · 待配置'
     : sessionRejected ? '未连接 · 会话被拒绝'
     : status === 'CONNECTING' || sessionPending ? '连接中…' : '未连接';
+  // Her voice goes on in the conversation you left: the list marks it, and her corner says where and goes back there.
+  const speakingId = speakingConversationId && speakingConversationId !== activeConversationId ? speakingConversationId : undefined;
+  const speakingRow = conv.conversations.find((conversation) => conversation.id === speakingId);
+  const elsewhere = speakingId
+    ? { title: speakingRow?.title, onGo: () => { if (speakingRow && !relocating) void conv.selectConversation(speakingRow); } }
+    : null;
   const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
   const linkState = online ? 'up'
@@ -833,12 +845,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     : awaitingWorldline || sessionPending ? 'connecting'
     : 'down';
   const lastAssistantId = [...visibleMessages].reverse().find((msg) => msg.role === 'assistant' && !msg.systemError)?.id;
-  const stagePreview = (): StagePreview => {
+  const saying = () => {
+    if (isThinking || !(turnActive || playback.isPlaying || isSynthesizing)) return '';
     const latest = visibleMessages.find((msg) => msg.id === lastAssistantId);
-    const text = latest
-      ? ((latest.segments || []).map((segment) => segment.zh).join('') || latest.translation || latest.content)
-      : '';
-    return { text, thinking: isThinking, voicing: playback.isPlaying || isSynthesizing };
+    return (latest?.segments ?? []).map((segment) => segment.zh).join('') || latest?.translation || latest?.content || '';
   };
   const activeConversationTurns = activeConversationId ? conversationTurns?.[activeConversationId] : undefined;
   const queuedTurns = activeConversationTurns?.queued ?? [];
@@ -1041,20 +1051,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
         <MotionConfig transition={wsTransition(worldline, 'base')} reducedMotion="user">
         <HistorySidebar
           conversationTurns={listedTurns}
+          speakingId={speakingId}
           isCollapsed={rail}
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conv.conversations}
+          nextNo={nextConversationNumber(conv.conversations, defaultIdentityMode)}
           activeId={conv.pendingConversation?.conversationId ?? activeConversationId}
           searchResults={conv.searchResults}
           searchQuery={conv.conversationSearch}
           onSearchChange={conv.setConversationSearch}
+          onPick={(conversation, byPointer) => composerHandleRef.current?.turnTo(conversation.id, byPointer)}
           onSelect={(conversation) => {
-            if (relocating) return;
+            const turned = () => composerHandleRef.current?.turned(conversation.id);
+            if (relocating) { turned(); return; }
             if (window.innerWidth < 1240) {
               setIsHistoryCollapsed(true);
-              sideToggleRef.current?.focus({ preventScroll: true });
+              if (document.activeElement !== composerHandleRef.current?.fieldElement()) sideToggleRef.current?.focus({ preventScroll: true });
             }
-            void conv.selectConversation(conversation);
+            void conv.selectConversation(conversation).finally(turned);
           }}
           onNew={() => {
             if (relocating) return;
@@ -1062,7 +1076,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }).then(async (made) => {
               // Already on the unused one: the note stirs and the cursor waits in the line, or the button looks dead.
               if (made.status !== 'created' || made.conversation.id !== here || !await made.entered) return;
-              document.querySelector('.ws2-empty-card')?.animate?.(
+              document.querySelector('.ws2-empty-card, .ws2-chalk-head')?.animate?.(
                 [{ rotate: '0deg' }, { rotate: '1.6deg' }, { rotate: '-1deg' }, { rotate: '0deg' }],
                 { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 420, easing: 'ease-in-out' },
               );
@@ -1132,6 +1146,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
             if (sendChat('接着说')) transcriptRef.current?.scrollToLatest();
             else pushMessageNotice({ kind: 'error', text: '现在发不出去，请稍后再试。' });
           } : undefined}
+          keepOf={(message) => (activeConversationId && message.dbId ? keptVoices.stateOf(activeConversationId, message.dbId) : 'open')}
+          voiceOn={playback.enableTts}
+          onKeep={(message) => { if (activeConversationId && message.dbId) void keptVoices.toggle(activeConversationId, message.dbId); }}
           onReplay={(targetMsg) => { stopVoice(); void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}
@@ -1238,6 +1255,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
 
       <StageColumn
         presence={presence}
+        elsewhere={elsewhere}
         inert={isMemoryOpen}
         offline={linkState === 'down'}
         emotion={emotion}
@@ -1250,8 +1268,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onScopeStop={() => { playback.playSfx('ui'); handleStopVoice(); }}
         packInstalled={packInstalled}
         onInstallPack={() => openMenu('character')}
-        preview={isSettingsOpen ? stagePreview() : null}
-        onStopLine={handleStopVoice}
+        saying={isSettingsOpen ? saying() : ''}
       />
 
       {/* A sheet out in its own window (non-modal, floating over the conversation; the stage stays clear). */}
@@ -1303,6 +1320,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
               onClose={closeMemory}
               controlRef={memoryControlRef}
               link={memoryLink}
+              voice={{
+                keptId: playback.replayStatus?.keptId ?? null,
+                heard: playback.replayStatus?.phase === 'playing' && playback.isPlaying,
+                play: (line, onFault) => { stopVoice(); void playback.playKept(line, onFault); },
+                stop: () => playback.stopReplay(true),
+              }}
               revisit={memoryPresence.shown.revisit}
             />
           </Suspense>

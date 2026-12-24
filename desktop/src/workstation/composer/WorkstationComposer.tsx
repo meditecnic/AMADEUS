@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -60,6 +61,10 @@ const idsOf = (items: readonly TrayItem[]) => items.flatMap((item) => (item.atta
 
 export interface WorkstationComposerHandle {
   fieldElement: () => HTMLTextAreaElement | null;
+  /** A conversation was picked in the list: from now on what is written is its own. `take`: the keys go to the field too. */
+  turnTo: (conversationId: string, take: boolean) => void;
+  /** It is open, or could not be opened. */
+  turned: (conversationId: string) => void;
   openEdit: (page: string, target: TruncateTarget) => void;
   closeEdit: (page: string, messageId: number, sent: boolean) => void;
   /** Puts a line that could not go out back on its conversation's page. */
@@ -151,7 +156,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       showLine,
       hideLine,
       sendElsewhere,
-      editing,
+      editing: editingLine,
       editBusy,
       onSubmitEdit,
       onCancelEdit,
@@ -168,14 +173,25 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     },
     ref,
   ) {
+    // Opening a conversation takes a moment; its page is on the composer from the click, and only sending waits.
+    const [opening, setOpening] = useState<string | null>(null);
+    const takeKeysRef = useRef(false);
+    const editing = opening ? null : editingLine;
+    const fieldLocked = opening ? relocating : typingBlocked;
     const draft = useDraftStore({
       worldline,
-      activeConversationId,
+      activeConversationId: opening ?? activeConversationId,
       editingId: editing?.message.dbId ?? null,
       entering,
-      typingBlocked,
+      typingBlocked: fieldLocked,
       onTooLongChange,
     });
+
+    useLayoutEffect(() => {
+      if (!opening || !takeKeysRef.current) return;
+      takeKeysRef.current = false;
+      draft.composerRef.current?.focus({ preventScroll: true });
+    }, [opening, draft.composerRef]);
 
     useEffect(() => {
       onTooLongChange(draft.messageTooLong);
@@ -258,9 +274,10 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     const defaultIdentityModeRef = useRef<IdentityMode>(normalizeIdentityMode(defaultIdentityMode));
     defaultIdentityModeRef.current = normalizeIdentityMode(defaultIdentityMode);
+    const sendKeyRef = useRef<HTMLButtonElement>(null);
     const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
     // A changed line is always taken, so that it can be told what it is waiting for.
-    const held = editing ? typingBlocked : submitBlocked;
+    const held = opening !== null || (editing ? typingBlocked : submitBlocked);
     const sendKeyDisabled = stopMode
       ? relocating
       : (held || trayHeld || (!draft.inputText.trim() && !trayItems.length));
@@ -276,6 +293,8 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     useImperativeHandle(ref, () => ({
       fieldElement: () => draft.composerRef.current,
+      turnTo: (conversationId, take) => { takeKeysRef.current = take; setOpening(conversationId); },
+      turned: (conversationId) => setOpening((current) => (current === conversationId ? null : current)),
       openEdit: (page, target) => {
         const { dbId, content, attachments = [] } = target.message;
         if (!dbId) return;
@@ -493,6 +512,19 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       playSendSfx();
     };
 
+    /** Enter while nothing can go out yet: the key shakes its head, and a note says what it waits for. */
+    const refuse = () => {
+      if (!draft.inputText.trim() && !tray.items.length) return;
+      if (!reducedMotion) {
+        sendKeyRef.current?.animate?.([0, -3, 3, -2, 0].map((x) => ({ transform: `translateX(${x}px)` })), { duration: 260, easing: 'ease-out' });
+      }
+      pushMessageNotice({
+        kind: 'info',
+        text: opening ? '这段对话还在打开，稍等再按一次。'
+          : stopMode ? '她还在回复。等她说完再发，或按 Esc 停下。' : '上一条还没处理完，稍等再按一次。',
+      });
+    };
+
     const handleSend = (e: FormEvent) => {
       e.preventDefault();
       if ((!draft.inputText.trim() && !tray.items.length) || draft.messageTooLong || held || trayHeld) return;
@@ -601,13 +633,14 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
                 }
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  if (!held) e.currentTarget.form?.requestSubmit();
+                  if (held) refuse();
+                  else e.currentTarget.form?.requestSubmit();
                 }
               }}
               className="chat-input-field"
               placeholder="对红莉栖说点什么……"
               aria-label="输入消息"
-              disabled={typingBlocked}
+              disabled={fieldLocked}
               readOnly={editBusy}
             />
           </TextFieldMenu>
@@ -615,6 +648,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         sendKey={(
           <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
             <button
+              ref={sendKeyRef}
               type="button"
               className={`ws2-send${stopMode ? ' is-stop' : ''}`}
               disabled={sendKeyDisabled}

@@ -27,7 +27,9 @@ const heldFiles = (line: WithFiles) => (
 );
 export interface ReplayStatus {
   conversationId?: string;
-  messageId: string;
+  messageId?: string;
+  /** A kept line, playing from the shelf rather than from a conversation. */
+  keptId?: string;
   phase: 'loading' | 'playing';
   source?: 'original' | 'synthesized';
 }
@@ -113,6 +115,7 @@ export function formatReplayError(code: string | null | undefined): { text: stri
   if (code === 'tts_unavailable') return { text: '语音服务没连上，暂时无法重播。到「声音」里看看缺什么。', kind: 'error' };
   if (code === 'replay_unplayable') return { text: '这条回复没有可朗读的语音内容。', kind: 'info' };
   if (code === 'message_erased' || code === 'message_not_found') return { text: '这条消息已被删除，无法重播。', kind: 'error' };
+  if (code === 'saved_voice_missing') return { text: '这句语音的文件不见了，放不出来。', kind: 'error' };
   return { text: '重播没有成功，请稍后再试。', kind: 'error' };
 }
 

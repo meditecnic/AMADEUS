@@ -37,18 +37,18 @@
 .ws2 .ws2-c2 .ws2-console .c.br { bottom: -4px; right: -4px; border-width: 0 1px 1px 0; }
 .ws2 .ws2-c2:focus-within { --c2-edge: rgba(236, 235, 231, .42); }
 
-/* β: an amber double-ruled terminal box on dark metal, four circuit feet off its corners */
-.ws2[data-wl='beta'] .ws2-c2 { --c2-edge: rgba(233, 150, 80, .42); }
+/* β: an ember double-ruled terminal box on dark metal, four circuit feet off its corners */
+.ws2[data-wl='beta'] .ws2-c2 { --c2-edge: rgba(var(--ws-accent-rgb), .42); }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console::before {
   clip-path: none;
-  box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(233, 150, 80, .16);
+  box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(var(--ws-accent-rgb), .16);
   background:
     linear-gradient(rgba(9, 11, 12, .7), rgba(9, 11, 12, .78)),
     url('/assets/sheet/beta-metal.webp') 30% 62% / 1800px auto;
 }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c { display: block; width: 12px; height: 1px; border: 0; background: rgba(233, 150, 80, .5); opacity: 1; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c { display: block; width: 12px; height: 1px; border: 0; background: rgba(var(--ws-accent-rgb), .5); opacity: 1; transition: opacity var(--dur-base) var(--ease-enter); }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c::after {
-  content: ''; position: absolute; top: -3px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(233, 150, 80, .6); background: var(--ws-bg);
+  content: ''; position: absolute; top: -3px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(var(--ws-accent-rgb), .6); background: var(--ws-bg);
 }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl { top: 9px; left: -16px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl::after { left: -6px; }
@@ -58,9 +58,9 @@
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tr::after { right: -6px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.br { top: auto; bottom: 9px; right: -16px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.br::after { right: -6px; }
-.ws2[data-wl='beta'] .ws2-c2:focus-within { --c2-edge: rgba(255, 178, 112, .7); }
+.ws2[data-wl='beta'] .ws2-c2:focus-within { --c2-edge: rgba(var(--ws-accent-rgb), .58); }
 .ws2[data-wl='beta'] .ws2-c2:focus-within .ws2-console::before {
-  box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(233, 150, 80, .26), 0 0 22px rgba(233, 138, 79, .16);
+  box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(var(--ws-accent-rgb), .22), 0 0 22px rgba(var(--ws-accent-rgb), .1);
 }
 
 /* ---------- the text ---------- */
@@ -93,7 +93,7 @@
 .ws2 .ws2-c2 .ws2-attach { width: 24px; padding: 0; box-shadow: inset 0 0 0 1px var(--ws-line-2); clip-path: polygon(5px 0, 100% 0, 100% 100%, 0 100%, 0 5px); background-image: linear-gradient(135deg, transparent 3.5px, var(--ws-line-2) 3.5px 4.5px, transparent 4.5px); }
 .ws2 .ws2-c2 .ws2-attach svg { width: 13px; height: 13px; stroke-width: 1.3; }
 .ws2 .ws2-c2 .ws2-attach[data-state='open'] { color: var(--ws-ink); background-color: rgba(255, 255, 255, .08); }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-attach { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .45); color: var(--ws-accent); clip-path: none; background-image: none; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-attach { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .45); color: var(--ws-accent); clip-path: none; background-image: none; }
 
 /* the voice slot: a hole cut for Stage 2, engraved and dark, never lit */
 .ws2 .ws2-c2 .ws2-voice { width: 24px; padding: 0; cursor: default; color: var(--ws-ink-3); }
@@ -130,11 +130,11 @@
   font-size: 12px; color: var(--ws-ink-2); animation: ws2-chip-in var(--dur-base) var(--ease-enter) backwards;
 }
 @keyframes ws2-chip-in { from { opacity: 0; transform: translateY(4px); } }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-chip { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .38); background: rgba(233, 150, 80, .05); clip-path: none; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-chip { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .38); background: rgba(var(--ws-accent-rgb), .05); clip-path: none; }
 .ws2 .ws2-c2 .ws2-chip-thumb { flex: none; display: block; width: 22px; height: 22px; object-fit: cover; background: var(--ws-line); filter: grayscale(.2) contrast(1.05); }
 .ws2 .ws2-c2 .ws2-chip-ext {
   flex: none; display: grid; place-items: center; min-width: 26px; height: 18px; padding: 0 3px;
-  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
 .ws2 .ws2-c2 .ws2-chip-ext.is-paste { font-family: var(--ws-serif); font-size: 13px; }
 .ws2 .ws2-c2 .ws2-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ws-ink); outline: none; }
@@ -167,6 +167,9 @@
 .ws2 .ws2-c2 :is(.ws2-tray-note, .ws2-edit-out) .ws2-chip-x:is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .07); outline: none; }
 /* a sent line is on the composer: a pencilled edge, and the way out in the corner */
 .ws2 .ws2-c2.is-editing { --c2-edge: color-mix(in srgb, var(--log-pencil) 62%, transparent); }
+/* β's frame is already red, so a line taken back is drawn as a revision instead: dashed in ink, off the circuit. */
+.ws2[data-wl='beta'] .ws2-c2.is-editing .ws2-console::before { border: 1px dashed rgba(244, 226, 208, .62); box-shadow: 0 0 0 3px rgba(8, 10, 11, .55); }
+.ws2[data-wl='beta'] .ws2-c2.is-editing .ws2-console .c { opacity: 0; }
 .ws2 .ws2-c2 .ws2-edit-out { position: absolute; z-index: 1; top: 9px; right: 10px; }
 .ws2 .ws2-c2.is-editing :is(.ws2-tray, textarea.chat-input-field) { padding-right: 38px; }
 .ws2 .ws2-c2 .ws2-tray-note::before {
@@ -187,7 +190,7 @@
   font-family: var(--ws-sans); font-size: 13px; letter-spacing: .2em; color: var(--ws-ink);
   animation: ws2-drop-in var(--dur-quick) var(--ease-enter) backwards;
 }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-drop { outline-color: rgba(255, 178, 112, .75); color: #ffd6b0; background: rgba(14, 10, 7, .74); }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-drop { outline-color: rgba(var(--ws-accent-rgb), .75); color: #ffd6b0; background: rgba(14, 10, 7, .74); }
 @keyframes ws2-drop-in { from { opacity: 0; } }
 
 /* ---------- ＋ menu ---------- */

@@ -39,9 +39,9 @@
 .ws2:not([data-wl='beta']) .ws2-shot:nth-child(odd):not(:only-child) > button { transform: rotate(-.6deg); }
 .ws2:not([data-wl='beta']) .ws2-shot > button:hover { transform: translateY(-2px) rotate(-1.1deg); box-shadow: inset 0 0 0 1px var(--ws-ink-3), 0 16px 26px -14px rgba(0, 0, 0, .9); }
 
-/* β: amber corner brackets, as on a capture; they close in on hover. */
+/* β: ember corner brackets, as on a capture; they close in on hover. */
 .ws2[data-wl='beta'] .ws2-shot > button {
-  --br: rgba(233, 150, 80, .7); --bl: 9px;
+  --br: rgba(var(--ws-accent-rgb), .7); --bl: 9px;
   background:
     linear-gradient(var(--br), var(--br)) 0 0 / var(--bl) 1px no-repeat,
     linear-gradient(var(--br), var(--br)) 0 0 / 1px var(--bl) no-repeat,
@@ -51,11 +51,11 @@
     linear-gradient(var(--br), var(--br)) 0 100% / 1px var(--bl) no-repeat,
     linear-gradient(var(--br), var(--br)) 100% 100% / var(--bl) 1px no-repeat,
     linear-gradient(var(--br), var(--br)) 100% 100% / 1px var(--bl) no-repeat,
-    rgba(233, 150, 80, .05);
-  box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .16), 0 10px 22px -14px rgba(0, 0, 0, .85);
+    rgba(var(--ws-accent-rgb), .05);
+  box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .16), 0 10px 22px -14px rgba(0, 0, 0, .85);
   transition: --bl 220ms var(--ease-sg), box-shadow 220ms var(--ease-sg);
 }
-.ws2[data-wl='beta'] .ws2-shot > button:hover { --br: rgba(255, 184, 108, .95); --bl: 14px; box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .3), 0 0 18px -6px rgba(233, 150, 80, .45); }
+.ws2[data-wl='beta'] .ws2-shot > button:hover { --br: rgba(var(--ws-accent-rgb), .95); --bl: 14px; box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .3), 0 0 18px -6px rgba(var(--ws-accent-rgb), .45); }
 .ws2[data-wl='beta'] .ws2-shot img { animation-name: ws2-shot-scan; }
 
 @keyframes ws2-shot-develop {
@@ -75,7 +75,7 @@
   background: repeating-linear-gradient(135deg, transparent 0 7px, color-mix(in srgb, var(--ws-ink) 6%, transparent) 7px 8px);
 }
 .ws2 .ws2-shot-blank > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ws2[data-wl='beta'] .ws2-shot-blank { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .28); }
+.ws2[data-wl='beta'] .ws2-shot-blank { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .28); }
 
 /* ---------- a file or a long paste: a slip ---------- */
 
@@ -85,12 +85,12 @@
 }
 .ws2 .ws2-sent-slip .k {
   display: grid; place-items: center; min-width: 30px; height: 18px; padding: 0 4px;
-  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .08em; color: var(--ws-ink);
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink);
   background: color-mix(in srgb, var(--ws-ink) 10%, transparent);
 }
 .ws2 .ws2-sent-slip small { display: block; font-size: 11px; line-height: 1.5; color: var(--ws-ink-3); }
-.ws2[data-wl='beta'] .ws2-sent-slip { box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .32); }
-.ws2[data-wl='beta'] .ws2-sent-slip .k { color: rgb(255, 184, 108); background: rgba(233, 150, 80, .12); }
+.ws2[data-wl='beta'] .ws2-sent-slip { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .32); }
+.ws2[data-wl='beta'] .ws2-sent-slip .k { color: var(--ws-accent); background: rgba(var(--ws-accent-rgb), .12); }
 
 /* ---------- the light table ---------- */
 
@@ -118,8 +118,8 @@
 }
 .ws2 .ws2-lighttable-close:hover, .ws2 .ws2-lighttable-close:focus-visible { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-ink-3); outline: none; }
 .ws2 .ws2-lighttable-close svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.4; }
-.ws2[data-wl='beta'] .ws2-lighttable img { box-shadow: 0 0 0 1px rgba(233, 150, 80, .4), 0 0 60px -20px rgba(233, 150, 80, .35), 0 40px 90px -40px rgba(0, 0, 0, .95); }
-.ws2[data-wl='beta'] .ws2-lighttable figcaption span:first-child { color: rgb(255, 184, 108); }
+.ws2[data-wl='beta'] .ws2-lighttable img { box-shadow: 0 0 0 1px rgba(var(--ws-accent-rgb), .4), 0 0 60px -20px rgba(var(--ws-accent-rgb), .35), 0 40px 90px -40px rgba(0, 0, 0, .95); }
+.ws2[data-wl='beta'] .ws2-lighttable figcaption span:first-child { color: var(--ws-accent); }
 
 @keyframes ws2-lt-in { from { opacity: 0; } }
 @keyframes ws2-lt-lift { from { opacity: 0; transform: translateY(10px) scale(.97); } }

@@ -31,6 +31,7 @@ import {
   withAbortNotice,
   withDrawnSheets,
   withEnding,
+  withError,
   withFailedRetry,
   withHistoryIds,
   withReplyStarted,
@@ -1298,10 +1299,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               rejectQueuedRuntimeRequests('unauthenticated');
               setRetry(null);
               setStatus('ERROR');
-              if (code !== 'conversation_not_found') setMessages(prev => [...prev, {
+              if (code !== 'conversation_not_found') setMessages(prev => withError(prev, {
                 id: `err_${Date.now()}`, role: 'assistant',
                 content: `SYSTEM ERROR: ${msg.message}`, systemError: true, conversationEntryError: true,
-              }]);
+              }));
               break;
             }
             if (pendingConversationSwitchRef.current && (
@@ -1341,15 +1342,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             setActiveTool(null);
             setActiveNotice(null);
             setMessages((prev) => settleMessage(prev, activeAssistantMessageId));
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: `err_${Date.now()}`,
-                role: 'assistant',
-                content: `SYSTEM ERROR: ${msg.message}`,
-                systemError: true,
-              }
-            ]);
+            setMessages((prev) => withError(prev, {
+              id: `err_${Date.now()}`,
+              role: 'assistant',
+              content: `SYSTEM ERROR: ${msg.message}`,
+              systemError: true,
+            }));
             break;
           }
 

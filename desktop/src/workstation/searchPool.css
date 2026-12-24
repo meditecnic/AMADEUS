@@ -113,7 +113,7 @@
 .ws2-sp-link.is-next .node { border-color: var(--ws-accent); background: var(--ws-accent); box-shadow: 0 0 8px var(--ws-accent); }
 .ws2-sp-link.is-next b { color: var(--ws-ink); }
 
-.ws2[data-wl='beta'] .ws2-sp-row.is-next .ws2-sp-meter i { background: #ffb06e; box-shadow: 0 0 7px rgba(255, 154, 74, .7); }
+.ws2[data-wl='beta'] .ws2-sp-row.is-next .ws2-sp-meter i { background: var(--ws-accent); box-shadow: 0 0 7px rgba(var(--ws-accent-rgb), .7); }
 
 /* a narrow column (the settings page beside the stage on a small window): name and key on one line, gauge and count
  * under them */

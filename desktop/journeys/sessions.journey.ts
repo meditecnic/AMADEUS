@@ -9,9 +9,14 @@ test.describe('session list', () => {
     const rows = sidebar.getByRole('article');
     await expect(rows).toHaveCount(1);
 
-    await sidebar.getByRole('button', { name: '新建会话' }).click();
+    const create = sidebar.getByRole('button', { name: '新建会话' });
+    await create.hover();
+    await expect(create).toContainText('No.02');
+    await create.click();
     await expect(rows).toHaveCount(2);
     await expect(app.session('新会话')).toBeVisible();
+    // Another click would open the same blank one, so the number stays.
+    await expect(create).toContainText('No.02');
 
     await app.session('实验记录').click();
     await expect(app.line('今天的实验进展如何？')).toBeVisible();
@@ -57,6 +62,23 @@ test.describe('session list', () => {
     await remove.getByRole('button', { name: '删除会话' }).click();
     await expect(app.session('第二次实验记录')).toHaveCount(0);
     await expect(rows).toHaveCount(1);
+  });
+
+  test('pinning takes the conversation to the top at once, unpinning puts it back in its place', async ({ page, app }) => {
+    await app.enter('workstation-long');
+    const sidebar = page.getByRole('navigation', { name: '会话' });
+    const rows = sidebar.getByRole('article');
+    const title = 'steins_gate · 观测档案 4';
+    await expect(rows.nth(3)).toContainText(title);
+
+    await sidebar.getByRole('button', { name: `会话操作 ${title}` }).click();
+    await page.getByRole('menuitem', { name: `置顶 ${title}` }).click();
+    await expect(rows.nth(0)).toContainText(title);
+    await expect(rows.nth(3)).toContainText('steins_gate · 观测档案 3');
+
+    await sidebar.getByRole('button', { name: `会话操作 ${title}` }).click();
+    await page.getByRole('menuitem', { name: `取消置顶 ${title}` }).click();
+    await expect(rows.nth(3)).toContainText(title);
   });
 
   test('erasure-stuck: deleting a conversation whose erasure cannot finish yet stops its reply and keeps it out of the list', async ({ page, app, console }) => {
@@ -118,5 +140,30 @@ test.describe('session list', () => {
     await app.session('实验记录').click();
     await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toHaveCount(0);
     await expect(app.line('未读回复验收')).toHaveCount(1);
+  });
+
+  // U 12-23: words typed right after a click were left in the conversation just left, or lost while the next one opened.
+  test('what you type right after picking a conversation belongs to that one, even while it is still opening', async ({ page, app }) => {
+    await app.enter('rollback');
+    await app.session('回滚旅程主会话').click();
+    await expect(app.line('第三轮结果属于待回滚内容。')).toBeVisible();
+    await app.composer().fill('留在主会话里的草稿');
+
+    let open!: () => void;
+    const opened = new Promise<void>((resolve) => { open = resolve; });
+    await page.route('**/api/conversations/rollback-busy/messages*', async (route) => { await opened; await route.continue(); });
+    await app.session('回滚忙态验证').click();
+    await page.keyboard.type('写给第二段');
+    await expect(app.composer()).toHaveValue('写给第二段');
+    await page.keyboard.press('Enter');
+    await expect(page.getByText('这段对话还在打开，稍等再按一次。')).toBeVisible();
+    open();
+    await expect(app.line('最初的前提原样保留。')).toBeVisible();
+    await expect(app.composer()).toHaveValue('写给第二段');
+    await expect(app.composer()).toBeFocused();
+
+    await app.session('回滚旅程主会话').click();
+    await expect(app.line('第三轮结果属于待回滚内容。')).toBeVisible();
+    await expect(app.composer()).toHaveValue('留在主会话里的草稿');
   });
 });

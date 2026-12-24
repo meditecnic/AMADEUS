@@ -16,6 +16,7 @@ import type { MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
 import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
 import { SelectionCopyMenu } from './menus';
+import type { KeepState } from './keptVoices';
 import { TranscriptMessages, copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
 import { NoReplyLine, type EndingActions } from './ReplyEndNote';
@@ -106,6 +107,9 @@ export interface TranscriptPaneProps {
   onRegenerate?: (message: Message) => void;
   /** Asks her to go on from where a reply broke off; absent while nothing can be sent. */
   onContinue?: () => void;
+  keepOf: (message: Message) => KeepState;
+  voiceOn: boolean;
+  onKeep: (message: Message) => void;
   onReplay: (message: Message) => void;
   onStopReplay: () => void;
   onStopVoice: () => void;
@@ -165,6 +169,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     isPlaying,
     speakingId,
     speakingSource,
+    keepOf,
+    voiceOn,
+    onKeep,
     onRegenerate,
     onContinue,
     onReplay,
@@ -297,6 +304,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     regenerate: useSteady((message: Message) => onRegenerate?.(message)),
     goOn: useSteady(() => onContinue?.()),
     openConnections: useSteady(onOpenConnections),
+    keep: useSteady(onKeep),
     replay: useSteady(onReplay),
     stopReplay: useSteady(onStopReplay),
     stopVoice: useSteady(onStopVoice),
@@ -336,6 +344,8 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     ? messages.find((m) => m.role === 'assistant' && m.turnId === speakingSource.turnId
       && speakingSource.conversationId === activeConversationId)
     : messages.find((m) => m.id === lastAssistantId);
+  const waysOut = !sessionUsable && !sessionConnecting && !reconnecting && !showSetupStatus
+    ? { onReconnect, onOpenConnections: steady.openConnections } : undefined;
   const emptyStateMessage = reconnectStopMessage
     ? `> ${reconnectStopMessage}`
     : showSetupStatus
@@ -390,7 +400,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               <div className="ws2-lines">
                 {visibleMessages.map((msg) => (
                   msg.systemError ? (
-                    <ErrorLine key={msg.id} message={msg} />
+                    <ErrorLine key={msg.id} message={msg} waysOut={msg === visibleMessages[visibleMessages.length - 1] ? waysOut : undefined} />
                   ) : msg.ending && !hasReply(msg) ? (
                     <NoReplyLine
                       key={msg.id}
@@ -422,6 +432,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
                       sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
                       speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === speakingLine?.id && msg.segments?.length ? speakingId : null}
+                      speakingJa={isPlaying && msg.id === speakingLine?.id && !msg.segments?.length ? speakingSource?.ja : undefined}
                       sheets={msg.sheets ?? NO_SHEETS}
                       pinnedSheetId={pinnedSheetId}
                       canPin={canPinSheet}
@@ -434,6 +445,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                       endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}
                       onPin={steady.pin}
                       onRegenerate={onRegenerate ? steady.regenerate : undefined}
+                      keep={keepOf(msg)}
+                      voiceOn={voiceOn}
+                      onKeep={steady.keep}
                       onReplay={steady.replay}
                       onStopReplay={steady.stopReplay}
                       onStopVoice={steady.stopVoice}
@@ -457,19 +471,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               />
             );
           })}
-          {replayStatus?.conversationId && replayStatus.conversationId !== activeConversationId && (
-            <div className="ws2-replay-bar">
-              <span role="status">其他会话正在重播</span>
-              <button type="button" onClick={onStopReplay}>停止</button>
-            </div>
-          )}
-          {speakingSource && !speakingLine?.segments?.length && (
-            <div className="ws2-replay-bar">
-              <span role="status">{speakingSource.conversationId === activeConversationId
-                ? speakingSource.ja || '正在说话' : '其他会话正在说话'}</span>
-              {!speakingLine && <button type="button" onClick={onStopVoice}>停止本句</button>}
-            </div>
-          )}
           {lineLeaving && (
             <div className="ws2-replay-bar ws2-turn-notice"><span role="status">正在发送…</span></div>
           )}

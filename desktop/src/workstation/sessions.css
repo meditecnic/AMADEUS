@@ -66,6 +66,14 @@
   border: 0; border-radius: 0; background: none; color: var(--ws-ink-2);
   font-family: var(--ws-serif-cjk); font-size: 13.5px; letter-spacing: .18em; transition: color .15s;
 }
+/* Pointing at it writes the number the new one will get, on the same leader the rows below use. */
+.ws2 .history-new-no {
+  flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; padding-right: 20px;
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-2); opacity: 0; transition: opacity .15s;
+}
+.ws2 .history-new-no .conversation-leader { margin: 0; transform: scaleX(0); transform-origin: left; transition: transform .28s cubic-bezier(.6, 0, .2, 1); }
+.ws2 .history-new-btn:is(:hover, :focus-visible):not(:disabled) .history-new-no { opacity: 1; }
+.ws2 .history-new-btn:is(:hover, :focus-visible):not(:disabled) .history-new-no .conversation-leader { transform: none; }
 .ws2 .history-new-btn::after { content: ''; position: absolute; left: 14px; top: 28px; bottom: 0; width: 1px; background: var(--ws-line-2); pointer-events: none; }
 .ws2 .ws2-new-node { flex: none; width: 20px; height: 20px; overflow: visible; fill: var(--ws-bg); stroke: var(--ws-ink-3); stroke-width: 1.1; transition: stroke .15s; }
 .ws2 .ws2-new-node path { fill: none; stroke-linecap: round; transform-box: fill-box; transform-origin: center; transition: transform .35s cubic-bezier(.3, 1.4, .5, 1); }
@@ -81,18 +89,30 @@
 /* each conversation's node on the spine, level with its number */
 .ws2 .conversation-item::before {
   content: ''; position: absolute; left: 11px; top: 12.5px; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--ws-bg); box-shadow: inset 0 0 0 1px var(--ws-ink-3); transition: box-shadow .2s, background .2s, transform .2s;
+  background: var(--ws-bg); box-shadow: inset 0 0 0 1px var(--ws-ink-3);
+  transition: box-shadow .2s, background .2s, transform .2s, border-radius .32s var(--node-turn), rotate .32s var(--node-turn), width .32s, height .32s, left .32s, top .32s;
+  --node-turn: cubic-bezier(.3, 1.35, .5, 1);
 }
 .ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open'])) { background: linear-gradient(90deg, transparent 25px, rgba(255, 255, 255, .03) 25px); }
 .ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open']))::before { box-shadow: inset 0 0 0 1px var(--ws-ink); }
 .ws2 .conversation-item.active { background: none; box-shadow: none; }
-.ws2 .conversation-active-plate { position: absolute; top: 0; right: 0; bottom: 0; left: 25px; background: rgba(var(--ws-accent-rgb), .05); pointer-events: none; }
+.ws2 .conversation-active-plate { position: absolute; top: 0; right: 0; bottom: 0; left: 25px; background: rgba(var(--ws-accent-rgb), .06); pointer-events: none; }
 .ws2 .conversation-item > :not(.conversation-active-plate) { position: relative; }
-.ws2 .conversation-item.active::before { background: var(--ws-accent); box-shadow: 0 0 0 3px rgba(var(--ws-accent-rgb), .16), 0 0 9px var(--ws-accent); }
+.ws2 .conversation-item.active::before { background: var(--ws-accent); box-shadow: 0 0 0 3px rgba(var(--ws-accent-rgb), .15); }
 /* A pinned conversation hangs on the spine as a diamond. */
 .ws2 .conversation-item.pinned::before { border-radius: 0; rotate: 45deg; width: 6px; height: 6px; left: 11.5px; top: 13px; }
 .ws2 .conversation-item.pinned:not(.active)::before { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .7); }
 .ws2 .conversation-item.pinned:not(.active):is(:hover, [data-state='open'], :has(.conversation-more[data-state='open']))::before { box-shadow: inset 0 0 0 1px var(--ws-accent); }
+/* She is speaking there while you are here: the node is her voice. */
+.ws2-voice-node { position: absolute; left: 14.5px; top: 9px; display: flex; align-items: center; gap: 1.5px; width: 10.5px; height: 14px; margin-left: -5px; pointer-events: none; }
+.ws2 .conversation-item > .ws2-voice-node { position: absolute; }
+.ws2-voice-node i { width: 1.5px; height: 100%; background: var(--ws-accent); transform: scaleY(calc(.16 + var(--v, .4) * var(--k))); }
+.ws2-voice-node i:nth-child(1) { --k: .45; } .ws2-voice-node i:nth-child(2) { --k: .84; } .ws2-voice-node i:nth-child(3) { --k: .62; } .ws2-voice-node i:nth-child(4) { --k: .34; }
+.ws2 .conversation-item.speaking::before, .ws2 .history-sidebar-icon.speaking:not(.add)::before { opacity: 0; }
+.ws2 .history-sidebar-icon .ws2-voice-node { left: 50%; top: calc(50% - 7px); }
+/* A row on its way to another place passes over the others on its own ground. */
+.ws2 .conversation-item.travelling { z-index: 2; background: linear-gradient(90deg, transparent 25px, var(--row-lift) 25px); --row-lift: #1b2125; }
+.ws2[data-wl='beta'] .conversation-item.travelling { --row-lift: #121b18; }
 .ws2 .conversation-pin { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The key ring goes round the whole row, "…" included, and inside it: the list clips anything past a row's edges. */
 .ws2 .conversation-item:has(> .conversation-select:focus-visible)::after { content: ''; position: absolute; inset: 0 0 0 25px; box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .7); pointer-events: none; }
@@ -114,7 +134,7 @@
 .ws2 .conversation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; line-height: 20px; color: var(--ws-ink-2); transition: color .15s; }
 .ws2 .conversation-item.active :is(.conversation-title, .conversation-no), .ws2 .conversation-item:is(:hover, [data-state='open'], :has(.conversation-more[data-state='open'])) .conversation-title { color: var(--ws-ink); }
 /* a reply you have not seen: a small stamped tag, as the original's tips mark a new entry */
-.ws2 .conversation-new { flex: none; padding: 2px 4px 2px 5px; font: 500 8.5px/1 var(--ws-mono); letter-spacing: .16em; color: var(--ws-accent); box-shadow: inset 0 0 0 1px var(--ws-accent); }
+.ws2 .conversation-new { flex: none; padding: 2px 4px 2px 5px; font: 500 10px/1 var(--ws-mono); letter-spacing: .1em; color: var(--ws-accent); box-shadow: inset 0 0 0 1px var(--ws-accent); }
 .ws2 .conversation-activity { flex: none; font-size: 10px; color: var(--ws-accent); }
 /* Rename in place: the title becomes a line to write on (the composer's floor, small), its keys under it. Enter saves;
    Esc or a click elsewhere restores. */
@@ -131,12 +151,12 @@
 .ws2 .conversation-keys { display: flex; align-items: center; gap: 6px; font-family: var(--ws-sans); font-size: 11px; letter-spacing: .06em; color: var(--ws-ink-3); }
 .ws2 .conversation-keys kbd {
   display: inline-grid; place-items: center; min-width: 22px; height: 16px; padding: 0 5px; border-radius: 8px;
-  font-family: var(--ws-mono); font-size: 9px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+  font-family: var(--ws-mono); font-size: 10px; letter-spacing: .06em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
 }
 .ws2 .conversation-keys kbd:not(:first-child) { margin-left: 8px; }
-.ws2 .conversation-meta { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .04em; color: var(--ws-ink-3); }
+.ws2 .conversation-meta { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .04em; color: var(--ws-ink-3); }
 .ws2 .conversation-actions { position: relative; display: flex; gap: 0; margin-top: 5px; opacity: 0; transition: opacity .15s; }
-.ws2 .conversation-item:hover .conversation-actions, .ws2 .conversation-item:focus-within .conversation-actions,
+.ws2 .conversation-item:hover .conversation-actions, .ws2 .conversation-item:has(:focus-visible) .conversation-actions,
 .ws2 .conversation-item.active .conversation-actions, .ws2 .conversation-actions:has([data-state='open']), .ws2 .conversation-item[data-state='open'] .conversation-actions { opacity: 1; }
 .ws2 .conversation-more { display: inline-grid; place-items: center; width: 26px; height: 26px; padding: 0; border-radius: 0; color: var(--ws-ink-3); background: none; border: 0; }
 .ws2 .conversation-more:hover, .ws2 .conversation-more[aria-expanded='true'] { color: var(--ws-ink); background: rgba(255, 255, 255, .06); }

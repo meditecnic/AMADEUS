@@ -22,7 +22,7 @@
 .ws2-plate-pack:is(:hover, :focus-visible) {
   outline: none;
   color: var(--ws-ink);
-  text-decoration-color: var(--log-pencil);
+  text-decoration-color: var(--ws-accent);
   text-decoration-thickness: 1.5px;
 }
 

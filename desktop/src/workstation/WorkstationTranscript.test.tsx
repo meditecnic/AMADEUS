@@ -40,6 +40,9 @@ function kurisu(overrides: Partial<ComponentProps<typeof KurisuLine>> = {}): Com
     onCopy: vi.fn(),
     onTruncateRequest: vi.fn(),
     onOpenMemory: vi.fn(),
+    keep: 'open',
+    voiceOn: false,
+    onKeep: vi.fn(),
     ...overrides,
   };
 }
@@ -84,12 +87,13 @@ describe('WorkstationTranscript', () => {
     expect(screen.getByTestId('speaker-user')).toHaveTextContent('冈部');
   });
 
-  it('shows the replay bar and the stop-this-line control on her reply', () => {
-    const props = kurisu({ replay: { messageId: 'a1', phase: 'playing', source: 'original' }, canStopVoice: true });
-    render(<KurisuLine {...props} />);
-    expect(screen.getByTestId('replay-status-bar')).toHaveTextContent('原声');
+  it('says a replay is running and stops it, or this line, from her reply', () => {
+    const props = kurisu({ replay: { messageId: 'a1', phase: 'playing', source: 'synthesized' }, canStopVoice: true });
+    const { rerender } = render(<KurisuLine {...props} />);
+    expect(screen.getByTestId('replay-status-bar')).toHaveTextContent('正在重播（补合成）');
     fireEvent.click(screen.getByRole('button', { name: '停止' }));
     expect(props.onStopReplay).toHaveBeenCalledTimes(1);
+    rerender(<KurisuLine {...props} replay={null} />);
     fireEvent.click(screen.getByRole('button', { name: '停止本句' }));
     expect(props.onStopVoice).toHaveBeenCalledTimes(1);
   });

@@ -27,8 +27,8 @@ type RGB = readonly [number, number, number];
 const mix = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 const rgba = (c: RGB, a: number) => `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${Math.max(0, Math.min(1, a)).toFixed(3)})`;
 
-const CHALK = { lo: [176, 182, 190] as RGB, mid: [236, 235, 231] as RGB, hi: [143, 220, 255] as RGB, max: [255, 156, 195] as RGB };
-const AMBER = { lo: [150, 96, 52] as RGB, mid: [233, 138, 79] as RGB, hi: [255, 186, 112] as RGB, max: [255, 240, 214] as RGB };
+const CHALK = { lo: [176, 182, 190] as RGB, mid: [236, 235, 231] as RGB, hi: [205, 216, 218] as RGB, max: [255, 156, 195] as RGB };
+const AMBER = { lo: [128, 62, 44] as RGB, mid: [224, 99, 63] as RGB, hi: [255, 158, 104] as RGB, max: [255, 240, 214] as RGB };
 
 function ramp(p: typeof CHALK, level: number): RGB {
   return level < 0.5 ? mix(p.lo, p.mid, level / 0.5) : mix(p.mid, p.hi, (level - 0.5) / 0.5);

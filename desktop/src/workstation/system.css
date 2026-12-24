@@ -49,10 +49,10 @@
   text-decoration: underline; text-decoration-color: transparent; text-decoration-thickness: 1.5px; text-underline-offset: 6px;
   transition: color .15s, text-decoration-color .15s;
 }
-.ws2-sys-item .en { font-family: var(--ws-mono); font-size: 8.5px; letter-spacing: .3em; color: var(--ws-ink-3); }
+.ws2-sys-item .en { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .2em; color: var(--ws-ink-3); }
 .ws2-sys-item:is(:hover, :focus-visible) { color: var(--ws-ink); outline: none; }
 /* pointed at: the pencil line under the word, as in the log */
-.ws2-sys-item:is(:hover, :focus-visible):not(.on) .zh { text-decoration-color: var(--log-pencil); }
+.ws2-sys-item:is(:hover, :focus-visible):not(.on) .zh { text-decoration-color: var(--ws-accent); }
 .ws2-sys-item.on, .ws2-sys-item.on .no { color: var(--ws-ink); }
 /* back to the conversation, under the list: a pencil arrow pointing out, and its key */
 .ws2-sys-item.back { height: 40px; margin-top: 18px; border-top: 0; border-bottom: 0; }
@@ -77,7 +77,7 @@
 .ws2-sys-body > header::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 1px; background: var(--ws-rule); transform-origin: left; }
 .ws2-sys-body > header .no { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .08em; color: var(--ws-ink-3); }
 .ws2-sys-body > header h2 { margin: 0; font-family: var(--ws-serif-cjk); font-size: 26px; font-weight: 400; letter-spacing: .18em; color: var(--ws-ink); }
-.ws2-sys-body > header .en { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .36em; color: var(--ws-ink-3); }
+.ws2-sys-body > header .en { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .3em; color: var(--ws-ink-3); }
 /* The title is drafted each time its page comes up, one stroke after another: the rule runs out and the number steps
    in, the word is outlined glyph by glyph and inked (DraftWord), and the English is lettered after it. Turning from
    page to page plays the same strokes faster. */
@@ -135,7 +135,6 @@
 .ws2-m-foot .ws2-m-btn { white-space: nowrap; }
 
 /* An act is an outline plate (the log's and the dialogs'), a size up. */
-/* (plain selectors, not one :is(), so the armed key below can outrank them) */
 .ws2 .ws2-m-btn, .ws2 .settings-embedded .modal-footer .save-btn {
   --edge: var(--ws-ink-3);
   position: relative; flex: none; height: 34px; padding: 0 20px 0 22px; border: 0; border-radius: 0; overflow: hidden;
@@ -185,11 +184,11 @@
   background: linear-gradient(90deg, var(--ws-ink-2) var(--val, 0%), var(--ws-line-2) var(--val, 0%));
 }
 .ws2 :is(.ws2-ruler, .settings-embedded) input[type='range']::-webkit-slider-thumb {
-  -webkit-appearance: none; width: 3px; height: 17px; border: 0; border-radius: 0; background: var(--log-pencil); box-shadow: none; cursor: pointer;
+  -webkit-appearance: none; width: 3px; height: 17px; border: 0; border-radius: 0; background: var(--ws-accent); box-shadow: none; cursor: pointer;
 }
-.ws2 :is(.ws2-ruler, .settings-embedded) input[type='range']::-moz-range-thumb { width: 3px; height: 17px; border: 0; border-radius: 0; background: var(--log-pencil); }
+.ws2 :is(.ws2-ruler, .settings-embedded) input[type='range']::-moz-range-thumb { width: 3px; height: 17px; border: 0; border-radius: 0; background: var(--ws-accent); }
 .ws2 :is(.ws2-ruler, .settings-embedded) input[type='range']:focus-visible { outline: none; }
-.ws2 :is(.ws2-ruler, .settings-embedded) input[type='range']:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px color-mix(in srgb, var(--log-pencil) 30%, transparent); }
+.ws2 :is(.ws2-ruler, .settings-embedded) input[type='range']:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rgba(var(--ws-accent-rgb), .3); }
 .ws2 :is(.ws2-ruler, .settings-embedded) input[type='range']:disabled { cursor: default; }
 .ws2-ruler .ticks { position: absolute; left: 1px; right: 1px; bottom: 0; display: flex; justify-content: space-between; align-items: flex-end; pointer-events: none; }
 .ws2-ruler .ticks i { width: 1px; height: 4px; background: var(--ws-ink-3); opacity: .5; }
@@ -198,13 +197,10 @@
 
 /* ---------- 01 the worldline: two cards, each cut from its own line's sheet (WorldlinePanel.tsx) ---------- */
 
-/* The other line's accent, on its key, is --tgt. */
 .ws2-wl {
-  --tgt: var(--scale-beta-accent-primary); --tgt-rgb: var(--scale-beta-accent-rgb);
   --gap: clamp(16px, 5.4cqi, 40px);
   container-type: inline-size;
 }
-.ws2-wl[data-target='sg'] { --tgt: var(--scale-sg-accent-primary); --tgt-rgb: var(--scale-sg-accent-rgb); }
 .ws2-wl-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); padding-top: 20px; }
 
 /* --ink: the card's own line colour (slate silver, β amber), whatever line the page is on. */
@@ -230,8 +226,8 @@
     url('/assets/sheet/grain.webp') 0 0 / 512px 512px repeat,
     url('/assets/sheet/beta-wall.webp') 62% 38% / 900px auto;
   background-color: #0b1110; background-blend-mode: normal, overlay, normal;
-  box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .5), 0 18px 30px rgba(0, 0, 0, .45);
-  outline: 1px solid rgba(233, 150, 80, .2); outline-offset: 4px;
+  box-shadow: inset 0 0 0 1px rgba(var(--scale-beta-accent-rgb), .5), 0 18px 30px rgba(0, 0, 0, .45);
+  outline: 1px solid rgba(var(--scale-beta-accent-rgb), .2); outline-offset: 4px;
 }
 /* a cold card sits in shadow; reaching for it brings it up */
 .ws2-wlc .face::after { content: ''; position: absolute; inset: 0; z-index: 0; background: rgba(4, 6, 8, .44); pointer-events: none; transition: opacity .45s ease; }
@@ -264,11 +260,14 @@
   font-family: var(--ws-serif); font-weight: 400; font-size: clamp(21px, 5.6cqi, 30px); line-height: .95; letter-spacing: .02em; color: var(--ws-ink); white-space: nowrap;
   transition: color .3s ease;
 }
-.ws2-wlc .nm small { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .32em; color: var(--ws-ink-3); }
+.ws2-wlc.beta .nm { font-family: 'EB Garamond Greek', var(--ws-serif); font-weight: 500; }
+/* The bundled EB Garamond is Latin only: without this the β beside "SG" comes from whatever serif the system has. */
+@font-face { font-family: 'EB Garamond Greek'; font-weight: 500; font-display: swap; src: url('@fontsource/eb-garamond/files/eb-garamond-greek-500-normal.woff2') format('woff2'); }
+.ws2-wlc .nm small { font-weight: 400; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .26em; color: var(--ws-ink-3); }
 .ws2-wlc:not(.cur):not(.aim) .nm { color: var(--ws-ink-2); }
 .ws2-wlc .meter { padding: 10px var(--p) 0; }
 .ws2-wlc .meter .nixie { display: block; width: 100%; }
-.ws2-wlc .meter .read { display: flex; justify-content: space-between; gap: 8px; margin: 7px 0 0; font-family: var(--ws-mono); font-size: 9px; letter-spacing: .2em; color: var(--ws-ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ws2-wlc .meter .read { display: flex; justify-content: space-between; gap: 8px; margin: 7px 0 0; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .12em; color: var(--ws-ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ws2-wlc .meter .read span:last-child { letter-spacing: .08em; color: var(--ws-ink-2); }
 /* lit, cold, warming: the glass stays; only the cathodes' glow changes */
 .ws2-wlc .nx-glow { transition: opacity .5s ease; }
@@ -293,10 +292,23 @@
 
 /* the key, or where you are */
 .ws2-wlc .act { display: flex; margin-top: auto; padding: 14px var(--p) var(--p); }
-.ws2-wlc .act .ws2-m-btn { flex: 1 1 auto; min-width: 0; padding: 0 10px 0 12px; }
 /* where you are is stamped, where the other card has its key */
 .ws2-wlc .act .here { position: relative; flex: 1; height: 34px; }
 .ws2-wlc .act .ws2-wlc-stamp { --stamp-word: clamp(13px, 3.6cqi, 16px); left: 50%; top: 50%; translate: -50% -50%; padding: 5px 12px 4px; white-space: nowrap; animation-delay: .7s; }
+
+/* the other card's key is the same stamp, struck without ink; reaching for the card inks it */
+.ws2-wlc .act .ws2-wlc-key { padding: 0; border: 0; background: none; cursor: pointer; outline: none; }
+.ws2-wlc-key .ws2-stamp { opacity: 1; animation: none; transition: color .25s ease, border-color .25s ease, outline-color .25s ease, opacity .25s ease, scale .14s var(--ease-press); }
+.ws2-wlc:not(.aim) .ws2-wlc-key .ws2-stamp { --ink: rgba(236, 235, 231, .3); -webkit-mask: none; mask: none; text-shadow: 0 1px 0 rgba(0, 0, 0, .8); }
+.ws2-wlc.aim .ws2-wlc-key .ws2-stamp { opacity: .92; }
+.ws2-wlc.aim.sg .ws2-wlc-key .ws2-stamp { --ink: #d8343b; }
+.ws2-wlc.aim.beta .ws2-wlc-key .ws2-stamp { --ink: #e3542a; }
+.ws2-wlc-key:is(:hover, :focus-visible):not(:disabled) .ws2-stamp { scale: 1.05; }
+.ws2-wlc-key:active:not(:disabled) .ws2-stamp { scale: .95; }
+.ws2-wlc-key:focus-visible::after { content: ''; position: absolute; left: 50%; top: -5px; bottom: -5px; width: 104px; translate: -50% 0; box-shadow: 0 0 0 1px rgba(var(--ws-accent-rgb), .7); }
+/* while the other card is up, the stamp here steps back with its tubes */
+.ws2-wl.aiming .ws2-wlc.cur .ws2-wlc-stamp { filter: opacity(.45); transition: filter .3s ease; }
+.ws2-wlc-key:disabled { cursor: default; opacity: .5; }
 
 /* how each is held to the sheet: a strip of tape over the slate's top edge; two solder stubs off the metal's */
 .ws2-wlc .tape {
@@ -304,8 +316,8 @@
   background: url('/assets/sheet/tape-1.webp') center / 100% 100% no-repeat; opacity: .78; rotate: -3deg;
   filter: brightness(.82) drop-shadow(0 1px 1.5px rgba(0, 0, 0, .35));
 }
-.ws2-wlc .stub { position: absolute; top: -20px; z-index: 3; width: 1px; height: 15px; background: rgba(233, 150, 80, .5); pointer-events: none; }
-.ws2-wlc .stub::after { content: ''; position: absolute; left: -3px; top: -7px; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(233, 150, 80, .65); }
+.ws2-wlc .stub { position: absolute; top: -20px; z-index: 3; width: 1px; height: 15px; background: rgba(var(--scale-beta-accent-rgb), .5); pointer-events: none; }
+.ws2-wlc .stub::after { content: ''; position: absolute; left: -3px; top: -7px; width: 7px; height: 7px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(var(--scale-beta-accent-rgb), .65); }
 .ws2-wlc .stub.a { left: 24%; }
 .ws2-wlc .stub.b { right: 24%; }
 
@@ -319,40 +331,14 @@
 @keyframes ws2-fade-in { to { opacity: 1; } }
 @keyframes ws2-ignite { 0% { opacity: 0; } 20% { opacity: .7; } 32% { opacity: .08; } 50% { opacity: 1; } 64% { opacity: .35; } 76%, 100% { opacity: 1; } }
 
-.ws2 .ws2-m-btn.armed { --edge: var(--tgt); color: var(--tgt) !important; background-color: color-mix(in srgb, var(--tgt) 10%, transparent) !important; }
-.ws2 .ws2-m-btn.armed:is(:hover, :focus-visible):not(:disabled) { --edge: var(--tgt); background-color: color-mix(in srgb, var(--tgt) 17%, transparent) !important; }
-
 /* ---------- her, while the page is open ---------- */
 
-/* The name card gives way to this one in the same place, drawn the same way (no box): who and how she is, over a
-   fading hairline, and the line she is saying. */
-.ws2-stage-preview {
-  position: absolute; right: calc(var(--fr-side) + 22px); bottom: calc(var(--fr-foot) + 16px); z-index: 4; width: 272px;
-  animation: ws2-body-in .22s ease-out .1s both;
+/* What she is saying in the conversation it covers stands over her name (stage.css has the plate). */
+.ws2-plate-says {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 10px); margin: 0; font-family: var(--ws-read); font-size: 13px; line-height: 1.7; color: var(--ws-ink);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; animation: ws2-presence-in var(--dur-base) var(--ease-main) backwards;
 }
-.ws2-stage-preview::before {
-  content: ''; position: absolute; inset: -30px -26px -18px -48px; z-index: -1; pointer-events: none;
-  background: radial-gradient(ellipse 72% 78% at 62% 62%, color-mix(in srgb, var(--ws-bg) 88%, transparent) 30%, transparent 100%);
-}
-.ws2-stage-preview .head { position: relative; display: flex; align-items: baseline; gap: 10px; padding: 0 2px 8px; }
-.ws2-stage-preview .head::after {
-  content: ''; position: absolute; left: -26px; right: 0; bottom: 0; height: 1px;
-  background: linear-gradient(90deg, transparent, var(--ws-rule) 30%, var(--ws-line-2) 100%);
-}
-.ws2-stage-preview .who { font-family: var(--ws-serif); font-weight: 500; font-size: 13px; letter-spacing: .3em; color: var(--ws-ink); }
-.ws2-stage-preview .state { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; letter-spacing: .12em; color: var(--ws-ink-2); }
-.ws2-stage-preview .state i { width: 5px; height: 5px; border-radius: 50%; background: var(--ws-ink-2); }
-.ws2-stage-preview p {
-  margin: 0; padding: 9px 2px 4px; font-family: var(--ws-read); font-size: 13px; line-height: 1.7; color: var(--ws-ink);
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
-}
-.ws2-stage-preview button {
-  --edge: var(--ws-line-2);
-  height: 24px; margin: 6px 2px 0; padding: 0 10px 0 12px; border: 0; border-radius: 0; font-size: 11.5px; letter-spacing: .1em; color: var(--ws-ink-2);
-  box-shadow: inset 0 0 0 1px var(--edge); clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
-  background: linear-gradient(135deg, transparent 42.8%, var(--edge) 42.8% 52.8%, transparent 52.8%) 0 0 / 7px 7px no-repeat;
-}
-.ws2-stage-preview button:is(:hover, :focus-visible) { --edge: var(--ws-ink-3); color: var(--ws-ink); background-color: rgba(255, 255, 255, .05); outline: none; }
+.ws2-plate:has(.ws2-plate-says)::before { top: -110px; }
 
 /* ---------- the embedded forms (SettingsModal's fields, set as rows) ---------- */
 
@@ -446,7 +432,7 @@
 .ws2 .settings-embedded .search-provider-card.active::before { opacity: 1; }
 .ws2 .settings-embedded .search-provider-name { font-family: var(--ws-sans); font-size: 14px; font-weight: 500; letter-spacing: .02em; color: var(--ws-ink); }
 .ws2 .settings-embedded .search-provider-docs { font-size: 12px; color: var(--ws-ink-2); text-decoration: underline; text-decoration-color: var(--ws-line-2); text-underline-offset: 3px; }
-.ws2 .settings-embedded .search-provider-docs:hover { color: var(--ws-ink); text-decoration-color: var(--log-pencil); }
+.ws2 .settings-embedded .search-provider-docs:hover { color: var(--ws-ink); text-decoration-color: var(--ws-accent); }
 .ws2 .settings-embedded .custom-profile-row-head strong { color: var(--ws-ink); }
 .ws2 .settings-embedded .custom-profile-meta-sep { color: var(--ws-ink-3); }
 .ws2 .settings-embedded .connections-web-search-status { color: var(--ws-ink-2); }
@@ -509,8 +495,7 @@
   text-decoration: underline; text-decoration-color: var(--ws-line-2); text-decoration-thickness: 1px; text-underline-offset: 5px;
   transition: color .15s, text-decoration-color .15s;
 }
-.ws2 .ws2-m-link:is(:hover, :focus-visible):not(:disabled) { outline: none; color: var(--ws-ink); text-decoration-color: var(--log-pencil); text-decoration-thickness: 1.5px; }
-.ws2 .ws2-m-link:focus-visible:not(:disabled) { text-decoration-color: var(--ws-accent); }
+.ws2 .ws2-m-link:is(:hover, :focus-visible):not(:disabled) { outline: none; color: var(--ws-ink); text-decoration-color: var(--ws-accent); text-decoration-thickness: 1.5px; }
 .ws2 .ws2-m-link.is-danger { color: color-mix(in srgb, var(--ws-danger-ink) 80%, var(--ws-ink-2)); text-decoration-color: color-mix(in srgb, var(--ws-danger-ink) 35%, transparent); }
 .ws2 .ws2-m-link.is-danger:is(:hover, :focus-visible):not(:disabled) { color: var(--ws-danger-ink); text-decoration-color: var(--ws-danger-ink); }
 .ws2 .ws2-m-link:disabled { color: var(--ws-ink-3); text-decoration-color: transparent; }
@@ -766,7 +751,7 @@
 }
 .ws2-recovery-sheet > .ws2-stamp { --stamp-word: 22px; right: 28px; top: 22px; animation-delay: .35s; }
 .ws2-recovery-sheet > header { display: grid; gap: 8px; padding: 0 0 16px; border-bottom: 1px solid var(--ws-rule); }
-.ws2-recovery-sheet .fig { font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .3em; color: var(--ws-ink-3); }
+.ws2-recovery-sheet .fig { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .3em; color: var(--ws-ink-3); }
 .ws2-recovery-sheet h1 { margin: 0; font-family: var(--ws-serif-cjk); font-size: 30px; font-weight: 400; letter-spacing: .2em; color: var(--ws-ink); }
 .ws2-recovery-sheet .lead { margin: 16px 0 6px; font-family: var(--ws-read); font-size: 15px; line-height: 1.8; color: var(--ws-ink); text-wrap: pretty; }
 .ws2-recovery-sheet .ws2-backups .acts .ws2-m-link { opacity: 1; }
@@ -808,14 +793,13 @@
 .ws2 input.ws2-num:focus-visible { outline: none; border-bottom-color: var(--ws-accent); color: var(--ws-ink); }
 .ws2 .ws2-num::selection { background: rgba(var(--ws-accent-rgb), .32); color: var(--ws-ink); }
 .ws2 .ws2-num:disabled { color: var(--ws-ink-3); cursor: default; }
-.ws2 .ws2-scope .ws2-num { font-size: 11px; color: var(--ws-ink-2); }
 
 /* ---------- 02 connections (ConnectionsPanel.tsx) ---------- */
 /* Connected services as ruled rows that open in place; the services to add as one-line entries; small windows
    (the whole list, connecting one) laid on the sheet like the other slips. */
 .ws2-cx { container-type: inline-size; }
 .ws2-cx .ws2-m-sec:first-child .ws2-m-group { margin-top: 4px; }
-.ws2-cx .ws2-m-group small { margin-left: auto; letter-spacing: .1em; }
+.ws2-cx .ws2-m-group small { margin-left: auto; font-size: 10px; letter-spacing: .1em; }
 .ws2-cx-list, .ws2-cx-add { margin: 0; padding: 0; list-style: none; }
 .ws2-cx-row { border-bottom: 1px solid var(--ws-rule); }
 .ws2-cx-row .head { display: flex; align-items: center; gap: 12px; min-height: 58px; }

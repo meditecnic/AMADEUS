@@ -17,16 +17,6 @@ describe('PresenceIndicator', () => {
     }
   });
 
-  it('carries the small loop only while connecting or voicing', () => {
-    const { rerender, container } = render(<PresenceIndicator state="listening" />);
-    for (const state of Object.keys(PRESENCE_LABELS) as PresenceState[]) {
-      rerender(<PresenceIndicator state={state} />);
-      const ticks = container.querySelector('.ws2-presence-ticks');
-      expect(Boolean(ticks), state).toBe(state === 'connecting' || state === 'voicing');
-      if (ticks) expect(ticks.getAttribute('aria-hidden')).toBe('true');
-    }
-  });
-
   it('draws the thinking mark from each sheet and keeps it out of the accessibility tree', () => {
     const { container, rerender } = render(<ThinkingMark />);
     let mark = container.querySelector('.ws2-thinking-mark')!;

@@ -192,7 +192,7 @@ function SystemMenuBase({
                 {String(i + 1).padStart(2, '0')}
                 {i === cur && open ? <PencilRing key={s.key} seed={`system-${s.key}`} rx={13} ry={10} /> : null}
               </span>
-              <span className="lbl"><span className="zh">{s.zh}</span><span className="en">{s.en}</span></span>
+              <span className="lbl"><span className="zh">{s.zh}</span></span>
               {marks?.[s.key] ? <span className="ws2-news"><span className="ws2-sr-only">（{marks[s.key]}）</span></span> : null}
             </button>
           ))}
