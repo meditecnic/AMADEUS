@@ -14,7 +14,7 @@ from app import models
 from app.agent_tools import FOLLOW_UP_RULE
 from app.db import get_db
 from app.services.conversations import conversation_service
-from app.services.memory_v11 import facts, jobs
+from app.services.memory_v11 import facts, jobs, retrieval
 from app.services.memory_v11.experiences import delete_experience
 from app.services.turn_tool_orchestrator import (
     TurnExecutionRecord,
@@ -376,6 +376,23 @@ async def _plan(owner, days_ago, event="面试"):
     return text
 
 
+@pytest.fixture
+def asks_how_it_went(monkeypatch):
+    """Switched off in the product."""
+    monkeypatch.setattr(retrieval, "FOLLOW_UP_DAYS", 7)
+
+
+@pytest.mark.parametrize(("days_ago", "still_there"), [(-3, True), (0, True), (1, False), (2, False)])
+async def test_a_plan_is_not_brought_up_after_its_day(days_ago, still_there, monkeypatch):
+    owner = f"o-{uuid4()}"
+    text = await _plan(owner, days_ago)
+    for message in ("今天好冷", "面试"):
+        prompt, _ = await _first_request(owner, monkeypatch, message)
+        assert (text in prompt) is still_there
+        assert FOLLOW_UP_RULE not in prompt
+
+
+@pytest.mark.usefixtures("asks_how_it_went")
 @pytest.mark.parametrize(("days_ago", "still_there"), [(0, True), (2, True), (7, True), (9, False)])
 async def test_a_plan_stays_in_front_of_her_for_a_week_after_its_day(days_ago, still_there, monkeypatch):
     owner = f"o-{uuid4()}"
@@ -386,6 +403,7 @@ async def test_a_plan_stays_in_front_of_her_for_a_week_after_its_day(days_ago, s
     assert (FOLLOW_UP_RULE in prompt) is (still_there and days_ago > 0)
 
 
+@pytest.mark.usefixtures("asks_how_it_went")
 async def test_once_the_outcome_came_up_she_is_not_reminded_again(monkeypatch):
     owner = f"o-{uuid4()}"
     text = await _plan(owner, 1)
@@ -406,6 +424,7 @@ async def test_once_the_outcome_came_up_she_is_not_reminded_again(monkeypatch):
     assert text not in prompt
 
 
+@pytest.mark.usefixtures("asks_how_it_went")
 @pytest.mark.parametrize("answer", [None, [], [7], "1", [{"plan_index": 1}], [True]])
 async def test_an_answer_that_closes_no_plan_leaves_it_open(answer, monkeypatch):
     owner = f"o-{uuid4()}"
