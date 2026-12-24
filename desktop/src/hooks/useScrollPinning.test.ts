@@ -92,17 +92,46 @@ describe('transcript reading ownership', () => {
     h.unmount();
   });
 
-  it('reports independent edges and removes both fades for short content', () => {
+  it('reports independent edges on DOM attributes without extra re-renders and removes both fades for short content', () => {
     const h = harness();
-    expect(h.result.current).toMatchObject({ overflow: true, atStart: false, atEnd: true });
+    expect(h.el.getAttribute('data-scroll-overflow')).toBe('true');
+    expect(h.el.getAttribute('data-scroll-start')).toBe('false');
+    expect(h.el.getAttribute('data-scroll-end')).toBe('true');
     act(() => { h.metrics.top = 0; h.result.current.onScroll(); });
-    expect(h.result.current).toMatchObject({ atStart: true, atEnd: false });
+    expect(h.el.getAttribute('data-scroll-start')).toBe('true');
+    expect(h.el.getAttribute('data-scroll-end')).toBe('false');
+    expect(h.result.current.showJumpToLatest).toBe(true);
     act(() => { h.metrics.top = 100; h.result.current.onScroll(); });
-    expect(h.result.current).toMatchObject({ atStart: false, atEnd: false });
+    expect(h.el.getAttribute('data-scroll-start')).toBe('false');
+    expect(h.el.getAttribute('data-scroll-end')).toBe('false');
     h.metrics.height = 200;
     h.update({ content: 1 });
-    expect(h.result.current).toMatchObject({ overflow: false, atStart: true, atEnd: true, showJumpToLatest: false });
+    expect(h.el.getAttribute('data-scroll-overflow')).toBe('false');
+    expect(h.el.getAttribute('data-scroll-start')).toBe('true');
+    expect(h.el.getAttribute('data-scroll-end')).toBe('true');
+    expect(h.result.current.showJumpToLatest).toBe(false);
     h.unmount();
+  });
+
+  it('does not re-render the hook when only DOM scroll edges change', () => {
+    const metrics = { height: 900, client: 300, top: 600 };
+    const el = document.createElement('div');
+    Object.defineProperties(el, {
+      scrollHeight: { get: () => metrics.height },
+      clientHeight: { get: () => metrics.client },
+      scrollTop: { get: () => metrics.top, set: (top: number) => { metrics.top = Math.max(0, Math.min(top, metrics.height - metrics.client)); } },
+    });
+    let renders = 0;
+    const view = renderHook(
+      (p) => { renders += 1; return useScrollPinning(p); },
+      { initialProps: { viewportRef: { current: el }, scope: 'sg:a', content: 0, messageCount: 1, activity: '', reducedMotion: false, paused: false } },
+    );
+    const baselineRenders = renders;
+    // Scroll within 40px bottom tolerance: atEnd changes from true to false, showJumpToLatest stays false.
+    act(() => { metrics.top = 580; view.result.current.onScroll(); });
+    expect(el.getAttribute('data-scroll-end')).toBe('false');
+    expect(renders).toBe(baselineRenders);
+    view.unmount();
   });
 
   it('drops pending source work on scope change, pause, cancel and unmount', () => {

@@ -222,7 +222,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     reducedMotion,
     paused,
   });
-  const { showJumpToLatest, scrollToLatest, cancelPending } = transcriptScroll;
+  const { showJumpToLatest, scrollToLatest, cancelPending, onUserIntent } = transcriptScroll;
 
   const arrival = useArrivalMemory(presentationScope);
 
@@ -259,9 +259,11 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
   const jumpToSheet = useCallback((sheetId: string) => {
     const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(sheetId)}"]`);
     if (!slip) return;
+    cancelPending();
+    onUserIntent();
     slip.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
     slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
-  }, [reducedMotion]);
+  }, [cancelPending, onUserIntent, reducedMotion]);
 
   useImperativeHandle(ref, () => ({
     viewportElement: () => viewportRef.current,
@@ -376,9 +378,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
           onTouchStart={transcriptScroll.onUserIntent}
           onPointerDown={transcriptScroll.onUserIntent}
           onKeyDown={transcriptScroll.onKeyDown}
-          data-scroll-overflow={transcriptScroll.overflow}
-          data-scroll-start={transcriptScroll.atStart}
-          data-scroll-end={transcriptScroll.atEnd}
         >
           {visibleMessages.length === 0 && queuedTurns.length === 0 ? (
             <EmptyNote
@@ -398,65 +397,69 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
           ) : (
             <TranscriptMessages.Provider value={visibleMessages}>
               <div className="ws2-lines">
-                {visibleMessages.map((msg) => (
-                  msg.systemError ? (
-                    <ErrorLine key={msg.id} message={msg} waysOut={msg === visibleMessages[visibleMessages.length - 1] ? waysOut : undefined} />
-                  ) : msg.ending && !hasReply(msg) ? (
-                    <NoReplyLine
-                      key={msg.id}
-                      message={msg}
-                      ending={msg.ending}
-                      actions={msg.id === lastLineId ? endingActions : undefined}
-                    />
-                  ) : msg.role === 'user' ? (
-                    <UserLine
-                      key={msg.id}
-                      message={msg}
-                      replay={replayStatus}
-                      disabled={relocating}
-                      speaker={userHudLabel}
-                      editing={editingId !== null && msg.dbId === editingId}
-                      extras={extrasOf(msg)}
-                      thumbnailScope={thumbnailScope}
-                      onCopy={copyLine}
-                      onTruncateRequest={steady.truncate}
-                      onOpenMemory={steady.openMemory}
-                    />
-                  ) : (
-                    <KurisuLine
-                      key={msg.id}
-                      message={msg}
-                      replay={replayStatus}
-                      disabled={relocating}
-                      worldline={worldline}
-                      arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
-                      sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
-                      speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === speakingLine?.id && msg.segments?.length ? speakingId : null}
-                      speakingJa={isPlaying && msg.id === speakingLine?.id && !msg.segments?.length ? speakingSource?.ja : undefined}
-                      sheets={msg.sheets ?? NO_SHEETS}
-                      pinnedSheetId={pinnedSheetId}
-                      canPin={canPinSheet}
-                      act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
-                      actDetail={msg.streaming ? activeQuery : null}
-                      activityBusy={Boolean(msg.streaming && activityBusy)}
-                      voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
-                      canStopVoice={(msg.id === lastAssistantId && !showRunningNotice && isSynthesizing)
-                        || (msg.id === speakingLine?.id && isPlaying && !replayStatus)}
-                      endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}
-                      onPin={steady.pin}
-                      onRegenerate={onRegenerate ? steady.regenerate : undefined}
-                      keep={keepOf(msg)}
-                      voiceOn={voiceOn}
-                      onKeep={steady.keep}
-                      onReplay={steady.replay}
-                      onStopReplay={steady.stopReplay}
-                      onStopVoice={steady.stopVoice}
-                      onCopy={copyLine}
-                      onTruncateRequest={steady.truncate}
-                      onOpenMemory={steady.openMemory}
-                    />
-                  )
-                ))}
+                {(() => {
+                  let kurisuIndex = 0;
+                  return visibleMessages.map((msg) => (
+                    msg.systemError ? (
+                      <ErrorLine key={msg.id} message={msg} waysOut={msg === visibleMessages[visibleMessages.length - 1] ? waysOut : undefined} />
+                    ) : msg.ending && !hasReply(msg) ? (
+                      <NoReplyLine
+                        key={msg.id}
+                        message={msg}
+                        ending={msg.ending}
+                        actions={msg.id === lastLineId ? endingActions : undefined}
+                      />
+                    ) : msg.role === 'user' ? (
+                      <UserLine
+                        key={msg.id}
+                        message={msg}
+                        replay={replayStatus}
+                        disabled={relocating}
+                        speaker={userHudLabel}
+                        editing={editingId !== null && msg.dbId === editingId}
+                        extras={extrasOf(msg)}
+                        thumbnailScope={thumbnailScope}
+                        onCopy={copyLine}
+                        onTruncateRequest={steady.truncate}
+                        onOpenMemory={steady.openMemory}
+                      />
+                    ) : (
+                      <KurisuLine
+                        key={msg.id}
+                        lineNumber={String(++kurisuIndex).padStart(2, '0')}
+                        message={msg}
+                        replay={replayStatus}
+                        disabled={relocating}
+                        worldline={worldline}
+                        arriving={arrival.arriving(`m:${msg.id}`, Boolean(msg.streaming))}
+                        sentences={sentenceArrivals(arrival, msg.id, msg.segments, Boolean(msg.streaming))}
+                        speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === speakingLine?.id && msg.segments?.length ? speakingId : null}
+                        speakingJa={isPlaying && msg.id === speakingLine?.id && !msg.segments?.length ? speakingSource?.ja : undefined}
+                        sheets={msg.sheets ?? NO_SHEETS}
+                        pinnedSheetId={pinnedSheetId}
+                        canPin={canPinSheet}
+                        act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
+                        actDetail={msg.streaming ? activeQuery : null}
+                        activityBusy={Boolean(msg.streaming && activityBusy)}
+                        voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
+                        canStopVoice={(msg.id === lastAssistantId && !showRunningNotice && isSynthesizing)
+                          || (msg.id === speakingLine?.id && isPlaying && !replayStatus)}
+                        endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}
+                        onPin={steady.pin}
+                        onRegenerate={onRegenerate ? steady.regenerate : undefined}
+                        keep={keepOf(msg)}
+                        voiceOn={voiceOn}
+                        onKeep={steady.keep}
+                        onReplay={steady.replay}
+                        onStopReplay={steady.stopReplay}
+                        onStopVoice={steady.stopVoice}
+                        onCopy={copyLine}
+                        onTruncateRequest={steady.truncate}
+                        onOpenMemory={steady.openMemory}
+                      />
+                    )
+                  ));
+                })()}
               </div>
             </TranscriptMessages.Provider>
           )}

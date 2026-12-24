@@ -60,6 +60,21 @@ describe('a conversation while she is replying', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: '回到这里…' }));
     expect(onTruncateRequest).toHaveBeenCalledWith(expect.objectContaining({ fromMessageId: 3, expectedLastMessageId: 4, deletedTurns: 1 }));
   });
+
+  it('numbers assistant headers explicitly with 1-based zero-padded data-line-number, skipping user and error lines', () => {
+    const rows: Message[] = [
+      { id: 'u1', dbId: 1, turnId: 't1', role: 'user', content: '一' },
+      { id: 'a1', dbId: 2, turnId: 't1', role: 'assistant', content: '一。' },
+      { id: 'err1', role: 'assistant', content: 'SYSTEM ERROR: fail', systemError: true },
+      { id: 'u2', dbId: 3, turnId: 't2', role: 'user', content: '二' },
+      { id: 'a2', dbId: 4, turnId: 't2', role: 'assistant', content: '二。' },
+    ];
+    const { container } = render(pane(rows));
+    const numbers = [...container.querySelectorAll('.ws2-line-kurisu > header')].map(
+      (header) => header.getAttribute('data-line-number'),
+    );
+    expect(numbers).toEqual(['01', '02']);
+  });
 });
 
 describe('a reply that is not whole', () => {
