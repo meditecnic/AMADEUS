@@ -15,6 +15,7 @@ import pytest
 
 from app.services.turn_pipeline.processor import process_queued_turn
 from app import models
+from app.agent_tools import DRAW_SHEET_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
 from app.db import get_db, init_db, reset_initialization_cache
 from app.routers.conversations import router as conversations_router
 from app.routers.system_api import router as system_router
@@ -971,6 +972,7 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
     )
     from app.services import prompt_compiler as pc_mod
     from app.services.memory_v11.events import referenced_items_for_turn
+    from app.services.turn_tool_orchestrator import tool_definition_tokens
 
     async def seed_fact(text: str, key: str, conf: float = 0.99) -> dict:
         return await create_stable_fact(
@@ -1021,6 +1023,8 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
     base_tok = pc_mod.prompt_compiler.token_counter(probe_compiled)
     sup_tok = pc_mod.prompt_compiler.token_counter(session.turn_compiled_prompt.supplement_text)
     monkeypatch.setattr(pc_mod.prompt_compiler, "input_budget", base_tok + sup_tok + 120)
+    # The window has to hold the definitions of the tools as well.
+    tools_tok = tool_definition_tokens([RECALL_MEMORY_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL, DRAW_SHEET_TOOL])
     monkeypatch.setattr(
         type(provider_registry),
         "snapshot",
@@ -1031,7 +1035,7 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
                 capabilities=ProviderCapabilities(tasks=frozenset({ProviderTask.CHAT})),
                 adapter=trim_adapter,
                 credential_required=False,
-                context_window=base_tok + 2600,
+                context_window=base_tok + 2600 + tools_tok,
                 max_output_tokens=512,
             )
         ),

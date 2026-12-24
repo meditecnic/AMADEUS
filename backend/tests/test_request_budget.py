@@ -1,6 +1,7 @@
 """Offline request captures for dispatch 182; no model or TTS calls."""
 
 import asyncio
+import json
 from copy import deepcopy
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -147,6 +148,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     original = deepcopy(session.history)
     captures = []
     sent_envelopes = []
+    definitions = []
     suppress_auto_title(monkeypatch)
     patch_pipeline(monkeypatch, "compile_for_session", AsyncMock(return_value=SYSTEM))
     monkeypatch.setattr(type(search_service), "any_paid_provider_configured", lambda self: True)
@@ -166,6 +168,7 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
         assert session.history[:-1] == original[:-1]
         captures.append(deepcopy(rows))
         sent_envelopes.append(envelope(rows, kwargs["system_prompt"]))
+        definitions.append({"content": json.dumps(kwargs["tools"], ensure_ascii=False)} if kwargs["tools"] else {})
         if len(captures) == 1 and kind in CALLS:
             yield {"content": None, "tool_calls": [
                 {"index": 0, "id": "budget182", "type": "function", "function": CALLS[kind]}]}
@@ -182,7 +185,8 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     assert captures
     assert len(session.history) == len(original) + 1
     assert session.history[:-2] == original[:-1]
-    assert all(tokens(messages) <= BUDGET for messages in sent_envelopes)
+    assert any(definitions)
+    assert all(tokens([*messages, tools]) <= BUDGET for messages, tools in zip(sent_envelopes, definitions, strict=True))
     for rows in captures:
         messages = envelope(rows)
         assert tokens(messages) <= BUDGET
@@ -227,6 +231,11 @@ def test_results_yield_only_after_all_old_history_and_the_oldest_first():
     assert dropped == len(old) and tokens(envelope(tight)) <= 5000
     assert len(tight[2]["content"]) < len(turn[2]["content"])
     assert [tight[0], tight[-1]] == [turn[0], turn[-1]]
+
+
+def test_a_result_shorter_than_the_cut_note_is_left_alone():
+    turn = [{"role": "user", "content": CURRENT}, *tool_exchange("draw_sheet", "{}", "ok")]
+    assert shorten_tool_results(turn, 5000) == turn
 
 
 def test_what_goes_back_to_the_provider_counts_toward_the_budget():

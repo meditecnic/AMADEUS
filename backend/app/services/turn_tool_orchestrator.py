@@ -301,6 +301,10 @@ def request_envelope_tokens(history, system_prompt, memory_summary, message_buil
     return sum(_message_estimated_tokens(row) for row in messages)
 
 
+def tool_definition_tokens(tools: list | None) -> int:
+    return _content_estimated_tokens(json.dumps(tools, ensure_ascii=False)) if tools else 0
+
+
 def split_current_turn(history: list) -> tuple[list, list]:
     """Protect the latest user message and every request-only addition after it."""
     current = next((i for i in range(len(history) - 1, -1, -1)
@@ -392,6 +396,9 @@ def shorten_tool_results(messages: list, excess: int) -> list:
         tokens = _content_estimated_tokens(content)
         keep = max(0, tokens - excess - _content_estimated_tokens(_RESULT_CUT))
         text = content[: len(content) * keep // max(tokens, 1)].rstrip() + _RESULT_CUT
-        excess -= max(0, tokens - _content_estimated_tokens(text))
+        saved = tokens - _content_estimated_tokens(text)
+        if saved <= 0:
+            continue
+        excess -= saved
         shortened[index] = {**message, "content": text}
     return shortened

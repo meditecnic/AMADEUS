@@ -29,6 +29,7 @@ from app.services.turn_tool_orchestrator import (
     request_envelope_tokens,
     shorten_tool_results,
     split_current_turn,
+    tool_definition_tokens,
     trim_request_history,
 )
 from app.services.web_outbound import WEB_TOOL_NAMES
@@ -98,12 +99,14 @@ async def fit_request(
     """The system prompt and the messages of this attempt, oldest turns dropped until they fit."""
     builder = provider_message_builder(provider)
     budget, budget_source = effective_request_budget(snapshot)
+    definitions = tool_definition_tokens(tools)
+    room = budget - definitions
     old, current = split_current_turn(history)
 
     def trimmed(rows: list) -> tuple[str, list, int]:
         prompt = request_system_prompt(session, history, tools, attempt)
         tail = turn_tail_message(session, history, tools)
-        return prompt, *trim_request_history(rows, [*current, tail], prompt, memory_summary, builder, budget)
+        return prompt, *trim_request_history(rows, [*current, tail], prompt, memory_summary, builder, room)
 
     prompt, messages, dropped = trimmed(old)
     if dropped and getattr(session, "turn_compiled_prompt", None) is not None:
@@ -117,7 +120,7 @@ async def fit_request(
             fact_ids = getattr(session, "turn_injected_fact_ids", ())
             session.system_prompt = await recompile_session_diaries(session, sent)
             again, shorter, more = trimmed(old[dropped:])
-            if request_envelope_tokens(shorter, again, memory_summary, builder) <= budget:
+            if request_envelope_tokens(shorter, again, memory_summary, builder) <= room:
                 prompt, messages = again, shorter
                 dropped += more
             else:
@@ -130,7 +133,7 @@ async def fit_request(
         stored_old, _ = split_current_turn(session.history)
         dropped += max(0, len(stored_old) - len(old))
         record.dropped_history_messages = max(record.dropped_history_messages, dropped)
-    total = request_envelope_tokens(messages, prompt, memory_summary, builder)
+    total = definitions + request_envelope_tokens(messages, prompt, memory_summary, builder)
     if record is not None:
         record.request_tokens = total
     logger.info("[RequestBudget] session=%s dropped=%d tokens=%d budget=%d source=%s",
