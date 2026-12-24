@@ -6,7 +6,6 @@ import type { CapabilityHint } from '../capabilities';
 import { SUPPORTED_FILE_ACCEPT } from './attachmentApi';
 import { PASTE_CHIP_CHARS, formatChars, formatCut, formatSize, needsEyes, toSentAttachment, type Tray, type TrayItem } from './tray';
 import { useAttachmentPicture, type ThumbnailScope } from './useAttachmentPicture';
-import { RestingButterfly } from './RestingButterfly';
 import { useTranscriber } from './voice';
 import { VoiceKey, VoiceSetup, VoiceStage, useHandedLineInView, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
 import './composer.css';
@@ -49,12 +48,12 @@ export interface EditedLine {
 
 const HIDE_PROVIDER_MARK_BELOW_PX = 300;
 
-export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, editing = null, perched = false }: {
+export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, editing = null, onEdge }: {
   worldline: 'steins_gate' | 'beta';
   voiceScope?: VoiceScope | null;
   editing?: EditedLine | null;
-  /** The butterfly of an empty β conversation sits on the frame. */
-  perched?: boolean;
+  /** Stands on the frame's upper edge. */
+  onEdge?: ReactNode;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   field: ReactNode;
   sendKey: ReactNode;
@@ -107,7 +106,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       onSubmit={onSubmit}
       onPaste={onPaste}
     >
-      <span className="ws2-console" aria-hidden="true"><i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" />{perched && <RestingButterfly />}</span>
+      <span className="ws2-console" aria-hidden="true"><i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" />{onEdge}</span>
       {editing && (
         <div className="ws2-edit-out">
           <span className="ws2-vh" role="status">正在改<q>{editing.quote}</q></span>

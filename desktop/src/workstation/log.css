@@ -36,7 +36,7 @@
 
 /* ---------- the log ---------- */
 
-.ws2-lines { position: relative; display: flex; flex-direction: column; padding: 2px 0 4px var(--log-gutter); counter-reset: ws2-log; }
+.ws2-lines { position: relative; display: flex; flex-direction: column; padding: 2px 0 4px var(--log-gutter); }
 .ws2-lines::before {
   content: ''; position: absolute; top: 0; bottom: 0; left: var(--log-names); width: 3px; pointer-events: none;
   border-left: 1px solid var(--log-rule); border-right: 1px solid var(--log-rule);
@@ -74,9 +74,8 @@
 .ws2[data-wl='beta'] .ws2-who-name { color: var(--ws-accent); }
 .ws2-line-kurisu .ws2-who-sub { font-family: var(--ws-serif); font-style: italic; font-size: 11.5px; line-height: 12px; letter-spacing: .04em; color: var(--ws-ink-3); }
 /* her lines are numbered at the outer edge of the margin */
-.ws2-line-kurisu { counter-increment: ws2-log; }
 .ws2-line-kurisu > header::before {
-  content: counter(ws2-log, decimal-leading-zero); position: absolute; left: 0; top: 0;
+  content: attr(data-line-number); position: absolute; left: 0; top: 0;
   font-family: var(--ws-mono); font-size: 10px; line-height: 14px; letter-spacing: .08em; color: var(--ws-ink-3); font-variant-numeric: tabular-nums;
 }
 /* your name in the right-hand margin: the same type, lighter; a long chosen name keeps to two lines */

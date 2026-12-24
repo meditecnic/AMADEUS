@@ -14,7 +14,6 @@
           "disclosed_version": "DeepSeek-V4.1-Flash-1017",
           "context_window": 1048576,
           "max_output_tokens": 393216,
-          "persona_certification": "not_evaluated",
           "thinking_control": {
             "kind": "effort",
             "label": "推理强度",
@@ -49,11 +48,9 @@
           "display_name": "deepseek-v4-flash",
           "lifecycle": "deprecated",
           "compatibility_of": "deepseek-flash",
-          "compatibility_scope": "official_direct",
           "disclosed_version": "DeepSeek-V4.1-Flash-1017",
           "context_window": 1048576,
           "max_output_tokens": 393216,
-          "persona_certification": "user_validated",
           "thinking_control": {
             "kind": "effort",
             "label": "推理强度",
@@ -89,7 +86,6 @@
           "disclosed_version": "DeepSeek-V4-Pro-0813",
           "context_window": 1048576,
           "max_output_tokens": 393216,
-          "persona_certification": "not_evaluated",
           "thinking_control": {
             "kind": "effort",
             "label": "推理强度",
@@ -129,7 +125,6 @@
           "preferred": true,
           "context_window": 1000000,
           "max_output_tokens": 131072,
-          "persona_certification": "not_evaluated",
           "thinking_control": {
             "kind": "effort",
             "label": "推理强度",
@@ -160,7 +155,6 @@
           "lifecycle": "stable",
           "context_window": 1000000,
           "max_output_tokens": 131072,
-          "persona_certification": "not_evaluated",
           "thinking_control": {
             "kind": "effort",
             "label": "推理强度",
@@ -199,7 +193,6 @@
           "preferred": true,
           "context_window": 1050000,
           "max_output_tokens": 128000,
-          "persona_certification": "not_evaluated",
           "thinking_control": {
             "kind": "effort",
             "label": "推理强度",
@@ -230,7 +223,6 @@
           "lifecycle": "stable",
           "context_window": 1050000,
           "max_output_tokens": 128000,
-          "persona_certification": "not_evaluated",
           "thinking_control": {
             "kind": "effort",
             "label": "推理强度",
@@ -268,7 +260,6 @@
           "preferred": true,
           "context_window": 1048576,
           "max_output_tokens": 65536,
-          "persona_certification": "not_evaluated",
           "thinking_control": {
             "kind": "level",
             "label": "思考等级",
@@ -299,7 +290,6 @@
           "lifecycle": "stable",
           "context_window": 1048576,
           "max_output_tokens": 65536,
-          "persona_certification": "not_evaluated",
           "thinking_control": {
             "kind": "level",
             "label": "思考等级",
@@ -329,10 +319,8 @@
           "display_name": "Gemini 3.5 Flash",
           "lifecycle": "deprecated",
           "compatibility_of": "gemini-3.6-flash",
-          "compatibility_scope": "official_direct",
           "context_window": 1048576,
           "max_output_tokens": 65536,
-          "persona_certification": "not_evaluated",
           "evidence": [
             "https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash"
           ]
@@ -348,7 +336,6 @@
           "lifecycle": "unverified",
           "context_window": null,
           "max_output_tokens": null,
-          "persona_certification": "not_evaluated",
           "thinking_control": null,
           "evidence": []
         }

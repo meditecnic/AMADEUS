@@ -208,6 +208,54 @@ describe('resolveTruncateTarget & MessageMenu keyboard access', () => {
     expect(screen.getByRole('menuitem', { name: '改这句重发…' })).not.toHaveAttribute('aria-disabled', 'true');
     expect(screen.getByRole('menuitem', { name: '回到这里…' })).not.toHaveAttribute('aria-disabled', 'true');
   });
+
+  it('lazy-mounts DropdownMenu only on open (click, Space, ArrowDown) and restores focus to trigger on Escape', async () => {
+    render(
+      <div className="ws2">
+        <TranscriptMessages.Provider value={SAMPLE}>
+          <MessageMenu message={SAMPLE[1]} replay={null} onReplay={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />
+        </TranscriptMessages.Provider>
+      </div>,
+    );
+    const closedTrigger = screen.getByTestId('message-menu-trigger-a1');
+    expect(closedTrigger).toHaveAttribute('aria-label', '消息操作');
+    expect(closedTrigger).toHaveAttribute('aria-haspopup', 'menu');
+    expect(closedTrigger).toHaveAttribute('aria-expanded', 'false');
+    expect(closedTrigger.querySelector('svg')).not.toBeNull();
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    closedTrigger.focus();
+    fireEvent.keyDown(closedTrigger, { key: 'ArrowDown' });
+    const menu = screen.getByRole('menu', { name: '消息操作' });
+    expect(screen.getByTestId('message-menu-trigger-a1')).toHaveAttribute('aria-expanded', 'true');
+
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('message-menu-trigger-a1')));
+  });
+
+  it('opens lazy-mounted MessageMenu on click and Space key', () => {
+    const first = render(
+      <div className="ws2">
+        <TranscriptMessages.Provider value={SAMPLE}>
+          <MessageMenu message={SAMPLE[1]} replay={null} onReplay={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />
+        </TranscriptMessages.Provider>
+      </div>,
+    );
+    fireEvent.click(screen.getByTestId('message-menu-trigger-a1'));
+    expect(screen.getByRole('menuitem', { name: '重播' })).toBeInTheDocument();
+    first.unmount();
+
+    render(
+      <div className="ws2">
+        <TranscriptMessages.Provider value={SAMPLE}>
+          <MessageMenu message={SAMPLE[1]} replay={null} onReplay={vi.fn()} onCopy={vi.fn()} onTruncateRequest={vi.fn()} />
+        </TranscriptMessages.Provider>
+      </div>,
+    );
+    fireEvent.keyDown(screen.getByTestId('message-menu-trigger-a1'), { key: ' ' });
+    expect(screen.getByRole('menuitem', { name: '重播' })).toBeInTheDocument();
+  });
 });
 
 describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
