@@ -53,7 +53,7 @@ export const keptVoiceAudio = async (shelf: VoiceShelf, id: string, signal?: Abo
   (await call<{ segments: string[] }>(keptVoicePath(shelf, `/${encodeURIComponent(id)}/audio`), { signal })).segments
 );
 
-const lineKey = (conversationId: string, messageId: number) => `${conversationId}:${messageId}`;
+const lineKey = (conversationId: string, messageId: number | '') => `${conversationId}:${messageId}`;
 
 /** `leaving`: just taken off, and pressing again puts it back. */
 export type KeepState = 'open' | 'keeping' | 'kept' | 'leaving';
@@ -143,5 +143,6 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
     const key = lineKey(conversationId, messageId);
     return keeping.has(key) ? 'keeping' : dropping.has(key) ? 'leaving' : kept.has(key) ? 'kept' : 'open';
   };
-  return { stateOf, toggle };
+  const anyFrom = (conversationId: string) => [...kept.keys()].some((key) => key.startsWith(lineKey(conversationId, '')));
+  return { stateOf, anyFrom, toggle };
 }

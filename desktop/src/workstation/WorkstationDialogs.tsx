@@ -1,7 +1,7 @@
 import type { ConversationSummary } from '../components/HistorySidebar';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { ConfirmDialog } from './ConfirmDialog';
-import { BACKUP_RESIDUE_NOTE } from './erasureCopy';
+import { BACKUP_RESIDUE_NOTE, KEPT_VOICES_NOTE } from './erasureCopy';
 import { Stamp } from './Stamp';
 
 export function UnplugDialog({ open, replying, onConfirm, onCancel }: {
@@ -57,6 +57,7 @@ export function ShiftDialog({ to, onConfirm, onCancel }: {
 export function DeleteConversationDialog({
   target,
   numberOf,
+  hasKeptVoices,
   returnFocus,
   busy,
   error,
@@ -67,6 +68,7 @@ export function DeleteConversationDialog({
 }: {
   target: ConversationSummary | null;
   numberOf: (id: string) => string | undefined;
+  hasKeptVoices: (id: string) => boolean;
   returnFocus: (id: string) => ReadonlyArray<HTMLElement | null | undefined>;
   busy: boolean;
   error: string | null;
@@ -107,6 +109,7 @@ export function DeleteConversationDialog({
           <p className="ws2-dialog-hint" data-testid={leaving ? undefined : 'delete-diary-note'}>
             无论是否勾选，这段对话对应的手记都会随会话一并删除，无法恢复。
           </p>
+          {hasKeptVoices(shown.id) && <p className="ws2-dialog-hint">{KEPT_VOICES_NOTE}</p>}
           <p className="ws2-dialog-hint">{BACKUP_RESIDUE_NOTE}</p>
         </ConfirmDialog>
       )}

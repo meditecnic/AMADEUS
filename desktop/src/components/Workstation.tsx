@@ -1424,6 +1424,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       <DeleteConversationDialog
         target={conv.deleteTarget}
         numberOf={conv.numberOf}
+        hasKeptVoices={keptVoices.anyFrom}
         returnFocus={(id) => sessionDialogFallback(wsRootRef.current, id, activeConversationId === null)}
         busy={conv.deleteBusy}
         error={conv.deleteError}
@@ -1438,6 +1439,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           <ForgetConversationModal
             title={target.title}
             no={conv.numberOf(target.id)}
+            hasKeptVoices={keptVoices.anyFrom(target.id)}
             leaving={leaving}
             onExited={done}
             busy={conv.conversationBusy}
