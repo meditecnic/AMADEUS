@@ -475,8 +475,12 @@ class TurnState:
             **save_kwargs,
         ))
         self.user_message_id = await asyncio.shield(self.user_row)
-        if self.pending_user is not None and self.user_message_id is not None:
-            self.pending_user["id"] = int(self.user_message_id)
+        if self.user_message_id is not None:
+            # The running message knows its number everywhere, so that looking back stops before it.
+            current = next((row for row in reversed(self.active_history) if row.get("role") == "user"), None)
+            for row in (self.pending_user, current):
+                if row is not None:
+                    row["id"] = int(self.user_message_id)
 
     def requests(self) -> TurnRequests:
         return TurnRequests(

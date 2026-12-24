@@ -4,7 +4,7 @@ import time
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.services import attachments, sheets
 from app.services import turn_tool_orchestrator as orchestrator
-from app.services.prompt_compiler import recompile_without_tools
+from app.services.prompt_compiler import drop_deleted_memories, recompile_without_tools
 from app.services.provider_adapters import ProviderRequestError
 from app.services.reply_ending import ReplyEnding, ending_of
 from app.services.turn_pipeline.attachments_context import (
@@ -193,7 +193,7 @@ class TurnRequests:
             default_emotion=emotion,
             on_text_delta=self.turn.delivery.submit_text_delta,
             provider_snapshot=self.provider,
-            before_send=self.recheck_recalls if self.turn_record.recalls else None,
+            before_send=self.recheck_memories,
             reply_message=message,
             on_tool_calls=self.watch_drawing,
         )
@@ -290,8 +290,9 @@ class TurnRequests:
         """What the reply leaves beside its words: the sheets she drew, then the sources she read."""
         return [*self.turn.drawn, *self.turn.sources]
 
-    async def recheck_recalls(self, _attempt: int):
+    async def recheck_memories(self, _attempt: int):
         """Send only memories that are still there; the reply credits the ones it was sent."""
+        await drop_deleted_memories(self.turn.session)
         record = self.turn_record
         sent = list(record.sent_recall_fact_ids)
         for index, result in enumerate(record.recalls):

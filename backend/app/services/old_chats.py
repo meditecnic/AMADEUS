@@ -142,10 +142,13 @@ async def find(
         await history.close()
 
 
-async def render(scope: MemoryScope, passages: Sequence[Passage], now: datetime | None = None) -> str:
-    """The passages as they stand now: what was erased or forgotten since it was found is not in here."""
+async def render(scope: MemoryScope, passages: Sequence[Passage]) -> tuple[str, tuple[Passage, ...]]:
+    """The passages as they stand now, and those of them the text has room for.
+
+    What was erased or forgotten since it was found is not in here.
+    """
     limits = await _limits(scope)
-    blocks: list[tuple[str, str]] = []
+    blocks: list[tuple[str, str, Passage]] = []
     history = await get_db(scope.worldline, "history")
     try:
         talks = {passage.conversation_id for passage in passages}
@@ -163,16 +166,14 @@ async def render(scope: MemoryScope, passages: Sequence[Passage], now: datetime 
             lines = [(row, _line(row, passage.words, limits)) for row in rows]
             kept = [(row, text) for row, text in lines if text]
             if any(text != LEFT_OUT for _, text in kept):
-                start = str(kept[0][0]["created_at"])
-                spoken = [f"{'them' if row['role'] == 'user' else 'you'}: {text}" for row, text in kept]
-                blocks.append((start, "\n".join([f"[{_local(start):%Y-%m-%d %a %H:%M}]", *spoken])))
+                blocks.append((str(kept[0][0]["created_at"]), _dated(kept), passage))
     finally:
         await history.close()
     if not blocks:
-        return NOTHING_FOUND
-    fitted = _fit([text for _, text in blocks])
-    order = {text: start for start, text in blocks}
-    return "\n\n".join([RULES, *sorted(fitted, key=lambda text: order[text])])
+        return NOTHING_FOUND, ()
+    fitted = _fit(blocks)
+    text = "\n\n".join([RULES, *(text for _, text, _ in sorted(fitted, key=lambda block: block[0]))])
+    return text, tuple(passage for _, _, passage in fitted)
 
 
 async def directory(scope: MemoryScope, *, conversation_id: str | None) -> list[str]:
@@ -397,6 +398,18 @@ def _line(row: Any, words: tuple[str, ...], limits: _Limits) -> str:
     return "" if blocked else _shorten(text, words, MAX_LINE)
 
 
+def _dated(lines: list[tuple[Any, str]]) -> str:
+    """Neighbours can be days apart: every exchange says when it was."""
+    said, stamp = [], ""
+    for row, text in lines:
+        now = f"[{_local(str(row['created_at'])):%Y-%m-%d %a %H:%M}]"
+        if now != stamp and (row["role"] == "user" or now[:11] != stamp[:11]):
+            said.append(now)
+            stamp = now
+        said.append(f"{'them' if row['role'] == 'user' else 'you'}: {text}")
+    return "\n".join(said)
+
+
 def _shorten(text: str, words: tuple[str, ...], limit: int) -> str:
     """A long message is cut to the part around the first word that was looked for."""
     if len(text) <= limit:
@@ -409,13 +422,13 @@ def _shorten(text: str, words: tuple[str, ...], limit: int) -> str:
     return f"{CUT if start else ''}{text[start:start + limit].strip()}{CUT if start + limit < len(text) else ''}"
 
 
-def _fit(blocks: list[str]) -> list[str]:
+def _fit(blocks: list[tuple[str, str, Passage]]) -> list[tuple[str, str, Passage]]:
     """Best first: a passage that no longer fits is left out whole."""
     from app.services.prompt_compiler import PromptCompiler
 
     kept, left = [], RESULT_BUDGET
     for block in blocks:
-        cost = PromptCompiler._estimate_tokens(block)
+        cost = PromptCompiler._estimate_tokens(block[1])
         if kept and cost > left:
             continue
         kept.append(block)

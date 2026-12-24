@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import lru_cache
-from typing import Any, Callable, Iterable, Sequence, TypeVar
+from typing import Any, Awaitable, Callable, Iterable, Sequence, TypeVar
 
 from app import config
 from app.db import DEFAULT_IDENTITY_MODE, normalize_identity_mode, normalize_worldline
@@ -1292,6 +1292,72 @@ async def recompile_session_diaries(session, sent_message_ids: Iterable[int]) ->
     if diaries == prev.inputs.diaries:
         return prev.text
     return _recompile(session, replace(prev.inputs, diaries=diaries))
+
+
+async def drop_deleted_memories(session) -> None:
+    """Take out of the turn's prompt what was deleted or changed since it was written.
+
+    No other memory comes in during a reply, so a prompt that lost nothing stays word for word the same.
+    What cannot be read again now goes too.
+    """
+    from app.services.memory_v11.diaries import list_diaries
+    from app.services.memory_v11.recall import MemoryScope, load_resident_fact_candidates, serialize_ranked_result
+
+    prev = getattr(session, "turn_compiled_prompt", None)
+    if prev is None or prev.inputs is None:
+        return
+    inputs, resident, supplement = prev.inputs, prev.inputs.resident_profile, prev.inputs.memory_supplement
+    scope = MemoryScope(
+        session_id=str(session.session_id),
+        worldline=normalize_worldline(session.worldline),
+        identity_mode=_session_identity_mode(session),  # type: ignore[arg-type]
+    )
+
+    async def still_there(items: Sequence[Any], key: Callable[[Any], Any], read: Callable[[], Awaitable[Any]]) -> list[Any]:
+        if not items:
+            return []
+        try:
+            there = {key(item) for item in await read()}
+        except Exception as exc:
+            logger.warning("prompt: memories not checked again (%s)", type(exc).__name__)
+            return []
+        return [item for item in items if key(item) in there]
+
+    async def facts(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+        return await still_there(
+            rows, lambda row: (row["fact_id"], row["version_no"], row["display_text"]),
+            lambda: load_resident_fact_candidates(scope),
+        )
+
+    async def diaries() -> list[PromptDiary]:
+        listed = await list_diaries(
+            session_id=scope.session_id, worldline=scope.worldline, identity_mode=scope.identity_mode)
+        return [PromptDiary(str(row["diary_id"]), str(row["body_ja"] or "").strip()) for row in listed["diaries"]]
+
+    async def experiences() -> list[_PromptExperience]:
+        return await _select_v11_prompt_memories(
+            session_id=scope.session_id, worldline=scope.worldline, identity_mode=scope.identity_mode,
+            user_message=inputs.current_user_message,
+        )
+
+    if resident is not None and len(known := await facts(resident.facts)) < len(resident.facts):
+        gone = len(resident.facts) - len(known)
+        resident = replace(resident, facts=known, candidate_count=resident.candidate_count - gone)
+    if supplement is not None and len(offered := await facts(supplement.result.ranked_items)) < len(supplement.result.ranked_items):
+        supplement = MemorySupplement(
+            serialize_ranked_result(previous=supplement.result, kept_items=offered)) if offered else None
+    kept = replace(
+        inputs,
+        resident_profile=resident,
+        memory_supplement=supplement,
+        episodic=await still_there(inputs.episodic, lambda item: (item.id, item.content), experiences),
+        # Listed anew: without the newest one, the next says how it ended.
+        earlier_talks=await _earlier_talks(
+            scope, getattr(session, "conversation_id", None)) if inputs.earlier_talks else [],
+        diaries=await still_there(inputs.diaries, lambda diary: (diary.diary_id, diary.body_ja), diaries),
+    )
+    if kept != inputs:
+        session.system_prompt = _recompile(session, kept)
 
 
 def recompile_without_tools(session) -> None:

@@ -203,6 +203,29 @@ async def test_lines_erased_after_they_were_found_are_not_sent():
     assert "齿轮" not in (await recheck_recall(record, session, PROVIDER, result)).text
 
 
+async def test_every_day_in_a_passage_has_its_own_date():
+    owner = f"o-{uuid4()}"
+    first = datetime.now().astimezone().replace(hour=10, minute=0) - timedelta(days=10)
+    then = first + timedelta(days=5)
+    conversation, _ = await _talk(owner, ("我刚提了车", "おめでとう。", "恭喜。"), at=first.astimezone(timezone.utc))
+    await _talk(owner, ("我把车漆成粉色了", "派手ね。", "真花哨。"), at=then.astimezone(timezone.utc), conversation=conversation)
+    text = await _look(owner, "粉色")
+    bought, painted = text.index("我刚提了车"), text.index("我把车漆成粉色了")
+    assert text.index(f"{first:%Y-%m-%d}") < bought < text.index(f"{then:%Y-%m-%d}") < painted
+
+
+async def test_what_did_not_fit_can_still_be_found_with_the_next_look():
+    owner = f"o-{uuid4()}"
+    for index in range(4):
+        await _talk(owner, ("开" * 215, "え" * 215, "哦"), (f"暗号{index}" + "茶叶" * 125, "い" * 215, "嗯"),
+                    ("收" * 210, "あ" * 215, "好"), at=datetime.now(timezone.utc) - timedelta(minutes=10 - index))
+    turn = _turn(owner)
+    first = await _look(owner, "暗号", turn=turn)
+    missing = [index for index in range(4) if f"暗号{index}" not in first]
+    assert 0 < len(missing) < 4
+    assert f"暗号{missing[0]}" in await _look(owner, f"暗号{missing[0]}", turn=turn)
+
+
 async def test_a_long_message_is_cut_around_the_word_and_secrets_are_masked():
     owner = f"o-{uuid4()}"
     await _talk(owner, ("流水账" * 400 + "最后把钥匙放在鞋柜上" + "还有别的" * 400, "長い。", "好长。"),
@@ -261,8 +284,17 @@ async def test_asking_for_more_than_allowed_still_looks():
     assert "周末去看了钟表展" in result.text
 
 
-async def _requests(owner, monkeypatch, message="在吗", *, conversation=None, refuses_tools=False):
-    """Every request of one turn, in a new conversation or in ``conversation``, as the provider gets it."""
+def _call(*words):
+    """The model asks to look back with these words."""
+    return {"content": None, "tool_calls": [{"index": 0, "id": f"call-{uuid4()}", "type": "function", "function": {
+        "name": "recall_memory", "arguments": json.dumps({"needs": ["x"], "words": list(words)})}}]}
+
+
+async def _requests(owner, monkeypatch, message="在吗", *, conversation=None, refuses_tools=False, answers=()):
+    """Every request of one turn, in a new conversation or in ``conversation``, as the provider gets it.
+
+    ``answers`` come first: each is what the model sends back, or a function that is awaited for it.
+    """
     from app.services.provider_adapters import ProviderRequestError
     from app.services.provider_runtime import deepseek_service
     from app.services.turn_pipeline.processor import processor_loop
@@ -274,6 +306,10 @@ async def _requests(owner, monkeypatch, message="在吗", *, conversation=None, 
         calls.append(kwargs)
         if refuses_tools and kwargs["tools"]:
             raise ProviderRequestError("no tools here", status_code=400)
+        if len(calls) <= len(answers):
+            answer = answers[len(calls) - 1]
+            yield await answer() if callable(answer) else answer
+            return
         yield {"content": "[EMO:neutral] いるわよ。", "tool_calls": None}
 
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(stream))

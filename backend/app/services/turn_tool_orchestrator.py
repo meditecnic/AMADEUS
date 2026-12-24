@@ -288,7 +288,8 @@ async def _look_back(record: TurnExecutionRecord, scope: MemoryScope, lookup: ol
         )
         if seen and not passages:
             return {"conversations": _NOTHING_NEW}
-        return {"passages": tuple(passages), "conversations": await old_chats.render(scope, passages)}
+        text, shown = await old_chats.render(scope, passages)
+        return {"passages": shown, "conversations": text}
 
     return await _in_time(look()) or {"conversations": _LOOK_BACK_FAILED}
 
@@ -320,7 +321,7 @@ async def recheck_recall(
     checked = serialize_ranked_result(previous=result, kept_items=kept) if result.records else result
     lines = result.conversations
     if result.passages:
-        lines = await _in_time(old_chats.render(_recall_scope(record), result.passages)) or _LOOK_BACK_FAILED
+        lines, _ = await _in_time(old_chats.render(_recall_scope(record), result.passages)) or (_LOOK_BACK_FAILED, ())
     return bind_facts_injected(
         replace(checked, passages=result.passages, conversations=lines), record.facts_injected,
     )
