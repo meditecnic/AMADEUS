@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import sqlite3
+import time
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
@@ -42,7 +43,12 @@ def disk(request, monkeypatch):
 
 def _back_up(client, reason: str) -> str:
     if reason == "manual":
-        response = client.post("/api/data/backups")
+        # A reply is out a moment before its turn lets go of the conversation.
+        for _ in range(200):
+            response = client.post("/api/data/backups")
+            if response.status_code != 409 or response.json()["detail"]["code"] != "conversation_active":
+                break
+            time.sleep(0.02)
         assert response.status_code == 200, response.text
         validate_http_response("POST", "/api/data/backups", 200, response.json())
         return response.json()["id"]
