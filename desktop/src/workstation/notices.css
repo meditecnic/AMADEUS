@@ -111,7 +111,7 @@
 
 
 /* The notice slot above the composer (NoticeSlot.tsx) is styled with the log (log.css). */
-.ws2-empty-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.ws2-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; }
 .ws2-empty-action.is-quiet { color: var(--ws-ink-2); box-shadow: none; }
 
 @media (prefers-reduced-motion: reduce) {

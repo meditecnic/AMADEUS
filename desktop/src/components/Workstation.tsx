@@ -1076,7 +1076,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
             void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }).then(async (made) => {
               // Already on the unused one: the note stirs and the cursor waits in the line, or the button looks dead.
               if (made.status !== 'created' || made.conversation.id !== here || !await made.entered) return;
-              document.querySelector('.ws2-empty-card, .ws2-chalk-head')?.animate?.(
+              document.querySelector('.ws2-fly, .ws2-chalk-head')?.animate?.(
                 [{ rotate: '0deg' }, { rotate: '1.6deg' }, { rotate: '-1deg' }, { rotate: '0deg' }],
                 { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 420, easing: 'ease-in-out' },
               );
@@ -1164,8 +1164,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
           }}
           regenerating={regenerating}
           showRunningNotice={Boolean(showRunningNotice)}
-          dateLabel={dateLabel}
-          dayLabel={dayLabel}
           showSetupStatus={showSetupStatus}
           sessionUsable={sessionUsable}
           sessionConnecting={sessionConnecting}
@@ -1213,6 +1211,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           capabilitiesEnabled={!locked && initialSynced}
           entering={entering}
           reducedMotion={reducedMotion}
+          perched={worldline === 'beta' && sessionUsable && !providerRuntime.needsApiKey && !replyRunning
+            && visibleMessages.length === 0 && queuedTurns.length === 0}
           relocating={relocating}
           overlayBlocked={isSettingsOpen || isMemoryOpen}
           activeConversationId={activeConversationId}

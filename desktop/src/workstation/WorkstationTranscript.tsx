@@ -10,7 +10,6 @@ import { ChalkNote } from './ChalkNote';
 import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/SentExtras';
 import { ErrorText } from './logParts';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
-import { DIVERGENCE } from './Nixie';
 import { ReplyEndNote, type EndingActions } from './ReplyEndNote';
 import { SheetSlip } from './sheets/SheetSlip';
 import { LookupMissNote } from './sheets/LookupMissNote';
@@ -33,16 +32,14 @@ export function contentHasJapaneseKana(text: string): boolean {
   return /[぀-ゟ゠-ヿｦ-ﾝ]/.test(text);
 }
 
-/** An empty conversation is a note left on the sheet (SG: chalked on it; β: a framed slip).
- *  When the line is up it simply invites you to start, in each worldline's own voice. */
+/** An empty conversation. Once she can be spoken to, SG has an invitation chalked on the sheet, and β a butterfly on the
+ *  composer's edge (RestingButterfly) and no words. Before that both say what is missing. */
 export function EmptyNote({
-  worldline, kind, dateLabel, dayLabel, setupPending, usable, connecting, needsApiKey, message, canReconnect,
+  worldline, kind, setupPending, usable, connecting, needsApiKey, message, canReconnect,
   onOpenConnections, onReconnect,
 }: {
   worldline: Worldline;
   kind: string;
-  dateLabel: string;
-  dayLabel: string;
   setupPending: boolean;
   usable: boolean;
   connecting: boolean;
@@ -86,16 +83,13 @@ export function EmptyNote({
   }
   return (
     <div className="ws2-empty">
-      <div className={`ws2-empty-card ${kind}`}>
-        <i className="ws2-empty-tape a" aria-hidden="true" /><i className="ws2-empty-tape b" aria-hidden="true" />
-        <small className="ws2-empty-kicker">{dateLabel} ({dayLabel})</small>
-        <h2 className="ws2-empty-head">{head}</h2>
-        <p className={`ws2-empty-msg ${kind}`}>{ready ? '随时可以开始。' : said}</p>
-        {actions}
-        <div className="ws2-empty-rule" aria-hidden="true">
-          <i /><span>β · {DIVERGENCE.beta}%</span>
+      {ready ? <h2 className="ws2-sr-only">{head}</h2> : (
+        <div className={`ws2-empty-note ${kind}`}>
+          <h2 className="ws2-empty-head">{head}</h2>
+          <p className="ws2-empty-msg">{said}</p>
+          {actions}
         </div>
-      </div>
+      )}
     </div>
   );
 }
