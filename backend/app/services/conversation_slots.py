@@ -6,10 +6,13 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from weakref import WeakValueDictionary
 
 from app.db import normalize_worldline
+
+if TYPE_CHECKING:
+    from app.services.prompt_compiler import OpeningPage
 
 CACHE_LIMIT = 64
 
@@ -32,6 +35,8 @@ class ContentCache:
     tail_id: int = 0
     no_emo_tags: int = 0
     fallback_emotion: str | None = None
+    # The memories the prompt of this conversation opened with today.
+    opening_page: OpeningPage | None = None
 
     def __post_init__(self) -> None:
         self.tail_id = max(self.tail_id, _last_id(self.history))

@@ -377,7 +377,7 @@ def test_she_is_told_she_can_look_things_up_only_while_she_can(app_client, web):
     _settings(app_client, enabled=False)
     _turn(app_client, "查一下天气")
 
-    tails = [body["messages"][-1]["content"] for body in internet.chat]
+    tails = [[row["content"] for row in body["messages"] if row["role"] == "system"][-1] for body in internet.chat]
     assert [(can in tail, cannot in tail) for tail in tails] == [(True, False), (False, False), (False, True)]
 
 

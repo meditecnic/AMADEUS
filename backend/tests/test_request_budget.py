@@ -23,7 +23,7 @@ from app.services.turn_tool_orchestrator import (
     trim_request_history,
     web_result_text,
 )
-from foreground_gates import create_selected
+from foreground_gates import create_selected, said
 from tool_turns import searched, tool_exchange
 from app.services.turn_pipeline.session_state import SessionState
 
@@ -190,18 +190,20 @@ async def test_processor_request_budget(isolated_store, monkeypatch, caplog, kin
     for rows in captures:
         messages = envelope(rows)
         assert tokens(messages) <= BUDGET
-        assert rows[0]["role"] == "user"
+        assert next(row for row in rows if row["role"] != "system")["role"] == "user"
         users = [row for row in rows if row["role"] == "user"]
-        assert users[-1]["content"] == original[-1]["content"]
+        assert users[-1]["content"].endswith(original[-1]["content"])
         old_kept = [row for row in rows if row in original[:-1]]
         assert old_kept == original[len(original) - 1 - len(old_kept):-1]
         assert SYSTEM in messages[0]["content"]
-        assert sum(TAIL_REMINDER_HEADER in (row["content"] or "") for row in messages) == 1
+        looked_up = any(row["role"] == "tool" for row in rows)
+        assert sum(TAIL_REMINDER_HEADER in (row["content"] or "") for row in messages) == 1 + looked_up
     if kind == "short":
         # Word for word as it was; the running message only got its number.
         baseline = [*original[:-1], {**original[-1], "id": 1}]
-        assert captures[0][:-1] == baseline
-        assert envelope(captures[0]) == envelope(baseline + [captures[0][-1]])
+        *before, notes, asked = captures[0]
+        assert before == baseline[:-1] and notes["role"] == "system"
+        assert {**asked, "content": said(asked["content"])} == baseline[-1]
         assert getattr(session.turn_execution, "dropped_history_messages", 0) == 0
     else:
         assert getattr(session.turn_execution, "dropped_history_messages", 0) > 0
@@ -262,7 +264,7 @@ async def test_current_content_over_budget_logs_warning(isolated_store, monkeypa
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", capture)
     with caplog.at_level("WARNING", logger=chat_ws.__name__):
         await processor_loop(session, session.history[0]["content"], asyncio.Queue(), 0)
-    assert captures[0][0]["content"] == overbudget_text
+    assert captures[0][-1]["content"].endswith(overbudget_text)
     assert "budget=32000" in caplog.text
     assert "あ" * 10 not in caplog.text
 

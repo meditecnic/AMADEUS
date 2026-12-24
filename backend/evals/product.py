@@ -62,19 +62,19 @@ async def init():
 
 
 def clock_from_messages(messages):
-    """Extract the exact clock line shown to the model in the trailing system reminder."""
+    """Extract the exact clock line shown to the model in her notes for this moment."""
     from app.services.llm_interface import TAIL_REMINDER_HEADER
 
-    if not messages or messages[-1].get("role") != "system":
-        return ""
-    for line in str(messages[-1].get("content", "")).splitlines():
-        if line.startswith(TAIL_REMINDER_HEADER):
-            return line
+    for message in reversed(messages):
+        content = str(message.get("content", ""))
+        if message.get("role") == "system" and content.startswith(TAIL_REMINDER_HEADER):
+            return content.splitlines()[0]
     return ""
 
 
 async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, evidence=None):
     from app.services.turn_pipeline import model_request
+    from app.services.turn_tool_orchestrator import split_current_turn
 
     context = context or {}
     session = await runtime.session(worldline, identity, context=context)
@@ -97,13 +97,15 @@ async def messages_for(runtime, identity, turns, worldline=WORLD, context=None, 
     with familiarity:
         session.system_prompt = await runtime.compile(session, user, provider=runtime.snapshot)
     history = [{key: row[key] for key in ("role", "content")} for row in session.history]
-    prompt = model_request.request_system_prompt(session, history, None, 0)
+    in_place = runtime.adapter.reads_notes_in_place
+    prompt = model_request.request_system_prompt(session, history, None, 0, in_place=in_place)
     if context.get("memory_note"):
         prompt += "\n【過去の対話から取得した記憶】\n" + context["memory_note"]
     if evidence:
         history = runtime.web_context(history, [(user, evidence)])
-    history.append(model_request.turn_tail_message(session, history))
-    return [{"role": "system", "content": prompt}, *history]
+    old, current = split_current_turn(history)
+    notes = model_request.with_notes(session, current, None, in_place=in_place)
+    return [{"role": "system", "content": prompt}, *old, *notes]
 
 
 def renderer_messages(case):

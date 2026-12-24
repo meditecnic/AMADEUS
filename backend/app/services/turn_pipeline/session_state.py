@@ -86,6 +86,7 @@ class SessionState:
         self.turn_provider: ProviderSnapshot | None = None
         self.turn_now_local: datetime | None = None
         self.turn_previous_user_at: datetime | None = None
+        self.turn_message_times: dict[int, datetime] = {}
         self.turn_compiled_prompt: CompiledPrompt | None = None
         self.turn_execution: TurnExecutionRecord | None = None
         self.turn_injected_fact_ids: tuple[str, ...] = ()

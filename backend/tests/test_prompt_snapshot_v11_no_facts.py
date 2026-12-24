@@ -166,6 +166,8 @@ async def test_v11_no_fact_prompt_snapshot(isolated_store, monkeypatch, case_nam
         turn_now_local=datetime.fromisoformat("2026-11-17T02:40:00+09:00"),
     )
     prompt = await compile_for_session(session, case["message"])
+    if on_her_mind := session.turn_compiled_prompt.fresh_text:
+        prompt += "\n\n" + on_her_mind
 
     assert "について覚えていること】" not in prompt
     assert "(none)" not in prompt

@@ -123,15 +123,18 @@ DIARIES_GUIDANCE = (
 DIARY_MAX_ITEMS = 3
 SUMMARY_HEADER = "【これまでの流れ】"
 SEARCH_NOT_RUN = "【今回のネット検索：未実施】"
-SEARCH_OPEN = (
-    "【今回のネット検索：まだ】この返答ではツールでネットを調べられる。調べてと頼まれた時、URLの中身を聞かれた時、"
+SEARCH_OPEN_HEADING = "【今回のネット検索：まだ】"
+SEARCH_OPEN_RULE = (
+    "この返答ではツールでネットを調べられる。調べてと頼まれた時、URLの中身を聞かれた時、"
     "今の情報が要る時は、「調べられない」と断らず、返事を書く前にツールを呼ぶ。雑談では呼ばない。"
 )
-SHEET_OPEN = (
-    "【図面：まだ】比較や一覧や計算の整理、手順や順番の整理、コードやコマンド、人に送る文面、原文の控えを頼まれた時は、"
+SHEET_OPEN_HEADING = "【図面：まだ】"
+SHEET_OPEN_RULE = (
+    "比較や一覧や計算の整理、手順や順番の整理、コードやコマンド、人に送る文面、原文の控えを頼まれた時は、"
     "口で並べず、返事を一文字も書く前に draw_sheet を呼んで机に出す。図面の題と中身は、相手が書いている言語で書く"
     "（相手が中国語なら簡体字中国語）。雑談、気持ち、意見だけの話では呼ばない。"
 )
+SEARCH_OPEN, SHEET_OPEN = SEARCH_OPEN_HEADING + SEARCH_OPEN_RULE, SHEET_OPEN_HEADING + SHEET_OPEN_RULE
 SELF_INITIAL_REGISTER_REMINDER = (
     "【口調維持】相手から口調を崩すよう頼まれた場合を除き、"
     "まだ打ち解ける前の現実の利用者に対して、"
@@ -212,6 +215,24 @@ def render_persona_examples(
     return "\n".join(lines)
 
 
+def _written(at: datetime) -> str:
+    return f"{at:%Y-%m-%d} ({'月火水木金土日'[at.weekday()]}) {at:%H:%M}"
+
+
+def message_time(at: datetime, previous: datetime | None) -> str:
+    """The time in front of a user message: on the first of a day, and after an hour's silence."""
+    if previous is not None and at.date() == previous.date() and (at - previous).total_seconds() < 3600:
+        return ""
+    return f"[{_written(at)}] "
+
+
+def standing_rules(*, can_look_up: bool, can_draw: bool) -> str:
+    """The long rules that hold for every reply. They stand at the end of the system prompt."""
+    return "\n".join(rule for rule in (
+        SEARCH_OPEN_RULE if can_look_up else "", SHEET_OPEN_RULE if can_draw else "", REPLY_FORMAT,
+    ) if rule)
+
+
 def render_tail_reminder(
     identity_mode: str | None = None,
     self_name: str = "",
@@ -222,20 +243,25 @@ def render_tail_reminder(
     can_look_up: bool = False,
     can_draw: bool = False,
     supplement: str = "",
+    memories: str = "",
     familiarity: str | None = None,
+    before_words: bool = False,
 ) -> str:
-    """Render the request-local clock, search state and optional recalled facts."""
+    """What holds only now: the clock, what she just thought of, whether she has looked anything up yet.
+
+    `before_words` is the form that stands before the user's words, with the long rules already in the
+    system prompt. The full form follows what the tools brought back.
+    """
     now = now_local or datetime.now()
     if now.tzinfo is None:
         now = now.astimezone()
-    weekday = ("月", "火", "水", "木", "金", "土", "日")[now.weekday()]
     season = ("冬", "春", "夏", "秋")[now.month % 12 // 3]
     hour = now.hour
     period = next(label for end, label in (
         (5, "深夜"), (11, "朝"), (16, "昼"), (19, "夕方"), (24, "夜"),
     ) if hour < end)
     offset = now.strftime("%z")
-    clock = f"{TAIL_REMINDER_HEADER}{now:%Y-%m-%d} ({weekday}) {now:%H:%M} UTC{offset[:3]}:{offset[3:]} [{season}・{period}]"
+    clock = f"{TAIL_REMINDER_HEADER}{_written(now)} UTC{offset[:3]}:{offset[3:]} [{season}・{period}]"
     if previous_user_at is not None:
         seconds = (now.astimezone(timezone.utc) - previous_user_at.astimezone(timezone.utc)).total_seconds()
         if seconds >= 86400:
@@ -248,8 +274,10 @@ def render_tail_reminder(
         else ""
     )
     return "\n".join(part for part in (
-        clock, "" if searched else SEARCH_OPEN if can_look_up else SEARCH_NOT_RUN,
-        SHEET_OPEN if can_draw else "", supplement, register, REPLY_FORMAT,
+        clock, memories,
+        "" if searched else SEARCH_NOT_RUN if not can_look_up else SEARCH_OPEN_HEADING if before_words else SEARCH_OPEN,
+        "" if not can_draw else SHEET_OPEN_HEADING if before_words else SHEET_OPEN,
+        supplement, register, "" if before_words else REPLY_FORMAT,
     ) if part)
 
 
@@ -324,6 +352,11 @@ def rank_resident_candidates(rows: Iterable[dict[str, Any]]) -> list[dict[str, A
     return unique
 
 
+def _fact_key(row: dict[str, Any]) -> tuple[str, Any, Any]:
+    """A fact as it was worded: a corrected one is another."""
+    return str(row["fact_id"]), row.get("version_no"), row.get("display_text")
+
+
 @dataclass(slots=True)
 class ResidentProfile:
     """v11 resident CORE FACTS: ``facts`` in rank order (best first)."""
@@ -331,6 +364,8 @@ class ResidentProfile:
     facts: list[dict[str, Any]]
     candidate_count: int
     tool_capable: bool = False
+    # Every fact that holds now, also those that did not fit.
+    known: frozenset[tuple[str, Any, Any]] = frozenset()
 
     @property
     def complete(self) -> bool:
@@ -369,11 +404,15 @@ class CompiledPrompt:
     experience_ids: tuple[str, ...] = ()
     diary_ids: tuple[str, ...] = ()
     supplement_text: str = ""
+    # What this message brought to mind and what was learned since the day's talk began. It travels with
+    # the message, so that the text above stays the same from one request to the next.
+    fresh_text: str = ""
+    fresh_fact_ids: tuple[str, ...] = ()
     inputs: PromptInputs | None = field(default=None, repr=False, compare=False)
 
     @property
     def injected_fact_ids(self) -> tuple[str, ...]:
-        return tuple(dict.fromkeys(self.resident_fact_ids + self.supplement_fact_ids))
+        return tuple(dict.fromkeys(self.resident_fact_ids + self.fresh_fact_ids + self.supplement_fact_ids))
 
 
 @dataclass(slots=True)
@@ -402,6 +441,27 @@ class PromptInputs:
     diaries: list[PromptDiary] = field(default_factory=list)
     # When and what about: the conversations before this one, a map for looking back. First to give way.
     earlier_talks: list[RetrievedMemory] = field(default_factory=list)
+    # Facts learned since the opening page was written, and whether some fact is neither there nor here.
+    learned_facts: list[dict[str, Any]] = field(default_factory=list)
+    facts_left_out: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OpeningPage:
+    """The memories in front of her when the day's talk began, sent word for word while all of it still holds."""
+
+    settings: tuple[Any, ...]
+    resident: ResidentProfile
+    diaries: list[PromptDiary]
+    earlier_talks: list[RetrievedMemory]
+
+    def holds(self, now: OpeningPage) -> bool:
+        return (
+            self.settings == now.settings
+            and self.diaries == now.diaries
+            and self.earlier_talks == now.earlier_talks
+            and all(_fact_key(row) in now.resident.known for row in self.resident.facts)
+        )
 
 
 class PromptCompiler:
@@ -478,6 +538,20 @@ class PromptCompiler:
                 identity_mode=mode,
             )
 
+        def render_talks() -> str:
+            return self._render_whole_items(talk_items, self._format_episodic_memory, self.BUDGETS["episodic"])
+
+        def moments_section(items: list[RetrievedMemory]) -> str:
+            # Its guidance already stands over the earlier talks when there are any.
+            return self._format_moments(items) if sections["episodic"] else self._format_episodic_memory(items)
+
+        def moments_budget() -> int:
+            talks = sections["episodic"]
+            return self.BUDGETS["episodic"] - (self.token_counter(talks) if talks else 0)
+
+        def render_moments() -> str:
+            return self._render_whole_items(episodic_items, moments_section, moments_budget())
+
         sections = {
             "identity": self._fit(inputs.base_identity, self.BUDGETS["identity"], keep_tail=False),
             "persona": persona_bible.render_prompt(
@@ -485,9 +559,7 @@ class PromptCompiler:
                 familiarity=inputs.familiarity,
             ) + "\n\n" + address,
             "core": render_core(),
-            "episodic": self._render_whole_items(
-                [*episodic_items, *talk_items], self._format_episodic_memory, self.BUDGETS["episodic"],
-            ),
+            "episodic": render_talks(),
             "diaries": self._render_whole_items(
                 diary_items, self._format_diaries, self.BUDGETS["diaries"],
             ),
@@ -508,17 +580,25 @@ class PromptCompiler:
             self._render_supplement(supplement_result, supplement_items) if supplement_items else ""
         )
 
+        def render_learned() -> str:
+            lines = [f"- {row['display_text']}" for row in learned_items]
+            return "\n".join([FACTS_HEADERS[mode], *lines]) if lines else ""
+
+        learned_items = list(inputs.learned_facts)
+        learned_text, moments_text = render_learned(), render_moments()
+
         def over_budget() -> bool:
             return self.token_counter("\n\n".join(
                 sections[name] for name in self.SECTION_ORDER if sections[name]
-            )) + (self.token_counter(supplement_text) if supplement_text else 0) > self.input_budget
+            )) + sum(
+                self.token_counter(text) for text in (supplement_text, learned_text, moments_text) if text
+            ) > self.input_budget
 
         # Yield order: earlier talks -> supplement -> diaries -> working summary -> episodic -> resident facts.
         while over_budget() and talk_items:
             talk_items = talk_items[:-1]
-            sections["episodic"] = self._render_whole_items(
-                [*episodic_items, *talk_items], self._format_episodic_memory, self.BUDGETS["episodic"],
-            )
+            sections["episodic"] = render_talks()
+            moments_text = render_moments()
         while over_budget() and supplement_items:
             supplement_items = supplement_items[:-1]
             supplement_text = self._render_supplement(supplement_result, supplement_items)
@@ -539,9 +619,11 @@ class PromptCompiler:
         while over_budget():
             if episodic_items:
                 episodic_items = episodic_items[:-1]
-                sections["episodic"] = self._render_whole_items(
-                    episodic_items, self._format_episodic_memory, self.BUDGETS["episodic"]
-                )
+                moments_text = render_moments()
+                continue
+            if learned_items:
+                learned_items = learned_items[:-1]
+                learned_text = render_learned()
                 continue
             if resident_items:
                 resident_items = resident_items[:-1]
@@ -558,16 +640,17 @@ class PromptCompiler:
         resident_ids = tuple(str(row["fact_id"]) for row in resident_items)
         supplement_ids = tuple(str(item["fact_id"]) for item in supplement_items)
         # Reproduce section fitting after global shrinking without changing text.
-        while episodic_items and (
-            not sections["episodic"].strip()
-            or self.token_counter(self._format_episodic_memory(episodic_items)) > self.BUDGETS["episodic"]
-        ):
+        while episodic_items and self.token_counter(moments_section(episodic_items)) > moments_budget():
             episodic_items = episodic_items[:-1]
         while diary_items and (
             not sections["diaries"].strip()
             or self.token_counter(self._format_diaries(diary_items)) > self.BUDGETS["diaries"]
         ):
             diary_items = diary_items[:-1]
+        facts_complete = (
+            len(resident_items) >= candidate_count
+            and len(learned_items) == len(inputs.learned_facts) and not inputs.facts_left_out
+        )
         experience_ids = tuple(item.experience_id for item in episodic_items
                                if isinstance(item, _PromptExperience))
         diary_ids = tuple(item.diary_id for item in diary_items)
@@ -576,10 +659,12 @@ class PromptCompiler:
             experience_ids=experience_ids,
             diary_ids=diary_ids,
             supplement_text=supplement_text,
+            fresh_text="\n".join(part for part in (learned_text, moments_text) if part),
+            fresh_fact_ids=tuple(str(row["fact_id"]) for row in learned_items),
             resident_fact_ids=resident_ids,
             supplement_fact_ids=supplement_ids,
-            resident_complete=len(resident_items) >= candidate_count,
-            can_look_back=old_lines or len(resident_items) < candidate_count,
+            resident_complete=facts_complete,
+            can_look_back=old_lines or not facts_complete,
             can_follow_up=any(isinstance(item, _PromptExperience) and item.came_due for item in episodic_items),
             inputs=inputs,
         )
@@ -601,7 +686,10 @@ class PromptCompiler:
             candidate_count=len(ranked),
             tool_capable=tool_capable,
         )
-        return ResidentProfile(facts=facts, candidate_count=len(ranked), tool_capable=tool_capable)
+        return ResidentProfile(
+            facts=facts, candidate_count=len(ranked), tool_capable=tool_capable,
+            known=frozenset(_fact_key(row) for row in ranked),
+        )
 
     def _fit_resident(
         self,
@@ -696,6 +784,11 @@ class PromptCompiler:
             return ""
         lines = "\n".join(f"- {item.content}" for item in items)
         return f"{EPISODES_HEADER}\n{persona_bible.guidance['episodes']}\n{lines}"
+
+    @staticmethod
+    def _format_moments(items: list[RetrievedMemory]) -> str:
+        """The same list where its guidance already stands further up, over the earlier talks."""
+        return "\n".join([EPISODES_HEADER, *(f"- {item.content}" for item in items)]) if items else ""
 
     @staticmethod
     def _format_diaries(items: Sequence[PromptDiary]) -> str:
@@ -1224,12 +1317,6 @@ async def compile_for_session(
         scope=scope,
         tool_capable=provider_tool_capable(provider),
     )
-    if not resident.complete:
-        supplement = await _select_v11_memory_supplement(
-            scope=scope,
-            user_message=user_message,
-            exclude_fact_ids=[str(row["fact_id"]) for row in resident.facts],
-        )
     turn_now = getattr(session, "turn_now_local", None)
     if sent_message_ids is not None:
         sent_ids = set(sent_message_ids)
@@ -1244,6 +1331,18 @@ async def compile_for_session(
         now_local=turn_now,
         conversation_id=getattr(session, "conversation_id", None),
     )
+    page = _opening_page(session, OpeningPage(
+        ((turn_now or datetime.now()).date(), resident.tool_capable, session.memory_summary),
+        resident, diaries, earlier,
+    ))
+    opened_with = {str(row["fact_id"]) for row in page.resident.facts}
+    learned = [row for row in resident.facts if str(row["fact_id"]) not in opened_with]
+    if not resident.complete:
+        supplement = await _select_v11_memory_supplement(
+            scope=scope,
+            user_message=user_message,
+            exclude_fact_ids=[str(row["fact_id"]) for row in [*page.resident.facts, *learned]],
+        )
     familiarity = (
         await _self_familiarity(session, resident.facts, user_message=user_message)
         if mode == "self"
@@ -1263,14 +1362,31 @@ async def compile_for_session(
         conversation_key=str(getattr(session, "conversation_id", None) or session.session_id),
         familiarity=familiarity,
         local_year=(turn_now or datetime.now()).year,
-        resident_profile=resident,
+        resident_profile=page.resident,
         memory_supplement=supplement,
-        diaries=diaries,
-        earlier_talks=earlier,
+        diaries=page.diaries,
+        earlier_talks=page.earlier_talks,
+        learned_facts=learned,
+        facts_left_out=not resident.complete,
     ))
     session.turn_compiled_prompt = compiled
     set_turn_injected_fact_ids(session, compiled.injected_fact_ids)
     return compiled.text
+
+
+def _opening_page(session, now: OpeningPage) -> OpeningPage:
+    """The page this conversation opened with today, or a new one when a line of it no longer holds."""
+    from app.services.conversation_slots import registry
+
+    slot = registry.get(session.worldline, str(session.session_id), getattr(session, "conversation_id", None))
+    cache = slot.cache if slot is not None else None
+    if cache is None or cache.content_epoch != getattr(session, "content_epoch", None):
+        return now
+    if cache.opening_page is not None and cache.opening_page.holds(now):
+        return cache.opening_page
+    if not getattr(getattr(session, "turn", None), "replacement", None):
+        cache.opening_page = now
+    return now
 
 
 async def recompile_session_diaries(session, sent_message_ids: Iterable[int]) -> str:
@@ -1354,6 +1470,7 @@ async def drop_deleted_memories(session) -> None:
         # Listed anew: without the newest one, the next says how it ended.
         earlier_talks=await _earlier_talks(
             scope, getattr(session, "conversation_id", None)) if inputs.earlier_talks else [],
+        learned_facts=await facts(inputs.learned_facts),
         diaries=await still_there(inputs.diaries, lambda diary: (diary.diary_id, diary.body_ja), diaries),
     )
     if kept != inputs:

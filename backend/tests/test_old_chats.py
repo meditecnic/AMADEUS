@@ -323,9 +323,10 @@ async def _requests(owner, monkeypatch, message="在吗", *, conversation=None, 
 
 
 async def _first_request(owner, monkeypatch, message="在吗", **turn):
-    """What the model is sent first: (system prompt, offered tools)."""
+    """What the model is sent first: (everything it is told, offered tools)."""
     first = (await _requests(owner, monkeypatch, message, **turn))[0]
-    return first["system_prompt"], [tool["function"]["name"] for tool in first["tools"]]
+    notes = [row["content"] for row in first["active_history"] if row["role"] == "system"]
+    return "\n".join([first["system_prompt"], *notes]), [tool["function"]["name"] for tool in first["tools"]]
 
 
 async def test_someone_new_is_offered_no_look_back(monkeypatch):
