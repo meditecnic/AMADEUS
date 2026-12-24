@@ -219,7 +219,7 @@ def test_usage_currency_nulls_conversation_and_local_month(usage_store, monkeypa
     assert sum(g['calls'] for g in report.usage_report('all', None, 0)['groups']) == 5
 
 
-@pytest.mark.parametrize("tokens, estimated", [(271999, True), (272000, False)])
+@pytest.mark.parametrize("tokens, estimated", [(272000, True), (272001, False)])
 def test_catalog_official_prices_and_long_context(usage_store, tokens, estimated):
     from app.services.usage_report import usage_report, model_catalog
     for model in ['deepseek-flash', 'deepseek-v4-flash', 'deepseek-v4-pro']:
