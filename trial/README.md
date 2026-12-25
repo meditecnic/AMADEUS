@@ -21,8 +21,11 @@ The installer closes a running Amadeus, because both have the same program name.
 
 ## Begin
 
+Python 3.14, as for the backend.
+
 ```bash
-python trial/world.py /tmp/year --days 365
+python3.14 -m venv backend/.venv && . backend/.venv/bin/activate && pip install -r backend/requirements.txt
+python trial/world.py /tmp/year --days 365                 # copy a library to try the same line twice
 python trial/talk.py /tmp/year "在干嘛"                    # a played model, free
 TRIAL_CAP=5 python trial/talk.py /tmp/year "在干嘛" --real    # the real one; without TRIAL_CAP nothing is sent
 python trial/spend.py                                      # what is spent so far
