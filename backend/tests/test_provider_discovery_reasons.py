@@ -1,6 +1,8 @@
+import json
 from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 
 from app.routers import providers
 from app.services.provider_adapters import ProviderRequestError
@@ -84,3 +86,32 @@ def test_builtin_http_failures_keep_status(app_client, monkeypatch):
                 assert response.status_code == status, (provider_id, operation, upstream, response.text)
                 assert response.json() == {"detail": {"code": expected_code}}
                 assert len(requests) == 1
+
+
+SAID = {"type": "response.output_text.delta", "delta": "OK"}
+
+
+@pytest.mark.parametrize(("after", "status"), [
+    ([{"type": "response.completed", "response": {}}], 200),
+    # Cut off by the length that the test itself sets: the model did answer.
+    ([{"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}}], 200),
+    ([{"type": "response.failed", "response": {"error": {"code": "server_error", "message": "broke"}}}], 502),
+    ([{"type": "error", "code": 429, "message": "slow down"}], 429),
+])
+def test_the_connection_test_hears_the_answer_out(app_client, monkeypatch, after, status):
+    providers.credential_store.set("openai", "fake-key")
+    client = httpx.AsyncClient
+    body = "".join(f"data: {json.dumps(event)}\n\n" for event in (SAID, *after))
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, text=body))
+    monkeypatch.setattr(httpx, "AsyncClient", lambda *args, **kwargs: client(*args, **{**kwargs, "transport": transport}))
+    model = providers.provider_registry.snapshot("openai", allow_unavailable=True).model_id
+    assert app_client.post("/api/providers/openai/chat-check", json={"model_id": model}).status_code == status
+
+
+def test_the_connection_test_passes_when_time_runs_out_in_the_middle_of_an_answer(app_client, monkeypatch):
+    async def slow(**_kwargs):
+        yield {"content": "OK", "tool_calls": None}
+        raise TimeoutError
+
+    monkeypatch.setattr(type(providers.provider_registry.snapshot("custom").adapter), "get_chat_stream", staticmethod(slow))
+    assert app_client.post("/api/providers/custom/chat-check", json={"model_id": "local-model"}).status_code == 200

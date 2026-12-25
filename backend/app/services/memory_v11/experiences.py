@@ -18,6 +18,7 @@ from typing import Any
 from app.services.memory_v11.browse import apply_created_time_filters
 from app.db import get_db, normalize_identity_mode, normalize_worldline
 from app.services.memory_v11.contracts import MemoryValidationError
+from app.services.memory_v11.deleted_sources import drop_summaries
 from app.services.memory_v11.repository import _canonical_fingerprint
 
 # More than anyone keeps open at once; each one is read again with every message.
@@ -463,6 +464,9 @@ async def delete_experience(
             (now, observation_id),
         )
         await _scrub_observation_sources(db, observation_id=observation_id, now=now)
+        talks = await (await db.execute(
+            "SELECT DISTINCT conversation_id FROM memory_observation_sources WHERE observation_id=?", (observation_id,),
+        )).fetchall()
         if _transaction is None:
             await db.commit()
     except Exception:
@@ -472,6 +476,8 @@ async def delete_experience(
     finally:
         if _transaction is None:
             await db.close()
+    if _transaction is None:
+        await drop_summaries(wl, session, {str(row["conversation_id"]) for row in talks})
 
     return {
         "experience_id": eid,
