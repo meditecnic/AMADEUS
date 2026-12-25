@@ -10,6 +10,16 @@ import { useReducedMotion } from './design-system/useReducedMotion';
 const loadWorkstation = () => import('./components/Workstation').then((m) => ({ default: m.Workstation }));
 const LazyWorkstation = lazy(loadWorkstation);
 const LazyDataRecovery = lazy(() => import('./workstation/DataRecovery').then((m) => ({ default: m.DataRecovery })));
+const LazyPacingCompareView = lazy(() => import('./workstation/PacingCompareView').then((m) => ({ default: m.PacingCompareView })));
+
+function isPacingCompareRoute(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URLSearchParams(window.location.search).get('compare') === 'pacing';
+  } catch {
+    return false;
+  }
+}
 
 type AppStep = 'probe' | 'login' | 'workstation' | 'recovery';
 /** Upper bound for the whole entrance; only reached if animation events never arrive. */
@@ -21,6 +31,17 @@ const AHEAD_AFTER_REDUCED_MS = 400;
 const TYPING_PAUSE_MS = 1500;
 
 function App() {
+  if (isPacingCompareRoute()) {
+    return (
+      <Suspense fallback={null}>
+        <LazyPacingCompareView />
+      </Suspense>
+    );
+  }
+  return <AmadeusApp />;
+}
+
+function AmadeusApp() {
   const [step, setStep] = useState<AppStep>('probe');
   const [fault, setFault] = useState<DataStatus | null>(null);
   const [backendVerified, setBackendVerified] = useState(false);
