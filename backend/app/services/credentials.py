@@ -28,8 +28,9 @@ def _target(provider_id: str) -> str:
         raise ValueError("invalid provider id")
     # Windows Credential Manager target names cannot contain ':'; map to safe form.
     safe_id = provider_id.replace(":", "/")
-    # A trial copy runs next to the real app and must neither read nor change its keys.
-    app = "AmadeusTrial" if os.environ.get("AMADEUS_TRIAL") else "Amadeus"
+    # A trial copy must neither read nor change the keys of the real app, nor those of another trial copy.
+    trial = os.environ.get("AMADEUS_TRIAL")
+    app = f"AmadeusTrial/{trial}" if trial else "Amadeus"
     return f"{app}/provider/{safe_id}"
 
 

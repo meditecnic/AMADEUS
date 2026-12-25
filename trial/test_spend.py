@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 from multiprocessing import get_context
 
@@ -36,13 +37,17 @@ def line(tmp_path, monkeypatch):
 
     def answer(self, request):
         sent["calls"] += 1
+        sent["body"] = json.loads(request.content or b"null")
+        if sent.get("breaks"):
+            raise sent["breaks"]
         return httpx.Response(sent.get("status", 200), stream=Parts(sent["parts"]))
 
     async def aanswer(self, request):
         return answer(self, request)
 
-    monkeypatch.setattr(spend, "LEDGER", tmp_path / "ledger.json")
+    monkeypatch.setenv("TRIAL_LEDGER", str(tmp_path / "ledger.json"))
     monkeypatch.setattr(spend, "peak", lambda now=None: False)
+    monkeypatch.setattr(spend, "which", lambda: "her")
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", aanswer)
     monkeypatch.setenv("TRIAL_CAP", "1")
@@ -70,20 +75,99 @@ def test_a_plain_client_is_counted_too(line):
     assert line["ledger"]()["spent"] == round(PRICE, 6)
 
 
-def test_nothing_leaves_without_a_limit_or_over_it(line, monkeypatch):
-    for cap in (None, "0", "0.001"):
+def test_nothing_leaves_when_the_copy_has_no_budget_or_the_limit_is_lowered(line, monkeypatch):
+    for copy, cap in (("live", None), ("live", "50"), ("nobody", None), ("her", "0"), ("her", "0.001")):
+        monkeypatch.setattr(spend, "which", lambda copy=copy: copy)
         monkeypatch.delenv("TRIAL_CAP", raising=False) if cap is None else monkeypatch.setenv("TRIAL_CAP", cap)
         with pytest.raises(spend.OverLimit):
             httpx.post(URL, json=BODY)
     assert line["calls"] == 0
 
 
+def test_a_higher_cap_in_the_environment_does_not_raise_the_limit(monkeypatch):
+    monkeypatch.setattr(spend, "which", lambda: "table")
+    monkeypatch.setenv("TRIAL_CAP", "50")
+    assert spend.limit() == 15
+
+
 def test_it_stops_before_the_limit_and_never_after(line, monkeypatch):
-    monkeypatch.setenv("TRIAL_CAP", "0.1")
+    line["parts"] = words({"prompt_tokens": 20, "completion_tokens": 40000})
+    monkeypatch.setenv("TRIAL_CAP", "2")
     with pytest.raises(spend.OverLimit):
         for _ in range(1000):
             httpx.post(URL, json=BODY)
-    assert 0 < line["ledger"]()["spent"] <= 0.1
+    assert 1 < line["ledger"]()["spent"] <= 2
+
+
+@pytest.mark.parametrize("model", ["deepseek-flash", "deepseek-v4-pro"])
+@pytest.mark.parametrize(("extra", "written"), [
+    ({}, 65536), ({"reasoning_effort": "high"}, 65536), ({"reasoning_effort": "max"}, 131072),
+    ({"thinking": {"type": "disabled"}}, 8192), ({"max_tokens": 8000}, 8000), ({"max_completion_tokens": 10}, 65536),
+])
+def test_the_longest_answer_deepseek_may_give_still_fits(line, tmp_path, monkeypatch, model, extra, written):
+    """Dearest case: the price doubles while she answers. The request itself goes out unchanged."""
+    body = {**BODY, "model": model, **extra}
+    line["parts"] = words({"prompt_tokens": 20, "completion_tokens": written})
+    monkeypatch.setenv("TRIAL_CAP", "50")
+    went = 0
+    with httpx.Client() as client:
+        for start in (45, 48, 49, 49.4, 49.7, 49.85, 49.9, 49.95, 49.99):
+            (tmp_path / "ledger.json").write_text(json.dumps({"spent": start, "calls": 0, "estimated": 0, "held": {}}), encoding="utf-8")
+            clock = iter([False])
+            monkeypatch.setattr(spend, "peak", lambda now=None, clock=clock: next(clock, True))
+            with contextlib.suppress(spend.OverLimit):
+                client.post(URL, json=body)
+                went += 1
+                assert line["body"] == body
+            assert line["ledger"]()["spent"] <= 50
+    assert went
+
+
+def test_a_request_waits_for_others_instead_of_failing(line, monkeypatch):
+    """Two fit one after the other, not side by side."""
+    monkeypatch.setenv("TRIAL_CAP", "0.9")
+
+    async def go():
+        async with httpx.AsyncClient() as client:
+            return await asyncio.gather(*(client.post(URL, json=BODY) for _ in range(3)))
+
+    assert [response.status_code for response in asyncio.run(go())] == [200] * 3
+    assert line["ledger"]()["calls"] == 3
+
+
+def test_what_breaks_off_without_a_bill_is_not_free(line):
+    line["breaks"] = httpx.ReadTimeout("slow")
+    with pytest.raises(httpx.ReadTimeout):
+        httpx.post(URL, json=BODY)
+    first = line["ledger"]()
+    assert first["spent"] > 0 and first["estimated"] == 1
+    line["breaks"] = httpx.ConnectError("never left")
+    with pytest.raises(httpx.ConnectError):
+        httpx.post(URL, json=BODY)
+    assert line["ledger"]()["spent"] == first["spent"]
+
+
+def test_a_lookup_has_its_price_and_an_unknown_service_is_refused(line):
+    line["parts"] = [b"{}"]
+    httpx.post("https://api.deepseek.com/v1/tools/search", json={"query": "x"})
+    assert line["ledger"]()["spent"] == pytest.approx(0.00075 * spend.YUAN, abs=1e-6)
+    for url, body in (("https://api.deepseek.com/v1/tools/tts", {"input": "x"}), (URL, {**BODY, "tools": [{"type": "deepseek_web_search"}]})):
+        with pytest.raises(spend.OverLimit):
+            httpx.post(url, json=body)
+    assert line["calls"] == 1
+
+
+def test_a_checkout_does_not_bring_back_an_older_count(tmp_path, monkeypatch):
+    shared, committed = tmp_path / "shared.json", tmp_path / "ledger.json"
+    monkeypatch.setattr(spend, "ledgers", lambda: [shared, committed])
+    with spend.account() as data:
+        data["spent"] = 12.0
+    committed.write_text(json.dumps({"spent": 3.0, "calls": 1, "estimated": 0, "held": {}}), encoding="utf-8")
+    with spend.account() as data:
+        assert data["spent"] == 12.0
+    shared.unlink()  # A new machine has only the committed copy.
+    with spend.account() as data:
+        assert data["spent"] == 12.0
 
 
 def test_an_answer_that_breaks_off_is_estimated_and_an_error_is_free(line):
@@ -108,7 +192,7 @@ def test_other_hosts_are_left_alone(line, monkeypatch):
 
 
 def add(path):
-    spend.LEDGER = path
+    spend.ledgers = lambda: [path]
     for _ in range(40):
         with spend.account() as data:
             data["calls"] += 1

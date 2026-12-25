@@ -2,7 +2,7 @@
 
     python trial/world.py /tmp/year --days 365
     python trial/talk.py /tmp/year "在干嘛" "我刚把头发剪短了"             a played model: free, always the same words
-    TRIAL_CAP=50 python trial/talk.py /tmp/year "在干嘛" --real             the real one, under the limit of spend.py
+    python trial/talk.py /tmp/year "在干嘛" --real                          the real one, under the limit of spend.py
 
 It runs the product's own turn: persona, memory, tools, storage. The library is written to; copy it to try a line twice.
 The key is read from DEEPSEEK_API_KEY. Import `open_library` and `say` to write an experiment; what was sent is in

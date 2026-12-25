@@ -5,8 +5,8 @@ installed **next to** the real app. This branch is the common start for such exp
 
 | File | What it is for |
 |---|---|
-| `which` | The copy this branch builds: `her`, `table` or `live`. Set it in the first commit |
-| `her.json`, `table.json`, `live.json` | Name and identifier of each copy |
+| `which` | The copy this branch builds: `her`, `table`, `live` or `chatgpt`. Set it in the first commit: the budget follows from it, and `live` has none |
+| `her.json`, `table.json`, `live.json`, `chatgpt.json` | Name and identifier of each copy |
 | `spend.py` | The limit on what an experiment may spend at DeepSeek. Every real request goes through it |
 | `world.py` | Makes a library that holds years of use, in seconds |
 | `talk.py` | Says something to her on any library without the app, with a played or the real model |
@@ -14,7 +14,7 @@ installed **next to** the real app. This branch is the common start for such exp
 ## What a trial copy cannot touch
 
 - **The data of the real app.** Its directory is `%LOCALAPPDATA%\com.amadeus.trial.<name>`, and it ignores `AMADEUS_DATA_DIR`.
-- **Its keys.** They are kept in Windows under `AmadeusTrial/`, one set for all three copies.
+- **Its keys.** Each copy keeps its own in Windows, under `AmadeusTrial/<name>/`. A key entered in one copy is unknown to the others.
 - **Its updates.** A trial copy never looks for one and is not signed as one.
 
 The installer closes a running Amadeus, because both have the same program name. Nothing is lost, but close it first.
@@ -27,12 +27,19 @@ Python 3.14, as for the backend.
 python3.14 -m venv backend/.venv && . backend/.venv/bin/activate && pip install -r backend/requirements.txt
 python trial/world.py /tmp/year --days 365                 # copy a library to try the same line twice
 python trial/talk.py /tmp/year "在干嘛"                    # a played model, free
-TRIAL_CAP=5 python trial/talk.py /tmp/year "在干嘛" --real    # the real one; without TRIAL_CAP nothing is sent
-python trial/spend.py                                      # what is spent so far
+python trial/talk.py /tmp/year "在干嘛" --real              # the real one, within the budget of `which`
+python trial/spend.py                                      # what is spent so far, and the limit
 ```
 
-Commit `ledger.json`: a new machine goes on counting from it. The person in a trial copy is always `trial`, so a library
-made here opens in the installed copy when it is put into its `data` directory. In a browser, set
+The limit is hard. Before a request leaves, the most it could cost is set aside: DeepSeek may write 64K tokens when the
+request names no limit, so the last yuan or two stay unspent. Requests are never shortened to fit. `TRIAL_CAP=5` lowers
+the limit for one run. Commit `ledger.json` after every batch: a new machine goes on counting from it. Spend on one
+machine at a time.
+
+A branch that goes to `main` is made from `main`, not from here. To try it next to the real app, merge it and this
+branch into a third one that is only built, never merged.
+
+The person in a trial copy is always `trial`, so a library made here opens in the installed copy when it is put into its `data` directory. In a browser, set
 `VITE_AMADEUS_SESSION_ID=trial` for the same.
 
 ## Build the installer
