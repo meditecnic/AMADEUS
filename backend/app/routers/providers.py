@@ -25,6 +25,7 @@ from app.db import (
     touch_provider_configuration_version,
     update_provider_selector_admission,
 )
+from app.services.chatgpt_plan import PlanRequestError
 from app.services.credentials import credential_store
 from app.services.model_catalog import (
     ModelUnavailableError,
@@ -773,6 +774,9 @@ async def delete_provider_credential(provider_id: str):
     return {"provider_id": provider_id, "configured": False}
 
 
+_PLAN_FAILURES = {"sign_in_again": 401, "plan_limit": 429, "plan_refused": 403}
+
+
 def _request_failure(
     exc: Exception, *, listing: bool = False, step: str | None = None
 ) -> HTTPException:
@@ -784,7 +788,9 @@ def _request_failure(
     status = getattr(exc, "status_code", None)
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
-    if status in {401, 403}:
+    if isinstance(exc, PlanRequestError) and exc.ending.reason in _PLAN_FAILURES:
+        status, code = _PLAN_FAILURES[exc.ending.reason], exc.ending.reason
+    elif status in {401, 403}:
         status, code = 401, "credential_rejected"
     elif isinstance(exc, (TimeoutError, httpx.TimeoutException)):
         status, code = 504, "discovery_timeout"

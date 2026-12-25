@@ -2,7 +2,7 @@
  * Who AMADEUS can talk through, for someone who has never set one up (做得更多更全，对小白友好). Each entry
  * says what the service is in one line, where to get a key, and the address to use, so connecting is "paste the key".
  *
- * The four built-in providers have their own adapters in the backend; everything else speaks the OpenAI-compatible
+ * The built-in providers have their own adapters in the backend; everything else speaks the OpenAI-compatible
  * protocol and is connected as a custom profile pointed at its address. Addresses follow the open models.dev catalog
  * (MIT, github.com/anomalyco/models.dev) and each service's own docs. Until the backend serves that catalog itself,
  * this list is what the page offers; "其他 OpenAI 兼容服务" covers anything not on it.
@@ -20,7 +20,7 @@ export const GROUPS: CatalogGroup[] = ['cn', 'global', 'plan', 'router', 'local'
 export const GROUP_LABEL: Record<CatalogGroup, string> = {
   cn: '国内服务商',
   global: '海外服务商',
-  plan: '订阅套餐（按月付费，用套餐自己的密钥）',
+  plan: '订阅套餐（按月付费）',
   router: '聚合平台（一个密钥，多家模型）',
   local: '本机运行（不需要密钥）',
 };
@@ -46,7 +46,7 @@ export type CatalogEntry = {
   blurb: string;
   group: CatalogGroup;
   /** A backend built-in provider id: connecting saves its key instead of creating a profile. */
-  builtin?: 'deepseek' | 'glm' | 'openai' | 'gemini';
+  builtin?: 'deepseek' | 'glm' | 'openai' | 'chatgpt' | 'gemini';
   /** The OpenAI-compatible address; the first region's when there are several. */
   baseUrl?: string;
   regions?: Region[];
@@ -144,6 +144,9 @@ export const CATALOG: CatalogEntry[] = [
     baseUrl: 'https://router.huggingface.co/v1', keyUrl: 'https://huggingface.co/settings/tokens', aliases: 'huggingface hf' },
 
   // monthly plans: the ones written for any app first
+  { id: 'chatgpt', builtin: 'chatgpt', name: 'ChatGPT', blurb: '用 ChatGPT 账号登录，花自己的套餐，不用密钥。需要能访问海外网络。', group: 'plan', popular: true,
+    aliases: 'openai gpt chatgpt codex plus pro 套餐 订阅 登录',
+    plan: { fit: 'ok', note: 'OpenAI 给开源应用开放的登录方式，用量从套餐里扣。', url: 'https://developers.openai.com/siwc/token-sharing-open-source' } },
   { id: 'minimax-plan', name: 'MiniMax M Plan', blurb: 'MiniMax 的包月套餐（原 Token Plan），文字、语音、图像共用一份额度。', group: 'plan',
     regions: [{ label: '国内', baseUrl: 'https://api.minimax.cn/v1' }, { label: '海外', baseUrl: 'https://api.minimax.io/v1' }],
     keyUrl: 'https://platform.minimax.cn/', prefer: ['MiniMax-M3.1-Flash', 'MiniMax-M3'], aliases: 'minimax token plan coding plan m plan 套餐 订阅',
@@ -200,6 +203,11 @@ export const baseUrlOf = (entry: CatalogEntry, region = 0) => entry.regions?.[re
 export const canConnect = (entry: CatalogEntry) => !entry.waiting;
 
 export const catalogEntry = (id: string | undefined) => (id ? CATALOG.find((entry) => entry.id === id) : undefined);
+
+/** What a connection that cannot be used yet still lacks: a key, or for the ChatGPT plan a sign-in. */
+export const accessWords = (providerId: string) => (providerId === 'chatgpt'
+  ? { missing: '还没有登录', act: '登录', short: '没登录' } as const
+  : { missing: '还没有密钥', act: '填写密钥', short: '缺密钥' } as const);
 
 /** The catalog entry a connected provider row came from: by built-in id, by the label it was connected with, or by its address. */
 export function entryFor(row: { id: string; base_url?: string | null; catalog_id?: string | null }): CatalogEntry | undefined {

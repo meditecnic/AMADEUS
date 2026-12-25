@@ -195,7 +195,10 @@ def _unsigned(claims):
     (lambda c: sign({**c, "nonce": "another"}), "rejected"),
     (lambda c: sign({key: value for key, value in c.items() if key != "nonce"}), "rejected"),
     (lambda c: sign({**c, "sub": ""}), "rejected"),
-    (lambda c: sign({**c, "exp": c["iat"] - 600}), "clock"),
+    (lambda c: sign({**c, "at_hash": "AAAAAAAAAAAAAAAAAAAAAA"}), "rejected"),
+    (lambda c: sign({**c, "exp": c["iat"] - 90}), "clock"),
+    (lambda c: sign({**c, "iat": c["iat"] + 90}), "clock"),
+    (lambda c: sign({**c, "nbf": c["iat"] + 90}), "clock"),
     (lambda c: sign(c, key=735), "rejected"),
     (lambda c: sign(c, header={"kid": "unknown"}), "rejected"),
     (lambda c: sign(c, header={"alg": "HS256"}), "rejected"),
@@ -628,6 +631,20 @@ async def test_a_refusal_is_told_for_what_it_is_and_not_repeated(signed_in, open
         await adapter(signed_in).complete_json(ASK, api_key=signed_in.current, model="gpt-6.2-sol")
     assert refused.value.ending.reason == reason and len(openai.requests) == 1
     assert (await signed_in.status())["state"] == "connected"
+
+
+@pytest.mark.parametrize(("status", "code", "told"), [
+    (429, LIMIT, "plan_limit"), (403, "subscription_sharing_user_not_eligible", "plan_refused"),
+    (401, "subscription_sharing_invalid_user", "sign_in_again"),
+])
+def test_the_connection_test_tells_what_the_plan_said(client, openai, status, code, told):
+    sign_in(client)
+    body = {"model_id": "gpt-6.2-sol"}
+    assert client.post("/api/providers/chatgpt/chat-check", json=body).json()["ok"]
+    openai.refusal = lambda _body: (status, {"error": {"code": code, "message": "no"}})
+    response = client.post("/api/providers/chatgpt/chat-check", json=body)
+    assert (response.status_code, response.json()["detail"]) == (status, {"code": told})
+    assert len(openai.requests) == 2 and not any(openai.refused)
 
 
 async def test_what_the_old_account_was_doing_stops_and_never_reaches_the_new_one(signed_in, openai):

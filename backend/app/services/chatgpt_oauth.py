@@ -30,8 +30,8 @@ APP_NAME = "Amadeus"
 NEW_CLIENT = "dynamic_agent_client"
 PLAN_SCOPE = "chatgpt.tokens.use.direct"
 SCOPES = f"openid profile email offline_access resource.invoke {PLAN_SCOPE}"
-# How far the clock of this computer may be off before an ID token made just now looks expired.
-CLOCK_LEEWAY_SECONDS = 120
+# How far the clock of this computer may be off before an ID token made just now looks too old or too new.
+CLOCK_LEEWAY_SECONDS = 60
 _CLIENT_ID = re.compile(r"[A-Za-z0-9_.-]{1,200}")
 _SHA256_INFO = bytes.fromhex("3031300d060960864801650304020105000420")
 # After these the refresh token is of no use any more. Anything else may pass.
@@ -204,8 +204,9 @@ def revoke(client: httpx.Client, client_id: str, refresh_token: str, *, waits: t
     return False
 
 
-def verified_identity(id_token: str, keys: list[dict], *, client_id: str, nonce: str) -> Identity:
-    """Who signed in, once the signature, issuer, audience, nonce and age of the ID token are right."""
+def verified_identity(id_token: str, keys: list[dict], *, client_id: str, nonce: str, access_token: str) -> Identity:
+    """Who signed in, once the signature, issuer, audience, nonce, access token and age of the ID token are right."""
+    of_access = _b64encode(hashlib.sha256(access_token.encode()).digest()[:16])
     try:
         signed, signature = id_token.rsplit(".", 1)
         header, claims = (json.loads(_b64decode(part)) for part in signed.split("."))
@@ -219,13 +220,14 @@ def verified_identity(id_token: str, keys: list[dict], *, client_id: str, nonce:
             and claims.get("azp", client_id if len(audience) == 1 else None) == client_id
             and hmac.compare_digest(str(claims["nonce"]).encode(), nonce.encode())
             and isinstance(claims["sub"], str) and claims["sub"] != ""
+            and claims.get("at_hash", of_access) == of_access
         )
-        expires_at = float(claims["exp"])
+        begins, ends = max(float(claims["iat"]), float(claims.get("nbf", 0))), float(claims["exp"])
     except (ValueError, KeyError, TypeError, AttributeError):
         raise SignInFailed("rejected") from None
     if not right:
         raise SignInFailed("rejected")
-    if expires_at <= time.time() - CLOCK_LEEWAY_SECONDS:
+    if not begins - CLOCK_LEEWAY_SECONDS <= time.time() < ends + CLOCK_LEEWAY_SECONDS:
         raise SignInFailed("clock")  # It was signed a moment ago.
     email = claims.get("email")
     return Identity(claims["sub"], email if isinstance(email, str) and email else None)

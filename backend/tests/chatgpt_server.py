@@ -244,7 +244,7 @@ class OpenAI:
             now = int(time.time())
             claims = {"iss": "https://auth.openai.com", "aud": form["client_id"], "sub": self.subject, "email": self.email,
                       "nonce": asked["nonce"], "iat": now, "exp": now + 3600}
-            return self._grant(form["client_id"], scope, id_token=self.id_token(claims))
+            return self._grant(form["client_id"], scope, claims)
         assert form["grant_type"] == "refresh_token"
         if form["refresh_token"] in self.spent:
             return httpx.Response(400, json={"error": {"code": "refresh_token_reused", "message": "used"}})
@@ -254,13 +254,15 @@ class OpenAI:
         self.spent.add(form["refresh_token"])
         return self._grant(form["client_id"], family["scope"])
 
-    def _grant(self, client_id: str, scope: str, **more) -> httpx.Response:
+    def _grant(self, client_id: str, scope: str, claims: dict | None = None) -> httpx.Response:
         access, refresh = self._secret("access"), self._secret("refresh")
+        at_hash = _b64(hashlib.sha256(access.encode()).digest()[:16])
         self.access_tokens[access] = time.time() + self.lifetime
         self.refresh_tokens[refresh] = {"client_id": client_id, "scope": scope}
         return httpx.Response(200, json={
             "access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": self.lifetime,
-            "scope": scope, **more,
+            "scope": scope,
+            **({} if claims is None else {"id_token": self.id_token({**claims, "at_hash": at_hash})}),
             **({} if self.earliest_refresh_at is None else {"earliest_refresh_at": self.earliest_refresh_at}),
         })
 

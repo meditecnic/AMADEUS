@@ -1,7 +1,9 @@
 import type { Message } from '../hooks/useAmadeusWS';
 import { hasReply } from '../hooks/amadeusWS/transcript';
 import type { ReplyEnding } from '../protocol.generated';
+import { PLAN_USAGE_URL } from './connections/chatgpt';
 import { endingText } from './errorCopy';
+import { openExternal } from './shell';
 import { Tip } from './Tip';
 
 /** What can be done about the last reply while nothing else is running. */
@@ -12,7 +14,7 @@ export interface EndingActions {
 }
 
 const AT_CONNECTION: Partial<Record<ReplyEnding['reason'], 'key' | 'list'>> = {
-  no_key: 'key', key_rejected: 'key', balance: 'list',
+  no_key: 'key', key_rejected: 'key', balance: 'list', sign_in_again: 'key',
 };
 
 /** Under a reply that is not whole: why it stopped, and what to do. In place of one that never came: why there is none. */
@@ -29,6 +31,9 @@ export function ReplyEndNote({ message, ending, actions }: {
       <Tip label={detail} side="top" align="start"><span className="ws2-ending-text">{text}</span></Tip>
       {actions && connection && (
         <button type="button" onClick={() => actions.onOpenConnections(connection)}>打开连接</button>
+      )}
+      {ending.reason === 'plan_limit' && (
+        <button type="button" onClick={() => { void openExternal(PLAN_USAGE_URL).catch(() => undefined); }}>管理用量</button>
       )}
       {said && ending.reason !== 'stopped' && actions?.onContinue && (
         <button type="button" onClick={actions.onContinue}>接着说</button>

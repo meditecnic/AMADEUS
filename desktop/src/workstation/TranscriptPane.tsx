@@ -17,6 +17,7 @@ import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
 import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
 import { SelectionCopyMenu } from './menus';
 import type { KeepState } from './keptVoices';
+import { accessWords } from './providerCatalog';
 import { TranscriptMessages, copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
 import { NoReplyLine, type EndingActions } from './ReplyEndNote';
@@ -134,6 +135,7 @@ export interface TranscriptPaneProps {
   retryCount: string;
   retryMax: number;
   needsApiKey: boolean;
+  activeProviderId: string;
   activeProviderLabel: string;
   onOpenConnections: (target: 'key' | 'list') => void;
   onReconnect: () => void;
@@ -195,6 +197,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     retryCount,
     retryMax,
     needsApiKey,
+    activeProviderId,
     activeProviderLabel,
     onOpenConnections,
     onReconnect,
@@ -347,7 +350,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
   const emptyStateMessage = reconnectStopMessage
     ? `> ${reconnectStopMessage}`
     : showSetupStatus
-      ? `> 还没有配置 ${activeProviderLabel} 的密钥，填写后即可连接。`
+      ? `> 「${activeProviderLabel}」${accessWords(activeProviderId).missing}，${accessWords(activeProviderId).act}后即可连接。`
       : sessionState === 'rejected'
         ? '> 会话未被接受，请检查连接与模型。'
         : reconnecting
@@ -383,6 +386,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               usable={sessionUsable}
               connecting={sessionConnecting || reconnecting}
               needsApiKey={needsApiKey}
+              access={accessWords(activeProviderId).act}
               message={emptyStateMessage}
               canReconnect={reconnectStopped || linkLost}
               onOpenConnections={onOpenConnections}

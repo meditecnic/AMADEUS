@@ -338,6 +338,13 @@ function exerciseScenario(
     validateRequest: true,
   });
   callRest('DELETE', '/api/providers/{provider_id}/credentials', '/api/providers/gemini/credentials');
+  callRest('POST', '/api/providers/chatgpt/sign-in', '/api/providers/chatgpt/sign-in', {
+    body: { another: false },
+    validateRequest: true,
+  });
+  callRest('GET', '/api/providers/chatgpt/account', '/api/providers/chatgpt/account');
+  callRest('DELETE', '/api/providers/chatgpt/sign-in', '/api/providers/chatgpt/sign-in');
+  callRest('DELETE', '/api/providers/chatgpt/account', '/api/providers/chatgpt/account');
   const customProfRes = callRest('POST', '/api/providers/custom-profiles', '/api/providers/custom-profiles', {
     body: {
       display_name: 'Mock Moonshot',

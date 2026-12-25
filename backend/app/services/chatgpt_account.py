@@ -290,7 +290,9 @@ class ChatGPTAccount:
             keys = oauth.signing_keys(client)
             tokens, id_token = oauth.exchange(client, attempt, client_id, code)
             try:
-                who = oauth.verified_identity(id_token, keys, client_id=client_id, nonce=attempt.nonce)
+                who = oauth.verified_identity(
+                    id_token, keys, client_id=client_id, nonce=attempt.nonce, access_token=tokens.access,
+                )
                 with self._store.locked():
                     self._accept_locked(waiting, client_id, who, tokens)
             except Exception:
@@ -435,7 +437,7 @@ async def _answer_browser(waiting: _Waiting, reader: asyncio.StreamReader, write
             if not waiting.answer.done():
                 waiting.answer.set_result(answer)
             problem = await asyncio.shield(waiting.outcome)
-            status, page = "200 OK", _CONNECTED if problem is None else _NOT_CONNECTED
+            status, page = ("200 OK", _CONNECTED) if problem is None else ("400 Bad Request", _NOT_CONNECTED)
     except (TimeoutError, ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ConnectionError):
         pass
     body = page.encode()

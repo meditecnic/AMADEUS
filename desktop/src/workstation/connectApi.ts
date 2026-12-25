@@ -92,6 +92,21 @@ export const saveKey = (providerId: string, key: string) =>
 export const clearKey = (providerId: string) =>
   call<unknown>(`/api/providers/${encodeURIComponent(providerId)}/credentials`, { method: 'DELETE' });
 
+/** `chatgpt_account` in contracts/protocol.v1.json: how signing in with ChatGPT stands. */
+export type ChatGPTAccount = {
+  state: 'signed_out' | 'waiting' | 'connected' | 'sign_in_again';
+  email: string | null;
+  known: boolean;
+  problem: 'denied' | 'plan_not_allowed' | 'timeout' | 'different_account' | 'browser' | 'unreachable' | 'rejected'
+    | 'clock' | 'storage' | 'ended' | 'not_revoked' | null;
+};
+
+export const readChatGPT = () => call<ChatGPTAccount>('/api/providers/chatgpt/account');
+export const signInWithChatGPT = (another: boolean) =>
+  call<ChatGPTAccount>('/api/providers/chatgpt/sign-in', json('POST', { another }));
+export const cancelChatGPTSignIn = () => call<ChatGPTAccount>('/api/providers/chatgpt/sign-in', { method: 'DELETE' });
+export const signOutOfChatGPT = () => call<ChatGPTAccount>('/api/providers/chatgpt/account', { method: 'DELETE' });
+
 /** The ids the service lists (discovery), or null when it does not list them. */
 export async function listModels(providerId: string): Promise<string[] | null> {
   try {

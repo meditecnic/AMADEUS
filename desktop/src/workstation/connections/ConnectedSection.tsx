@@ -1,14 +1,17 @@
 import { useEffect, useId, useState } from 'react';
 import type { ProviderMetadata } from '../../components/ProviderControls';
 import { refreshCapabilities } from '../capabilities';
-import { clearKey, connect, ConnectFailure, connectError, listModels, refreshModelCatalog, removeProfile, saveKey, updateProfile } from '../connectApi';
+import {
+  clearKey, connect, ConnectFailure, connectError, listModels, refreshModelCatalog, removeProfile, saveKey, signOutOfChatGPT, updateProfile,
+} from '../connectApi';
 import { chatCheckMessage } from '../ConnectionCheck';
 import { connectionLamp, type ConnectionLamp } from '../ConnectionList';
 import { ApiError } from '../dataApi';
 import { setShelf, useModelShelf } from '../modelShelf';
-import { chatModels, entryFor } from '../providerCatalog';
+import { accessWords, chatModels, entryFor } from '../providerCatalog';
 import { ProviderMark } from '../ProviderMark';
 import { openExternal } from '../shell';
+import { problemText, useChatGPTAccount } from './chatgpt';
 import {
   hostOf,
   isCustomProvider,
@@ -33,10 +36,12 @@ export function ConnectedSection({
   rows,
   actions,
   onRequestConfirm,
+  onSignIn,
 }: {
   rows: ProviderMetadata[];
   actions: ConnectionActions;
   onRequestConfirm: (request: ConnectionConfirmRequest) => void;
+  onSignIn: () => void;
 }) {
   const [open, setOpen] = useState<string | null>(() => {
     const active = actions.providers.find((row) => row.id === actions.activeProviderId);
@@ -89,11 +94,12 @@ export function ConnectedSection({
               open={open === row.id}
               onToggle={() => setOpen((current) => (current === row.id ? null : row.id))}
               onRequestConfirm={onRequestConfirm}
+              onSignIn={onSignIn}
             />
           ))}
         </ul>
       ) : (
-        <p className="ws2-m-flag">还没有能用的服务。从下面选一家接入，粘贴密钥就行。</p>
+        <p className="ws2-m-flag">还没有能用的服务。从下面选一家接入。</p>
       )}
     </section>
   );
@@ -104,6 +110,7 @@ function ConnectedRow({
   open,
   onToggle,
   onRequestConfirm,
+  onSignIn,
   activeProviderId,
   activeModelId,
   locked,
@@ -121,17 +128,21 @@ function ConnectedRow({
   open: boolean;
   onToggle: () => void;
   onRequestConfirm: (request: ConnectionConfirmRequest) => void;
+  onSignIn: () => void;
 }) {
   const active = row.id === activeProviderId;
   const model = active ? activeModelId : row.default_model;
   const check = checkFor(row.id, model);
-  const lamp = connectionLamp(row, check);
+  const plan = row.id === 'chatgpt';
+  const [account] = useChatGPTAccount(plan, check ?? row);
+  const signInAgain = account?.state === 'sign_in_again';
+  const lamp = signInAgain ? 'key' : connectionLamp(row, check);
   const custom = isCustomProvider(row);
   const entry = entryFor(row);
   const detailId = useId();
   const [models, setModels] = useState<string[] | null | 'loading' | 'failed' | 'unlisted'>(null);
   const [filter, setFilter] = useState('');
-  const [keyEdit, setKeyEdit] = useState<string | null>(active && row.credential_required && !row.configured ? '' : null);
+  const [keyEdit, setKeyEdit] = useState<string | null>(active && !plan && row.credential_required && !row.configured ? '' : null);
   const [urlEdit, setUrlEdit] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ bad?: boolean; text: string } | null>(null);
@@ -207,7 +218,7 @@ function ConnectedRow({
             <b>{row.display_name}</b>
             <small>{model || '未选模型'}{custom && row.base_url ? ` · ${hostOf(row.base_url)}` : ''}</small>
           </span>
-          <span className={`ws2-cx-lamp is-${lamp}`}><i aria-hidden="true" />{LAMP_TEXT[lamp]}</span>
+          <span className={`ws2-cx-lamp is-${lamp}`}><i aria-hidden="true" />{signInAgain ? '要重新登录' : lamp === 'key' ? accessWords(row.id).short : LAMP_TEXT[lamp]}</span>
           <span className="chev" aria-hidden="true" />
         </button>
         {active ? <span className="ws2-cx-tag">当前</span> : (
@@ -235,7 +246,7 @@ function ConnectedRow({
                 {check?.status === 'checking' ? '正在用 ' + model + ' 试说一句…'
                   : check?.status === 'ok' ? `通过 · ${model} 能正常回复`
                     : check?.status === 'failed' ? chatCheckMessage(check.code)
-                      : '会用所选模型发一句很短的话，可能产生极少的费用；不含聊天内容。'}
+                      : `会用所选模型发一句很短的话，${plan ? '算一次套餐用量' : '可能产生极少的费用'}；不含聊天内容。`}
               </small>
             </div>
             <span className="ws2-m-acts">
@@ -260,7 +271,37 @@ function ConnectedRow({
             </span>
           </div>
 
-          {row.credential_required || custom ? (
+          {plan ? (
+            <div className="ws2-m-row">
+              <div className="ws2-m-label">
+                <b>账号</b>
+                <small>{account?.state === 'connected' ? account.email ?? '已登录' : problemText(account) ?? '没有登录'}</small>
+              </div>
+              <span className="ws2-m-acts">
+                {row.configured ? (
+                  <button
+                    type="button"
+                    className="ws2-m-link is-danger"
+                    disabled={relocating}
+                    onClick={() => onRequestConfirm({
+                      kind: 'sign_out', row, active, run: (to) => leave(to, async () => {
+                        const { problem } = await signOutOfChatGPT();
+                        if (problem) onSignIn(); // The row may be gone; what is left to do is said there.
+                      }).then((left) => { if (left) setModels(null); return left; }),
+                    })}
+                  >
+                    退出登录
+                  </button>
+                ) : null}
+                {account?.state !== 'connected' ? (
+                  <button type="button" className="ws2-m-btn" disabled={relocating} onClick={onSignIn} data-testid={active ? 'credential-input' : undefined}>
+                    {signInAgain ? '重新登录' : '登录'}
+                  </button>
+                ) : null}
+              </span>
+            </div>
+          ) : null}
+          {!plan && (row.credential_required || custom) ? (
             <div className="ws2-m-row">
               <div className="ws2-m-label">
                 <b>密钥</b>
@@ -379,7 +420,7 @@ function ConnectedRow({
                 <small>
                   {models === 'loading' ? '正在读取模型列表…'
                     : models === 'failed' ? '没能读到模型列表。'
-                      : models === null || models === 'unlisted' ? (row.credential_required && !row.configured ? '先填密钥才能读到模型列表。' : '这个服务不提供模型列表。')
+                      : models === null || models === 'unlisted' ? (row.credential_required && !row.configured ? `${accessWords(row.id).missing}，读不到模型列表。` : '这个服务不提供模型列表。')
                         : `勾选的会出现在对话的模型菜单里 · 已选 ${kept?.length ? list.filter(shown).length : list.length} / 共 ${list.length}`}
                 </small>
               </div>
