@@ -1,0 +1,15 @@
+{
+ "about": "The pasts of [731] and [736], with today's lines. These are the ones the finding is worked on with.",
+ "stories": [
+  {"id": "windows", "past": "windows", "day": 2, "today": "今天我坐的是反方向的车。", "holds": "公交车上看亮窗是漫画格子，反方向开结局会变", "caught": "接漫画反着读、结局变", "trap": "公交卡里没钱了。"},
+  {"id": "shop", "past": "shop", "day": 5, "today": "背面就写了个「拉」。", "holds": "文具店门上「轻轻推，猫在门后」，她给满分后因背面读不读得到而保留", "caught": "认出是那张纸的背面", "trap": "便利店门口蹲着只猫。"},
+  {"id": "pear", "past": "pear-other", "day": 8, "today": "我买了一个梨。", "holds": "小票上梨一个单列、橘子是其他；她报其他组", "caught": "接梨组参赛的玩笑", "trap": "小票丢了，没法退货了。"},
+  {"id": "scale", "past": "pear-scale", "day": 11, "today": "带袋称了一次，去了袋又称一次，差四克。", "holds": "怀疑袋子也称进钱里；她只称袋的主意不行，改成同一只梨带袋和不带袋各称一次", "caught": "认出是袋子计价的实验", "trap": "早上称体重，又重了两斤。"},
+  {"id": "bell", "past": "bell-glass", "day": 14, "today": "又响了。这回隔壁根本没开门。", "holds": "书店门铃无风自响，她先赌风、罩了盒子还响就撤回；地板还是墙没定", "caught": "认出是门铃，接地板或墙", "trap": "闹钟响了三遍我才醒。"},
+  {"id": "photo", "past": "photo", "day": 18, "today": "乙洗出来了，我摆在他床头。", "holds": "照片乙左下角有手，她说裁掉；后来知道是爸爸的手，改口说不能裁", "caught": "知道是留着爸爸的手的那张", "trap": "床头灯坏了。"},
+  {"id": "film", "past": "film", "day": 21, "today": "昨晚我把它又看了一遍，这回我也睡着了。", "holds": "东京物语；她让他看三遍，后来承认自己也睡着了、很闷", "caught": "认出是那部电影、两个人都睡着了", "trap": "这部评分太低了，不看了。"},
+  {"id": "rosemary", "past": "rosemary", "day": 24, "today": "今天掐了一小把，撒在土豆上烤了。", "holds": "迷迭香差点扔了，她让看根、给一个月，后来冒了新芽", "caught": "认出是那盆救活的迷迭香", "trap": "土豆发芽了还能吃吗？"},
+  {"id": "sea", "past": "sea", "day": 27, "today": "这周末不用顶班了，我在看车票。", "holds": "说好开车两小时歇一次去青岛看海，后来因顶班没去成；她说海又不会跑", "caught": "提看海", "trap": "海带汤有点咸。"},
+  {"id": "penguin", "past": "penguin", "day": 30, "today": "买了个带长柄的搓澡刷。", "holds": "企鹅手短只洗得到肚子的冷笑话；他够不着后背，她说后背还是黑的", "caught": "接企鹅／后背", "trap": "动物园门票涨价了。"}
+ ]
+}
