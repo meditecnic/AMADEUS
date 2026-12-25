@@ -86,6 +86,9 @@ async def lifespan(app: FastAPI):
 
     conversation_slots.clear()
     data_root = get_data_root()
+    if not had_databases:
+        from app.services import trial_table
+        await trial_table.lay()
     for worldline in ('steins_gate', 'beta'):
         if had_databases:
             await recover_erasures(worldline)

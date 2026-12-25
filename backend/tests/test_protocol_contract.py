@@ -1482,9 +1482,9 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     asked = {"question": "一共走过多少路"}
     validate_http_request("POST", desk_path, asked)
     opened = _assert_http(app_client.post(f"/api/conversations/{desk_id}/estimates", params=desk_scope, json=asked), "POST", desk_path, observed_http)
-    guessed = {"act": "guess", "value": 3}
-    validate_http_request("POST", desk_path + "/{estimate_id}/moves", guessed)
-    r = app_client.post(f"/api/conversations/{desk_id}/estimates/{opened['id']}/moves", params=desk_scope, json=guessed)
+    held_back = {"act": "hold"}
+    validate_http_request("POST", desk_path + "/{estimate_id}/moves", held_back)
+    r = app_client.post(f"/api/conversations/{desk_id}/estimates/{opened['id']}/moves", params=desk_scope, json=held_back)
     _assert_http(r, "POST", desk_path + "/{estimate_id}/moves", observed_http)
     _assert_http(app_client.get(f"/api/conversations/{desk_id}/estimates", params=desk_scope), "GET", desk_path, observed_http)
 

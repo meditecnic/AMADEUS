@@ -15,9 +15,12 @@ from app.services.turn_pipeline.attachments_context import (
     build_attachment_history,
 )
 from app.services.turn_pipeline.model_request import PROVIDER_FAILURES, reply_broke_off
+from app.services.turn_tool_orchestrator import effective_request_budget
 from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
+# With fewer tokens than this to a request, what she remembers of the person goes before a sheet to play on.
+ROOM_TO_PLAY = 16000
 CLOSING_RETRIES = 2
 # Seconds between two looks at a sheet that is still being written.
 DRAWING_INTERVAL = 0.1
@@ -107,6 +110,9 @@ class TurnRequests:
             self.provider,
             web=self.search_service.is_enabled(),
             recall=compiled is not None and compiled.can_look_back,
+            drawn=await sheets.any_drawn(worldline, conversation_id),
+            play=effective_request_budget(self.provider)[0] >= ROOM_TO_PLAY,
+            laid=bool(await estimates.on_desk(worldline, conversation_id)),
         )
 
     async def note_offered(self, provider_id: str | None) -> None:

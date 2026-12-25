@@ -151,7 +151,7 @@ async def for_conversation(worldline: str, conversation_id: str) -> dict[int, li
 
 def outward(sheet: dict[str, Any]) -> dict[str, Any]:
     """A sheet as it leaves the backend: of a working sheet only which moves are hers, for her number may lie face down."""
-    if sheet["kind"] != estimates.KIND:
+    if sheet.get("kind") != estimates.KIND:
         return sheet
     return {**{key: sheet[key] for key in ("id", "kind", "no", "title", "estimate_id")}, "moves": [move["at"] for move in sheet["moves"]]}
 
@@ -178,10 +178,14 @@ async def with_drawn_sheets(history: list[dict[str, Any]], worldline: str, conve
     return sent
 
 
+async def any_drawn(worldline: str, conversation_id: str) -> bool:
+    return any(sheet.get("kind") == "text" for sheets in (await for_conversation(worldline, conversation_id)).values() for sheet in sheets)
+
+
 async def read_again(worldline: str, conversation_id: str, number: Any) -> str:
     for drawn in (await for_conversation(worldline, conversation_id)).values():
         for sheet in drawn:
-            if sheet["kind"] == "text" and sheet["no"] == number:
+            if sheet.get("kind") == "text" and sheet["no"] == number:
                 return _READ_AGAIN.format(**sheet)
     return _NO_SUCH_SHEET
 

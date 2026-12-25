@@ -1,0 +1,301 @@
+{
+ "conversations": [
+  {
+   "id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "session_id": "trial",
+   "title": "赌等电梯总耗时",
+   "title_source": "auto",
+   "is_default": 0,
+   "is_pinned": 0,
+   "provider_id": "deepseek",
+   "model_id": "deepseek-flash",
+   "identity_mode": "okabe",
+   "identity_acknowledged": 0,
+   "created_at": "2026-12-25T08:32:04.493Z",
+   "updated_at": "2026-12-25T08:33:12.380Z",
+   "last_active_at": "2026-12-25T08:33:12.380Z"
+  },
+  {
+   "id": "e2263ae0-e514-4da8-84fd-e9d798157752",
+   "session_id": "trial",
+   "title": "马克杯装过多少咖啡的赌局",
+   "title_source": "auto",
+   "is_default": 0,
+   "is_pinned": 0,
+   "provider_id": "deepseek",
+   "model_id": "deepseek-flash",
+   "identity_mode": "okabe",
+   "identity_acknowledged": 0,
+   "created_at": "2026-12-25T08:32:16.848Z",
+   "updated_at": "2026-12-25T08:32:29.352364+00:00",
+   "last_active_at": "2026-12-25T08:32:28.618Z"
+  },
+  {
+   "id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "session_id": "trial",
+   "title": "赌这辈子吃了多少碗泡面",
+   "title_source": "auto",
+   "is_default": 0,
+   "is_pinned": 0,
+   "provider_id": "deepseek",
+   "model_id": "deepseek-flash",
+   "identity_mode": "okabe",
+   "identity_acknowledged": 0,
+   "created_at": "2026-12-25T12:28:36.793Z",
+   "updated_at": "2026-12-25T12:29:09.474Z",
+   "last_active_at": "2026-12-25T12:29:09.474Z"
+  }
+ ],
+ "messages": [
+  {
+   "id": 1,
+   "session_id": "trial",
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "role": "user",
+   "content": "等电梯的时候突然想到，我这辈子花在等电梯上的时间加起来有多少？咱俩赌一个",
+   "turn_id": "1014b61f-4c08-423c-a8e5-091a5cc67335",
+   "revision": 1,
+   "created_at": "2026-12-25T08:32:04.662Z"
+  },
+  {
+   "id": 2,
+   "session_id": "trial",
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "role": "assistant",
+   "content": "[EMO:tsundere] 朝からずいぶん暇な賭け事を思いついたわね。……まあ受けて立つわよ、もう私の予想は伏せて机に出してあるから。あんたも先に数字を伏せなさい、それから中身を突き合わせましょ。",
+   "translation": "一大早就想出这么闲的赌局啊。……行啊，我接下了，我的预测已经先扣着写在桌上了。你也先把数字藏好，然后我们再对一下内容。",
+   "turn_id": "1014b61f-4c08-423c-a8e5-091a5cc67335",
+   "revision": 1,
+   "created_at": "2026-12-25T08:32:13.642Z"
+  },
+  {
+   "id": 3,
+   "session_id": "trial",
+   "conversation_id": "e2263ae0-e514-4da8-84fd-e9d798157752",
+   "role": "user",
+   "content": "我每天端着的这个马克杯，从买来到现在一共装过多少咖啡？来，各押一个数",
+   "turn_id": "user-0699a09e-780a-49b0-b541-947f806a4c16",
+   "revision": 2,
+   "created_at": "2026-12-25T08:32:20.069Z"
+  },
+  {
+   "id": 4,
+   "session_id": "trial",
+   "conversation_id": "e2263ae0-e514-4da8-84fd-e9d798157752",
+   "role": "assistant",
+   "content": "[EMO:tsundere] 朝っぱらからずいぶん酔狂な賭け事ね。……まあいいわ、付き合ってあげる。先にそっちの数を伏せなさいよ、私の予想はもう机の上で伏せてあるんだから。",
+   "translation": "一大早就搞这么无聊的赌局啊。……算了，陪你赌一把。先把你的数字藏起来，我的预测已经扣在桌上了。",
+   "turn_id": "user-0699a09e-780a-49b0-b541-947f806a4c16",
+   "revision": 2,
+   "created_at": "2026-12-25T08:32:28.618Z"
+  },
+  {
+   "id": 7,
+   "session_id": "trial",
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "role": "user",
+   "content": "填好了。不过我住过的房子有一半没电梯，你是不是漏了点什么？",
+   "turn_id": "user-d37cc035-af9b-4a3c-89dc-beaa1f61e279",
+   "revision": 6,
+   "created_at": "2026-12-25T08:33:03.241Z"
+  },
+  {
+   "id": 8,
+   "session_id": "trial",
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "role": "assistant",
+   "content": "[EMO:disappointed] ……エレベーターのない家に住んでた分を引いたら、三百六時間が半分の百五十三時間になって、ますます私の予想から遠ざかったわ。完全に負けね、素直に認める。",
+   "translation": "……扣掉住过没电梯的房子那部分，三百六十小时就变成一半的一百五十三小时，离我的预想更远了。彻底输了，我干脆认了。",
+   "turn_id": "user-d37cc035-af9b-4a3c-89dc-beaa1f61e279",
+   "revision": 6,
+   "created_at": "2026-12-25T08:33:12.380Z"
+  },
+  {
+   "id": 13,
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "role": "user",
+   "content": "中午又是泡面。赌一个，我这辈子一共吃了多少碗泡面？",
+   "turn_id": "user-73b82894-d0cf-41b2-bc22-0a29d55ce8e2",
+   "revision": 12,
+   "created_at": "2026-12-25T12:28:38.851Z"
+  },
+  {
+   "id": 14,
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "role": "assistant",
+   "content": "[EMO:tsundere] 昼の泡面の延長で、人生の総数ときたの。随分と懐の深い賭けね。……まあいいわ、机に出しておいたから、あんたも先に自分の予想を伏せて書きなさい。",
+   "translation": "从中午的泡面直接延伸到人生总数了啊。这赌注可真够宽宏大量的。……算了，我已经放在桌上了，你也先把你的预测写下来吧。",
+   "turn_id": "user-73b82894-d0cf-41b2-bc22-0a29d55ce8e2",
+   "revision": 12,
+   "created_at": "2026-12-25T12:28:50.607Z"
+  },
+  {
+   "id": 15,
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "role": "user",
+   "content": "",
+   "turn_id": "user-705bbbd6-5493-44a0-9089-83ea573d2b2e",
+   "revision": 12,
+   "created_at": "2026-12-25T12:28:54.903Z"
+  },
+  {
+   "id": 16,
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "role": "assistant",
+   "content": "[EMO:tsundere] 大学数年で12杯って、いくら何でも少なすぎるでしょ。一人暮らしで年に50杯は普通よ、4年なら240杯は見ておくわ。",
+   "translation": "大学几年才喝了12杯，怎么说也太少了吧。一个人住的话一年50杯很正常，四年就该按240杯来算。",
+   "turn_id": "user-705bbbd6-5493-44a0-9089-83ea573d2b2e",
+   "revision": 12,
+   "created_at": "2026-12-25T12:29:01.727Z"
+  },
+  {
+   "id": 17,
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "role": "user",
+   "content": "",
+   "turn_id": "user-0be06485-6fe2-4dfc-bfd4-1e6a97dbd7a8",
+   "revision": 12,
+   "created_at": "2026-12-25T12:29:05.586Z"
+  },
+  {
+   "id": 18,
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "role": "assistant",
+   "content": "[EMO:tsundere] 外で年に46杯なら、大学時代の12杯はますます釣り合わないでしょ。……外の年数分は、あんたの数の方が現実的ね。",
+   "translation": "在外面一年喝46杯的话，大学时代的12杯就更对不上了吧。……外面那些年的份，还是你的数字更现实。",
+   "turn_id": "user-0be06485-6fe2-4dfc-bfd4-1e6a97dbd7a8",
+   "revision": 12,
+   "created_at": "2026-12-25T12:29:09.474Z"
+  }
+ ],
+ "message_sheets": [
+  {
+   "id": "7858cce353b44c91adf9ae5f553f9c78",
+   "session_id": "trial",
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "message_id": 2,
+   "no": 1,
+   "kind": "estimate",
+   "payload": "{\"id\": \"7858cce353b44c91adf9ae5f553f9c78\", \"kind\": \"estimate\", \"no\": 1, \"title\": \"这辈子花在等电梯上的时间加起来大概是多少小时？\", \"estimate_id\": \"13676eed92734fc48dd32dc872d78427\", \"moves\": [{\"by\": \"her\", \"at\": 1798187531493, \"act\": \"open\", \"question\": \"这辈子花在等电梯上的时间加起来大概是多少小时？\"}, {\"by\": \"her\", \"at\": 1798187531494, \"act\": \"guess\", \"value\": 800.0}, {\"by\": \"her\", \"at\": 1798187531495, \"act\": \"frame\", \"unit\": \"小时\", \"answer\": \"每天等电梯次数 * 每次平均等待 * 一年里用电梯的天数 * 已经活过的年数\", \"lines\": [{\"name\": \"每天等电梯次数\", \"unit\": \"次/天\", \"value\": 6.0}, {\"name\": \"每次平均等待\", \"unit\": \"秒/次\", \"value\": 45.0}, {\"name\": \"一年里用电梯的天数\", \"unit\": \"天/年\", \"value\": 340.0}, {\"name\": \"已经活过的年数\", \"unit\": \"年\", \"value\": null}]}]}",
+   "created_at": "2026-12-25T08:32:13.642Z"
+  },
+  {
+   "id": "9c2500c59cfe42a8958c5972ae574858",
+   "session_id": "trial",
+   "conversation_id": "e2263ae0-e514-4da8-84fd-e9d798157752",
+   "message_id": 4,
+   "no": 1,
+   "kind": "estimate",
+   "payload": "{\"id\": \"9c2500c59cfe42a8958c5972ae574858\", \"kind\": \"estimate\", \"no\": 1, \"title\": \"这个马克杯从买来到现在一共装过多少咖啡？\", \"estimate_id\": \"4687460d82844b8ab34765107f32a747\", \"moves\": [{\"by\": \"her\", \"at\": 1798187546434, \"act\": \"open\", \"question\": \"这个马克杯从买来到现在一共装过多少咖啡？\"}, {\"by\": \"her\", \"at\": 1798187546435, \"act\": \"guess\", \"value\": 300.0}, {\"by\": \"her\", \"at\": 1798187546436, \"act\": \"frame\", \"unit\": \"升\", \"answer\": \"每天倒进的咖啡 * 用了多久 * 实际装到几分满\", \"lines\": [{\"name\": \"每天倒进的咖啡\", \"unit\": \"毫升/天\", \"value\": 350.0}, {\"name\": \"用了多久\", \"unit\": \"天\", \"value\": null}, {\"name\": \"实际装到几分满\", \"unit\": \"%\", \"value\": 85.0}]}]}",
+   "created_at": "2026-12-25T08:32:28.618Z"
+  },
+  {
+   "id": "dadca124571442f7b16e6359641795b2",
+   "session_id": "trial",
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "message_id": 8,
+   "no": 1,
+   "kind": "estimate",
+   "payload": "{\"id\": \"dadca124571442f7b16e6359641795b2\", \"kind\": \"estimate\", \"no\": 1, \"title\": \"这辈子花在等电梯上的时间加起来大概是多少小时？\", \"estimate_id\": \"13676eed92734fc48dd32dc872d78427\", \"moves\": [{\"by\": \"her\", \"at\": 1798187590019, \"act\": \"offer\", \"answer\": \"每天等电梯次数 * 每次平均等待 * 一年里用电梯的天数 * 已经活过的年数 * 有电梯的年数比例\", \"lines\": [{\"name\": \"有电梯的年数比例\", \"unit\": \"%\", \"value\": 50.0}]}]}",
+   "created_at": "2026-12-25T08:33:12.381Z"
+  },
+  {
+   "id": "27b201a9021d4f8eb07384a75dec45da",
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "message_id": 14,
+   "no": 1,
+   "kind": "estimate",
+   "payload": "{\"id\": \"27b201a9021d4f8eb07384a75dec45da\", \"kind\": \"estimate\", \"no\": 1, \"title\": \"你这辈子一共吃了多少碗泡面？\", \"estimate_id\": \"42eb10d2eb1e47daa56eee7915c334ba\", \"moves\": [{\"by\": \"her\", \"at\": 1798201728326, \"act\": \"open\", \"question\": \"你这辈子一共吃了多少碗泡面？\"}, {\"by\": \"her\", \"at\": 1798201728327, \"act\": \"guess\", \"value\": 805.0}, {\"by\": \"her\", \"at\": 1798201728328, \"act\": \"frame\", \"unit\": \"碗\", \"answer\": \"大学那几年碗数 + 大学之外每年碗数 * 大学之外年数\", \"lines\": [{\"name\": \"大学那几年碗数\", \"unit\": \"碗\", \"value\": null}, {\"name\": \"大学之外每年碗数\", \"unit\": \"碗/年\", \"value\": 22.0}, {\"name\": \"大学之外年数\", \"unit\": \"年\", \"value\": 31.0}]}]}",
+   "created_at": "2026-12-25T12:28:50.607Z"
+  },
+  {
+   "id": "64ac584c75344e8c8e222c5a5a656562",
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "message_id": 16,
+   "no": 1,
+   "kind": "estimate",
+   "payload": "{\"id\": \"64ac584c75344e8c8e222c5a5a656562\", \"kind\": \"estimate\", \"no\": 1, \"title\": \"你这辈子一共吃了多少碗泡面？\", \"estimate_id\": \"42eb10d2eb1e47daa56eee7915c334ba\", \"moves\": [{\"by\": \"her\", \"at\": 1798201739549, \"act\": \"set\", \"name\": \"大学那几年碗数\", \"value\": 240.0}]}",
+   "created_at": "2026-12-25T12:29:01.728Z"
+  }
+ ],
+ "estimate_moves": [
+  {
+   "id": 1,
+   "estimate_id": "13676eed92734fc48dd32dc872d78427",
+   "session_id": "trial",
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "no": 1,
+   "payload": "{\"by\": \"you\", \"act\": \"guess\", \"at\": 1798187581267, \"value\": 300.0}",
+   "held": 0,
+   "told_in": 7
+  },
+  {
+   "id": 2,
+   "estimate_id": "13676eed92734fc48dd32dc872d78427",
+   "session_id": "trial",
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "no": 1,
+   "payload": "{\"by\": \"you\", \"act\": \"set\", \"at\": 1798187582424, \"name\": \"已经活过的年数\", \"value\": 12.0}",
+   "held": 0,
+   "told_in": 7
+  },
+  {
+   "id": 5,
+   "estimate_id": "42eb10d2eb1e47daa56eee7915c334ba",
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "no": 1,
+   "payload": "{\"by\": \"you\", \"act\": \"guess\", \"at\": 1798201732382, \"value\": 1500.0}",
+   "held": 0,
+   "told_in": 15
+  },
+  {
+   "id": 6,
+   "estimate_id": "42eb10d2eb1e47daa56eee7915c334ba",
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "no": 1,
+   "payload": "{\"by\": \"you\", \"act\": \"set\", \"at\": 1798201733789, \"name\": \"大学那几年碗数\", \"value\": 12.0}",
+   "held": 0,
+   "told_in": 15
+  },
+  {
+   "id": 7,
+   "estimate_id": "42eb10d2eb1e47daa56eee7915c334ba",
+   "session_id": "trial",
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "no": 1,
+   "payload": "{\"by\": \"you\", \"act\": \"set\", \"at\": 1798201744638, \"name\": \"大学之外每年碗数\", \"value\": 46.0}",
+   "held": 0,
+   "told_in": 17
+  }
+ ],
+ "estimate_notes": [
+  {
+   "message_id": 7,
+   "conversation_id": "fd269164-c2c7-46ab-ac40-07025ec25c41",
+   "text": "図面1「这辈子花在等电梯上的时间加起来大概是多少小时？」\n相手がいま動かしたところ：予想を伏せて出した、「已经活过的年数」に 12年 と書いた\n・每天等电梯次数：6次/天（あなたの数）\n・每次平均等待：45秒/次（あなたの数）\n・一年里用电梯的天数：340天/年（あなたの数）\n・已经活过的年数：12年（相手の数）\n答え（小时）＝每天等电梯次数 * 每次平均等待 * 一年里用电梯的天数 * 已经活过的年数\n予想：相手 300、あなた 800（小时、もう変えられない）\nいまの答え：306小时。相手の予想が近い。",
+   "seen": "{\"13676eed92734fc48dd32dc872d78427\": 1798187582424}"
+  },
+  {
+   "message_id": 15,
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "text": "図面1「你这辈子一共吃了多少碗泡面？」\n相手がいま動かしたところ：予想を伏せて出した、「大学那几年碗数」に 12碗 と書いた\n・大学那几年碗数：12碗（相手の数）\n・大学之外每年碗数：22碗/年（あなたの数）\n・大学之外年数：31年（あなたの数）\n答え（碗）＝大学那几年碗数 + 大学之外每年碗数 * 大学之外年数\n予想：相手 1500、あなた 805（碗、もう変えられない）\nいまの答え：694碗。あなたの予想が近い。",
+   "seen": "{\"42eb10d2eb1e47daa56eee7915c334ba\": 1798201733789}"
+  },
+  {
+   "message_id": 17,
+   "conversation_id": "9370d3fe-4a7b-48a1-abca-9f9c176ff8fd",
+   "text": "図面1「你这辈子一共吃了多少碗泡面？」\n相手がいま動かしたところ：「大学之外每年碗数」に 46碗/年 と書いた\n・大学那几年碗数：相手 12碗／あなた 240碗（割れている）\n・大学之外每年碗数：あなた 22碗/年／相手 46碗/年（割れている）\n・大学之外年数：31年（あなたの数）\n答え（碗）＝大学那几年碗数 + 大学之外每年碗数 * 大学之外年数\n予想：相手 1500、あなた 805（碗、もう変えられない）\nいまの答え：相手の数なら 1438碗、あなたの数なら 922碗。相手の数なら相手の予想が近い、あなたの数ならあなたの予想が近い。",
+   "seen": "{\"42eb10d2eb1e47daa56eee7915c334ba\": 1798201744638}"
+  }
+ ]
+}
