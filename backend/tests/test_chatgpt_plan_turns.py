@@ -15,7 +15,7 @@ from app.security.sealed_file import RecordInMemory
 from app.services import chatgpt_plan
 from app.services.chatgpt_account import chatgpt_account
 from app.services.memory_v11 import jobs
-from tests.contract_validator import validate_ws_frame
+from tests.contract_validator import validate_http_response, validate_ws_frame
 
 MODEL = "gpt-6.2-sol"
 FACT = "用户最爱喝焙茶"
@@ -93,6 +93,46 @@ def test_she_talks_and_remembers_on_the_plan(her, openai):
     assert "ending" not in talk(her, "我最爱喝焙茶")
     until(lambda: asked(openai, "memory") == 1 and asked(openai, "subtitle") >= 1)
     assert not any(openai.refused)
+
+
+def test_what_went_out_is_counted_by_purpose_and_never_priced(her, openai):
+    talk(her, "我最爱喝焙茶")
+    until(lambda: asked(openai, "memory") == 1 and asked(openai, "subtitle") >= 1)
+
+    def counted():
+        response = her.client.get("/api/data/usage?range=all")
+        validate_http_response("GET", "/api/data/usage", response.status_code, response.json())
+        return response.json()
+
+    until(lambda: sum(row["calls"] for row in counted()["plan"]) == len(openai.requests))
+    report = counted()
+    calls = {row["purpose"]: row["calls"] for row in report["plan"]}
+    assert (calls["chat"], calls["memory"], calls["translation"]) == (1, 1, asked(openai, "subtitle"))
+    assert report["groups"] == [] and report["unpriced_models"] == [] and report["totals_by_currency"] == {}
+
+
+def test_what_waited_for_one_account_is_never_done_on_the_next_one(her, openai):
+    limit = (429, {"error": {"code": LIMIT, "message": "limit"}})
+    openai.refusal = lambda body: None if kind(body) == "her words" else limit
+    talk(her, "我最爱喝焙茶")
+    until(lambda: asked(openai, "memory") + asked(openai, "subtitle") + asked(openai, "json") >= 1)
+    account = "/api/providers/chatgpt/account"
+    her.client.delete(account)
+    openai.subject, openai.email, openai.refusal = "user-two", "two@example.invalid", lambda body: None
+    openai.requests.clear()
+    assert her.client.post("/api/providers/chatgpt/sign-in", json={"another": True}).status_code == 200
+    until(lambda: her.client.get(account).json()["email"] == "two@example.invalid")
+
+    scope = "session_id=plan-person&worldline=steins_gate&identity_mode=okabe"
+
+    def left_undone() -> list[dict]:
+        return her.client.get(f"/api/memory/status?{scope}").json()["failed_jobs"]
+
+    until(left_undone)
+    assert openai.requests == []
+    # It is not lost: the person may ask for it, and then it is the new account's work.
+    her.client.post(f"/api/memory/jobs/{left_undone()[0]['job_id']}/retry?{scope}")
+    until(lambda: asked(openai, "memory") == 1 and not left_undone())
 
 
 def test_a_refused_tool_is_told_and_she_never_answers_without_it(her, openai):

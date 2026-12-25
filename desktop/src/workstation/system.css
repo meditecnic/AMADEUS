@@ -697,6 +697,11 @@
 .ws2-usage-gaps { margin: 12px 0 0; padding: 0; list-style: none; }
 .ws2-usage-gaps li { position: relative; padding-left: 16px; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-3); }
 .ws2-usage-gaps li::before { content: ''; position: absolute; left: 2px; top: 11px; width: 7px; height: 1px; background: var(--ws-ink-3); }
+.ws2-usage-plan { margin: 28px 0 0; }
+.ws2-usage-plan .head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.ws2-usage-plan h3 { margin: 0; font-size: 12px; font-weight: 400; letter-spacing: .2em; color: var(--ws-ink-3); }
+.ws2-usage-plan tbody th { font-size: 13px; }
+.ws2-usage-plan .ws2-m-note { margin-top: 12px; }
 @container (max-width: 520px) {
   .ws2-usage-table :is(th, td):nth-child(5) { display: none; }
   .ws2-usage-table tbody th b { max-width: 120px; }
