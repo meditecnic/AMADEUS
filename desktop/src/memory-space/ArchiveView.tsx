@@ -884,6 +884,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                 <label className="sr-only" htmlFor="archive-editor-input">纠正后的文本</label>
                 <textarea
                   id="archive-editor-input"
+                  aria-describedby="archive-editor-note"
                   data-testid={editor.leaving ? undefined : 'archive-editor-input'}
                   value={editor.shown.draft}
                   disabled={editor.shown.status !== 'editing'}
@@ -896,6 +897,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                     }
                   }}
                 />
+                <p id="archive-editor-note" className="archive-editor-note">你改过的，她不会自己再改。</p>
                 {editor.shown.status === 'conflict' && editor.shown.conflict ? (
                   <div className="archive-conflict" role="alert" data-testid="archive-conflict">
                     <p>后端已有新版本（v{editor.shown.conflict.serverVersion}）：</p>
@@ -949,8 +951,8 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                     <p>范围：{deleteFlow.shown.scopeLabel}</p>
                     <p>
                       {deleteFlow.shown.kind === 'diary'
-                        ? '正文会永久删除，无法撤销；她从下一轮起不会再想起这件事，也不会为这段对话重新写一篇。'
-                        : '删除后无法撤销。'}
+                        ? '正文会永久删除，无法撤销，也不会为这段对话重新写一篇。原来的对话还在，她还翻得到。'
+                        : '删除后无法撤销。记下它的那句话，她也不会再看到；你在原对话里还看得到。'}
                     </p>
                     <p>{BACKUP_RESIDUE_NOTE}</p>
                     <button
@@ -995,7 +997,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
               待处理
               <span className="archive-pending-count" data-testid="archive-pending-count">（{pendingCount}）</span>
             </h3>
-            <span className="archive-pending-hint">确认后记入「认知」，忽略则不再保留</span>
+            <span className="archive-pending-hint">确认后记入「认知」，忘掉那段对话时也会保留；忽略则不再保留</span>
             <button
               type="button"
               className="archive-pending-toggle"
