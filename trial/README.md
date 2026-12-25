@@ -43,6 +43,13 @@ the limit for one run. A request that breaks off brings no bill and counts as th
 batch, or to interrupt her on purpose, name a generous `max_tokens`, 16000 say. Commit `ledger.json` after every batch: a new machine goes on counting from it. Spend on one
 machine at a time.
 
+`TRIAL_VIA=plan` sends the same talk to DeepSeek V4.1 Flash on a Command Code plan (key in `COMMANDCODE_API_KEY`). It
+takes from the plan's monthly allowance and not from the money: `ledger-plan.json` counts it in US dollars, at most $15,
+less with `TRIAL_PLAN_CAP`. At the limit requests are refused, never paid for at DeepSeek instead. Another model and
+DeepSeek's own search still go to DeepSeek. Every request asks for zero data retention, which the Fast
+variant does not offer. The first word takes about 2.4 s instead of 1.1 s (8 requests each, 2026-12-25). It is another route
+to the model: do not switch in the middle of a comparison, and write down which one a result came from.
+
 A branch that goes to `main` is made from `main`, not from here. To try it next to the real app, merge it and this
 branch into a third one that is only built, never merged.
 
