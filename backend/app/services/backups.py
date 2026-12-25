@@ -345,7 +345,7 @@ def create_backup(reason: str = "manual", *, salvage: bool = False, stop: thread
         except OSError:
             logging.getLogger(__name__).warning("Rotation postponed: a restore or upgrade journal could not be read")
         else:
-            _prune(reason, set(protected))
+            _prune(reason, set(protected) | {backup_id})
         _drop_unneeded_attachments()
         return manifest
 
@@ -729,15 +729,18 @@ def weekly_backup_if_due(stop: threading.Event | None = None) -> None:
     try:
         _check_stop(stop)
         base = _root() / "backups"
+        now = datetime.now(timezone.utc)
         dates = []
         for path in base.iterdir() if base.exists() else []:
             if ID_PATTERN.fullmatch(path.name) and not path.name.endswith("-manual"):
                 try:
                     manifest = load_manifest(path.name, verify=False)
-                    dates.append(datetime.fromisoformat(manifest["created_at"]))
+                    created_at = datetime.fromisoformat(manifest["created_at"])
+                    if created_at <= now:
+                        dates.append(created_at)
                 except (BackupError, ValueError, KeyError, TypeError):
                     continue
-        if not dates or (datetime.now(timezone.utc) - max(dates)).total_seconds() >= 7 * 86400:
+        if not dates or (now - max(dates)).total_seconds() >= 7 * 86400:
             create_backup("weekly", stop=stop)
     except BackupError as exc:
         if exc.code != "backup_stopped":
