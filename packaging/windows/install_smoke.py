@@ -752,6 +752,9 @@ def exercise(
     if real is not None:
         require(not any(real.iterdir()), "The trial copy wrote into the data directory of the real app")
         print("INSTALL_STEP the data directory of the real app was left alone", flush=True)
+        count = local_appdata / "amadeus-trial-openai-requests.json"
+        require(count.is_file() and json.loads(count.read_text(encoding="utf-8"))["sent"] == 0, "The installed trial copy does not count its requests")
+        print("INSTALL_STEP the installed copy counts requests on the ChatGPT plan: 0 so far", flush=True)
 
 
 def arguments(argv=None):

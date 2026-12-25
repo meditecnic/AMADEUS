@@ -9,6 +9,7 @@ installed **next to** the real app. This branch is the common start for such exp
 | `her.json`, `table.json`, `live.json`, `chatgpt.json` | Name and identifier of each copy |
 | `spend.py` | The limit on what an experiment may spend at DeepSeek. Every real request goes through it |
 | `world.py` | Makes a library that holds years of use, in seconds |
+| `plan.py` | Shows how many requests were made on the ChatGPT plan |
 | `talk.py` | Says something to her on any library without the app, with a played or the real model |
 
 ## What a trial copy cannot touch
@@ -39,6 +40,20 @@ machine at a time.
 
 A branch that goes to `main` is made from `main`, not from here. To try it next to the real app, merge it and this
 branch into a third one that is only built, never merged.
+
+## The ChatGPT plan
+
+This branch lets at most 200 requests go to the plan, all together (`backend/app/services/trial_requests.py`). Every POST
+to `api.openai.com` counts before it leaves: her words, subtitles, memory, titles, retries, and those that fail. At the
+limit the caller gets a 429 with the code `trial_request_limit`. Scripts and the installed copy share one count,
+`%LOCALAPPDATA%\amadeus-trial-openai-requests.json`; reinstalling or a fresh library does not reset it.
+
+- Send real requests only from a branch that contains this one, over HTTP, with the backend's `httpx`. Another client or a
+  WebSocket is not seen. After the first request, look whether the count moved.
+- `python trial/plan.py` prints the count by purpose. `AMADEUS_TRIAL_REQUESTS=15` lowers the
+  limit for one run.
+
+## Libraries
 
 The person in a trial copy is always `trial`, so a library made here opens in the installed copy when it is put into its `data` directory. In a browser, set
 `VITE_AMADEUS_SESSION_ID=trial` for the same.
