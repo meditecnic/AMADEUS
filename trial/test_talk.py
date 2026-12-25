@@ -105,3 +105,30 @@ asyncio.run(visit())
     spoken, rewrite = (json.dumps(r["messages"], ensure_ascii=False) for r in sent)
     for marker in ("試験中の手書きメモ", "【今、話すこと】"):
         assert marker in spoken and marker not in rewrite
+
+
+def test_an_empty_response_is_not_a_successful_pause(tmp_path):
+    script = """
+import asyncio, json, sys
+from pathlib import Path
+import httpx, talk
+
+def empty(request):
+    end = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
+    data = 'data: ' + json.dumps(end) + '\\n\\ndata: [DONE]\\n\\n'
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=data)
+
+async def visit():
+    talk.played = empty
+    talk.connect(False, voice="still")
+    state = await talk.open_library(Path(sys.argv[1]), new=True)
+    answer = await talk.say(state, "……")
+    print(json.dumps([answer["reply"], answer["error"]]))
+
+asyncio.run(visit())
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(tmp_path / "lib")], cwd=HERE,
+                            capture_output=True, check=True, text=True, encoding="utf-8", timeout=100)
+    reply, error = json.loads(result.stdout.splitlines()[-1])
+    assert not reply
+    assert error

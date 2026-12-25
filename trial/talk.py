@@ -8,7 +8,7 @@
     python trial/talk.py /tmp/year --new --real --script talk.json          line by line, each with its own page or none
 
 It runs the product's own turn: persona, memory, tools, storage. The library is written to; copy it to try a line twice.
-The key is read from DEEPSEEK_API_KEY. Import `open_library` and `say` to write an experiment; what was sent is in
+The key is read from COMMANDCODE_API_KEY for Flash on the plan, DEEPSEEK_API_KEY for direct requests. Import `open_library` and `say` to write an experiment; what was sent is in
 the answer under "sent", with the system text first. What she remembers of a talk is written by the running app's
 background jobs, not here: give it to `world.add` as notes.
 
@@ -185,8 +185,11 @@ async def say(state, text: str, page: str = "") -> dict:
     if spend.refused:
         raise spend.OverLimit(spend.refused[-1])
     last = state.history[-1]
-    return {"said": text, "page": page.strip(), "reply": last["content"] if last["role"] == "assistant" else "", "sent": list(SENT), "events": events,
-            "error": next((str(event) for event in events if event.get("type") == "error"), None)}
+    reply = (last.get("content") or "") if last["role"] == "assistant" else ""
+    error = next((str(event) for event in events if event.get("type") == "error"), None)
+    if not reply.strip() and not error:
+        error = next((str(event["ending"]) for event in events if event.get("ending")), "No spoken reply")
+    return {"said": text, "page": page.strip(), "reply": reply, "sent": list(SENT), "events": events, "error": error}
 
 
 async def lines(args):

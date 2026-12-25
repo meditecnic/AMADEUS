@@ -92,6 +92,8 @@ python trial/talk.py /tmp/visit --new --real --voice still --max-tokens 16000
 
 Start with a greeting of your own. If you want to talk, give her a chance to choose what interests her. If you want quiet, see whether she leaves it alone. When a thought catches your attention, follow it. Listen for how often you have to supply a reason for coming, find a new subject, or play along with an invented event.
 
+A missing spoken reply is logged as an error. A pause only counts when there is a reply.
+
 These experimental voices affect only the trial CLI. All three omit the clock and speaking examples as in `visit`. The additional wording applies to conversation only. Rewriting a draft in Japanese stays separate.
 
 - `company` replaces the passage about what happened between conversations and the timing advice in the self prompt.
