@@ -60,7 +60,7 @@ export function Ruler({ estimate, result, moving }: { estimate: Estimate; result
   // The two numbers keep clear of each other however short the stretch is.
   const squeeze = apart ? Math.max(0, (132 - (held(high_) - held(low_))) / 2) : 0;
   return (
-    <svg className={`ws2-ruler${moving ? ' is-moving' : ''}`} viewBox={`0 0 ${WIDTH} 168`} role="img" aria-label={[
+    <svg className={`ws2-ruler${moving ? ' is-moving' : ''}`} viewBox={`0 10 ${WIDTH} 154`} role="img" aria-label={[
       ...flags.map((who) => `${who === 'you' ? '你猜' : '她猜'} ${said(guess[who]!)}${unit}`),
       ...(answers.length ? [apart ? `听你的是 ${said(result.answer.you!)}，听她的是 ${said(result.answer.her!)}` : `算出来 ${said(low_)}${unit}`] : []),
     ].join('；')}>
@@ -71,7 +71,7 @@ export function Ruler({ estimate, result, moving }: { estimate: Estimate; result
           <rect x={at(low_)} width={at(high_) - at(low_)} y={AXIS - 5} height={10} />
           <path d={`M${at(low_)} ${AXIS - 9}v18M${at(high_)} ${AXIS - 9}v18`} />
           {[low_, high_].map((value, place_) => (
-            <text key={place_} x={held(value) + (place_ ? squeeze : -squeeze)} y={AXIS + 52} className="answer is-end">
+            <text key={place_} x={held(value) + (place_ ? squeeze : -squeeze)} y={AXIS + 50} className={`answer is-end is-${(place_ === 0) === yoursLow ? 'you' : 'her'}`}>
               {said(value)}<tspan className="whose" x={held(value) + (place_ ? squeeze : -squeeze)} dy={18}>{(place_ === 0) === yoursLow ? '听你的' : '听她的'}</tspan>
             </text>
           ))}

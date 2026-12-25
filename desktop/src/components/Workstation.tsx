@@ -917,7 +917,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const atTheTable: AtTheTable = {
     estimates: table.desk.estimates, pinnedId: desk.sheet?.id, canPin: desk.canPin, busy: table.busy, canShow: !submitBlocked,
     pin: (estimate, from) => { setAsking(false); desk.pin(pageOf(estimate), from); },
-    move: (id, move) => { void table.move(id, move); },
+    move: (id, move) => {
+      void table.move(id, move).then((moved) => {
+        // Both numbers are up: from here on the sheet is what you work at.
+        if (moved && move.act === 'guess' && desk.canPin && desk.sheet?.id !== id) desk.pin(pageOf(moved));
+      });
+    },
     show: showSheet,
   };
   const truncate = useMessageTruncate({

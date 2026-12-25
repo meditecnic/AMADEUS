@@ -32,7 +32,8 @@ export function WorkingSlip({ sheet }: { sheet: SheetEstimate }) {
 
 function LaidOut({ estimate, table }: { estimate: Estimate; table: AtTheTable }) {
   const headId = useId();
-  const [open, setOpen] = useState(false);
+  // Too narrow for a window: it is worked at here.
+  const [open, setOpen] = useState(!table.canPin);
   const no = pad2(estimate.no);
   const pinned = table.pinnedId === estimate.id;
   const whole = !pinned && (open || estimate.guess.you === null);

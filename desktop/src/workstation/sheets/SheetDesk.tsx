@@ -17,6 +17,9 @@ import { said, type Desk, type ShelfRow } from '../working/estimate';
  * number ringed in red pencil; β: dark metal in an amber double rule, scanned in.
  */
 
+/** You talk over a working sheet while it lies there: more of the conversation stays in sight under it. */
+const TALK_ROOM = 200;
+
 const EASE = 'cubic-bezier(.22, 1, .36, 1)';
 
 function reduced() {
@@ -61,7 +64,7 @@ export function SheetDesk({ sheet, sheets, working, closing = false, onSelect, o
   const headId = useId();
   const ref = useRef<HTMLElement>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
-  const win = useSheetWindow(ref);
+  const win = useSheetWindow(ref, sheet.kind === 'estimate' ? TALK_ROOM : undefined);
   const [copied, setCopied] = useState(false);
   // Long lines read across by default, as code; wrapped on request, and the choice stays for the next sheet.
   const [wrap, setWrap] = useState(false);
@@ -71,7 +74,18 @@ export function SheetDesk({ sheet, sheets, working, closing = false, onSelect, o
 
   // A newly opened sheet takes the focus at its title, so it is read out by number and name (once the window is in its
   // place: until then it is hidden, and cannot take it).
-  useEffect(() => { if (placed) titleRef.current?.focus({ preventScroll: true }); }, [sheet.id, placed]);
+  // On a working sheet the next number wanted of you takes it, now and after each one you give, while you are at it.
+  const wanted = sheet.kind === 'estimate' && sheet.estimate
+    ? `${sheet.estimate.unit}${sheet.estimate.guess.you}${sheet.estimate.lines.filter((line) => line.value === null).length}` : '';
+  const came = useRef('');
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !placed) return;
+    const next = el.querySelector<HTMLElement>('[data-wanted] input');
+    if (came.current !== sheet.id) (next ?? titleRef.current)?.focus({ preventScroll: true });
+    else if (document.activeElement === document.body || el.contains(document.activeElement)) (next ?? (document.activeElement === document.body ? titleRef.current : null))?.focus({ preventScroll: true });
+    came.current = sheet.id;
+  }, [sheet.id, placed, wanted]);
   useEffect(() => { setCopied(false); }, [sheet.id]);
 
   // Out of its slip, once it has its place.
@@ -111,6 +125,27 @@ export function SheetDesk({ sheet, sheets, working, closing = false, onSelect, o
   }, [closing, sheet.id]);
 
   const rect = win.rect;
+  // While the window lies over the top of the conversation, the conversation goes on below it.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const root = el?.closest<HTMLElement>('.ws2');
+    const talk = root?.querySelector<HTMLElement>('.ws2-transcript');
+    if (!el || !root || !talk || !placed || closing || win.max) return undefined;
+    const make = () => {
+      const [desk, lines] = [{ left: el.offsetLeft, top: el.offsetTop, right: el.offsetLeft + el.offsetWidth, bottom: el.offsetTop + el.offsetHeight }, talk.getBoundingClientRect()];
+      const from = root.getBoundingClientRect();
+      const over = desk.left < lines.right - from.left - 80 && desk.right > lines.left - from.left + 80 && desk.top < lines.top - from.top + 80;
+      const room = desk.bottom - (lines.top - from.top) + 14;
+      if (over && room < lines.height - 60) root.style.setProperty('--ws-desk-room', `${Math.round(room)}px`);
+      else root.style.removeProperty('--ws-desk-room');
+    };
+    make();
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(make);
+    observer?.observe(el);
+    observer?.observe(talk);
+    return () => { observer?.disconnect(); root.style.removeProperty('--ws-desk-room'); };
+  }, [placed, closing, win.max, rect?.x, rect?.y]);
+
   return (
     <aside
       ref={ref}
@@ -157,7 +192,7 @@ export function SheetDesk({ sheet, sheets, working, closing = false, onSelect, o
           </Tip>
         </span>
       </header>
-      <div className="ws2-desk-body" data-desk-body="">
+      <div className={`ws2-desk-body${sheet.kind === 'estimate' ? ' is-working' : ''}`} data-desk-body="">
         {sheet.kind === 'text' ? <SheetBody sheet={sheet} wrap={wrap} /> : working}
       </div>
       {sheets.length > 1 && (

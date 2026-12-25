@@ -16,7 +16,7 @@ from typing import Any
 import uuid
 
 from app.db import get_db, normalize_worldline
-from app.domain.working import MAX_LINES, Stopped, nearer, unit, work_out
+from app.domain.working import MAX_LINES, Stopped, bare_number, hangs_on, nearer, unit, without_many, work_out
 
 
 KIND = "estimate"
@@ -73,6 +73,8 @@ class Sheet:
                 self.formula = self.offer["answer"]
                 for line in self.offer["lines"]:
                     self.lines.setdefault(line["name"], self._line(line))
+                used = hangs_on(self.formula, list(self.lines))
+                self.lines = {name: line for name, line in self.lines.items() if name in used}
             self.offer = None
         elif act == "void":
             self.void = True
@@ -392,22 +394,30 @@ def _her_lines(rows: Any, *, known: dict[str, Any] | None = None) -> list[dict[s
         if not isinstance(row, dict):
             raise MoveRefused("bad_line")
         name = _words(row.get("name"), _LONGEST_NAME, "bad_line")
-        value = row.get("value")
-        of = str(row.get("unit") or (known or {}).get(name, {}).get("unit") or "").strip()
+        there = (known or {}).get(name, {}).get("unit")
+        times, of = without_many(str(row.get("unit") or there or ""))
         if len(of) > _LONGEST_UNIT or any(name == line["name"] for line in lines):
             raise MoveRefused("bad_line")
-        unit(of)
-        lines.append({"name": name, "unit": of, "value": None if value is None else _number(value)})
+        if there is not None:
+            if unit(of).of != unit(there).of:
+                raise MoveRefused(f"other_unit: {name}")
+            times, of = times * unit(of).size / unit(there).size, there
+        value = row.get("value")
+        lines.append({"name": name, "unit": of, "value": None if value is None else _number(value) * times})
     return lines
 
 
-def _checked(answer: str, wanted: str, lines: dict[str, tuple[float | None, str]]) -> None:
+def _checked(answer: str, wanted: str, lines: dict[str, tuple[float | None, str]], new: set[str]) -> None:
     """Empty lines count as one here: a unit that does not cancel is found now, not when the person fills them in."""
     try:
         work_out(answer, {name: (1.0 if value is None else value, of) for name, (value, of) in lines.items()}, wanted)
     except Stopped as stopped:
         if str(stopped) != "算出来不是一个正数":
             raise MoveRefused(f"answer: {stopped}") from None
+    if (bare := bare_number(answer, list(lines))) is not None:
+        raise MoveRefused(f"bare_number: {bare}")
+    if idle := new - hangs_on(answer, list(lines)):
+        raise MoveRefused(f"unused: {idle.pop()}")
 
 
 def her_frame(asked: dict[str, Any], at: int, opened: Sheet | None = None) -> list[dict[str, Any]]:
@@ -420,9 +430,10 @@ def her_frame(asked: dict[str, Any], at: int, opened: Sheet | None = None) -> li
         raise MoveRefused("lines")
     if all(line["value"] is not None for line in lines):
         raise MoveRefused("no_empty_line")
-    wanted, answer = _words(asked.get("unit"), _LONGEST_UNIT, "unit"), str(asked.get("answer") or "").strip()
-    _checked(answer, wanted, {line["name"]: (line["value"], line["unit"]) for line in lines})
-    moves.append({"act": "guess", "value": _number(asked.get("my_guess"))})
+    times, wanted = without_many(_words(asked.get("unit"), _LONGEST_UNIT, "unit"))
+    answer = str(asked.get("answer") or "").strip()
+    _checked(answer, wanted, {line["name"]: (line["value"], line["unit"]) for line in lines}, {line["name"] for line in lines})
+    moves.append({"act": "guess", "value": _number(asked.get("my_guess")) * times})
     moves.append({"act": "frame", "unit": wanted, "answer": answer, "lines": lines})
     return [{"by": HERS, "at": at + place, **move} for place, move in enumerate(moves)]
 
@@ -456,7 +467,7 @@ def her_changes(sheet: Sheet, asked: dict[str, Any], at: int) -> list[dict[str, 
         if not answer:
             raise MoveRefused("answer_missing")
         figures = {name: (line["value"], line["unit"]) for name, line in sheet.lines.items()}
-        _checked(answer, sheet.unit, figures | {line["name"]: (line["value"], line["unit"]) for line in fresh})
+        _checked(answer, sheet.unit, figures | {line["name"]: (line["value"], line["unit"]) for line in fresh}, {line["name"] for line in fresh})
         moves.append({"act": "offer", "answer": answer, "lines": fresh})
     if not moves:
         raise MoveRefused("nothing_changed")
@@ -526,7 +537,7 @@ async def with_notes(history: list[dict[str, Any]], worldline: str, conversation
         await db.close()
     notes = {row["message_id"]: row["text"] for row in rows}
     return [
-        {**row, "content": f"{NOTE_HEADER}\n{notes[row['id']]}\n\n{str(row.get('content') or '') or _NOTHING_SAID}"}
+        {**row, "content": f"{NOTE_HEADER}\n{notes[row['id']]}\n{_BRIEFLY}\n\n{str(row.get('content') or '') or _NOTHING_SAID}"}
         if row.get("role") == "user" and row.get("id") in notes else row
         for row in history
     ]
@@ -620,6 +631,7 @@ LAID_HEADER = "【見積もりの図面：机に出した】"
 CHANGED_HEADER = "【見積もりの図面：書きこんだ】"
 REFUSED_HEADER = "【見積もりの図面：書けなかった】"
 NOTE_HEADER = "[桌上的图纸现在是这样，不是用户的话]"
+_BRIEFLY = "（図面の話は一〜二文、六十字くらいまで。どちらが近いかは上に書いてある通り。）"
 _NOTHING_SAID = "（何も言わずに図面を見せた）"
 _BEFORE_THEIRS = (
     "相手には問いだけが見えていて、あなたの予想は伏せてある。相手が予想を伏せるまで、あなたの予想の数も、"
@@ -627,13 +639,13 @@ _BEFORE_THEIRS = (
 )
 _AFTER = (
     "図面は相手の画面に見えているので読み上げない。どちらが近いかは図面が決めるので、上に書いてある通りに受け取る。"
-    "引っかかる行を一つだけ選んで、自然な日本語の話し言葉で一〜三文で話す。一文に数値を三つ以上並べない。"
+    "引っかかる行を一つだけ選んで、自然な日本語の話し言葉で話す。一〜二文、六十字くらいまで。数値は一文に一つか二つ。"
 )
 _REFUSALS = {
     "question": "question は六十字以内で書く。",
     "unit": "unit に答えの単位を書く。",
     "lines": "行は二つから九つまで。",
-    "no_empty_line": "相手にしか分からない行を少なくとも一つ、value なしで残す。",
+    "no_empty_line": "答えの式に使う行のうち、相手が一番よく知っているか、見て確かめられるものを一つ選んで、その value を外す。行は足さない。",
     "bad_line": "行の名前は十六字以内で重ならないように、単位は短く書く。",
     "not_a_number": "数は正の数で書く。",
     "answer_missing": "行を足す時は、それを使った answer も書く。",
@@ -649,10 +661,17 @@ def refused_text(code: str) -> str:
     kind, _, rest = code.partition(": ")
     if kind == "answer":
         why = f"答えの式が成り立たない：{rest}。行の単位（例：杯/天、克/杯）か式を直して、もう一度出す。換算（365、1000 など）は書かなくてよい。"
+    elif kind == "bare_number":
+        why = (f"式の中に {rest} を直接書かない。単位の換算（%、365、7、1000 など）はもう済んでいるので、二重にかかって答えが狂う。"
+               "消すか、本当に要る数なら単位のある行にする（例：一周工作 5 天/周）。")
     elif kind == "measured":
         why = f"「{rest}」は相手が実際に量った数なので、動かせない。"
     elif kind == "theirs_to_fill":
         why = f"「{rest}」は相手が書く空欄。先に書かない。"
+    elif kind == "unused":
+        why = f"「{rest}」が答えの式に入っていない。式に使うか、その行を消す。"
+    elif kind == "other_unit":
+        why = f"「{rest}」の単位が図面のものと違う。図面の単位で書く。"
     elif kind == "no_line":
         why = f"「{rest}」という行はない。"
     else:

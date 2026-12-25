@@ -159,6 +159,43 @@ def test_a_sheet_whose_units_do_not_come_out_is_never_laid(table, play):  # noqa
     assert table.sheet()["no"] == 1
 
 
+@pytest.mark.parametrize("line, answer", [
+    ({"name": "没倒掉的", "unit": "%", "value": 90}, "一天几杯 * 一杯多少豆 * 天数 * 没倒掉的 / 100"),
+    ({"name": "几年", "unit": "年", "value": 1}, "一天几杯 * 一杯多少豆 * 几年 * 365"),
+])
+def test_a_conversion_she_writes_into_the_formula_is_sent_back(table, play, line, answer):  # noqa: F811
+    """The units fit and the number looks right, a hundred times too small."""
+    twice = {**COFFEE, "lines": [*COFFEE["lines"], line], "answer": answer}
+    model = play(_calls("open_estimate", twice), _calls("open_estimate", COFFEE))
+    table.say("赌一把")
+
+    assert [row["content"].startswith("【見積もりの図面：書けなかった】") for row in model.asked[-1]["messages"] if row["role"] == "tool"] == [True, False]
+    assert table.sheet()["unit"] == "公斤"
+
+
+def test_a_number_is_whole_and_in_the_unit_that_stands_beside_it(table, play):  # noqa: F811
+    metro = {"question": "这条线一天拉多少人", "unit": "万人", "my_guess": 100, "answer": "列数 * 每列坐多少",
+             "lines": [{"name": "列数", "unit": "列"}, {"name": "每列坐多少", "unit": "千人/列", "value": 1.4}]}
+    play(_calls("open_estimate", metro), SPOKEN, _calls("change_estimate", {"sheet": 1, "lines": [{"name": "每列坐多少", "unit": "万人/列", "value": 0.1}]}))
+    table.say("赌一把")
+    sheet = table.move("guess", value=300000)
+    assert (sheet["unit"], sheet["guess"]["her"], sheet["lines"][1]["value"], sheet["lines"][1]["unit"]) == ("人", 1000000, 1400, "人/列")
+    table.move("set", "列数", 300)
+    table.say("有那么多吗")
+    assert table.sheet()["lines"][1]["value"] == 1000
+
+
+def test_every_line_bears_on_the_answer(table, play):  # noqa: F811
+    idle = {**COFFEE, "lines": [*COFFEE["lines"], {"name": "你猜几公斤", "unit": "公斤"}]}
+    by_weight = {"sheet": 1, "lines": [{"name": "一袋多重", "unit": "克/袋", "value": 250}, {"name": "一年几袋", "unit": "袋", "value": 20}], "answer": "一袋多重 * 一年几袋"}
+    model = play(_calls("open_estimate", idle), _calls("open_estimate", COFFEE), SPOKEN, _calls("change_estimate", by_weight))
+    table.say("赌一把")
+    assert "你猜几公斤" in next(row["content"] for row in model.asked[-1]["messages"] if row["role"] == "tool")
+    table.move("guess", value=9)
+    table.say("换个算法呢")
+    assert [line["name"] for line in table.move("accept")["lines"]] == ["一袋多重", "一年几袋"]
+
+
 def test_undo_takes_back_the_last_figure_but_never_a_guess(table, play):  # noqa: F811
     play(_calls("open_estimate", COFFEE))
     table.say("赌一把")

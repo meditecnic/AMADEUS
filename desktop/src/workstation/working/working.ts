@@ -25,7 +25,7 @@ const NAMES: Array<[string, number, Of]> = [
   ['元 块 块钱', 1, { 元: 1 }], ['% ％', 0.01, {}], ['倍 1', 1, {}],
 ];
 const UNITS = new Map<string, Amount>(NAMES.flatMap(([names, size, of]) => names.split(' ').map((name) => [name, { size, of }] as const)));
-const MANY: Record<string, number> = { 万: 1e4, 亿: 1e8 };
+const MANY: Record<string, number> = { 千: 1e3, 万: 1e4, 亿: 1e8 };
 const POWER: Record<string, number> = { '²': 2, '³': 3 };
 
 function times(a: Amount, b: Amount, sign = 1): Amount {

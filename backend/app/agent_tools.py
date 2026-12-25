@@ -123,7 +123,7 @@ _ESTIMATE_LINES = {
     "items": {
         "type": "object",
         "properties": {
-            "name": {"type": "string", "description": "What this figure is, in the user's language, 2 to 12 characters."},
+            "name": {"type": "string", "description": "What this figure is, 2 to 12 characters, in the language the user writes (中文 when they write Chinese), not the one you speak."},
             "value": {"type": "number", "description": "Your figure for it. Leave it out where only the user can know."},
             "unit": {
                 "type": "string",
@@ -146,21 +146,23 @@ OPEN_ESTIMATE_TOOL = {
             "together and see whose guess is nearer. For a question of how much, how many, how long or how far that nobody "
             "knows offhand and that a few figures would settle: when the user wants to bet, guess or estimate with you, "
             "when the two of you disagree about such an amount, or to lay out a sheet the user opened with only a "
-            "question on it. Not for a sum with all its figures given, a fact to look up, or small talk that only "
-            "mentions a number. Guess first and honestly, from the gut: my_guess is locked for good and need not match "
+            "question on it. Not when they ask you because they need the figure (how many boxes for a move, how much paint): "
+            "tell them. Nor for a sum with all its figures given, a fact to look up, or small talk that only mentions a number. "
+            "When they are bored and want something to do with you, name one such question out of their own day, and lay it "
+            "out once they take it up. Guess first and honestly, from the gut: my_guess is locked for good and need not match "
             "your lines. Leave at least one line that only the user can know without a value; they fill it in."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "sheet": {"type": "integer", "description": "The number of a sheet the user opened with only a question. Leave out for a new one."},
-                "question": {"type": "string", "description": "The question in the user's language, short and concrete."},
-                "unit": {"type": "string", "description": "The unit of the answer, one people can picture, such as 公斤, 小时, 万元, 个."},
+                "question": {"type": "string", "description": "The question, short and concrete, in the language the user writes, not the one you speak."},
+                "unit": {"type": "string", "description": "The unit of the answer, one people can picture, such as 公斤, 小时, 元, 个."},
                 "my_guess": {"type": "number", "description": "Your guess at the answer in that unit, before working anything out."},
                 "lines": {**_ESTIMATE_LINES, "description": "The two to six figures the answer hangs on."},
                 "answer": {
                     "type": "string",
-                    "description": "How the lines make the answer: line names exactly as written, + - * / and brackets, such as 一天几杯 * 一杯几克 * 天数.",
+                    "description": "How the lines make the answer: line names exactly as written, + - * / and brackets, such as 一天几杯 * 一杯几克 * 天数. No numbers in it (not 100 for a %, not 365).",
                 },
             },
             "required": ["question", "unit", "my_guess", "lines", "answer"],
@@ -183,7 +185,7 @@ CHANGE_ESTIMATE_TOOL = {
             "properties": {
                 "sheet": {"type": "integer", "description": "The number of the sheet."},
                 "lines": {**_ESTIMATE_LINES, "description": "Lines you see differently, with your value, or new ones that were forgotten."},
-                "answer": {"type": "string", "description": "The whole new formula, only when a line is added or it was put together wrongly."},
+                "answer": {"type": "string", "description": "The whole new formula, only when a line is added or it was put together wrongly. No numbers in it."},
                 "agree": {"type": "array", "items": {"type": "string"}, "description": "Disputed lines on which you give in to the user's figure."},
             },
             "required": ["sheet"],

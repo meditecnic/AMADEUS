@@ -36,7 +36,7 @@ function NumberField({ label, unit, initial = '', autoFocus = false, onDone, onC
     if (value === null) field.current?.focus(); else then(value);
   };
   return (
-    <form className="ws2-figure-form" onSubmit={(event: FormEvent) => { event.preventDefault(); submit(onDone); }}
+    <form className="ws2-figure-form" data-wanted={initial ? undefined : ''} onSubmit={(event: FormEvent) => { event.preventDefault(); submit(onDone); }}
       onKeyDown={(event: KeyboardEvent) => { if (event.key === 'Escape' && onCancel) { event.preventDefault(); event.stopPropagation(); onCancel(); } }}>
       <span className="field">
         <input ref={field} aria-label={label} aria-invalid={wrong || undefined} inputMode="decimal" autoComplete="off" autoFocus={autoFocus}
@@ -150,29 +150,23 @@ export function step({ by, act, name, from, to }: TrailStep): string {
   return who + DID[act];
 }
 
-/** Every version of the sheet, what it came to then, and up to where she has seen it. */
+/** Every version of the sheet, newest first: what it came to then, and up to where she has seen it. */
 function Trail({ estimate }: { estimate: Estimate }) {
-  const [open, setOpen] = useState(false);
   const unseen = new Set(estimate.untold);
   const lastSeen = [...estimate.trail].reverse().find((row) => !unseen.has(row.at))?.at;
   return (
-    <div className="ws2-trail">
-      <button type="button" aria-expanded={open} onClick={() => setOpen((on) => !on)}>改动 {estimate.trail.length}</button>
-      {open && (
-        <ol>
-          {estimate.trail.map((row) => {
-            const { you, her } = row.answer;
-            return (
-              <li key={row.at} className={`is-${row.by}`}>
-                <span>{step(row)}</span>
-                <span className="came-to">{you === undefined || her === undefined ? '' : you === her ? said(you) : `${said(you)} / ${said(her)}`}</span>
-                {unseen.size > 0 && row.at === lastSeen && <em>她看到这里</em>}
-              </li>
-            );
-          })}
-        </ol>
-      )}
-    </div>
+    <ol className="ws2-trail" aria-label="改动">
+      {[...estimate.trail].reverse().map((row) => {
+        const { you, her } = row.answer;
+        return (
+          <li key={row.at} className={`is-${row.by}`}>
+            {unseen.size > 0 && row.at === lastSeen && <em>她看到这里</em>}
+            <span>{step(row)}</span>
+            <span className="came-to">{you === undefined || her === undefined ? '' : you === her ? said(you) : `${said(you)} / ${said(her)}`}</span>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -186,7 +180,11 @@ export function WorkingSheet({ estimate, busy, canShow, onMove, onShow }: {
   onShow: () => void;
 }) {
   const [trying, setTrying] = useState<{ name: string; value: number } | null>(null);
+  const [looking, setLooking] = useState(false);
   const { guess, unit } = estimate;
+  const hers = estimate.trail.filter((row) => row.by === 'her').length;
+  // What she just did to the sheet is looked at on the sheet.
+  useEffect(() => { setLooking(false); }, [hers]);
 
   if (!unit) {
     return (
@@ -211,27 +209,33 @@ export function WorkingSheet({ estimate, busy, canShow, onMove, onShow }: {
     <div className={`ws2-working${estimate.void ? ' is-void' : ''}`}>
       <Ruler estimate={estimate} result={result} moving={trying !== null} />
       <p className="verdict" aria-live="polite">{estimate.void ? '这局不算' : said_ ?? (result.stopped ? result.stopped : '')}</p>
-      <ul className="lines" inert={estimate.void || undefined}>
-        {estimate.lines.map((line) => (
-          <Line key={line.name} line={line} busy={busy} trying={trying?.name === line.name ? trying.value : null}
-            onTry={(value) => setTrying(value === null ? null : { name: line.name, value })} play={onMove} />
-        ))}
-      </ul>
-      <p className="formula">{written(estimate.formula)}</p>
-      {estimate.offer && !estimate.void && (
-        <div className="offer">
-          <p>她想这样算：{written(estimate.offer.answer)}</p>
-          {estimate.offer.lines.map((line) => <p key={line.name} className="added">{line.name}　{line.value === null ? '' : said(line.value)} {line.unit}</p>)}
-          <button type="button" disabled={busy} onClick={() => onMove({ act: 'accept' })}>就这么算</button>
-          <button type="button" disabled={busy} onClick={() => onMove({ act: 'decline' })}>不用</button>
-        </div>
-      )}
+      <div className="scroll">
+        {looking ? <Trail estimate={estimate} /> : (
+          <>
+            {estimate.offer && !estimate.void && (
+              <div className="offer">
+                <p>她想这样算：{written(estimate.offer.answer)}</p>
+                {estimate.offer.lines.map((line) => <p key={line.name} className="added">{line.name}　{line.value === null ? '' : said(line.value)} {line.unit}</p>)}
+                <button type="button" disabled={busy} onClick={() => onMove({ act: 'accept' })}>就这么算</button>
+                <button type="button" disabled={busy} onClick={() => onMove({ act: 'decline' })}>不用</button>
+              </div>
+            )}
+            <ul className="lines" inert={estimate.void || undefined}>
+              {estimate.lines.map((line) => (
+                <Line key={line.name} line={line} busy={busy} trying={trying?.name === line.name ? trying.value : null}
+                  onTry={(value) => setTrying(value === null ? null : { name: line.name, value })} play={onMove} />
+              ))}
+            </ul>
+            <p className="formula">{written(estimate.formula)}</p>
+          </>
+        )}
+      </div>
       <footer className="keys">
         <button type="button" disabled={busy || estimate.undo === null} onClick={() => onMove({ act: 'undo' })}>撤销</button>
         {!estimate.void && guess.her !== null && <button type="button" disabled={busy} onClick={() => onMove({ act: 'void' })}>这局不算</button>}
+        <button type="button" aria-expanded={looking} onClick={() => setLooking((on) => !on)}>改动 {estimate.trail.length}</button>
         {estimate.untold.length > 0 && <button type="button" className="show" disabled={!canShow} onClick={onShow}>让她看</button>}
       </footer>
-      <Trail estimate={estimate} />
     </div>
   );
 }

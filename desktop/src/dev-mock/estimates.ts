@@ -56,6 +56,7 @@ function play(sheet: Lying, move: Played) {
     if (move.act === 'accept' && sheet.offer) {
       sheet.formula = sheet.offer.answer;
       for (const row of sheet.offer.lines) if (!sheet.lines.has(row.name)) sheet.lines.set(row.name, line(row));
+      for (const name of sheet.lines.keys()) if (!sheet.formula.includes(name)) sheet.lines.delete(name);
     }
     sheet.offer = null;
   } else if (move.act === 'void') sheet.void = true;

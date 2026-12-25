@@ -47,7 +47,7 @@ _NAMES = {
     "元 块 块钱": _amount(1, 元=1), "% ％": _amount(0.01), "倍 1": _amount(1),
 }
 UNITS = {name: amount for names, amount in _NAMES.items() for name in names.split()}
-_MANY = {"万": 1e4, "亿": 1e8}
+_MANY = {"千": 1e3, "万": 1e4, "亿": 1e8}
 _POWER = {"²": 2, "³": 3}
 MAX_LINES = 9
 
@@ -86,6 +86,14 @@ def _one(word: str) -> Amount:
     return Amount(1.0, ((word, 1),))
 
 
+def without_many(text: str) -> tuple[float, str]:
+    """`万人/年` is 10000 `人/年`: a number is written whole, for beside 万人 thirty thousand and thirty look alike."""
+    text, times = text.strip(), 1.0
+    while text and text[0] in _MANY and not any(text.startswith(name) for name in UNITS if len(name) > 1):
+        times, text = times * _MANY[text[0]], text[1:]
+    return times, text or "个"
+
+
 def spell(amount: Amount) -> str:
     """The units an amount is left with, for saying why it does not fit."""
     over = "·".join(name for name, power in amount.of for _ in range(max(0, power)))
@@ -95,6 +103,8 @@ def spell(amount: Amount) -> str:
 
 _TOKEN = re.compile(r"\s*(?:(\d+(?:\.\d+)?)|([-+*/()×÷（）π]))")
 _SAME = {"×": "*", "÷": "/", "（": "(", "）": ")"}
+
+_COUNTS = {str(count) for count in range(1, 7)}
 
 
 def _words(formula: str, names: list[str]) -> list[tuple[str, str]]:
@@ -113,6 +123,17 @@ def _words(formula: str, names: list[str]) -> list[tuple[str, str]]:
         found.append(("number", match[1]) if match[1] else ("sign", _SAME.get(match[2], match[2])))
         at = match.end()
     return found
+
+
+def hangs_on(formula: str, names: list[str]) -> set[str]:
+    """The lines the formula makes use of."""
+    return {word for kind, word in _words(formula, names) if kind == "name"}
+
+
+def bare_number(formula: str, names: list[str]) -> str | None:
+    """A number written into the formula that may stand for a unit (100, 365, 7): units are converted already, so it would
+    count twice and the answer still look right. Small counts, such as there and back, are what they say."""
+    return next((word for kind, word in _words(formula, names) if kind == "number" and word not in _COUNTS), None)
 
 
 def work_out(formula: str, lines: dict[str, tuple[float | None, str]], wanted: str) -> float:
