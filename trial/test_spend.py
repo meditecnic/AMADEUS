@@ -37,7 +37,7 @@ def line(tmp_path, monkeypatch):
 
     def answer(self, request):
         sent["calls"] += 1
-        sent["body"] = json.loads(request.content or b"null")
+        sent["body"], sent["url"], sent["headers"] = json.loads(request.content or b"null"), str(request.url), request.headers
         if sent.get("breaks"):
             raise sent["breaks"]
         return httpx.Response(sent.get("status", 200), stream=Parts(sent["parts"]))
@@ -159,7 +159,7 @@ def test_a_lookup_has_its_price_and_an_unknown_service_is_refused(line):
 
 def test_a_checkout_does_not_bring_back_an_older_count(tmp_path, monkeypatch):
     shared, committed = tmp_path / "shared.json", tmp_path / "ledger.json"
-    monkeypatch.setattr(spend, "ledgers", lambda: [shared, committed])
+    monkeypatch.setattr(spend, "ledgers", lambda plan=False: [shared, committed])
     with spend.account() as data:
         data["spent"] = 12.0
     committed.write_text(json.dumps({"spent": 3.0, "calls": 1, "estimated": 0, "held": {}}), encoding="utf-8")
@@ -192,8 +192,63 @@ def test_other_hosts_are_left_alone(line, monkeypatch):
     assert httpx.get("https://example.com/").status_code == 200
 
 
+@pytest.fixture
+def plan(line, tmp_path, monkeypatch):
+    """The same line with the plan switched on; `plan["plan"]()` is what was taken from the plan."""
+    monkeypatch.setenv("TRIAL_VIA", "plan")
+    monkeypatch.setenv("COMMANDCODE_API_KEY", "plan-key")
+    book = tmp_path / "ledger-plan.json"
+    line["plan"] = lambda: json.loads(book.read_text(encoding="utf-8")) if book.exists() else {"spent": 0, "calls": 0}
+    return line
+
+
+@pytest.mark.parametrize(("asked", "effort"), [
+    ({}, "high"), ({"reasoning_effort": "max"}, "max"), ({"thinking": {"type": "disabled"}}, "off"),
+    ({"thinking": {"type": "enabled"}, "reasoning_effort": "low"}, "low"),
+])
+def test_plain_talk_goes_to_the_plan_and_costs_no_money(plan, asked, effort):
+    plan["parts"] = words({"prompt_tokens": 9000, "completion_tokens": 200, "prompt_tokens_details": {"cached_tokens": 1000}})
+    tools = [{"type": "function", "function": {"name": "look", "parameters": {}}}]
+    httpx.post(URL, json={**BODY, "tools": tools, **asked}, headers={"Authorization": "Bearer deepseek-key"})
+    assert plan["url"] == "https://api.commandcode.ai/provider/v1/chat/completions"
+    assert plan["body"] == {**BODY, "model": "deepseek/deepseek-v4.1-flash", "tools": tools, "reasoning_effort": effort}
+    assert plan["headers"]["authorization"] == "Bearer plan-key" and "deepseek-key" not in str(plan["headers"].raw)
+    assert plan["headers"]["x-cmd-zdr"] == "1" and plan["headers"]["commandcode-session-id"]
+    assert plan["plan"]()["spent"] == pytest.approx((8000 * .15 + 1000 * .003 + 200 * .60) / 1e6, abs=1e-6)
+    with pytest.raises(FileNotFoundError):
+        plan["ledger"]()
+
+
+def test_a_client_that_streams_goes_to_the_plan_too(plan):
+    async def go():
+        async with httpx.AsyncClient() as client, client.stream("POST", URL, json={**BODY, "stream": True}) as response:
+            return [text async for text in response.aiter_lines()]
+
+    assert any("はい" in text or "\\u306f" in text for text in asyncio.run(go()))
+    assert plan["body"]["stream"] is True and plan["plan"]()["calls"] == 1
+
+
+def test_what_the_plan_cannot_do_still_goes_to_deepseek_and_into_its_account(plan, monkeypatch):
+    monkeypatch.setenv("TRIAL_CAP", "3")
+    httpx.post(URL, json={**BODY, "model": "deepseek-v4-pro"})
+    httpx.post("https://api.deepseek.com/v1/tools/search", json={"query": "x"})
+    assert plan["url"].startswith("https://api.deepseek.com/") and "x-cmd-zdr" not in plan["headers"]
+    assert plan["ledger"]()["calls"] == 2 and plan["plan"]()["calls"] == 0
+
+
+def test_when_the_plan_is_used_up_nothing_is_paid_for_instead(plan, monkeypatch):
+    monkeypatch.setenv("TRIAL_PLAN_CAP", "0.01")
+    with pytest.raises(spend.OverLimit, match="of the plan"):
+        httpx.post(URL, json=BODY)
+    monkeypatch.delenv("TRIAL_PLAN_CAP")
+    monkeypatch.setattr(spend, "which", lambda: "live")
+    with pytest.raises(spend.OverLimit):
+        httpx.post(URL, json=BODY)
+    assert plan["calls"] == 0
+
+
 def add(path):
-    spend.ledgers = lambda: [path]
+    spend.ledgers = lambda plan=False: [path]
     for _ in range(40):
         with spend.account() as data:
             data["calls"] += 1
