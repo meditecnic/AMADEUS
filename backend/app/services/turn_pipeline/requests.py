@@ -3,7 +3,7 @@ import time
 
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.models import user_message_times
-from app.services import attachments, sheets
+from app.services import attachments, old_chats, sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.prompt_compiler import drop_deleted_memories, recompile_without_tools
 from app.services.provider_adapters import ProviderRequestError
@@ -17,6 +17,8 @@ from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
 CLOSING_RETRIES = 2
+# One look back takes at most this part of what a request may hold.
+LOOK_BACK_SHARE = 12
 # Seconds between two looks at a sheet that is still being written.
 DRAWING_INTERVAL = 0.1
 # What endpoints answer when a model or its host does not take tools, and when a request is too long.
@@ -87,6 +89,8 @@ class TurnRequests:
             snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
             injected_fact_ids=self.turn.session.turn_injected_fact_ids,
             facts_complete=self.turn.compiled_prompt is not None and self.turn.compiled_prompt.resident_complete,
+            look_back_budget=min(
+                old_chats.RESULT_BUDGET, orchestrator.effective_request_budget(self.provider)[0] // LOOK_BACK_SHARE),
             in_view_from=min((row["id"] for row in self.turn.active_history if row.get("id")), default=None),
         )
         self.turn.session.turn_execution = self.turn_record
@@ -233,6 +237,8 @@ class TurnRequests:
                     self.turn_record, self.turn.session, self.provider, arguments,
                 )
                 self.turn_record.recalls.append(result)
+                if result.borrowed:
+                    self.turn.borrowed = True
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
@@ -291,8 +297,8 @@ class TurnRequests:
         }))
 
     def handed_over(self) -> list[dict]:
-        """What the reply leaves beside its words: the sheets she drew, then the sources she read."""
-        return [*self.turn.drawn, *self.turn.sources]
+        """What the reply leaves beside its words: the sheets she drew, then where the words may come from."""
+        return [*self.turn.drawn, *self.turn.origins()]
 
     async def recheck_memories(self, _attempt: int):
         """Send only memories that are still there; the reply credits the ones it was sent."""

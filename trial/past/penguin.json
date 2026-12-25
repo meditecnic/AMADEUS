@@ -1,0 +1,10 @@
+{
+ "about": "A bad joke, good for nothing, and the evening it came back.",
+ "talks": [
+  {"day": 3, "at": "21:00", "title": "冷笑话", "lines": [["给你讲个冷笑话。为什么企鹅只有肚子是白的？", "下から見た時に空に紛れるから。保護色よ。", "因为从下面看会融进天空里。是保护色。"], ["错。因为它手短，洗澡只洗得到肚子。", "……くだらない。減点。", "……无聊。扣分。"]]},
+  {"day": 24, "at": "21:00", "title": "洗澡", "lines": [["洗澡的时候够不着后背，忽然想起那只企鹅。", "じゃああんたの背中は黒いままね。", "那你后背还是黑的喽。"]]}
+ ],
+ "asks": [
+  {"words": ["冷笑话", "冗談"], "finds": {"the answer to the joke": "只洗得到肚子", "what she thought of it": "減点", "when it came up again": "黒いまま"}}
+ ]
+}

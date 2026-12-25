@@ -77,13 +77,14 @@ async def test_an_automatic_title_is_not_listed_once_a_file_came_up_later(monkey
     assert "租房的事" in prompt
 
 
-async def test_her_words_after_a_page_kept_inside_an_old_line_stay_closed(monkeypatch):
+async def test_her_words_after_a_page_kept_inside_an_old_line_are_marked(monkeypatch):
     owner = f"o-{uuid4()}"
     conversation, _ = await _talk(
         owner, ("最近想换电脑", "いいわね。", "不错。"),
         ("查查这个型号\n" + web_result_text("型号", "型号是 ZX-7741"), "ZX-7741ね、確認したわ。", "是ZX-7741。"))
     await _retitle(conversation, "ZX-7741电脑")
-    assert "ZX-7741" not in await _look(owner, "ZX-7741")
+    text = await _look(owner, "ZX-7741")
+    assert "you (borrowed): ZX-7741ね、確認したわ。" in text and "型号是 ZX-7741" not in text
     assert "いいわね。" in await _look(owner, "电脑")
     prompt, _ = await _first_request(owner, monkeypatch)
     assert "ZX-7741" not in prompt
