@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>三个小样</title>
+<style>
+:root{--ground:#15191b;--ink:#ecebe7;--soft:#a3a8aa;--faint:#6b7274;--hair:#2b3133;--her:#ee8a80;--serif:"Noto Serif SC","Noto Serif CJK SC","Source Han Serif SC",SimSun,serif;--sans:"Noto Sans SC","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--ground);color:var(--ink);font:15px/1.7 var(--sans)}
+main,nav{max-width:680px;margin:auto;padding:0 24px}nav{display:flex;gap:26px;padding-top:28px}
+button{font:inherit;color:inherit;background:none;border:0;padding:6px 0;cursor:pointer}button:focus-visible,input:focus-visible{outline:1.5px solid var(--ink);outline-offset:3px}
+nav button{color:var(--faint)}nav button[aria-pressed=true]{color:var(--ink);box-shadow:0 1px var(--ink)}
+h1{font:500 25px/1.5 var(--serif);margin:44px 0 4px}.say{min-height:3.4em;margin:22px 0;padding-left:14px;border-left:1.5px solid var(--her);color:var(--soft)}
+.row{display:flex;gap:14px;align-items:baseline;flex-wrap:wrap}.key{padding:6px 16px;box-shadow:inset 0 0 0 1px var(--faint)}.key:hover:enabled{box-shadow:inset 0 0 0 1px var(--ink)}button:disabled{opacity:.35;cursor:default}
+.dim{color:var(--faint);font-size:13px}.her{color:var(--her)}input{font:inherit;color:inherit;background:none;border:0;border-bottom:1px solid var(--faint);width:7em;padding:4px 0;font-variant-numeric:tabular-nums}
+/* cards */
+.opts{display:grid;gap:2px;margin-top:20px}.opts button{display:grid;grid-template-columns:1fr auto auto;gap:18px;text-align:left;padding:11px 2px;border-bottom:1px solid var(--hair)}.opts button:hover:enabled{border-color:var(--soft)}.opts .is-me{color:var(--ink)}.opts button:disabled{opacity:1}
+.past{margin-top:36px;border-top:1px solid var(--hair);padding-top:12px}.past button{display:block;color:var(--soft);padding:3px 0}
+/* ruler */
+svg{display:block;width:100%;overflow:visible}svg text{fill:currentColor;font:12px var(--sans)}
+.lines{margin-top:18px}.line{display:grid;grid-template-columns:1fr auto 7em 4em;gap:12px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--hair)}.line output,.line .v{font-variant-numeric:tabular-nums;text-align:right;cursor:ew-resize;touch-action:none;user-select:none}.line .v:hover{text-decoration:underline;text-underline-offset:5px}.line s{color:var(--faint)}
+</style></head><body>
+<nav id="tabs"><button data-k="card">扣着的牌</button><button data-k="rule">估一估</button><button data-k="street">没画完的街</button></nav><main id="m"></main>
+<script>
+const $=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e},m=document.getElementById('m');
+const btn=(x,f,c='key',off)=>{const b=$('button',c,x);b.onclick=f;b.disabled=!!off;return b};
+const S=(t,a,x)=>{const e=document.createElementNS('http://www.w3.org/2000/svg',t);for(const k in a)e.setAttribute(k,a[k]);if(x!=null)e.textContent=x;return e};
+const fmt=v=>v>=1e4?+(v/1e4).toPrecision(3)+' 万':v>=100?String(Math.round(v)):String(+v.toPrecision(3));
+
+/* 一 · 扣着的牌：各选一个，再猜对方选什么 */
+const Q=[['被关在电梯里两小时，只能带一样',['一本没看过的书','充满电的游戏机','能说话的人','一床毯子'],0,1,['毯子？你是打算直接睡过去？','……行吧，我本来以为你会选游戏机。']],
+['坏了的东西，你先',['拆开看','查说明书','拍两下','放着，等它自己好'],0,2,['先拆开看。这有什么好犹豫的。','等它自己好？那不叫办法。']],
+['只能留一种味道',['咸','辣','甜','酸'],2,0,['甜。……不许笑。','我可没猜错多少次，别得意。']]];
+const cards=Q.map(()=>({me:null,guess:null,open:false,old:null}));let ci=0;
+function card(){const q=Q[ci],s=cards[ci];m.replaceChildren($('h1','',q[0]));
+ m.append($('div','dim',s.open?'翻开了':s.me==null?'你选哪个':s.guess==null?'她会选哪个':'两张都扣好了'));
+ const o=$('div','opts');q[1].forEach((x,i)=>{const b=btn('',()=>{if(s.me==null)s.me=i;else if(s.guess==null)s.guess=i;card()},'',s.open||s.guess!=null);
+  b.append($('span','',x),$('span','dim',(s.me===i?'你':'')+(s.guess===i&&!s.open?' · 你猜她':'')),$('span','her',s.open&&q[2]===i?'她':''));o.append(b)});m.append(o);
+ const y=$('p','say',s.open?q[4][s.guess===q[2]?1:0]:'选好了。扣着呢，别想偷看。');m.append(y);
+ if(s.open)m.append($('p','dim',`你猜她：${s.guess===q[2]?'对':'没对'}　她猜你：${q[3]===s.me?'对':'没对，她以为是「'+q[1][q[3]]+'」'}${s.old!=null?'　上次你选的是「'+q[1][s.old]+'」':''}`));
+ const r=$('div','row');if(!s.open)r.append(btn('翻开',()=>{s.open=true;card()},'key',s.guess==null),btn('重选',()=>{s.me=s.guess=null;card()},'',s.me==null));
+ else r.append(btn('再选一次',()=>{s.old=s.me;s.me=s.guess=null;s.open=false;card()},''),btn('下一张',()=>{ci=(ci+1)%Q.length;card()}));m.append(r);}
+
+/* 二 · 估一估：各扣一个数，拆开算，哪行都能吵、能量 */
+const T=[{q:'你一年喝掉的咖啡，要用掉多少豆子',u:'公斤',her:4.2,lines:[['一天几杯',null,'杯'],['一杯用多少豆子',10,'克'],['一年里喝的天数',300,'天']],f:v=>v[0]*v[1]*v[2]/1000,say:['先扣住你的数，我的已经写好了。','一杯几克我写了 10，一天几杯只有你知道。','18 克？那是双份。你确定家里那把勺子有这么深？','有本事拿秤量一下。']},
+{q:'把你家的走廊铺满一元硬币要多少钱',u:'元',her:5200,lines:[['走廊多长',null,'米'],['走廊多宽',1.1,'米'],['一平方米放几枚',1850,'枚']],f:v=>v[0]*v[1]*v[2],say:['我赌你估少了。','长度你来，宽度我先按普通走廊写。','你动的这行我不服。','量过再说。']}];
+const est=T.map(()=>({g:null,open:false,mine:{},base:null,measured:{},log:[]}));let ti=0;
+function rule(){const t=T[ti],s=est[ti];s.base??=t.lines.map(l=>l[1]);m.replaceChildren($('h1','',t.q));
+ const her=s.base.map((v,i)=>v),me=her.map((v,i)=>s.mine[i]??v),full=her.every(v=>v!=null),a=full?t.f(her):null,b=full?t.f(me):null,box=$('div');m.append(box);
+ if(!s.open){const r=$('div','row'),i=$('input');i.inputMode='decimal';i.setAttribute('aria-label','你猜多少');i.value=s.g??'';r.append(i,$('span','',t.u),btn('扣住',()=>{const n=+i.value;if(n>0){s.g=n;s.open=true;rule()}}));r.style.margin='26px 0';box.append(r,$('p','say',t.say[0]));return}
+ const all=[s.g,t.her,a,b].filter(Boolean),lo=Math.floor(Math.log10(Math.min(...all))-.15),hi=Math.max(lo+1,Math.ceil(Math.log10(Math.max(...all))+.15)),X=v=>10+(Math.log10(v)-lo)/(hi-lo)*600;
+ const g=S('svg',{viewBox:'0 0 620 150',role:'img','aria-label':'尺子'});g.append(S('line',{x1:10,x2:610,y1:90,y2:90,stroke:'#6b7274'}));
+ for(let d=lo;d<=hi;d++)for(let k=1;k<10;k++){const v=k*10**d;if(v>10**hi*1.001)break;g.append(S('line',{x1:X(v),x2:X(v),y1:90,y2:k===1?100:95,stroke:'#6b7274'}));if(k===1)g.append(S('text',{x:X(v),y:116,'text-anchor':'middle',style:'fill:#6b7274'},fmt(v)))}
+ for(const [v,n,c,y] of [[s.g,'你','#ecebe7',40],[t.her,'她','#ee8a80',62]]){g.append(S('line',{x1:X(v),x2:X(v),y1:y,y2:90,stroke:c}),S('text',{x:X(v)+6,y:y+9,style:'fill:'+c},n+' '+fmt(v)))}
+ if(full){const l=Math.min(X(a),X(b)),w=Math.abs(X(a)-X(b));g.append(S('rect',{x:l-1.5,width:w+3,y:80,height:20,fill:'#ecebe7','fill-opacity':w>3?.35:1}));g.append(S('text',{x:l+w/2,y:142,'text-anchor':'middle',style:'font-size:17px'},w>3?`${fmt(Math.min(a,b))} – ${fmt(Math.max(a,b))} ${t.u}`:fmt(a)+' '+t.u))}
+ box.append(g);
+ const near=v=>Math.abs(Math.log(s.g/v))<Math.abs(Math.log(t.her/v))?'你':'她',fight=Object.keys(s.mine).map(i=>t.lines[i][0]);
+ box.append($('p','',!full?'还差你那一行':near(a)===near(b)?near(a)+'更近'+(fight.length?'，听谁的都一样':''):`听你的，${near(b)}更近；听她的，${near(a)}更近。`));
+ const ls=$('div','lines');t.lines.forEach((l,i)=>{const r=$('div','line'),v=$('span','v'),o=s.mine[i];r.append($('span','',l[0]));
+  const put=n=>{s.log.push(JSON.stringify([s.mine,s.base,s.measured]));if(s.base[i]==null||t.lines[i][1]==null)s.base[i]=n;else s.mine[i]=n;rule()};
+  if(s.base[i]==null){const inp=$('input');inp.setAttribute('aria-label',l[0]);inp.onchange=()=>+inp.value>0&&put(+inp.value);r.append($('span','dim','只有你知道'),inp)}
+  else{if(o!=null&&o!==s.base[i])v.append($('span','her',fmt(s.base[i])),' / ',fmt(o));else v.textContent=fmt(s.base[i]);
+   let x0;v.onpointerdown=e=>{x0=[e.clientX,o??s.base[i]];v.setPointerCapture(e.pointerId)};v.onpointerup=e=>{if(!x0)return;const n=x0[1]*Math.exp((e.clientX-x0[0])/120);x0=null;if(Math.abs(n/(o??s.base[i])-1)>.02)put(+n.toPrecision(2))};
+   r.append(btn(s.measured[i]?'量过':'量一下',()=>{const n=+prompt('量出来是多少（'+l[2]+'）');if(n>0){s.log.push(JSON.stringify([s.mine,s.base,s.measured]));s.base[i]=n;delete s.mine[i];s.measured[i]=1;rule()}},'dim',s.measured[i]),v)}
+  r.append($('span','dim',l[2]));ls.append(r)});box.append(ls);
+ box.append($('p','say',Object.keys(s.measured).length?'……行，量过的算数。':fight.length?t.say[2]:full?t.say[3]:t.say[1]));
+ const r=$('div','row');r.append(btn('撤销',()=>{[s.mine,s.base,s.measured]=JSON.parse(s.log.pop());rule()},'',!s.log.length),btn('换一题',()=>{ti=(ti+1)%T.length;rule()},''));box.append(r);}
+
+/* 三 · 没画完的街：轮流添一样，没有输赢 */
+const things=[{x:120,k:'house',n:'旧书店',by:0},{x:300,k:'lamp',n:'坏了一半的路灯',by:1}],answers=[['house','洗衣店','书店隔壁总得有点热气。'],['tree','柿子树','没人摘，所以一直在掉。'],['tower','水塔','从塔顶能看见书店的灯。'],['lamp','修好的路灯','那盏坏的我受不了了。']];let an=0,kind='house',word='',last='轮到你。';
+const draw=(t)=>{const g=S('g',{fill:'none',stroke:t.by?'#ee8a80':'#ecebe7','stroke-width':1.5}),x=t.x,p=d=>g.append(S('path',{d}));
+ if(t.k==='house')p(`M${x-28} 200v-44l28-22 28 22v44M${x-7} 200v-20h14v20`);if(t.k==='lamp')p(`M${x} 200v-78q0-10 14-10M${x+8} 112h12l4 9h-20z`);if(t.k==='tree')p(`M${x} 200v-36M${x} 164c-30 0-30-38-6-40 4-22 34-14 30 6 18 8 6 34-24 34`);if(t.k==='tower')p(`M${x-16} 200l6-70M${x+16} 200l-6-70M${x-14} 180h28M${x-22} 130h44v-32h-44zM${x-22} 98l22-14 22 14`);
+ g.append(S('text',{x,y:220,'text-anchor':'middle',stroke:'none',style:'font-size:11px;fill:'+(t.by?'#ee8a80':'#a3a8aa')},t.n));return g};
+function street(){m.replaceChildren($('h1','','没画完的街'));const g=S('svg',{viewBox:'0 0 632 240',role:'img','aria-label':'街'});g.append(S('line',{x1:0,x2:632,y1:200,y2:200,stroke:'#6b7274'}));things.forEach(t=>g.append(draw(t)));m.append(g);
+ g.style.cursor=word?'copy':'default';g.onclick=e=>{if(!word)return;const x=(e.clientX-g.getBoundingClientRect().left)/g.getBoundingClientRect().width*632;things.push({x,k:kind,n:word,by:0});word='';const a=answers[an++%answers.length];let hx=x+80;while(things.some(t=>Math.abs(t.x-hx)<62))hx=(hx+31)%600;things.push({x:hx,k:a[0],n:a[1],by:1});last=a[2];street()};
+ const r=$('div','row');[['house','房子'],['lamp','灯'],['tree','树'],['tower','塔']].forEach(([k,n])=>{const b=btn(n,()=>{kind=k;street()},'');if(k===kind)b.style.textDecoration='underline';r.append(b)});const i=$('input');i.placeholder='叫什么';i.setAttribute('aria-label','叫什么');i.value=word;i.oninput=()=>{word=i.value.trim();g.style.cursor=word?'copy':'default'};r.append(i,$('span','dim','点街上的空地'),btn('撤销',()=>{things.splice(-2);street()},'',things.length<3));m.append(r,$('p','say',last));}
+const go={card,rule,street};function tab(k){document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));go[k]()}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>tab(b.dataset.k));tab('card');
+</script></body></html>
