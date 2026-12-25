@@ -142,14 +142,13 @@ OPEN_ESTIMATE_TOOL = {
     "function": {
         "name": OPEN_ESTIMATE_TOOL_NAME,
         "description": (
-            "Lay out a sheet on which you and the user each guess a number face down, then take the question apart "
-            "together and see who is nearer: how much, how many, how long or how far, where nobody knows offhand and a few "
-            "figures would settle it. For when the user wants to bet, guess or estimate with you, when you disagree about "
-            "such an amount, or for a sheet they opened with only a question on it. If they are bored, name one such "
-            "question out of their day, and lay it out once they take it up. Not when they need the figure (boxes for a "
-            "move, paint for a wall): tell them. Nor for plain sums, facts, or talk that only mentions a number. my_guess "
-            "comes first, from the gut, and is locked. Leave at least one line that only the user can know without a "
-            "value, and stand behind at least one with a figure of your own."
+            "A game for two: lay out a sheet on which you and the user each guess a number face down, then take the question "
+            "apart together and see who is nearer. Only when the user bets or dares you, wants to guess with you, tells you of "
+            "a dispute over an amount, or opened a sheet with only a question on it. A user who asks you how much or how many "
+            "wants to be told, however rough the answer (boxes for a move, meat for twelve, power a computer uses): answer in "
+            "words and lay out nothing. If they are bored, name one question out of their day, and lay it out once they take "
+            "it up. my_guess comes first, from the gut, and is locked. Leave at least one line that only the user can know "
+            "without a value, and stand behind at least one with a figure of your own."
         ),
         "parameters": {
             "type": "object",
