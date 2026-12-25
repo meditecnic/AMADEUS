@@ -22,6 +22,7 @@ from app.services.memory_v11.contracts import (
     MAX_AUTO_RETRIES,
     MemoryJobErrorCode,
     PIPELINE_VERSION,
+    WAIT_SECONDS,
 )
 from app.services.memory_v11.deleted_sources import forgotten_lines
 from app.services.memory_v11.material import material_start, said_with_material
@@ -355,6 +356,12 @@ async def claim_memory_job(
         await db.close()
 
 
+def _of_an_earlier_account(provider_id: str, moment: str) -> bool:
+    from app.services.chatgpt_account import PROVIDER_ID, chatgpt_account
+
+    return provider_id == PROVIDER_ID and chatgpt_account.came_after(moment)
+
+
 async def _transition_owned(
     *,
     job_id: str,
@@ -366,7 +373,11 @@ async def _transition_owned(
     attempt_count: int = 0,
     expected_truncate: int | None = None,
 ) -> dict[str, Any]:
-    """Complete/fail/cancel only while this owner still holds an unexpired processing lease."""
+    """Complete/fail/cancel only while this owner still holds an unexpired processing lease.
+
+    `requeue` starts over now, `wait` a little later; neither counts as an attempt. Nothing starts over on a ChatGPT
+    account that was not the one signed in when the work was claimed.
+    """
     now = _utc_now()
     now_s = _iso(now)
     db = await get_db(worldline, "memory")
@@ -381,11 +392,19 @@ async def _transition_owned(
             )).fetchone()
             if scope is not None and await truncate_cursor(db, **scope) != expected_truncate:
                 state, error_code = "requeue", None
+        if state in {"requeue", "wait", "failed_or_retry"}:
+            claimed = await (await db.execute(
+                "SELECT provider_id,updated_at FROM memory_ingest_jobs WHERE job_id=?", (job_id,),
+            )).fetchone()
+            if claimed is not None and _of_an_earlier_account(claimed["provider_id"], claimed["updated_at"]):
+                state, error_code = "failed", MemoryJobErrorCode.PROVIDER_UNAVAILABLE.value
         err_hash = (
             hashlib.sha256(error_code.encode("utf-8")).hexdigest()[:16] if error_code else None
         )
         next_attempt = None
-        final_state = "pending" if state == "requeue" else state
+        final_state = "pending" if state in {"requeue", "wait"} else state
+        if state == "wait":
+            next_attempt = _iso(now + timedelta(seconds=WAIT_SECONDS))
         # S4-ARCHIVE Gate 2: stamp the persisted retry-eligibility authority at
         # the moment the failure lands. permanent → 0; transient (including
         # auto-retry exhaustion) → 1. Non-failed outcomes keep the neutral 1.
@@ -421,7 +440,7 @@ async def _transition_owned(
                AND lease_expires_at > ?""",
             (
                 final_state,
-                int(state == "requeue"),
+                int(state in {"requeue", "wait"}),
                 final_retryable,
                 error_code,
                 err_hash,
@@ -1178,9 +1197,15 @@ async def process_memory_job(
     if job["state"] in {"completed", "cancelled"}:
         return job
 
+    asked_at = job["updated_at"]  # of the talk, or of the person who wants a failed job tried again
     job, leased = await _acquire_job_lease(job, wl=wl, lease_owner=lease_owner)
     if not leased:
         return job
+    if _of_an_earlier_account(job["provider_id"], asked_at):
+        return await _transition_owned(
+            job_id=job_id, worldline=wl, lease_owner=lease_owner, state="failed",
+            error_code=MemoryJobErrorCode.PROVIDER_UNAVAILABLE.value,
+        )
 
     if job["pipeline_version"] == DIARY_PIPELINE_VERSION:
         from app.services.memory_v11.diary_generation import process_diary_job
@@ -1267,7 +1292,9 @@ async def process_memory_job(
                     for index, plan in enumerate(plans, 1)
                 ]} if plans else {}),
             )
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "waits", False):
+                return await transition("wait", expected_truncate=expected_truncate)
             return await fail_or_retry(MemoryJobErrorCode.PROVIDER_UNAVAILABLE.value)
         if not isinstance(completion_payload, Mapping):
             return await fail_or_retry(MemoryJobErrorCode.INVALID_JSON.value)
