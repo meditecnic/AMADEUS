@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 import pytest
 
+from app.db import get_db
 from app.services.memory_v11 import jobs
 from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
@@ -269,6 +270,41 @@ def test_recited_web_page_never_becomes_memory_or_diary(
     for marker in MATERIAL_MARKERS:
         assert marker not in remembered
         assert not any(marker in body for body in diaries)
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("asked", ["联网搜一下会员卡积分清零规则", f"联网搜一下会员卡积分清零规则，{STOP_MIDWAY}"],
+                         ids=["finished", "stopped"])
+def test_a_reply_whose_sources_cannot_be_stored_is_not_stored_without_them(
+    app_client, isolated_provider_credentials, fake_network, asked,
+):
+    """Kept alone it would pass for her own words, and looking back would hand out what the page said."""
+    session_id = f"material-669-unstored{'-stopped' * (STOP_MIDWAY in asked)}"
+    conv_id = _start(app_client, isolated_provider_credentials, session_id, search=True)
+
+    async def history(statement):
+        db = await get_db(WORLD, "history")
+        try:
+            await db.execute(statement)
+            await db.commit()
+        finally:
+            await db.close()
+
+    def replies():
+        rows = app_client.get(f"/api/conversations/{conv_id}/messages", params={"session_id": session_id}).json()
+        return [row for row in rows if row["role"] == "assistant" and row["content"]]
+
+    app_client.portal.call(history, """CREATE TRIGGER full_disk BEFORE INSERT ON message_sheets
+                                       WHEN NEW.kind='sources' BEGIN SELECT RAISE(ABORT, 'full'); END""")
+    with pytest.raises(AssertionError, match="turn_failed"):
+        _talk(app_client, session_id, conv_id, [(asked, None)])
+    assert replies() == []
+
+    app_client.portal.call(history, "DROP TRIGGER full_disk")
+    _talk(app_client, session_id, conv_id, [(asked, None)])
+    [reply] = replies()
+    assert MATERIAL_MARKERS[1] in reply["content"]
+    assert [sheet["kind"] for sheet in reply["sheets"]] == ["sources"]
 
 
 @pytest.mark.timeout(60)
