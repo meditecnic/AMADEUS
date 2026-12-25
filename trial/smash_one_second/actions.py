@@ -18,6 +18,7 @@ ALL_ACTIONS: tuple[str, ...] = (
     "switch_worldline",
     "switch_identity",
     "disconnect_reconnect",
+    "takeover_ws",
     "resend_same_send_id",
     "delete_speaking_turn",
     "attachments",
@@ -26,6 +27,7 @@ ALL_ACTIONS: tuple[str, ...] = (
 
 WORLDLINES: tuple[str, ...] = ("steins_gate", "beta")
 IDENTITIES: tuple[str, ...] = ("okabe", "self")
+MID_PHASES: tuple[str, ...] = ("model", "search", "translation", "tts")
 
 
 @dataclass(frozen=True)
@@ -69,11 +71,12 @@ class SequenceSpec:
         )
 
 
-def _pick_faults(rng: random.Random, *, allow_stall: bool = True) -> FaultProfile:
-    # Bias toward ok so normal paths and mixed faults both get deep coverage.
+def _pick_faults(rng: random.Random, *, allow_stall: bool = True, fault_rate: float = 0.45) -> FaultProfile:
+    ok_prob = max(0.05, min(0.95, 1.0 - fault_rate))
+
     def pick_one(can_stall: bool) -> str:
         roll = rng.random()
-        if roll < 0.55:
+        if roll < ok_prob:
             return "ok"
         choices = [m for m in FAULT_MODES if m != "ok" and (can_stall or m != "stall")]
         return rng.choice(choices)
@@ -84,12 +87,49 @@ def _pick_faults(rng: random.Random, *, allow_stall: bool = True) -> FaultProfil
         translation=pick_one(allow_stall),  # type: ignore[arg-type]
         tts=pick_one(allow_stall),  # type: ignore[arg-type]
         search=pick_one(allow_stall),  # type: ignore[arg-type]
-        use_search=rng.random() < 0.25,
-        error_mid_stream=(model == "error" and rng.random() < 0.5),
+        use_search=rng.random() < max(0.25, fault_rate * 0.55),
+        error_mid_stream=(model == "error" and rng.random() < 0.6),
     )
 
 
-def generate_sequence(seed: int, steps: int = 12) -> SequenceSpec:
+def _pick_mid_phase_faults(rng: random.Random, phase: str) -> FaultProfile:
+    """Build a FaultProfile that blocks specifically during `phase` with secondary faults."""
+    blocker = rng.choice(("slow", "stall"))
+    secondary = rng.choice(("ok", "error", "reorder"))
+    if phase == "search":
+        return FaultProfile(
+            model=rng.choice(("ok", "reorder")),  # type: ignore[arg-type]
+            translation=secondary,  # type: ignore[arg-type]
+            tts=rng.choice(("ok", "error", "reorder")),  # type: ignore[arg-type]
+            search=blocker,  # type: ignore[arg-type]
+            use_search=True,
+        )
+    if phase == "translation":
+        return FaultProfile(
+            model=rng.choice(("ok", "reorder")),  # type: ignore[arg-type]
+            translation=blocker,  # type: ignore[arg-type]
+            tts=secondary,  # type: ignore[arg-type]
+            search=rng.choice(("ok", "error", "reorder")),  # type: ignore[arg-type]
+            use_search=rng.random() < 0.45,
+        )
+    if phase == "tts":
+        return FaultProfile(
+            model=rng.choice(("ok", "reorder")),  # type: ignore[arg-type]
+            translation=secondary,  # type: ignore[arg-type]
+            tts=blocker,  # type: ignore[arg-type]
+            search=rng.choice(("ok", "error", "reorder")),  # type: ignore[arg-type]
+            use_search=rng.random() < 0.45,
+        )
+    return FaultProfile(
+        model=blocker,  # type: ignore[arg-type]
+        translation=secondary,  # type: ignore[arg-type]
+        tts=rng.choice(("ok", "error", "reorder")),  # type: ignore[arg-type]
+        search=rng.choice(("ok", "error", "reorder")),  # type: ignore[arg-type]
+        use_search=rng.random() < 0.35,
+    )
+
+
+def generate_sequence(seed: int, steps: int = 12, *, fault_rate: float = 0.45) -> SequenceSpec:
     """Deterministically generate a fuzzing sequence of `steps` actions from `seed`."""
     rng = random.Random(seed)
     actions: list[ActionSpec] = []
@@ -100,12 +140,12 @@ def generate_sequence(seed: int, steps: int = 12) -> SequenceSpec:
         else:
             op = rng.choice(ALL_ACTIONS)
 
-        faults = _pick_faults(rng)
+        faults = _pick_faults(rng, fault_rate=fault_rate)
         params: dict[str, Any] = {}
 
         if op == "send":
             params = {
-                "explicit_conv": rng.random() < 0.6,
+                "explicit_conv": rng.random() < 0.65,
                 "wait_settle": rng.random() < 0.5,
             }
         elif op == "rapid_send":
@@ -114,88 +154,123 @@ def generate_sequence(seed: int, steps: int = 12) -> SequenceSpec:
                 "explicit_conv": rng.random() < 0.7,
             }
             faults = FaultProfile(
-                model=rng.choice(("ok", "slow", "reorder")),
-                translation=rng.choice(("ok", "reorder", "error")),
-                tts=rng.choice(("ok", "reorder", "error")),
-                search="ok",
-                use_search=rng.random() < 0.2,
+                model=rng.choice(("ok", "slow", "reorder", "error")),  # type: ignore[arg-type]
+                translation=rng.choice(("ok", "reorder", "error", "slow")),  # type: ignore[arg-type]
+                tts=rng.choice(("ok", "reorder", "error", "slow")),  # type: ignore[arg-type]
+                search=rng.choice(("ok", "reorder", "error")),  # type: ignore[arg-type]
+                use_search=rng.random() < 0.35,
+                error_mid_stream=rng.random() < 0.5,
             )
         elif op == "stop":
+            mid_phase = rng.choice(MID_PHASES)
             params = {
                 "kind": rng.choice(("turn.cancel", "turn.cancel", "voice.stop")),
                 "start_if_idle": True,
+                "mid_phase": mid_phase,
             }
-            faults = FaultProfile(
-                model=rng.choice(("slow", "stall")),
-                translation=rng.choice(("ok", "slow")),
-                tts=rng.choice(("ok", "slow")),
-                search=rng.choice(("ok", "slow")),
-                use_search=rng.random() < 0.3,
-            )
+            faults = _pick_mid_phase_faults(rng, mid_phase)
         elif op == "send_while_speaking":
+            mid_phase = rng.choice(MID_PHASES)
             params = {
                 "wait_for": rng.choice(("turn.started", "segment.text")),
+                "mid_phase": mid_phase,
             }
-            faults = FaultProfile(
-                model="slow",
-                translation=rng.choice(("ok", "reorder")),
-                tts=rng.choice(("ok", "reorder")),
-                search="ok",
-                use_search=rng.random() < 0.2,
-            )
+            faults = _pick_mid_phase_faults(rng, mid_phase)
         elif op == "regenerate":
+            while_speaking = rng.random() < 0.45
             params = {
-                "interrupt_with": rng.choice(("none", "none", "stop", "switch_conversation")),
+                "while_speaking": while_speaking,
+                "interrupt_with": rng.choice(("none", "stop", "switch_conversation", "delete")),
             }
+            if while_speaking:
+                faults = _pick_mid_phase_faults(rng, rng.choice(MID_PHASES))
         elif op == "switch_conversation":
+            mid_stream = rng.random() < 0.65
+            mid_phase = rng.choice(MID_PHASES)
             params = {
                 "create_new": rng.random() < 0.45,
-                "mid_stream": rng.random() < 0.5,
+                "mid_stream": mid_stream,
+                "mid_phase": mid_phase,
             }
-            if params["mid_stream"]:
-                faults = FaultProfile(model="slow", translation="ok", tts="ok", search="ok")
+            if mid_stream:
+                faults = _pick_mid_phase_faults(rng, mid_phase)
         elif op == "switch_worldline":
+            mid_stream = rng.random() < 0.65
+            mid_phase = rng.choice(MID_PHASES)
             params = {
                 "target_worldline": rng.choice(WORLDLINES),
                 "mode": rng.choice(("history", "draft")),
-                "mid_stream": rng.random() < 0.5,
+                "mid_stream": mid_stream,
+                "mid_phase": mid_phase,
             }
-            if params["mid_stream"]:
-                faults = FaultProfile(model="slow", translation="ok", tts="ok", search="ok")
+            if mid_stream:
+                faults = _pick_mid_phase_faults(rng, mid_phase)
         elif op == "switch_identity":
+            mid_stream = rng.random() < 0.5
+            mid_phase = rng.choice(MID_PHASES)
             params = {
                 "target_identity": rng.choice(IDENTITIES),
                 "send_after": True,
+                "mid_stream": mid_stream,
+                "mid_phase": mid_phase,
             }
+            if mid_stream:
+                faults = _pick_mid_phase_faults(rng, mid_phase)
         elif op == "disconnect_reconnect":
+            mid_stream = rng.random() < 0.75
+            mid_phase = rng.choice(MID_PHASES)
             params = {
-                "mid_stream": rng.random() < 0.65,
+                "mid_stream": mid_stream,
+                "mid_phase": mid_phase,
                 "reauth_mode": rng.choice(("history", "draft")),
             }
-            if params["mid_stream"]:
-                faults = FaultProfile(model="slow", translation="ok", tts="ok", search="ok")
+            if mid_stream:
+                faults = _pick_mid_phase_faults(rng, mid_phase)
+        elif op == "takeover_ws":
+            mid_phase = rng.choice(MID_PHASES)
+            params = {
+                "mid_phase": mid_phase,
+                "send_after": rng.random() < 0.75,
+                "reauth_mode": rng.choice(("history", "draft")),
+            }
+            faults = _pick_mid_phase_faults(rng, mid_phase)
         elif op == "resend_same_send_id":
             params = {
                 "timing": rng.choice(("immediate", "mid_stream", "after_reconnect", "after_reopen")),
-                "explicit_conv": rng.random() < 0.65,
+                "explicit_conv": rng.random() < 0.7,
             }
             if params["timing"] in ("mid_stream", "after_reconnect"):
-                faults = FaultProfile(model="slow", translation="ok", tts="ok", search="ok")
+                faults = _pick_mid_phase_faults(rng, rng.choice(MID_PHASES))
         elif op == "delete_speaking_turn":
+            mid_phase = rng.choice(MID_PHASES)
             params = {
                 "erasure_op": rng.choice(("delete", "forget", "truncate")),
+                "with_attachment": rng.random() < 0.35,
+                "mid_phase": mid_phase,
             }
-            faults = FaultProfile(model="slow", translation="ok", tts="ok", search="ok")
+            faults = _pick_mid_phase_faults(rng, mid_phase)
         elif op == "attachments":
             params = {
                 "kind": rng.choice(("image", "text")),
+                "close_and_reopen_after": rng.choice(("none", "none", "before_send", "after_send")),
             }
         elif op == "close_and_reopen":
+            mid_stream = rng.random() < 0.5
+            with_search_faults = (not mid_stream) and (rng.random() < 0.5)
             params = {
-                "mid_stream": rng.random() < 0.4,
+                "mid_stream": mid_stream,
+                "with_search_faults": with_search_faults,
             }
-            if params["mid_stream"]:
-                faults = FaultProfile(model="slow", translation="ok", tts="ok", search="ok")
+            if mid_stream:
+                faults = _pick_mid_phase_faults(rng, rng.choice(MID_PHASES))
+            elif with_search_faults:
+                faults = FaultProfile(
+                    model=rng.choice(("ok", "reorder")),  # type: ignore[arg-type]
+                    translation=rng.choice(("error", "reorder", "ok")),  # type: ignore[arg-type]
+                    tts=rng.choice(("error", "reorder", "ok")),  # type: ignore[arg-type]
+                    search=rng.choice(("ok", "reorder")),  # type: ignore[arg-type]
+                    use_search=True,
+                )
 
         actions.append(ActionSpec(op=op, params=params, faults=faults))
 

@@ -262,7 +262,7 @@ class FakeProviderSuite:
                 gate = self.get_gate(tok) if tok in self._gates_by_token else self.new_gate()
                 await gate.wait_for_release()
             elif profile.tts == "stall":
-                gate = self.new_gate()
+                gate = self.get_gate(tok) if tok in self._gates_by_token else self.new_gate()
                 await gate.wait_for_release()
             elif profile.tts == "reorder":
                 await self._tts_reorder.yield_for_reorder(f"tts:{tok}", is_first=(idx == 0))
@@ -456,7 +456,7 @@ class FakeModelAdapter:
             gate = self.suite.get_gate(tok) if tok in self.suite._gates_by_token else self.suite.new_gate()
             await gate.wait_for_release()
         elif profile.translation == "stall":
-            gate = self.suite.new_gate()
+            gate = self.suite.get_gate(tok) if tok in self.suite._gates_by_token else self.suite.new_gate()
             await gate.wait_for_release()
         elif profile.translation == "reorder":
             await self.suite._translate_reorder.yield_for_reorder(f"tr:{tok}", is_first=(idx == 0))
@@ -472,7 +472,22 @@ class FakeModelAdapter:
         reasoning_effort: str | None = None,
         **kwargs: Any,
     ) -> dict[str, Any]:
-        return {"observations": [], "title": "测试会话"}
+        combined = " ".join(str(m.get("content") or "") for m in messages if isinstance(m, dict))
+        tok_match = _TOKEN_RE.search(combined)
+        observations: list[dict[str, Any]] = []
+        if tok_match:
+            tok = tok_match.group(0)
+            observations.append(
+                {
+                    "display_text": f"用户提到了 {tok}",
+                    "memory_class": "episodic",
+                    "evidence_kind": "direct_user",
+                    "confidence": 0.9,
+                    "topic_label_proposal": f"topic-{tok}",
+                    "semantic_json": {"token": tok},
+                }
+            )
+        return {"observations": observations, "operations": [], "title": "测试会话"}
 
     async def compress_history(self, history: list[dict[str, Any]], old_summary: str = "", **kwargs: Any) -> str:
         return "要約: 進行中の会話"
@@ -509,7 +524,7 @@ class FakeSearchService:
             gate = self.suite.get_gate(token)
             await gate.wait_for_release()
         elif profile.search == "stall":
-            gate = self.suite.new_gate()
+            gate = self.suite.get_gate(token) if token in self.suite._gates_by_token else self.suite.new_gate()
             await gate.wait_for_release()
         elif profile.search == "reorder":
             await self.suite._search_reorder.yield_for_reorder(f"search:{token}", is_first=(idx == 0))

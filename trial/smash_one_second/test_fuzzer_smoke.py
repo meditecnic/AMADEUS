@@ -5,7 +5,14 @@ from __future__ import annotations
 from pathlib import Path
 
 from trial.smash_one_second.actions import ALL_ACTIONS, ActionSpec, SequenceSpec, generate_sequence
-from trial.smash_one_second.harness import InvariantViolation, RunResult, run_sequence
+from trial.smash_one_second.fuzzer import _filter_result, main as fuzzer_main
+from trial.smash_one_second.harness import (
+    DEFAULT_KNOWN_DEFECTS,
+    InvariantViolation,
+    RunResult,
+    matches_known_defect,
+    run_sequence,
+)
 from trial.smash_one_second.providers import FAULT_MODES, FaultProfile
 from trial.smash_one_second.shrinker import load_repro, save_repro, shrink_sequence
 
@@ -16,10 +23,11 @@ def test_trial_which_stays_live():
 
 
 def test_seeded_generator_is_deterministic_and_covers_alphabet():
-    seq_a = generate_sequence(42, steps=40)
-    seq_b = generate_sequence(42, steps=40)
+    seq_a = generate_sequence(42, steps=40, fault_rate=0.7)
+    seq_b = generate_sequence(42, steps=40, fault_rate=0.7)
     assert seq_a == seq_b
-    seen_ops = {action.op for seed in range(1, 20) for action in generate_sequence(seed, steps=15).actions}
+    seen_ops = {action.op for seed in range(1, 25) for action in generate_sequence(seed, steps=16).actions}
+    assert "takeover_ws" in ALL_ACTIONS
     assert set(ALL_ACTIONS).issubset(seen_ops)
 
 
@@ -37,6 +45,69 @@ def test_harness_smoke_all_fault_modes_and_core_actions():
     result = run_sequence(SequenceSpec(seed=9001, actions=actions))
     assert result.passed, f"Unexpected violations: {result.violations}"
     assert result.frames_seen > 0
+
+
+def test_harness_smoke_round2_takeover_and_mid_phase_races():
+    actions = (
+        ActionSpec(
+            "takeover_ws",
+            {"mid_phase": "search", "send_after": True, "reauth_mode": "history"},
+            FaultProfile(model="ok", search="slow", use_search=True, translation="error", tts="error"),
+        ),
+        ActionSpec(
+            "stop",
+            {"kind": "turn.cancel", "mid_phase": "translation"},
+            FaultProfile(model="ok", translation="stall", tts="reorder", use_search=True),
+        ),
+        ActionSpec(
+            "regenerate",
+            {"while_speaking": True, "interrupt_with": "none"},
+            FaultProfile(model="ok", tts="slow"),
+        ),
+        ActionSpec(
+            "attachments",
+            {"kind": "text", "close_and_reopen_after": "after_send"},
+            FaultProfile(model="ok", translation="error", tts="error", use_search=True),
+        ),
+        ActionSpec(
+            "close_and_reopen",
+            {"mid_stream": False, "with_search_faults": True},
+            FaultProfile(model="ok", translation="error", tts="error", search="ok", use_search=True),
+        ),
+        ActionSpec(
+            "switch_identity",
+            {"target_identity": "self", "send_after": True, "mid_stream": True, "mid_phase": "tts"},
+            FaultProfile(model="ok", tts="slow"),
+        ),
+    )
+    result = run_sequence(SequenceSpec(seed=9002, actions=actions))
+    assert result.passed, f"Unexpected violations: {result.violations}"
+    assert result.frames_seen > 0
+
+
+def test_known_defect_filter_is_exact_and_replay_stays_failing():
+    known_v = InvariantViolation(
+        "INV1_DUPLICATE_USER_MESSAGE",
+        "User token TOK-S60-001 stored 2 times",
+        {"token": "TOK-S60-001", "explicit_conv": False, "send_id": "sid-60-001"},
+    )
+    novel_explicit_v = InvariantViolation(
+        "INV1_DUPLICATE_USER_MESSAGE",
+        "User token TOK-S99-001 stored 2 times",
+        {"token": "TOK-S99-001", "explicit_conv": True, "send_id": "sid-99-001"},
+    )
+    ignored = set(DEFAULT_KNOWN_DEFECTS)
+    assert matches_known_defect(known_v, ignored)
+    assert not matches_known_defect(novel_explicit_v, ignored)
+
+    mixed = RunResult(seed=99, passed=False, violations=[known_v, novel_explicit_v])
+    filtered, known_count = _filter_result(mixed, ignored)
+    assert known_count == 1
+    assert not filtered.passed
+    assert filtered.violations == [novel_explicit_v]
+
+    repro = Path(__file__).resolve().parent / "repros" / "inv1_duplicate_user_message_seed60.json"
+    assert fuzzer_main(["--replay", str(repro)]) == 1
 
 
 def test_shrinker_reduces_sequence_and_simplifies_faults(tmp_path: Path):

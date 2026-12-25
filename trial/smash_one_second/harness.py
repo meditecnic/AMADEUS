@@ -31,6 +31,22 @@ TINY_PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAD0lEQVR42mP4jwMwDC0JALoev0GJ6La7AAAAAElFTkSuQmCC"
 )
 TERMINAL_FRAME_TYPES = frozenset({"turn.completed", "turn.history_saved", "turn.cancelled"})
+DEFAULT_KNOWN_DEFECTS: tuple[str, ...] = ("inv1_implicit_conv_resend",)
+
+
+def matches_known_defect(violation: InvariantViolation, ignored: set[str]) -> bool:
+    if not ignored:
+        return False
+    if violation.invariant in ignored:
+        return True
+    if (
+        "inv1_implicit_conv_resend" in ignored
+        and violation.invariant == "INV1_DUPLICATE_USER_MESSAGE"
+        and violation.details.get("explicit_conv") is False
+        and bool(violation.details.get("send_id"))
+    ):
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -343,6 +359,7 @@ class FuzzSession:
                 "conversation_id": target_cid,
                 "faults": faults,
                 "send_id": send_id,
+                "explicit_conv": explicit_conv,
             },
         )
         frame: dict[str, Any] = {
@@ -465,8 +482,14 @@ class FuzzSession:
             if len(msgs) >= 2 and msgs[-1]["role"] == "assistant":
                 last_asst_id = int(msgs[-1]["id"])
                 last_user_tok = _TOKEN_RE.search(str(msgs[-2].get("content") or ""))
+                speaking_gate = None
+                if p.get("while_speaking"):
+                    _, speaking_gate = self._send_message(
+                        faults, explicit_conv=True, cid_override=cid, worldline_override=wl
+                    )
+                    speaking_gate.entered.wait(timeout=1.5)
                 regen_gate = None
-                if last_user_tok:
+                if last_user_tok and not p.get("while_speaking"):
                     regen_gate = self.suite.register_token(last_user_tok.group(0), faults)
                 resp = self._client.post(
                     f"/api/conversations/{cid}/regenerate",
@@ -483,8 +506,27 @@ class FuzzSession:
                     elif interrupt_with == "switch_conversation":
                         other = self._create_conversation(wl, ident)
                         self._switch_to_conv(other)
+                    elif interrupt_with == "delete":
+                        del_resp = self._client.delete(
+                            f"/api/conversations/{cid}",
+                            params={"session_id": self.owner, "worldline": wl, "forget_long_term": "true"},
+                        )
+                        if del_resp.status_code in (204, 409):
+                            self.erased_conversations.add(cid)
+                        fresh = self._ensure_conversation(wl, ident)
+                        self._switch_to_conv(fresh)
                     if regen_gate is not None:
                         regen_gate.release.set()
+                elif resp.status_code >= 500:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV5_REGENERATE_SERVER_ERROR",
+                            f"Regenerate returned HTTP {resp.status_code}: {resp.text[:200]}",
+                            {"conversation_id": cid, "status_code": resp.status_code},
+                        )
+                    )
+                if speaking_gate is not None:
+                    speaking_gate.release.set()
 
         elif op == "switch_conversation":
             wl, ident, cid = self._current_scope()
@@ -530,10 +572,19 @@ class FuzzSession:
         elif op == "switch_identity":
             target_ident = str(p.get("target_identity", "self"))
             wl, _, _ = self._current_scope()
+            mid_gate = None
+            if p.get("mid_stream"):
+                _, mid_gate = self._send_message(faults, explicit_conv=True)
+                mid_gate.entered.wait(timeout=1.5)
             target_cid = self._ensure_conversation(wl, target_ident)
             self._switch_to_conv(target_cid)
+            if mid_gate is not None:
+                mid_gate.release.set()
             if p.get("send_after", True):
-                _, gate = self._send_message(faults, explicit_conv=True, cid_override=target_cid, worldline_override=wl)
+                post_faults = FaultProfile() if p.get("mid_stream") else faults
+                _, gate = self._send_message(
+                    post_faults, explicit_conv=True, cid_override=target_cid, worldline_override=wl
+                )
                 gate.release.set()
 
         elif op == "disconnect_reconnect":
@@ -552,6 +603,86 @@ class FuzzSession:
                 conversation_id=target_cid if reauth_mode == "history" else None,
                 mode=reauth_mode,
             )
+
+        elif op == "takeover_ws":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            _, gate = self._send_message(faults, explicit_conv=True, cid_override=cid, worldline_override=wl)
+            gate.entered.wait(timeout=1.5)
+
+            old_ws = self.ws
+            old_ws_cm = self._ws_cm
+
+            new_ws_cm = self._client.websocket_connect(f"/ws/chat?session_id={self.owner}")
+            raw_ws2 = new_ws_cm.__enter__()
+            new_ws = WSClient(raw_ws2)
+            reauth_mode = str(p.get("reauth_mode", "history"))
+            auth_payload: dict[str, Any] = {
+                "type": "auth",
+                "client": "desktop",
+                "enable_tts": True,
+                "worldline": wl,
+                "conversation_mode": reauth_mode,
+            }
+            if reauth_mode == "history":
+                auth_payload["conversation_id"] = cid
+            new_ws.send(auth_payload)
+            ready = new_ws.wait_for(lambda f: f.get("type") in ("session.ready", "error"), timeout=WAIT_TIMEOUT)
+
+            self.ws = new_ws
+            self._ws_cm = new_ws_cm
+            gate.release.set()
+
+            closed_frame = old_ws.wait_for(lambda f: f.get("type") == "<closed>", timeout=WAIT_TIMEOUT)
+            if closed_frame is None:
+                self.violations.append(
+                    InvariantViolation(
+                        "INV2_DISPLACED_WS_NOT_CLOSED",
+                        "Displaced WebSocket did not close after second client lease takeover",
+                        {"conversation_id": cid, "new_ready": bool(ready and ready.get("type") == "session.ready")},
+                    )
+                )
+
+            post_tok: str | None = None
+            if p.get("send_after", True) and ready and ready.get("type") == "session.ready":
+                post_tok, post_gate = self._send_message(FaultProfile(), explicit_conv=True)
+                post_gate.release.set()
+                self.ws.wait_for(lambda f: f.get("type") in TERMINAL_FRAME_TYPES, timeout=WAIT_TIMEOUT)
+
+            old_ws.drain_nowait()
+            saw_closed = False
+            for frame in old_ws.frames:
+                ftype = frame.get("type")
+                if ftype == "<closed>":
+                    saw_closed = True
+                    continue
+                if saw_closed and ftype in ("segment.text", "segment.translation", "segment.audio"):
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV2_DISPLACED_WS_LEAK",
+                            f"Displaced WebSocket received {ftype} after close during lease takeover",
+                            {"frame_type": ftype, "turn_id": frame.get("turn_id")},
+                        )
+                    )
+                if post_tok and post_tok in str(frame.get("text") or ""):
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV2_DISPLACED_WS_LEAK",
+                            f"Displaced WebSocket received post-takeover token {post_tok}",
+                            {"frame_type": ftype, "token": post_tok},
+                        )
+                    )
+
+            self.all_ws_frames.extend(old_ws.frames)
+            old_ws.close()
+            if old_ws_cm is not None:
+                try:
+                    old_ws_cm.__exit__(None, None, None)
+                except Exception:
+                    pass
 
         elif op == "resend_same_send_id":
             wl, ident, cid = self._current_scope()
@@ -605,7 +736,19 @@ class FuzzSession:
             if cid is None or cid in self.erased_conversations:
                 cid = self._ensure_conversation(wl, ident)
                 self._switch_to_conv(cid)
-            _, gate = self._send_message(faults, explicit_conv=True, cid_override=cid, worldline_override=wl)
+            att_ids: list[str] | None = None
+            if p.get("with_attachment"):
+                att_resp = self._client.post(
+                    f"/api/conversations/{cid}/attachments",
+                    params={"session_id": self.owner, "worldline": wl, "name": "erase_me.txt"},
+                    content=b"attachment on speaking turn to be erased",
+                    headers={**self._headers, "content-type": "text/plain"},
+                )
+                if att_resp.status_code == 201:
+                    att_ids = [att_resp.json()["id"]]
+            _, gate = self._send_message(
+                faults, explicit_conv=True, attachment_ids=att_ids, cid_override=cid, worldline_override=wl
+            )
             gate.entered.wait(timeout=1.5)
             erasure_op = str(p.get("erasure_op", "delete"))
             if erasure_op == "delete":
@@ -666,8 +809,20 @@ class FuzzSession:
                     headers={**self._headers, "content-type": "text/plain"},
                 )
             att_ids = [resp.json()["id"]] if resp.status_code == 201 else []
-            _, gate = self._send_message(faults, explicit_conv=True, attachment_ids=att_ids, cid_override=cid, worldline_override=wl)
+            reopen_after = str(p.get("close_and_reopen_after", "none"))
+            if reopen_after == "before_send":
+                self._stop_server()
+                self._start_server()
+                self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
+            _, gate = self._send_message(
+                faults, explicit_conv=True, attachment_ids=att_ids, cid_override=cid, worldline_override=wl
+            )
             gate.release.set()
+            if reopen_after == "after_send":
+                self._wait_backend_idle()
+                self._stop_server()
+                self._start_server()
+                self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
 
         elif op == "close_and_reopen":
             wl, ident, cid = self._current_scope()
@@ -675,6 +830,11 @@ class FuzzSession:
             if p.get("mid_stream"):
                 _, gate = self._send_message(faults, explicit_conv=True)
                 gate.entered.wait(timeout=1.5)
+            elif p.get("with_search_faults"):
+                _, gate = self._send_message(faults, explicit_conv=True)
+                gate.release.set()
+                self._wait_backend_idle()
+                gate = None
             self._stop_server()
             if gate is not None:
                 gate.release.set()
@@ -694,6 +854,7 @@ class FuzzSession:
 
         self._check_inv2_silence_and_inv4_stream()
         self._check_inv1_inv3_inv4_storage(data_dir)
+        self._check_inv4_memory_isolation(data_dir)
         self._check_inv5_settle_and_integrity(data_dir)
 
     def _check_inv2_silence_and_inv4_stream(self) -> None:
@@ -809,11 +970,17 @@ class FuzzSession:
         # INV1: Every user message stored at most once and answered at most once
         for tok, rows in user_token_rows.items():
             if len(rows) > 1:
+                meta = self.sent_tokens.get(tok, {})
                 self.violations.append(
                     InvariantViolation(
                         "INV1_DUPLICATE_USER_MESSAGE",
                         f"User token {tok} stored {len(rows)} times",
-                        {"token": tok, "rows": [(r["worldline"], r["conversation_id"], r["id"]) for r in rows]},
+                        {
+                            "token": tok,
+                            "explicit_conv": meta.get("explicit_conv"),
+                            "send_id": meta.get("send_id"),
+                            "rows": [(r["worldline"], r["conversation_id"], r["id"]) for r in rows],
+                        },
                     )
                 )
 
@@ -930,6 +1097,99 @@ class FuzzSession:
                         {"turn_id": tid, "conversation_id": cid, "token": tok},
                     )
                 )
+
+    def _check_inv4_memory_isolation(self, data_dir: Path) -> None:
+        """Verify memory.sqlite3 and conversation tables do not leak tokens across identities or worldlines."""
+        _wl_dir = {"steins_gate": "sg", "beta": "beta"}
+        memory_text_tables = (
+            ("memory_observations", ("display_text", "semantic_json", "topic_label_proposal")),
+            ("stable_facts", ("canonical_text", "summary", "topic")),
+            ("experiences", ("summary", "title", "detail")),
+            ("memory_diaries", ("content", "title", "summary")),
+            ("episodic_memories", ("content", "summary")),
+            ("core_facts", ("content", "fact_key", "fact_value")),
+        )
+        for wl in WORLDLINES:
+            # Check conversations table in history.sqlite3 for scope leaks
+            hist_path = data_dir / "worldlines" / _wl_dir[wl] / "history.sqlite3"
+            if hist_path.exists():
+                hconn = sqlite3.connect(str(hist_path))
+                hconn.row_factory = sqlite3.Row
+                try:
+                    crows = hconn.execute("SELECT id, identity_mode FROM conversations").fetchall()
+                    for crow in crows:
+                        cid = str(crow["id"])
+                        expected_scope = self.conv_scope.get(cid)
+                        if expected_scope and expected_scope != (wl, str(crow["identity_mode"])):
+                            self.violations.append(
+                                InvariantViolation(
+                                    "INV4_CONVERSATION_SCOPE_LEAK",
+                                    f"Conversation {cid} expected in {expected_scope} but found in ({wl}, {crow['identity_mode']})",
+                                    {"conversation_id": cid, "expected": list(expected_scope), "actual": [wl, crow["identity_mode"]]},
+                                )
+                            )
+                finally:
+                    hconn.close()
+
+            mem_path = data_dir / "worldlines" / _wl_dir[wl] / "memory.sqlite3"
+            if not mem_path.exists():
+                continue
+            mconn = sqlite3.connect(str(mem_path))
+            mconn.row_factory = sqlite3.Row
+            try:
+                existing_tables = {
+                    str(r[0])
+                    for r in mconn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+                }
+                if "memory_ingest_jobs" in existing_tables:
+                    jrows = mconn.execute("SELECT conversation_id, identity_mode FROM memory_ingest_jobs").fetchall()
+                    for jrow in jrows:
+                        cid = str(jrow["conversation_id"])
+                        expected_scope = self.conv_scope.get(cid)
+                        if expected_scope and expected_scope != (wl, str(jrow["identity_mode"])):
+                            self.violations.append(
+                                InvariantViolation(
+                                    "INV4_MEMORY_JOB_ISOLATION",
+                                    f"memory_ingest_jobs for {cid} expected in {expected_scope} "
+                                    f"but found in ({wl}, {jrow['identity_mode']})",
+                                    {"conversation_id": cid, "expected": list(expected_scope), "actual": [wl, jrow["identity_mode"]]},
+                                )
+                            )
+
+                for table, candidate_cols in memory_text_tables:
+                    if table not in existing_tables:
+                        continue
+                    cols = {str(r[1]) for r in mconn.execute(f"PRAGMA table_info({table})").fetchall()}
+                    select_cols = [c for c in candidate_cols if c in cols]
+                    if not select_cols:
+                        continue
+                    has_ident = "identity_mode" in cols
+                    col_sql = ", ".join((["identity_mode"] if has_ident else []) + select_cols)
+                    for row in mconn.execute(f"SELECT {col_sql} FROM {table}").fetchall():
+                        row_ident = str(row["identity_mode"]) if has_ident else None
+                        blob = " ".join(str(row[c] or "") for c in select_cols)
+                        for tok in set(_TOKEN_RE.findall(blob)):
+                            expected = self.sent_tokens.get(tok)
+                            if not expected:
+                                continue
+                            wl_bad = wl != expected["worldline"]
+                            ident_bad = row_ident is not None and row_ident != expected["identity"]
+                            if wl_bad or ident_bad:
+                                self.violations.append(
+                                    InvariantViolation(
+                                        "INV4_MEMORY_ISOLATION",
+                                        f"Token {tok} expected in ({expected['worldline']}, {expected['identity']}) "
+                                        f"but found in {table} ({wl}, {row_ident})",
+                                        {
+                                            "table": table,
+                                            "token": tok,
+                                            "expected": [expected["worldline"], expected["identity"]],
+                                            "actual": [wl, row_ident],
+                                        },
+                                    )
+                                )
+            finally:
+                mconn.close()
 
     def _check_inv5_settle_and_integrity(self, data_dir: Path) -> None:
         from app.services.chat_sessions import sessions
