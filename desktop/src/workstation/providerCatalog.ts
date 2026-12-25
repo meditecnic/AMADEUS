@@ -115,7 +115,8 @@ export const CATALOG: CatalogEntry[] = [
 
   // global
   { id: 'openai', builtin: 'openai', name: 'OpenAI', blurb: 'GPT 系列。需要能访问海外网络。', group: 'global', popular: true,
-    keyUrl: 'https://platform.openai.com/api-keys', aliases: 'gpt chatgpt' },
+    keyUrl: 'https://platform.openai.com/api-keys', aliases: 'gpt chatgpt',
+    keeps: { note: '聊天内容默认在它那里至少保留 30 天，能在它的后台看到；除非你同意，不会拿去训练模型。', url: 'https://developers.openai.com/api/docs/guides/your-data' } },
   { id: 'gemini', builtin: 'gemini', name: 'Google Gemini', blurb: 'Google 的 Gemini 系列，AI Studio 可免费申请密钥。', group: 'global', popular: true,
     keyUrl: 'https://aistudio.google.com/apikey', aliases: 'google gemini' },
   { id: 'anthropic', name: 'Anthropic Claude', blurb: 'Claude 系列的官方接口。', group: 'global',
