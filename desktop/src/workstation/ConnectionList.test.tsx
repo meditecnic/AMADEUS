@@ -106,6 +106,17 @@ describe('ConnectionsPanel custom service onboarding', () => {
     });
   });
 
+  it('says before connecting what a service does with the talk, and leaves the choice to the person', () => {
+    render(<ConnectionsPanel {...makePanelProps()} />);
+    fireEvent.click(screen.getByRole('button', { name: /全部服务商/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '全部服务商' })).getByRole('button', { name: /^Command Code/ }));
+    const dialog = screen.getByRole('dialog', { name: '接入 Command Code' });
+    expect(within(dialog).getByText(/最多在它那里保留 30 天/)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '隐私政策 ↗' })).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText(/^API 密钥/), { target: { value: 'k' } });
+    expect(within(dialog).getByRole('button', { name: '下一步' })).toBeEnabled();
+  });
+
   it('uses the checked model when a built-in key cannot access the default', async () => {
     const onUse = vi.fn();
     const onCheck = vi.fn(async () => ({ status: 'ok' as const, at: 1 }));
