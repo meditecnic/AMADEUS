@@ -45,6 +45,7 @@ arrays replace the base; `login` and `shift` merge individual fields.
 | `ready-delay` | Open transport waits 2500ms before `session.ready`; input and empty-state copy reflect pending readiness |
 | `transport-close` | Ready after 400ms, then a real WS close (1012) after 3500ms; repeats after reconnect, independent of turn cancellation |
 | `drafting` | The composer (attachments, voice, thinking, model) and the drafting sheets. SG 「图纸样张」 and β 「β 图纸样张」 carry seeded sheets; three models that take different things |
+| `spoken-aloud` | Her voice as soft tones, each as long as its sentence would take to say, half a second behind the text (switch 语音 on in the settings) |
 
 In `drafting` her reply is picked from your line (`drafting.ts`): ask for code, a table, a formula or a flowchart, ask
 her to look something up, or attach a file, and a sheet comes with it; casual lines bring none. Attachments, models and
@@ -110,7 +111,7 @@ Direct REST/WS tooling can pass `?scenario=<name>` or these cookies.
   `turn.cancel`, history/worldline switches and socket close clear pending
   timers. Correlated request IDs and generation IDs are preserved. Heartbeat
   `ping` is accepted silently (matching `/ws/chat` in `contracts/protocol.v1.json`).
-  No audio frames are generated.
+  Audio frames come only in `spoken-aloud`, as tones made on the spot.
 - Memory marks: some turns also get `memory.referenced` (just before
   `turn.completed`) and `memory.recorded` (1.5 s after it), with ids from the
   `memory` chart of the turn's worldline plus one id the chart does not have

@@ -36,12 +36,15 @@ def _unsent_error(ending: ReplyEnding, exc: Exception | None) -> dict:
     return {"type": "error", "code": code, "recoverable": True, "message": message}
 
 
-async def _persist_unfinished(turn) -> bool:
+async def _persist_unfinished(turn, ending: ReplyEnding) -> bool:
     """Store what was said before the turn ended, or an empty reply, with the reason."""
     session, worldline, conversation_id = turn.session, turn.turn_worldline, turn.conversation_id
     if session.erasure_pending:
         return True
-    content, translation = turn.delivery.on_screen()
+    reply, cut = turn.reply_so_far(), turn.cut
+    if not reply.all_said(cut):
+        turn.delivery.ending = ending
+    content, translation = reply.words(cut)
     try:
         async with conversation_admission(worldline, session.session_id, conversation_id):
             if session.erasure_pending or await history_erasure_cursor(
@@ -56,9 +59,11 @@ async def _persist_unfinished(turn) -> bool:
                 session.session_id, "assistant", content, worldline=worldline,
                 turn_id=turn.turn_id, revision=turn.epoch, conversation_id=conversation_id,
                 translation=translation or None, ending=turn.delivery.ending,
-                delivered_image_ids=turn.offered_image_ids if content else (),
+                delivered_image_ids=turn.offered_image_ids if content else (), cut=reply.note(cut),
             )
             if message_id is not None:
+                turn.assistant_message_id = int(message_id)
+                turn.keep_reply(reply, cut)
                 # Words said after a lookup keep their sources, which is also what keeps them out of memory.
                 await sheets.store(worldline, session.session_id, conversation_id, int(message_id),
                                    [*turn.drawn, *(turn.sources if content else ())])
@@ -140,25 +145,25 @@ class TurnLifecycle:
     async def settle(self, ending: ReplyEnding, failure: Exception | None):
         """End a turn that has no whole reply: what was said is stored with the reason, and the client hears of it."""
         turn = self.turn
-        delivery = turn.delivery
         if turn.session.turn is not None and turn.session.turn.replacement:
             await self.settle_replacement(ending)
             return
         if turn.conversation_id is None or await self.stored_user_row() is None:
-            if ending.reason not in {"stopped", "interrupted"}:
+            if ending.reason not in {"stopped", "cut_in", "interrupted"}:
                 if turn.session.turn is not None:
                     turn.session.turn.reason = "failed"
                 await turn.send_queue.put((turn.epoch, _unsent_error(ending, failure)))
             return
         if turn.assistant_message_id is None:
-            if not delivery.all_on_screen:
-                delivery.ending = ending
             for delay in _SETTLE_RETRY_DELAYS:
                 await asyncio.sleep(delay)
-                if await _persist_unfinished(turn):
+                if await _persist_unfinished(turn, turn.cut.ending if turn.cut is not None else ending):
                     break
             else:
                 await turn.send_queue.put((turn.epoch, _REPLY_NOT_STORED))
+            if turn.cut is not None and turn.assistant_message_id is not None:
+                # The person's line was said all the same, so it is remembered like any other.
+                _schedule_background_task(turn.session, turn.enqueue_memory(turn.turn_identity_mode))
         await self.report_history_saved()
 
     async def settle_replacement(self, ending: ReplyEnding):
@@ -212,8 +217,7 @@ class TurnLifecycle:
                 self.processor_task.uncancel()
                 ending = ReplyEnding("timeout")
             else:
-                stopped = session.turn is not None and session.turn.stopped_by_user
-                ending = ReplyEnding("stopped" if stopped else "interrupted")
+                ending = turn.cut.ending if turn.cut is not None else ReplyEnding("interrupted")
             await self.settle_unless_done(ending)
             if delivery.segment_pipeline is not None:
                 await delivery.segment_pipeline.cancel(reason=None)

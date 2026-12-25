@@ -5,8 +5,10 @@ from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.models import user_message_times
 from app.services import attachments, sheets
 from app.services import turn_tool_orchestrator as orchestrator
+from app.services.conversation_slots import registry
 from app.services.prompt_compiler import drop_deleted_memories, recompile_without_tools
 from app.services.provider_adapters import ProviderRequestError
+from app.services.reply_cut import Started, with_cuts
 from app.services.reply_ending import ReplyEnding, ending_of
 from app.services.turn_pipeline.attachments_context import (
     VISION_DEGRADED_NOTICE,
@@ -55,18 +57,35 @@ class TurnRequests:
         self.outbound = TurnOutbound(execute_tool_call, person=[
             str(row.get("content") or "") for row in turn.active_history if row.get("role") == "user"
         ])
+        self.started: list[Started] = []
+        turn.started, turn.lookups = self.started, self.outbound.lookups
 
     async def send_status(self, **fields) -> None:
         await self.turn.send_queue.put((self.turn.epoch, {
             "type": "status", "dsk": "thinking", "state": "thinking", "tts": "idle", **fields,
         }))
 
+    def take_up_last_reply(self):
+        """The reply the person broke into. Its lookups go on in this turn, and so do their sources."""
+        slot = registry.get(
+            self.turn.turn_worldline, self.turn.session.session_id, self.turn.conversation_id,
+        )
+        reply = slot.last_reply if slot is not None else None
+        if reply is not None and reply.unused_lookups and any(
+            row.get("id") == reply.message_id for row in self.turn.active_history
+        ):
+            self.outbound.take_up(reply.lookups)
+            self.started.extend(reply.unused_lookups)
+            self.turn.sources = self.outbound.sources()
+        return reply
+
     async def prepare(self):
         message_id = self.turn.user_message_id
+        drawn = await sheets.with_drawn_sheets(
+            self.turn.active_history, self.turn.turn_worldline, self.turn.conversation_id,
+        )
         prepared_attachments = await build_attachment_history(
-            await sheets.with_drawn_sheets(
-                self.turn.active_history, self.turn.turn_worldline, self.turn.conversation_id,
-            ),
+            with_cuts(drawn, self.take_up_last_reply()),
             worldline=self.turn.turn_worldline,
             conversation_id=self.turn.conversation_id,
             provider_id=self.provider.provider_id,
@@ -227,26 +246,36 @@ class TurnRequests:
         arguments = orchestrator.call_arguments(call)
         if name == RECALL_MEMORY_TOOL_NAME:
             await self.send_status(**orchestrator.tool_status_payload(name))
+            # Only that she looked is remembered: what she found may be deleted before it is said again.
+            looking = Started("looking back at your old talks")
+            self.started.append(looking)
             # One at a time: each look counts towards the limit and skips what the ones before it showed.
             async with self.looking_back:
                 result = await orchestrator.execute_recall(
                     self.turn_record, self.turn.session, self.provider, arguments,
                 )
                 self.turn_record.recalls.append(result)
+                looking.result = ""
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
         if name not in WEB_TOOL_NAMES:
             return {"content": f"Error: Tool {name} not found."}
+        started = None
         try:
             if arguments is None:
                 raise LookupFailed("bad_arguments")
             target = self.outbound.reserve(name, arguments)
+            started = Started(f"looking up 「{target}」" if name == "web_search" else f"opening {target}")
+            self.started.append(started)
             await self.send_status(**orchestrator.tool_status_payload(name), query=target)
             found = await self.outbound.run(name, target)
             self.turn.sources = self.outbound.sources()
-            return {"content": orchestrator.web_result_text(target, found)}
+            started.result = orchestrator.web_result_text(target, found)
+            return {"content": started.result}
         except LookupFailed as exc:
+            if started is not None:
+                started.result = orchestrator.lookup_failed_text(exc.code)
             if exc.service:
                 await self.send_status(tool=name, reason=exc.hint or "lookup_failed")
             return {"content": orchestrator.lookup_failed_text(exc.code)}

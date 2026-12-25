@@ -117,6 +117,16 @@ class TurnOutbound:
         """The turn has to end: every further lookup is told the limit is reached."""
         self.started = MAX_LOOKUPS
 
+    def take_up(self, lookups: list[Lookup]) -> None:
+        """Lookups of the reply before this one that were made for words she did not get to say."""
+        for lookup in lookups:
+            self._keep(lookup)
+
+    def _keep(self, lookup: Lookup) -> None:
+        self.lookups.append(lookup)
+        if lookup.tool == "web_search" and lookup.response is not None:
+            self.results.extend(item["url"] for item in lookup.response.items)
+
     def reserve(self, name: str, arguments: dict[str, Any]) -> str:
         """The words or the address this lookup will send out; raises when nothing will go out."""
         target = self._target(name, arguments)
@@ -148,9 +158,7 @@ class TurnOutbound:
         except SearchEvidenceError as exc:
             raise LookupFailed(exc.reason, service=True, hint=exc.hint) from exc
         response = getattr(body, "response", None)
-        self.lookups.append(Lookup(name, target, response))
-        if name == "web_search" and response is not None:
-            self.results.extend(item["url"] for item in response.items)
+        self._keep(Lookup(name, target, response))
         return str(body)
 
     def sources(self) -> list[dict[str, Any]]:
