@@ -14,6 +14,8 @@ const TRAILING_OFF_MS = 600;
 const QUIET_MS = 600;
 /** How long a sentence waits for a voice that has nothing to play before it appears without it. */
 const VOICE_LATE_MS = 1200;
+/** A reply without a voice is on the screen by about then, however long it is. */
+const WHOLE_MS = 7000;
 const LOOK_AGAIN_MS = 120;
 
 const MARKS = /[\s、。，．！？!?…「」『』（）()―—]/g;
@@ -29,7 +31,7 @@ export function beat(before: string, next: string): number {
   return read + silenceBetween(before, next);
 }
 
-type Turn = { id: string; conversationId: string; shown: number; last: { ja: string; at: number }; voiceAt: number | null };
+type Turn = { id: string; conversationId: string; shown: number; last: { ja: string; at: number }; haste: number; voiceAt: number | null };
 export type Pace = ReturnType<typeof createPace>;
 
 const OPENERS = new Set(['turn.started', 'session.ready', 'conversation.switched', 'worldline.switched']);
@@ -38,10 +40,12 @@ const IN_LINE = new Set([
   'memory.referenced', 'memory.recorded',
 ]);
 
-export function createPace({ deliver, speaking, voiced, now = () => performance.now() }: {
+export function createPace({ deliver, speaking, busy = () => false, voiced, now = () => performance.now() }: {
   deliver: (frame: ChatServerMessage) => void;
   /** Something of this turn is being heard, or about to be. */
   speaking: (turnId: string) => boolean;
+  /** She is still saying something, of this turn or the one before. */
+  busy?: () => boolean;
   voiced: () => boolean;
   now?: () => number;
 }) {
@@ -57,12 +61,19 @@ export function createPace({ deliver, speaking, voiced, now = () => performance.
 
   /** How long the frame at the head still has to wait. */
   const wait = (frame: ChatServerMessage) => {
-    if (!turn?.shown) return 0;
+    // She does not begin the answer while she is still finishing what she was broken into.
+    if (!turn?.shown) return frame.type === 'segment.ready' && busy() ? LOOK_AGAIN_MS : 0;
     const since = now() - turn.last.at;
     if (frame.type !== 'segment.ready') return frame.type === 'turn.completed' ? QUIET_MS - since : 0;
-    const waiting = held.filter((item) => item.type === 'segment.ready').length;
-    // Nobody waits at reading speed for a long answer: the more there is, the closer it comes.
-    const due = beat(turn.last.ja, frame.ja) * Math.max(0.4, Math.min(1, 4 / waiting)) - since;
+    let ahead = 0;
+    let before = turn.last.ja;
+    for (const item of held) {
+      if (item.type !== 'segment.ready') continue;
+      ahead += beat(before, item.ja);
+      before = item.ja;
+    }
+    turn.haste = Math.min(turn.haste, WHOLE_MS / ahead);
+    const due = beat(turn.last.ja, frame.ja) * turn.haste - since;
     if (!voiced()) return document.hidden ? 0 : due;
     if (speaking(turn.id)) {
       turn.voiceAt = now();
@@ -106,7 +117,7 @@ export function createPace({ deliver, speaking, voiced, now = () => performance.
       if (OPENERS.has(frame.type)) {
         flush();
         if (frame.type === 'turn.started') {
-          turn = { id: frame.turn_id, conversationId: frame.conversation_id, shown: 0, last: { ja: '', at: 0 }, voiceAt: null };
+          turn = { id: frame.turn_id, conversationId: frame.conversation_id, shown: 0, last: { ja: '', at: 0 }, haste: 1, voiceAt: null };
         }
         deliver(frame);
         return;
@@ -125,7 +136,7 @@ export function createPace({ deliver, speaking, voiced, now = () => performance.
         return;
       }
       held.push(frame);
-      if (timer === undefined) run();
+      run();
     },
     /** She has begun to say this sentence, so it is time for it on the screen. */
     reached(turnId: string, segmentId: number) {

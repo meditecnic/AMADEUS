@@ -12,7 +12,7 @@ const SHORT = 'うん。';
 const LONG = '今日は朝からずっと実験の続きをしていて、気がついたら外が暗くなっていたの。';
 
 let seen: string[];
-let voice: { on: boolean; speaking: boolean };
+let voice: { on: boolean; speaking: boolean; busy?: boolean };
 let pace: ReturnType<typeof createPace>;
 
 beforeEach(() => {
@@ -22,6 +22,7 @@ beforeEach(() => {
   pace = createPace({
     deliver: (frame) => seen.push('ja' in frame ? frame.ja as string : frame.type),
     speaking: () => voice.speaking,
+    busy: () => Boolean(voice.busy),
     voiced: () => voice.on,
   });
 });
@@ -39,6 +40,16 @@ describe('how her sentences come', () => {
     expect(seen).toEqual(['turn.started', LONG]);
   });
 
+  it('begins only when she is through with what she was broken into', () => {
+    voice = { on: true, speaking: false, busy: true };
+    burst(LONG);
+    vi.advanceTimersByTime(1000);
+    expect(seen).toEqual(['turn.started']);
+    voice.busy = false;
+    vi.advanceTimersByTime(150);
+    expect(seen.at(-1)).toBe(LONG);
+  });
+
   it('leaves a long sentence longer to be read than a short one, and a trailing off longer still', () => {
     expect(beat(LONG, SHORT)).toBeGreaterThan(3 * beat(SHORT, LONG));
     expect(beat('そう……', SHORT)).toBeGreaterThan(beat('そう。', SHORT));
@@ -54,6 +65,12 @@ describe('how her sentences come', () => {
     vi.advanceTimersByTime(500);
     expect(seen.at(-1)).toBe(SHORT);
     vi.advanceTimersByTime(200);
+    expect(seen.at(-1)).toBe('turn.completed');
+  });
+
+  it('does not make anyone wait for a long answer', () => {
+    burst(...Array.from({ length: 60 }, () => LONG));
+    vi.advanceTimersByTime(9000);
     expect(seen.at(-1)).toBe('turn.completed');
   });
 

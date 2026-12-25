@@ -1420,6 +1420,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       const pace = paceRef.current = createPace({
         deliver: dispatch,
         speaking: (turnId) => Boolean(paramsRef.current.voiceOf?.(turnId)?.left),
+        busy: () => Boolean(paramsRef.current.voiceBusy?.()),
         voiced: () => paramsRef.current.enableTts && !voiceStoppedRef.current && !audioDegradedV2Ref.current?.notified,
       });
 

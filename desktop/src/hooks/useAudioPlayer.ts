@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { voiceLevel } from '../workstation/voiceEnvelope';
+import { fallsSilentAt } from './breath';
 
 const VOICE_VOLUME_STORAGE_KEY = 'amadeus_pc_voice_volume';
 
@@ -20,6 +21,8 @@ const readPersistedVoiceVolume = () => {
 type PlaybackCallbacks = { onEnded?: () => void; onSettled?: () => void; silence?: () => number };
 type DecodedSegment = PlaybackCallbacks & { buffer: AudioBuffer | null };
 
+const TRAIL_OFF_S = 0.25;
+
 export class AudioPlayerManager {
   public ctx: AudioContext | null = null;
   public analyser: AnalyserNode | null = null;
@@ -32,6 +35,9 @@ export class AudioPlayerManager {
   private encodedBacklog: Array<PlaybackCallbacks & { base64Data: string }> = [];
   private isPlaying = false;
   private holding = false;
+  private startedAt = 0;
+  /** Lets the segment being played trail off before its end. */
+  private trailing: GainNode | null = null;
   private onVolumeCallback: ((vol: number) => void) | null = null;
   private onPlayStateChange: ((isPlaying: boolean) => void) | null = null;
   private onDecodeError: ((err: any) => void) | null = null;
@@ -187,13 +193,38 @@ export class AudioPlayerManager {
     return this.currentSource !== null;
   }
 
-  /** The segment being played is played to its end, and nothing after it until `resume` or `dropRest`. */
+  /** The segment being played goes on to its next breath or trails off, unless its end is near, and nothing comes
+   *  after it until `resume` or `dropRest`. */
   holdAfterCurrent() {
     this.holding = true;
+    const buffer = this.currentSource?.buffer;
+    if (!this.ctx || !buffer?.numberOfChannels) return;
+    const played = this.ctx.currentTime - this.startedAt;
+    const silent = fallsSilentAt(buffer.getChannelData(0), buffer.sampleRate, played);
+    if (silent === null) return;
+    const end = this.startedAt + silent;
+    this.trailing = this.ctx.createGain();
+    this.trailing.connect(this.analyser!);
+    this.trailing.gain.setValueAtTime(1, Math.max(this.ctx.currentTime, end - TRAIL_OFF_S));
+    this.trailing.gain.linearRampToValueAtTime(0, end);
+    this.currentSource!.disconnect();
+    this.currentSource!.connect(this.trailing);
+    this.currentSource!.stop(end);
+  }
+
+  /** The segment being played will not be heard to its end. */
+  breaksOff(): boolean {
+    return this.trailing !== null;
   }
 
   resume() {
     this.holding = false;
+    if (this.trailing && this.ctx && this.currentSource?.buffer) {
+      this.trailing.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.trailing.gain.setValueAtTime(1, this.ctx.currentTime);
+      this.trailing = null;
+      this.currentSource.stop(this.startedAt + this.currentSource.buffer.duration + 1);
+    }
     this.flushDecodedQueue();
   }
 
@@ -235,10 +266,12 @@ export class AudioPlayerManager {
         };
         source.onended = () => {
           const ms = silence?.() ?? 0;
-          if (ms > 0) window.setTimeout(settle, ms);
+          if (ms > 0 && !this.trailing) window.setTimeout(settle, ms);
           else settle();
         };
         source.start(0);
+        this.startedAt = this.ctx.currentTime;
+        this.trailing = null;
       } catch (err) {
         if (source) {
           source.onended = null;

@@ -108,12 +108,12 @@ test.describe('chat', () => {
   test('slice: the thinking pause shows before a four-sentence reply', async ({ page, app }) => {
     await app.enter('slice');
     await app.send('继续');
-    const presence = page.getByRole('status').filter({ hasText: /^(思考中|聆听中)$/ });
-    await expect(presence).toHaveText('思考中');
+    const presence = page.getByRole('status').filter({ hasText: /^思考中$/ });
+    await expect(presence).toHaveCount(1);
     const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
     await expect(reply).toContainText('……空调又停了？');
     await expect(reply).toContainText('感冒了我也不会照顾你。');
-    await expect(presence).toHaveText('聆听中');
+    await expect(presence).toHaveCount(0);
   });
 
   test('empty: an empty library still sends from the draft and lists the new session', async ({ page, app }) => {
@@ -231,7 +231,7 @@ test.describe('chat', () => {
     await expect(page.getByRole('article').filter({ hasText: 'KURISU' })).toHaveCount(1);
   });
 
-  test('spoken-aloud: she ends the sentence she is saying, and the rest of it is never heard', async ({ page, app }) => {
+  test('spoken-aloud: broken into, she trails off before she answers, and the rest of it is never heard', async ({ page, app }) => {
     await page.addInitScript(() => {
       localStorage.setItem('amadeus_pc_enable_tts', 'true');
       // Every segment of her voice, by how long it is and when it was left off.
@@ -254,10 +254,13 @@ test.describe('chat', () => {
     await app.send('第一句');
     await until(1);
     await app.cutIn('第二句');
+    const cut = await page.evaluate(() => performance.now());
     await until(2);
     const [first, second] = await heard();
-    // Played to its end, and what follows it is the first sentence of the new reply, not the second of the old one.
-    expect(first.to! - first.from).toBeGreaterThan(first.seconds * 1000 - 150);
+    // Not on the instant, and not for long; what follows is the first sentence of the new reply, not the second of the old.
+    expect(first.to! - cut).toBeGreaterThan(200);
+    expect(first.to! - cut).toBeLessThan(1700);
+    expect(second.from).toBeGreaterThan(first.to! - 50);
     expect(second.seconds).toBeCloseTo(first.seconds, 1);
 
     // Esc is at once, also when only her voice is left.
