@@ -516,6 +516,7 @@ export function useConversationManager({
             ...(row.memory_failure ? { memoryFailure: row.memory_failure } : {}),
             ...(row.attachments?.length ? { attachments: row.attachments } : {}),
             ...(row.role === 'assistant' && row.sheets?.length ? { sheets: row.sheets } : {}),
+            ...(row.showed ? { showed: row.showed } : {}),
             ...(row.ending ? { ending: row.ending } : {}),
             streaming: false,
           };

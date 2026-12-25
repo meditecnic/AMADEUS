@@ -45,6 +45,7 @@ arrays replace the base; `login` and `shift` merge individual fields.
 | `ready-delay` | Open transport waits 2500ms before `session.ready`; input and empty-state copy reflect pending readiness |
 | `transport-close` | Ready after 400ms, then a real WS close (1012) after 3500ms; repeats after reconnect, independent of turn cancellation |
 | `drafting` | The composer (attachments, voice, thinking, model) and the drafting sheets. SG 「图纸样张」 and β 「β 图纸样张」 carry seeded sheets; three models that take different things |
+| `together` | Working sheets, starting blank. 「来估一估」 makes her lay one out; she stands by her figures, gives in when told 「你错了」, and proposes a formula at 「换个算法」 |
 
 In `drafting` her reply is picked from your line (`drafting.ts`): ask for code, a table, a formula or a flowchart, ask
 her to look something up, or attach a file, and a sheet comes with it; casual lines bring none. Attachments, models and

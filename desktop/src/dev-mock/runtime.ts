@@ -17,6 +17,7 @@ import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { brokenReplies, scenarios, selectScenario, type Scenario } from './scenarios';
 import { createDraftingStore, type Script } from './drafting';
+import { createEstimates } from './estimates';
 import type { ReplyEnding } from '../protocol.generated';
 import type { Sheet } from '../workstation/stage2/types';
 import { createVoiceInput, type VoiceInputOptions } from './voice';
@@ -34,6 +35,7 @@ type HistoryMessage = {
   attachments?: MockAttachment[];
   sheets?: Sheet[];
   ending?: ReplyEnding;
+  showed?: ReturnType<ReturnType<typeof createEstimates>['tell']>;
 };
 type Conversation = {
   id: string; title: string; title_source: string; is_default: boolean; is_pinned: boolean;
@@ -54,6 +56,8 @@ type MockTurn = {
   reported?: boolean;
   /** drafting: her reply, picked when the line arrived (drafting.ts). */
   script?: Script;
+  /** together: the line only shows her the sheets. */
+  shows?: boolean;
   /** When the sheets of the script are all drawn. */
   drawn?: boolean;
   /** Her reply as far as it is said. */
@@ -123,6 +127,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     attachments: Map<string, StoredMockAttachment[]>;
     nextMessageId: number;
     drafting: ReturnType<typeof createDraftingStore>;
+    estimates: ReturnType<typeof createEstimates>;
     voice: ReturnType<typeof createVoiceInput>;
   }>();
   const manifestFor = (current: { search: typeof searchSettings; voice: ReturnType<typeof createVoiceInput> }, providerId: string, modelId: string) => {
@@ -154,6 +159,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         attachments: new Map(),
         nextMessageId: 100,
         drafting: createDraftingStore(scenarios[name].drafting ? draftingSeed : {}),
+        estimates: createEstimates(),
         voice: createVoiceInput(Date.now, options.voice),
       };
       clients.set(key, current);
@@ -459,6 +465,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       clientState.replayCache.set(cacheKey, 'synthesized');
       return { ...ok({ message_id: msgId, source: 'synthesized', cached: false, segments: [replayWav] }), delayMs: 120 };
     }
+    const estimateReply = clientState.estimates.handle(path, method, body, rows);
+    if (estimateReply) return estimateReply;
     const attachmentReply = handleAttachments(path, method, url, rows, clientState, meta);
     if (attachmentReply) return attachmentReply;
     const regenerate = path.match(/^\/api\/conversations\/([^/]+)\/regenerate$/);
@@ -494,6 +502,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     }
     if (removing) {
       clientState.erasers.forEach((erase) => erase(conversation.id));
+      clientState.estimates.erase(conversation.id);
       if (scenarios[name].erasureStuck) {
         clientState.sealedConversations.set(conversation.id, match[2] === 'forget' ? 'forget' : 'delete');
         return fail(409, 'conversation_erasure_pending');
@@ -516,6 +525,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
       });
       eraseMockAttachments(clientState, conversation.id, removedIds);
+      clientState.estimates.erase(conversation.id, removed.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind === 'estimate'));
       return ok({ messages_deleted: removed.length, summaries_deleted: 0, core_facts_deleted: 0, episodic_deleted: 0, attachments });
     }
     const eraseConversationDiaries = (conversationId: string) => {
@@ -730,12 +740,17 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         ? bindMockAttachments(clientState, turn.conversation.id, turn.attachmentIds, userId)
         : [];
       const assistant: HistoryMessage = turn.reply = { turn_id: original ? original.turn_id : turn.id, role: 'assistant', content: '', translation: '' };
+      const showed = original ? [] : clientState.estimates.tell(turn.conversation.id);
+      const play = scenario.together && !original
+        ? clientState.estimates.begin(turn.conversation.id, turn.id, turn.content, Boolean(showed.length || turn.shows)) : null;
+      if (play) turn.script = play;
       if (!original) turn.conversation.messages.push({
         id: userId,
         turn_id: turn.id,
         role: 'user',
         content: turn.content,
         ...(boundAttachments.length ? { attachments: boundAttachments } : {}),
+        ...(showed.length ? { showed } : {}),
       });
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
       const running = () => lanes.get(boxOf(turn))?.[0] === turn;
@@ -769,6 +784,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       });
       if (acts.length) {
         schedule(elapsed, () => {
+          if (running() && play?.hand) {
+            play.hand();
+            if (!turn.hidden) emit({ type: 'turn.sheets', ...scope(turn), sheets: play.sheets });
+          }
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
         });
       }
@@ -1079,7 +1098,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
         const { drafting } = state(name, client);
         const drawn = turn.script && !turn.replacing ? drafting.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)) : [];
-        leaveUnfinished(turn, { reason: 'stopped' }, drawn.filter((sheet) => sheet.kind === 'text'));
+        leaveUnfinished(turn, { reason: 'stopped' }, [
+          ...drawn.filter((sheet) => sheet.kind === 'text'), ...(turn.script?.sheets ?? []).filter((sheet) => sheet.kind === 'estimate'),
+        ]);
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);
@@ -1097,7 +1118,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           return;
         }
         const attachmentIds = [...new Set(rawIds)];
-        if (!trimmed && !attachmentIds.length) {
+        if (!trimmed && !attachmentIds.length && frame.show_sheets !== true) {
           emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '发送的内容不能为空' });
           return;
         }
@@ -1161,6 +1182,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           conversation,
           content: trimmed,
           ...(attachmentIds.length ? { attachmentIds } : {}),
+          ...(frame.show_sheets === true ? { shows: true } : {}),
           queued: false,
         };
         const lane = lanes.get(boxOf(turn)) ?? [];

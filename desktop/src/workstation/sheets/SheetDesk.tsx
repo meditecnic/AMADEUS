@@ -1,11 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { PencilRing } from '../TitleStrip';
 import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
-import type { TextSheet } from '../stage2/types';
+import type { DeskSheet } from '../stage2/types';
 import { SheetBody, hasCode, pad2, sheetMeta, sheetText } from './SheetBody';
 import { useSheetWindow } from './useSheetWindow';
+import { said, type Desk, type ShelfRow } from '../working/estimate';
 
 /*
  * A sheet taken out of the log into a window of its own (a non-modal floating window, so her figure on the
@@ -22,6 +23,17 @@ function reduced() {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 }
 
+/** How a working sheet stands, in a word. */
+function standing(sheet: DeskSheet): string {
+  if (sheet.kind !== 'estimate' || !sheet.estimate) return '';
+  const { guess, void: off, result: { answer, nearer }, unit } = sheet.estimate;
+  if (off) return '不算';
+  if (guess.you === null) return unit ? '等你猜' : '还没拆';
+  if (!nearer.you || answer.you === undefined) return '还没算完';
+  if (nearer.you !== nearer.her) return '还在争';
+  return `${said(answer.you)} ${unit} · ${nearer.you === 'you' ? '你更近' : nearer.you === 'her' ? '她更近' : '一样近'}`;
+}
+
 /** Where the sheet's slip is, if it is on screen: the window comes out of it and goes back into it. */
 function slipRect(id: string): DOMRect | null {
   const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(id)}"]`);
@@ -36,12 +48,14 @@ function fromSlip(el: HTMLElement, slip: DOMRect, beta: boolean) {
   return `translate(${slip.left - to.left}px, ${slip.top - to.top}px) scale(${sx}, ${sy})${beta ? '' : ' rotate(-0.8deg)'}`;
 }
 
-export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }: {
-  sheet: TextSheet;
-  sheets: TextSheet[];
+export function SheetDesk({ sheet, sheets, working, closing = false, onSelect, onClose }: {
+  sheet: DeskSheet;
+  sheets: DeskSheet[];
+  /** What lies in the window when it is a working sheet. */
+  working: ReactNode;
   /** Being put away: it goes back into its slip, then unmounts. */
   closing?: boolean;
-  onSelect: (sheet: TextSheet) => void;
+  onSelect: (sheet: DeskSheet) => void;
   onClose: () => void;
 }) {
   const headId = useId();
@@ -113,14 +127,14 @@ export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }:
         <h2 id={headId} ref={titleRef} className="ws2-desk-title" tabIndex={-1}>
           <span className="ws2-vh">图纸 {no}：</span>{sheet.title}
         </h2>
-        <span className="ws2-desk-meta">{sheetMeta(sheet)}</span>
+        <span className="ws2-desk-meta">{sheet.kind === 'text' ? sheetMeta(sheet) : ''}</span>
         <span className="ws2-desk-keys">
-          {hasCode(sheet) && (
+          {sheet.kind === 'text' && hasCode(sheet) && (
             <button type="button" className="ws2-desk-wrap" aria-label="自动换行" aria-pressed={wrap} onClick={() => setWrap((on) => !on)}>
               换行
             </button>
           )}
-          <button
+          {sheet.kind === 'text' && <button
             type="button"
             className="ws2-desk-copy"
             aria-label={`复制图纸 ${no}`}
@@ -128,7 +142,7 @@ export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }:
             onClick={() => { void navigator.clipboard?.writeText(sheetText(sheet)).catch(() => undefined); setCopied(true); }}
           >
             {copied ? '已复制' : '复制'}
-          </button>
+          </button>}
           <Tip label={win.max ? '还原' : '放大'} side="bottom">
             <button type="button" className="ws2-desk-icon" aria-label={win.max ? '还原图纸' : '放大图纸'} onClick={win.toggleMax}>
               {win.max
@@ -144,7 +158,7 @@ export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }:
         </span>
       </header>
       <div className="ws2-desk-body" data-desk-body="">
-        <SheetBody sheet={sheet} wrap={wrap} />
+        {sheet.kind === 'text' ? <SheetBody sheet={sheet} wrap={wrap} /> : working}
       </div>
       {sheets.length > 1 && (
         <nav className="ws2-desk-pages" aria-label="这段对话的图纸">
@@ -167,23 +181,27 @@ export function SheetDesk({ sheet, sheets, closing = false, onSelect, onClose }:
   );
 }
 
-/** 图纸 N ▾ beside the conversation's title, only once it has a sheet: each sheet by number, to go to its slip in the
- *  log or to open it in its own window. */
-export function SheetIndex({ sheets, canPin, onJump, onPin }: {
-  sheets: TextSheet[];
+/** 图纸 N ▾ beside the conversation's title: each sheet by number, to go to its slip in the log or to open it in its own
+ *  window; then a question of your own to work out together, and the ones from other conversations. */
+export function SheetIndex({ sheets, canPin, shelf, score, onJump, onPin, onAsk, onBring }: {
+  sheets: DeskSheet[];
   canPin: boolean;
-  onJump: (sheet: TextSheet) => void;
-  onPin: (sheet: TextSheet) => void;
+  shelf: ShelfRow[];
+  score: Desk['score'];
+  onJump: (sheet: DeskSheet) => void;
+  onPin: (sheet: DeskSheet) => void;
+  onAsk: () => void;
+  onBring: (row: ShelfRow) => void;
 }) {
   const container = useOverlayRoot();
   // A chosen row moves the focus (to the slip, or the window) once the menu has closed, instead of back to 图纸 N.
   const after = useRef<(() => void) | null>(null);
-  if (!sheets.length) return null;
+  if (!sheets.length && !canPin) return null;
   return (
     <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
-        <button type="button" className="ws2-sheet-index" aria-label={`图纸 ${sheets.length} 张`}>
-          <span className="w">图纸</span><span className="n">{sheets.length}</span><span className="caret" aria-hidden="true">▾</span>
+        <button type="button" className="ws2-sheet-index" aria-label={sheets.length ? `图纸 ${sheets.length} 张` : '图纸'}>
+          <span className="w">图纸</span>{sheets.length ? <span className="n">{sheets.length}</span> : null}<span className="caret" aria-hidden="true">▾</span>
         </button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal container={container}>
@@ -201,7 +219,7 @@ export function SheetIndex({ sheets, canPin, onJump, onPin }: {
               <DropdownMenu.Item className="ws2-menu-item is-jump" onSelect={() => { after.current = () => onJump(sheet); }} aria-label={`跳到图纸 ${pad2(sheet.no)}：${sheet.title}`}>
                 <span className="no">{pad2(sheet.no)}</span>
                 <span className="t">{sheet.title}</span>
-                <small>{sheetMeta(sheet)}</small>
+                <small>{sheet.kind === 'text' ? sheetMeta(sheet) : standing(sheet)}</small>
               </DropdownMenu.Item>
               {canPin && (
                 <DropdownMenu.Item className="ws2-menu-item is-pin" onSelect={() => { after.current = () => onPin(sheet); }} aria-label={`弹出图纸 ${pad2(sheet.no)}`}>
@@ -210,6 +228,20 @@ export function SheetIndex({ sheets, canPin, onJump, onPin }: {
               )}
             </DropdownMenu.Group>
           ))}
+          {canPin && (
+            <DropdownMenu.Group className="ws2-sheet-index-more">
+              <DropdownMenu.Item className="ws2-menu-item" onSelect={() => { after.current = onAsk; }}>
+                出一道题，一起估{score.you + score.her > 0 ? <small>你 {score.you} : {score.her} 她</small> : null}
+              </DropdownMenu.Item>
+              {shelf.slice(0, 5).map((row) => (
+                <DropdownMenu.Item key={row.estimate_id} className="ws2-menu-item is-shelf" onSelect={() => { after.current = () => onBring(row); }}
+                  aria-label={`拿来：${row.question}`}>
+                  <span className="t">{row.question}</span>
+                  <small>{new Date(row.at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })}</small>
+                </DropdownMenu.Item>
+              ))}
+            </DropdownMenu.Group>
+          )}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

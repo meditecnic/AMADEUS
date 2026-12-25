@@ -14,6 +14,7 @@ import { ReplyEndNote, type EndingActions } from './ReplyEndNote';
 import { SheetSlip } from './sheets/SheetSlip';
 import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
+import { ShowedWith, WorkingSlip } from './working/WorkingSlip';
 import type { KeepState } from './keptVoices';
 import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
 import { VoiceMarks } from './VoiceMarks';
@@ -167,7 +168,7 @@ export const UserLine = memo(function UserLine({
         onTruncateRequest={onTruncateRequest}
       />
       <SentExtras extras={extras} thumbnailScope={thumbnailScope} />
-      {!onlyAttachments(message.content, extras) && (
+      {!onlyAttachments(message.content, extras) && !(message.showed && !message.content) && (
         <p
           className="ws2-user-text"
           {...(contentHasJapaneseKana(message.content) ? { lang: 'ja' as const } : {})}
@@ -175,6 +176,7 @@ export const UserLine = memo(function UserLine({
           {message.content}
         </p>
       )}
+      <ShowedWith showed={message.showed} />
       {message.memoryFailure && thumbnailScope && <MemoryRetry failure={message.memoryFailure} scope={thumbnailScope} />}
       <RecordedMarks messageId={message.id} changes={message.memoryRecorded} onOpen={onOpenMemory} />
     </article>
@@ -270,7 +272,7 @@ export const KurisuLine = memo(function KurisuLine({
           canPin={canPin}
           onPin={onPin}
         />
-      ) : null))}
+      ) : sheet.kind === 'estimate' ? <WorkingSlip key={sheet.id} sheet={sheet} /> : null))}
       <SourcesNote sheets={sheets.filter((sheet) => sheet.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
       {message.ending && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}

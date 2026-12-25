@@ -1491,7 +1491,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }, [connect]);
 
   /** Side-effect-free send gate shared with sendChat, so callers can decide before stopping voice. */
-  const canSendChat = useCallback((content: string, attachmentIds?: readonly string[]) => {
+  const canSendChat = useCallback((content: string, attachmentIds?: readonly string[], showSheets = false) => {
     const pending = paramsRef.current.pendingConversation;
     if ((pending && confirmedConversationEpochRef.current !== pending.requestEpoch)
       || pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current
@@ -1500,7 +1500,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     const hasAttachments = Boolean(attachmentIds && attachmentIds.length > 0);
     if (turn?.running || turn?.queued.length || pendingSendRef.current
       || pendingRuntimeRequestsRef.current.size > 0
-      || (!content.trim() && !hasAttachments)
+      || (!content.trim() && !hasAttachments && !showSheets)
       || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
     return true;
   }, []);
@@ -1511,11 +1511,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     onRejected?: (away?: boolean) => void,
     options?: {
       attachmentIds?: readonly string[]; attachments?: Message['attachments']; voicePreviewId?: string | null; lineId?: string;
+      showSheets?: boolean;
     },
   ) => {
     const ws = wsRef.current;
     const attachmentIds = options?.attachmentIds?.filter(Boolean) ?? [];
-    if (!canSendChat(content, attachmentIds) || !ws) return false;
+    if (!canSendChat(content, attachmentIds, options?.showSheets) || !ws) return false;
 
     const text = content.trim();
     const conversationId = activeConversationIdRef.current;
@@ -1527,7 +1528,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       attachment_ids: attachmentIds.length ? attachmentIds : undefined,
       voice_preview_id: options?.voicePreviewId || undefined,
       send_id: conversationId ? id : undefined,
+      show_sheets: options?.showSheets || undefined,
     });
+    const showed = paramsRef.current.goingAlong?.() ?? [];
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
     unsettledRef.current.push({
       onScreen: true,
@@ -1539,7 +1542,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     if (options?.lineId) hideLine(options.lineId);
     setMessages((prev) => [
       ...prev,
-      { id, role: 'user', content: text, ...(options?.attachments?.length ? { attachments: options.attachments } : {}) },
+      {
+        id, role: 'user', content: text, ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
+        ...(showed.length ? { showed } : {}),
+      },
     ]);
     setIsThinking(true);
     startWatchdog();

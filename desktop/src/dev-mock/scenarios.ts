@@ -34,6 +34,7 @@ import updateBroken from './scenarios/update-broken.json';
 import loginPasscodeUnreadable from './scenarios/login-passcode-unreadable.json';
 import rollback from './scenarios/rollback.json';
 import drafting from './scenarios/drafting.json';
+import together from './scenarios/together.json';
 import { draftingModels } from './drafting-fixture';
 
 export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' | 'authError' | 'conversations' | 'memory'> & {
@@ -65,6 +66,8 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   update?: { version?: string; date?: string; notes?: string; fail?: string; size?: number };
   /** Her replies are picked from the words of your line and bring sheets (drafting.ts). */
   drafting?: boolean;
+  /** She plays along on working sheets (estimates.ts). */
+  together?: boolean;
   erasureStuck?: boolean;
 };
 /** In every scenario a line containing `trigger` gets only the first `sentences` of the reply; `ending` says why. */
@@ -81,7 +84,7 @@ type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
 export const scenarios: Record<string, Scenario> = Object.fromEntries(
   [streaming, loginSuccess, loginFailure, sessionList, memory, memoryNew, memoryLarge, memoryHuge, memoryMid, memoryLoading, memoryUnavailable,
     memoryError, empty, error, offline, shiftFailure, shiftSlow, erasureStuck, workstationLong, readyDelay, transportClose, slice, loginPasscode,
-    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting]
+    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting, together]
     .map((override: Override) => [override.name!, {
       ...streaming, ...override,
       login: { ...streaming.login, ...override.login },

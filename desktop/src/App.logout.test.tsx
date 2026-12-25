@@ -602,7 +602,7 @@ describe('App + Workstation real logout teardown (P2)', () => {
           { id: 'deepseek', display_name: 'DeepSeek', default_model: 'deepseek-flash', configured: true, credential_required: true },
         ]));
       }
-      if (url.includes('/api/conversations') && (!init?.method || init.method === 'GET')) {
+      if (/\/api\/conversations(\?|$)/.test(url) && (!init?.method || init.method === 'GET')) {
         conversationListGets += 1;
         return Promise.resolve(jsonResponse([]));
       }
