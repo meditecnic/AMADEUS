@@ -53,23 +53,55 @@ def test_a_page_laid_by_hand_goes_with_the_next_line_only(tmp_path):
 def test_voice_comparison_keeps_the_page_and_the_person_separate(tmp_path):
     page = tmp_path / "note.txt"
     page.write_text("二人の話", encoding="utf-8")
-    for voice in ("current", "nudge", "visit", "company", "opening", "plain"):
+    for voice in ("current", "nudge", "visit", "company", "opening", "still", "plain"):
         sent, = requests(run(tmp_path / voice, "晚上好", "--new", "--sent",
                              "--voice", voice, "--beside", page, "--max-tokens", 16000))
         assert sent[-2] == {"role": "system", "content": "二人の話"}
         assert sent[-1]["role"] == "user" and sent[-1]["content"].endswith("晚上好")
         assert "【安全と出力】" in sent[0]["content"]
         assert ("<examples>" in sent[0]["content"]) == (voice in ("current", "nudge"))
-        clock = voice not in ("visit", "company", "opening")
+        clock = voice not in ("visit", "company", "opening", "still")
         assert (sent[-1]["content"] == "晚上好") == (not clock)
         assert any("【今の時刻と前回から】" in m["content"] for m in sent) == clock
         assert ("自分から言いたくなった" in sent[-3]["content"]) == (voice == "nudge")
 
 
 def test_an_empty_visit_keeps_the_clock_out_of_subsequent_turns(tmp_path):
-    for voice in ("company", "opening"):
+    for voice in ("company", "opening", "still"):
         first, second = requests(run(tmp_path / voice, "嗨。", "……", "--new", "--sent", "--voice", voice))
         for messages in (first, second):
             assert "【今の時刻と前回から】" not in str(messages)
             assert sum("【今、話すこと】" in m["content"] for m in messages) == (voice == "opening")
+            assert sum("【会話の今】" in m["content"] for m in messages) == (voice == "still")
         assert [m["content"] for m in second if m["role"] == "user"] == ["嗨。", "……"]
+
+
+def test_a_japanese_rewrite_receives_only_the_draft(tmp_path):
+    script = """
+import asyncio, json, sys
+from pathlib import Path
+import httpx, talk
+
+replies = iter(["[EMO:neutral] 今天就到这里吧，明天再继续聊。", "今日はここまで。また明日。"])
+def provider(request):
+    part = {"choices": [{"delta": {"content": next(replies)}}]}
+    stop = {"choices": [{"delta": {}, "finish_reason": "stop"}]}
+    data = ''.join('data: ' + json.dumps(p) + '\\n\\n' for p in (part, stop))
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=data + 'data: [DONE]\\n\\n')
+
+async def visit():
+    talk.played = provider
+    talk.connect(False, voice="opening")
+    state = await talk.open_library(Path(sys.argv[1]), new=True)
+    answer = await talk.say(state, "下次见。", "試験中の手書きメモ")
+    print(json.dumps([answer["reply"], answer["sent"]]))
+
+asyncio.run(visit())
+"""
+    result = subprocess.run([sys.executable, "-c", script, str(tmp_path / "lib")], cwd=HERE,
+                            capture_output=True, check=True, text=True, encoding="utf-8", timeout=100)
+    reply, sent = json.loads(result.stdout.splitlines()[-1])
+    assert "また明日" in reply
+    spoken, rewrite = (json.dumps(r["messages"], ensure_ascii=False) for r in sent)
+    for marker in ("試験中の手書きメモ", "【今、話すこと】"):
+        assert marker in spoken and marker not in rewrite

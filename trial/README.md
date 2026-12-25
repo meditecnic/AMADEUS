@@ -66,6 +66,8 @@ Use a fresh directory for each comparison. Keep the spending limit in the same s
 
 ```bash
 export TRIAL_CAP=15
+export TRIAL_VIA=plan TRIAL_PLAN_CAP=4
+unset DEEPSEEK_API_KEY
 python trial/world.py /tmp/visit --past trial/past/windows.json --day 365
 python trial/talk.py /tmp/visit --new --voice visit --real --max-tokens 16000 --beside trial/pages/window.txt
 ```
@@ -85,12 +87,16 @@ See [the frozen visits](exam/README.md) for the exact first requests and what to
 Use the same fictional library and a fresh conversation for each visit. Keep the page slot empty throughout. In the shell above:
 
 ```bash
-python trial/talk.py /tmp/visit --new --real --voice opening --max-tokens 16000
+python trial/talk.py /tmp/visit --new --real --voice still --max-tokens 16000
 ```
 
 Start with a greeting of your own. If you want to talk, give her a chance to choose what interests her. If you want quiet, see whether she leaves it alone. When a thought catches your attention, follow it. Listen for how often you have to supply a reason for coming, find a new subject, or play along with an invented event.
 
-Both `company` and `opening` use the same clock and example omissions as `visit`. They replace the passage about what happened between conversations and the timing advice in the self prompt. The difference is a single extra turn instruction in `opening`. It invites her to take a position on something ordinary, in the present, when the visitor wants to talk but has no topic. The instruction stays separate from any recalled information. These are experimental voices for casual conversation. These options affect only the trial CLI.
+These experimental voices affect only the trial CLI. All three omit the clock and speaking examples as in `visit`. The additional wording applies to conversation only. Rewriting a draft in Japanese stays separate.
+
+- `company` replaces the passage about what happened between conversations and the timing advice in the self prompt.
+- `opening` adds a turn instruction inviting her to take a position on something ordinary when the visitor wants to talk but has no topic.
+- `still` uses a different turn instruction. A pause can continue across turns. She can be curious about what the other person sees or hears, and can say what she would choose now without inventing a personal history.
 
 ## The ChatGPT plan
 

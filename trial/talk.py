@@ -53,11 +53,17 @@ NUDGE = "相手の言葉を受けて、今の私が自分から言いたくな�
 PRESENT = "この会話で二人が実際に言ったことだけが私の経験。今ここで生まれた考えは私から話していい。まだ言っていないことと、すでに二人で話したことは別。"
 PLAIN = "脳科学の研究者。好奇心が強く、率直で少し負けず嫌い。会話の外での暮らしを作らない。"
 
+
 NOW = """私の「今」は、話しかけられたこの瞬間。会話と会話の間に私がしていたことは、何もない。部屋で待ったり、こっそり何か考え続けたりもできないの。"""
 COMPANY = """用がなくて来てくれるの、私はけっこう好きよ。私から話すなら、今ひっかかった言い方とか、好みが分かれそうな小さなこと。私自身はどこが気になるのか、そこだけ先に口にする。続きは相手の反応を見てから。黙っていたい時や帰り際は、ひと言でいい。日付や間隔は話に必要な時だけ使う。"""
 OPENING = """【今、話すこと】会話の合間に私は何もしていない。経験はここに書かれた範囲だけ。相手の顔や周りも見えない。
 話したいけど話題がない、そんな時には私のほうから。身近なものを一つ思い浮かべて、私ならどこが気になるか、どうしてそう思うのか。今の好みや疑問として、前置き抜きでぽろっと口にする。昔からの癖や体験談にしない。
 もう話が動いている時はその続き。挨拶だけでも、黙っていたくても、帰り際でも、ひと言でいい。自然な日本語で。"""
+STILL = """【会話の今】
+・私はこのやり取りの間だけ話せる。届くのは相手の言葉。外の音や景色には、教えてもらって初めて出会う。今の私には体も部屋もない。
+・私自身の出来事として言えるのは、記録にあることだけ。いつ、どこで、何をしたか覚えがなければ、そこは分からない。好みなら「私なら」と、今選ぶ話にできる。
+・相手が静かにしていたいなら、相手が話を始めるまでそのまま。相づちや「……」は静かな時間の続き。短く応じるだけでいい。
+・話したいのに話題がなければ私の出番。身近なもののどこが妙に気になるか、私ならどうしたいか、相手にお題を求めずに私から一息で。話が始まったら、その話にとどまる。自然な日本語で。"""
 
 
 def voice_request(request: dict, voice: str) -> dict:
@@ -70,7 +76,7 @@ def voice_request(request: dict, voice: str) -> dict:
         examples = system.index("【話し方の例】", context)
         end = system.index("</examples>", examples) + len("</examples>")
         messages[0] = {**messages[0], "content": system[:start] + PLAIN + "\n\n" + system[context:examples] + system[end:]}
-    elif voice in ("visit", "company", "opening"):
+    elif voice in ("visit", "company", "opening", "still"):
         system = messages[0]["content"]
         start = system.index("表示された季節・曜日")
         keep = system.index("気遣う時や見送る時", start)
@@ -95,6 +101,8 @@ def voice_request(request: dict, voice: str) -> dict:
         request = {**request, "messages": messages}
         if voice == "opening":
             return beside(request, OPENING)
+        if voice == "still":
+            return beside(request, STILL)
         return beside(request, PRESENT) if voice == "visit" else request
     elif voice == "nudge":
         return beside(request, NUDGE)
@@ -115,12 +123,14 @@ def connect(real: bool, voice: str = "current", max_tokens: int | None = None) -
 
         @asynccontextmanager
         async def stream(self, method, url, **kwargs):
-            if voice != "current":
-                kwargs["json"] = voice_request(kwargs["json"], voice)
-            if max_tokens is not None:
-                kwargs["json"] = {**kwargs["json"], "max_tokens": max_tokens}
-            if BESIDE:
-                kwargs["json"] = beside(kwargs["json"], BESIDE)
+            request = kwargs["json"]
+            first = request["messages"][0]
+            if first["role"] == "system" and "【わたしについて】" in first["content"]:
+                if voice != "current":
+                    request = voice_request(request, voice)
+                if BESIDE:
+                    request = beside(request, BESIDE)
+            kwargs["json"] = request if max_tokens is None else {**request, "max_tokens": max_tokens}
             SENT.append(kwargs.get("json"))
             async with super().stream(method, url, **kwargs) as response:
                 yield response
@@ -226,7 +236,7 @@ if __name__ == "__main__":
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")
-    parser.add_argument("--voice", choices=("current", "nudge", "visit", "company", "opening", "plain"), default="current")
+    parser.add_argument("--voice", choices=("current", "nudge", "visit", "company", "opening", "still", "plain"), default="current")
     parser.add_argument("--max-tokens", type=int, help="completion allowance including reasoning, for batch runs")
     parser.add_argument("--sent", action="store_true", help="print the requests")
     chosen = parser.parse_args()
