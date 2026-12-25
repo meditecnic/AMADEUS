@@ -211,10 +211,10 @@ def test_plain_talk_goes_to_the_plan_and_costs_no_money(plan, asked, effort):
     tools = [{"type": "function", "function": {"name": "look", "parameters": {}}}]
     httpx.post(URL, json={**BODY, "tools": tools, **asked}, headers={"Authorization": "Bearer deepseek-key"})
     assert plan["url"] == "https://api.commandcode.ai/provider/v1/chat/completions"
-    assert plan["body"] == {**BODY, "model": "deepseek/deepseek-v4.1-flash-fast", "tools": tools, "reasoning_effort": effort}
+    assert plan["body"] == {**BODY, "model": "deepseek/deepseek-v4.1-flash", "tools": tools, "reasoning_effort": effort}
     assert plan["headers"]["authorization"] == "Bearer plan-key" and "deepseek-key" not in str(plan["headers"].raw)
     assert plan["headers"]["x-cmd-zdr"] == "1" and plan["headers"]["commandcode-session-id"]
-    assert plan["plan"]()["spent"] == pytest.approx((8000 * .16 + 1000 * .016 + 200 * .58) / 1e6, abs=1e-6)
+    assert plan["plan"]()["spent"] == pytest.approx((8000 * .15 + 1000 * .003 + 200 * .60) / 1e6, abs=1e-6)
     with pytest.raises(FileNotFoundError):
         plan["ledger"]()
 

@@ -13,7 +13,7 @@ trial/ledger.json is the account: commit it, so that a new machine goes on count
 and worktrees of one clone share a copy in .git, so a checkout cannot bring back an older count. Spend on one machine at
 a time. Clients that are not httpx (curl, requests) and child processes are not seen: do not reach DeepSeek through them.
 
-TRIAL_VIA=plan sends the same requests to DeepSeek V4.1 Flash Fast on a Command Code plan (key: COMMANDCODE_API_KEY). They
+TRIAL_VIA=plan sends the same requests to DeepSeek V4.1 Flash on a Command Code plan (key: COMMANDCODE_API_KEY). They
 take from the plan's monthly allowance, counted in US dollars in trial/ledger-plan.json with a limit of its own; TRIAL_PLAN_CAP
 lowers it. When it is reached they are refused, never paid for at DeepSeek instead. Only plain talk with deepseek-flash goes
 there: another model, DeepSeek's own search and anything else still goes to DeepSeek and into its account.
@@ -41,11 +41,13 @@ YUAN = 7.25  # per US dollar, a little above the rate
 # Peak US dollars per million tokens: fresh input, cached input, output. Half of it off peak. Checked 2026-12-25.
 PRICES = {"deepseek-flash": (0.30, 0.006, 1.20), "deepseek-v4-pro": (1.32, 0.044, 3.96)}
 LOOKUPS = {"/v1/tools/search": 0.00075, "/v1/tools/fetch": 0.00075}  # US dollars each
-# The plan: what takes the place of a DeepSeek model, its list price at peak (checked 2026-12-25), and the most of the allowance to use.
+# The plan: what takes the place of a DeepSeek model, its list price at peak, and the most of the allowance to use. Checked
+# 2026-12-25. V4.1 Flash Fast is refused there: nobody serves it without keeping what is sent. Without that promise the plan
+# would allow more; with it GOAT allows at least $20 a month, and the price can be higher than the list (their Usage page has it).
 PLAN_URL = "https://api.commandcode.ai/provider/v1/chat/completions"
-PLAN_MODELS = {"deepseek-flash": "deepseek/deepseek-v4.1-flash-fast"}
-PRICES["deepseek/deepseek-v4.1-flash-fast"] = (0.32, 0.032, 1.16)
-PLAN_LIMIT = 20.0  # US dollars. GOAT allows $45 a month for this model.
+PLAN_MODELS = {"deepseek-flash": "deepseek/deepseek-v4.1-flash"}
+PRICES["deepseek/deepseek-v4.1-flash"] = (0.30, 0.006, 1.20)
+PLAN_LIMIT = 15.0  # US dollars
 PLAN_HOST = httpx.URL(PLAN_URL).host
 SESSION = str(uuid.uuid4())  # Command Code wants one per conversation; without it a request fails.
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
