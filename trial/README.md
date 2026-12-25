@@ -33,7 +33,8 @@ python trial/spend.py                                      # what is spent so fa
 
 The limit is hard. Before a request leaves, the most it could cost is set aside: DeepSeek may write 64K tokens when the
 request names no limit, so the last yuan or two stay unspent. Requests are never shortened to fit. `TRIAL_CAP=5` lowers
-the limit for one run. Commit `ledger.json` after every batch: a new machine goes on counting from it. Spend on one
+the limit for one run. A request that breaks off brings no bill and counts as the most it could have cost: before a large
+batch, or to interrupt her on purpose, name a generous `max_tokens`, 16000 say. Commit `ledger.json` after every batch: a new machine goes on counting from it. Spend on one
 machine at a time.
 
 A branch that goes to `main` is made from `main`, not from here. To try it next to the real app, merge it and this

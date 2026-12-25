@@ -66,7 +66,7 @@ def test_a_streamed_answer_costs_what_its_bill_says(line):
             return [text async for text in response.aiter_lines()]
 
     assert any("はい" in text or "\\u306f" in text for text in asyncio.run(go()))
-    assert line["ledger"]() == {"spent": round(PRICE, 6), "calls": 1, "estimated": 0, "held": {}}
+    assert line["ledger"]() == {"spent": round(PRICE, 6), "calls": 1, "held": {}, "unbilled": 0.0}
 
 
 def test_a_plain_client_is_counted_too(line):
@@ -140,7 +140,7 @@ def test_what_breaks_off_without_a_bill_is_not_free(line):
     with pytest.raises(httpx.ReadTimeout):
         httpx.post(URL, json=BODY)
     first = line["ledger"]()
-    assert first["spent"] > 0 and first["estimated"] == 1
+    assert first["spent"] == first["unbilled"] > 65536 * 1.2 / 1e6 * spend.YUAN / 2
     line["breaks"] = httpx.ConnectError("never left")
     with pytest.raises(httpx.ConnectError):
         httpx.post(URL, json=BODY)
@@ -170,11 +170,11 @@ def test_a_checkout_does_not_bring_back_an_older_count(tmp_path, monkeypatch):
         assert data["spent"] == 12.0
 
 
-def test_an_answer_that_breaks_off_is_estimated_and_an_error_is_free(line):
+def test_an_answer_that_breaks_off_counts_as_the_most_and_an_error_is_free(line):
     line["parts"] = words()[:1]
-    httpx.post(URL, json=BODY)
+    httpx.post(URL, json={**BODY, "max_tokens": 16000})
     first = line["ledger"]()
-    assert first["spent"] > 0 and first["estimated"] == 1
+    assert first["spent"] == first["unbilled"] > 16000 * 1.2 / 1e6 * spend.YUAN / 2
     line["status"] = 429
     httpx.post(URL, json=BODY)
     assert line["ledger"]()["spent"] == first["spent"]
@@ -184,6 +184,7 @@ def test_what_a_dead_process_had_set_aside_counts_as_spent(line, tmp_path):
     (tmp_path / "ledger.json").write_text(json.dumps({"spent": 0.1, "calls": 1, "estimated": 0, "held": {"gone": [0.05, 1.0]}}), encoding="utf-8")
     httpx.post(URL, json=BODY)
     assert line["ledger"]()["spent"] == pytest.approx(0.15 + PRICE, abs=1e-5)
+    assert line["ledger"]()["unbilled"] == pytest.approx(0.05)
 
 
 def test_other_hosts_are_left_alone(line, monkeypatch):

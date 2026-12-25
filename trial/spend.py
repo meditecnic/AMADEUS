@@ -6,7 +6,9 @@
 The limit follows from trial/which; TRIAL_CAP (yuan) can lower it, never raise it. Every httpx request to
 api.deepseek.com is priced, whoever makes it: the backend, a script, an SDK. The most it could cost is set aside before
 it leaves. One that does not fit is refused; one that only has to wait for others to be billed waits. A request itself
-is never changed: no shorter thinking, no shorter answer.
+is never changed: no shorter thinking, no shorter answer. A request that breaks off brings no bill and counts as the most
+it could have cost. Before a large batch, or to interrupt her on purpose, name a generous max_tokens (16000, say): then
+a stopped run costs the account little.
 trial/ledger.json is the account: commit it, so that a new machine goes on counting where the last one stopped. Branches
 and worktrees of one clone share a copy in .git, so a checkout cannot bring back an older count. Spend on one machine at
 a time. Clients that are not httpx (curl, requests) and child processes are not seen: do not reach DeepSeek through them.
@@ -14,17 +16,14 @@ a time. Clients that are not httpx (curl, requests) and child processes are not 
 from __future__ import annotations
 
 import asyncio
-import atexit
 import contextlib
 from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
 import runpy
-import signal
 import subprocess
 import sys
-import threading
 import time
 
 import httpx
@@ -36,7 +35,6 @@ YUAN = 7.25  # per US dollar, a little above the rate
 # Peak US dollars per million tokens: fresh input, cached input, output. Half of it off peak. Checked 2026-12-25.
 PRICES = {"deepseek-flash": (0.30, 0.006, 1.20), "deepseek-v4-pro": (1.32, 0.044, 3.96)}
 LOOKUPS = {"/v1/tools/search": 0.00075, "/v1/tools/fetch": 0.00075}  # US dollars each
-SPEED = 1000  # tokens a second, twice what Flash was seen to write: for a request that broke off before anything came back
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
 refused: list[str] = []  # why requests of this process were not sent; the app itself only sees a failed one
 
@@ -102,7 +100,7 @@ def account():
         raise RuntimeError(f"{lock} stays locked")
     try:
         kept = [json.loads(book.read_text(encoding="utf-8")) for book in books if book.exists()]
-        data = max(kept, key=lambda book: book["spent"], default={"spent": 0.0, "calls": 0, "estimated": 0, "held": {}})
+        data = max(kept, key=lambda book: book["spent"], default={"spent": 0.0, "unbilled": 0.0, "calls": 0, "held": {}})
         yield data
         for book in books:
             temporary = book.with_suffix(".tmp")
@@ -115,8 +113,6 @@ def account():
 class Meter:
     """One request: what is set aside for it, then what it did cost."""
 
-    open: set["Meter"] = set()  # of this process, not yet billed
-
     def __init__(self, request: httpx.Request):
         try:
             body = json.loads(request.content or b"{}")
@@ -124,7 +120,7 @@ class Meter:
             body = {}
         body = body if isinstance(body, dict) else {}
         path = request.url.path
-        self.model, self.streamed = str(body.get("model") or ""), bool(body.get("stream"))
+        self.model = str(body.get("model") or "")
         self.flat = LOOKUPS.get(path, 0.0) * YUAN
         if path.endswith("/chat/completions") and all(tool.get("type") == "function" for tool in body.get("tools") or []):
             self.input, self.output = len(request.content) + 2000, longest(body)  # A token is at least one byte.
@@ -134,8 +130,8 @@ class Meter:
             self.most = self.flat
         else:
             self.refuse(f"no price is known for {request.method} {path} with these tools")
-        self.dear, self.began = peak(), time.time()
-        self.id, self.tail, self.size, self.done = f"{os.getpid()}-{id(self)}", b"", 0, False
+        self.dear = peak()
+        self.id, self.tail, self.done = f"{os.getpid()}-{id(self)}", b"", False
 
     @staticmethod
     def refuse(why: str):
@@ -148,27 +144,23 @@ class Meter:
         with account() as data:
             now = time.time()
             for key in [key for key, row in data["held"].items() if now - row[1] > 1800]:
-                data["spent"] += data["held"].pop(key)[0]  # Its process was killed: count the most it could have cost.
-                data["estimated"] += 1
+                gone = data["held"].pop(key)[0]  # Its process was killed.
+                data.update(spent=data["spent"] + gone, unbilled=data.get("unbilled", 0) + gone)
             held = sum(row[0] for row in data["held"].values())
             if self.most and data["spent"] + self.most > cap:
                 self.refuse(f"¥{data['spent']:.2f} spent, up to ¥{self.most:.2f} more for this one, limit ¥{cap:.2f} ({which()})")
             if data["spent"] + held + self.most > cap and self.most:
                 return False
             data["held"][self.id] = [self.most, now]
-        self.began = now
-        Meter.open.add(self)
         return True
 
     def see(self, chunk: bytes) -> None:
-        self.size += len(chunk)
         self.tail = (self.tail + chunk)[-20000:]
 
     def settle(self, status: int, sent: bool = True) -> None:
         if self.done:
             return
         self.done = True
-        Meter.open.discard(self)
         usage = None
         for part in reversed(self.tail.split(b'"usage"')[1:]):
             with contextlib.suppress(ValueError):
@@ -182,14 +174,14 @@ class Meter:
             spent = cost(self.model, usage["prompt_tokens"] - cached, cached, usage["completion_tokens"], dear)
         elif not sent or status >= 400:
             spent = 0.0
-        else:  # No bill came: count what went out, and what could have been written until now.
-            written = self.size // 3 if self.streamed and self.size else int((time.time() - self.began + 5) * SPEED)
-            spent = self.flat or cost(self.model, self.input, 0, min(self.output, written), dear)
+        else:  # No bill came. DeepSeek may write on, and charge, after the connection is gone: count the most it could be.
+            spent = self.flat or cost(self.model, self.input, 0, self.output, dear)
         with account() as data:
             data["held"].pop(self.id, None)
             data["spent"] = round(data["spent"] + spent, 6)
             data["calls"] += 1
-            data["estimated"] += usage is None and spent > 0 and not self.flat
+            if usage is None and not self.flat:
+                data["unbilled"] = round(data.get("unbilled", 0) + spent, 6)
 
 
 class Counted(httpx.AsyncByteStream, httpx.SyncByteStream):
@@ -258,16 +250,13 @@ def install() -> None:
         return response
 
     counted.counted = True
-    atexit.register(lambda: [meter.settle(200) for meter in list(Meter.open)])
-    if threading.current_thread() is threading.main_thread() and signal.getsignal(signal.SIGTERM) is signal.SIG_DFL:
-        signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # Stopped by `timeout`: still settle what is open.
     httpx.HTTPTransport.handle_request, httpx.AsyncHTTPTransport.handle_async_request = counted, acounted
 
 
 def main() -> None:
     if sys.argv[1:2] != ["run"]:
         with account() as data:
-            print(f"¥{data['spent']:.2f} of ¥{limit():.2f} ({which()}) in {data['calls']} requests, {data['estimated']} of them estimated")
+            print(f"¥{data['spent']:.2f} of ¥{limit():.2f} ({which()}) in {data['calls']} requests; ¥{data.get('unbilled', 0):.2f} of it is the most that requests without a bill can have cost")
         return
     install()
     target, module = sys.argv[2], sys.argv[2] == "-m"
