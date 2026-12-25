@@ -11,7 +11,7 @@ import {
 import { animate } from 'motion/react';
 import { useScrollPinning } from '../hooks/useScrollPinning';
 import type { Message, WSStatus } from '../hooks/useAmadeusWS';
-import { hasReply } from '../hooks/amadeusWS/transcript';
+import { cutBeforeAWord, hasReply } from '../hooks/amadeusWS/transcript';
 import type { MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
 import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
@@ -52,9 +52,10 @@ export function filterVisibleMessages(
     sessionState: 'unknown' | 'ready' | 'rejected' | undefined;
   },
 ): Message[] {
+  const shown = presentationMessages.filter((message) => !cutBeforeAWord(message));
   return needsApiKey
-    ? presentationMessages.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
-    : presentationMessages.filter((message) => {
+    ? shown.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
+    : shown.filter((message) => {
       if (!message.systemError || message.conversationEntryError) return true;
       const missing = /缺失\s*(\S+)\s*API\s*Key/i.exec(message.content);
       if (missing) return missing[1] === activeProviderId && (!credentialConfigured || sessionState === 'rejected');

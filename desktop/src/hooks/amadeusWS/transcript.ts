@@ -41,6 +41,17 @@ export function withEnding(messages: Message[], turnId: string, ending: ReplyEnd
     ? { ...settled(message), ending } : message));
 }
 
+/** The next line broke into this reply: it ends with the sentences on the screen. */
+export function withCutIn(messages: Message[], turnId: string): Message[] {
+  return messages.map((message) => (message.role === 'assistant' && message.turnId === turnId && message.streaming
+    ? { ...settled(message), ending: { reason: 'cut_in' as const } } : message));
+}
+
+/** Broken into before a word of it came: there is nothing to show, and nothing went wrong. */
+export function cutBeforeAWord(message: Message): boolean {
+  return message.ending?.reason === 'cut_in' && !hasReply(message);
+}
+
 export function hasReply(message: Message): boolean {
   return Boolean(message.content.trim() || message.segments?.length || message.sheets?.length);
 }
