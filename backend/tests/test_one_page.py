@@ -38,13 +38,14 @@ class Chooser:
         question = messages[-1]["content"]
         self.asked.append(question)
         await asyncio.sleep(self.wait)
+        records = question.split("Said just before:")[0].split("The person's line now:")[0]
+        numbers = [int(number) for number, line in re.findall(r"\[(\d+)\] (.*?)(?=\[\d+\] |\Z)", records, re.DOTALL)
+                   if not self.wanted or any(word in line for word in self.wanted)]
         if question.startswith("The old lines:"):
-            return {"verdict": self.verdict, "lines": self.about or [int(number) for number in re.findall(r"\[(\d+)\]", question)]}
-        if self.answer is not None:
-            return self.answer
-        blocks = re.split(r"\n(?=\[\d+\] )", question.split("Said just before:")[0].split("The person's line now:")[0])
-        return {"exchanges": [int(re.match(r"\[(\d+)\]", block)[1]) for block in blocks[1:]
-                              if any(word in block for word in self.wanted)]}
+            old = len(re.findall(r"\[\d+\] ", records.split("Later lines:")[0]))
+            return {"verdict": self.verdict, "lines": self.about or [number for number in numbers if number <= old],
+                    "later": max((number for number in numbers if number > old), default=0)}
+        return self.answer if self.answer is not None else {"exchanges": numbers if self.wanted else []}
 
 
 @pytest.fixture
@@ -147,6 +148,23 @@ async def test_a_line_about_something_else_leaves_the_page(choose, monkeypatch):
     choose("漫画", "橘猫", about=[1])
     said, _ = _beside((await _requests(owner, monkeypatch, TODAY))[0])
     assert "漫画" in said and "橘猫" not in said
+
+
+async def test_the_local_model_is_loaded_before_the_first_line_after_a_start(choose, monkeypatch):
+    loaded = []
+
+    async def encode(text):
+        loaded.append(text)
+        return [0.0] * 768
+
+    choose()
+    await _talk(f"o-{uuid4()}", COMIC)
+    await _index()
+    monkeypatch.setattr(memory_service.embedder, "encode_query", encode)
+    indexer = one_page.Indexer()
+    await indexer.step()
+    await indexer.step()
+    assert len(loaded) == 1
 
 
 async def test_she_does_not_wait_long_for_a_page(choose, monkeypatch):
@@ -265,6 +283,20 @@ async def test_the_later_word_on_it_is_offered_too_though_it_names_nothing(choos
     said, _ = _beside((await _requests(owner, monkeypatch, "乙那半只手洗出来了"))[0])
     assert "那是我爸" in chooser.asked[0]
     assert said.index("左下は切るわね") < said.index("切っちゃだめ")
+
+
+async def test_what_she_took_back_later_comes_along_though_only_the_beginning_was_found(choose, monkeypatch):
+    owner, start = f"o-{uuid4()}", datetime.now(timezone.utc) - timedelta(days=60)
+    await _talk(owner, ("铁碗摇蒜能去皮", "嘘よ。", "假的吧。"), at=start)
+    await _talk(owner, CAT, at=start + timedelta(days=2))
+    await _talk(owner, ("摇完了，真的全掉了", "謝るわ。", "我道歉。"), at=start + timedelta(days=6))
+    await _index()
+    monkeypatch.setattr(one_page, "PASSAGES", 1)
+    monkeypatch.setattr(one_page, "FOLLOWED", 0)
+    chooser = choose("铁碗", "真的全掉了")
+    said, _ = _beside((await _requests(owner, monkeypatch, "铁碗去皮蒜"))[0])
+    assert "真的全掉了" not in chooser.asked[0]
+    assert said.index("嘘よ。") < said.index("謝るわ。") and "橘猫" not in said
 
 
 async def test_a_secret_said_once_reaches_neither_the_index_nor_a_page(choose, monkeypatch):

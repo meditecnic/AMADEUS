@@ -140,7 +140,8 @@ async def open_library(data: Path, *, owner: str = "trial", worldline: str = "st
         return await found(*args, **kwargs) if page and not BESIDE else None
 
     one_page.find = find
-    while page and await one_page.index_some(worldline):
+    index = one_page.Indexer()
+    while page and await index.step():
         pass
     if new or not (await conversation_service.get_selected(owner, worldline)).get("provider_id"):
         await create_selected(owner, worldline, provider_id="deepseek", model_id=model, identity_mode=identity)

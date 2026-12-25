@@ -74,7 +74,8 @@ async def main(args: argparse.Namespace) -> None:
     await history.close()
     if empty:
         await build(args.set, args.year, args.recent)
-    while await one_page.index_some("steins_gate"):
+    index = one_page.Indexer()
+    while await index.step():
         pass
     if args.build:
         return

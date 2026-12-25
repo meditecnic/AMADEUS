@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import takewhile
@@ -34,6 +34,8 @@ BEFORE, AFTER = 3, 4
 # became of it may not name it.
 FOLLOWED = 5
 MAX_EXCHANGES = 4
+# Once the matter is found, so many of the later exchanges nearest to it are looked at for the last word on it.
+LATER = 4
 # It says how sure it is, from 0 to 10. Below this it was mostly another thing of the same kind; what was right was never below.
 SURE = 7
 # A conversation taken up again after this long is another passage.
@@ -58,7 +60,9 @@ CHECK = """A person has just said a new line to Kurisu, whom they know. Someone 
 
 It is the same matter only when what the new line speaks of, or leaves out, is that very thing: that object, that person, that place, that bet, that plan. Another one of the same kind is not. A name that also belongs to something else is not. A bet, a joke or a promise comes back only when the line tells how it went or plainly plays on it, not when its subject merely turns up. What they said they would do later, or were left wondering about, and what now happens to it, is the same matter, even when nothing is named.
 
-Answer in JSON, in this order: {"now": "the thing in the new line, in its words, or what it leaves out", "then": "the thing in the old lines, in their words", "against": "the most ordinary way in which the person means something else, or nothing earlier", "verdict": "same", "maybe" or "other", "lines": [the numbers of the old exchanges about that very thing; leave out what is about something else]}
+Below them may be later lines, picked by a machine because they sound alike. Nearly always all of them are about something else: another day's meal, another thing that got a name. But one of them may be what became of that very thing, or where one of the two changed their mind about it, perhaps without naming it: "tried it, it worked". She must not hold to what has been taken back since. Read each by itself, with no wish to find one. If it could as well be about something else, it is.
+
+Answer in JSON, in this order: {"now": "the thing in the new line, in its words, or what it leaves out", "then": "the thing in the old lines, in their words", "against": "the most ordinary way in which the person means something else, or nothing earlier", "verdict": "same", "maybe" or "other", "lines": [the numbers of the old lines about that very thing; leave out what is about something else], "since": "which later line can only be about that very thing, and what in it shows so, or empty", "later": its number, or 0}
 "maybe": a friend with a good memory would think of it, but would have to ask whether it is that one."""
 
 # The page stands in the person's turn, never in the system prompt: her words after a picture, a file or a web page may
@@ -78,6 +82,9 @@ class Exchange:
     first: int
     before: int
     at: str
+
+
+Later = Callable[[list[Exchange]], list[Exchange]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +148,7 @@ class Indexer:
 
     def __init__(self) -> None:
         self.seen: dict[str, int] = {}
+        self.warm = False
         self.rests_until = 0.0
 
     async def step(self) -> bool:
@@ -163,6 +171,10 @@ class Indexer:
         newest = int(row["newest"] or 0) if row is not None else 0
         if self.seen.get(worldline, 0) == newest:
             return False
+        if not self.warm:
+            # Loading the model takes longer than she waits for a page: the first line after a start would go without.
+            await memory_service.embedder.encode_query("。")
+            self.warm = True
         if await index_some(worldline) == INDEX_BATCH:
             return True
         self.seen[worldline] = newest
@@ -180,8 +192,8 @@ async def find(
         return None
     try:
         async with asyncio.timeout(PATIENCE_SECONDS):
-            passages = await _passages(scope, words, conversation_id, in_view_from)
-            return await _choose(scope, passages, words, just_before, conversation_id, provider, api_key) if passages else None
+            passages, later = await _passages(scope, words, conversation_id, in_view_from)
+            return await _choose(scope, passages, later, words, just_before, conversation_id, provider, api_key) if passages else None
     except Exception as exc:
         logger.warning("no page beside this line (%s)", type(exc).__name__)
         return None
@@ -195,7 +207,7 @@ def _can_choose(provider: Any) -> bool:
 
 async def _passages(
     scope: MemoryScope, words: str, conversation_id: str, in_view_from: int | None,
-) -> list[list[Exchange]]:
+) -> tuple[list[list[Exchange]], Later]:
     limits = await old_chats._limits(scope)
     history = await get_db(scope.worldline, "history")
     try:
@@ -211,12 +223,12 @@ async def _passages(
         await history.close()
     known = [index for index, row in enumerate(rows) if row["vector"] and old_chats._open(row, limits)]
     if not known:
-        return []
+        return [], lambda _: []
     asked = np.asarray(await memory_service.embedder.encode_query(words), dtype=np.float32)
     return await asyncio.to_thread(_nearest, rows, known, asked)
 
 
-def _nearest(rows: Sequence[Any], known: list[int], asked: np.ndarray) -> list[list[Exchange]]:
+def _nearest(rows: Sequence[Any], known: list[int], asked: np.ndarray) -> tuple[list[list[Exchange]], Later]:
     vectors = np.frombuffer(b"".join(rows[index]["vector"] for index in known), dtype=np.float16)
     vectors = vectors.reshape(len(known), -1).astype(np.float32)
     exchanges = [_exchange(rows, index) for index in range(len(rows))]
@@ -242,8 +254,17 @@ def _nearest(rows: Sequence[Any], known: list[int], asked: np.ndarray) -> list[l
             beside = next((known[at] for at in near if side[at] and known[at] not in taken), None)
             if beside is not None:
                 take(beside)
+
+    def later(found: list[Exchange]) -> list[Exchange]:
+        here = [place[index] for index in known if exchanges[index] in found]
+        if not here:
+            return []
+        near = np.argsort(-(vectors @ vectors[here].mean(axis=0)), kind="stable")
+        after = [exchanges[known[at]] for at in near if ids[at] > found[-1].first and at not in here]
+        return sorted(after[:LATER], key=lambda exchange: exchange.first)
+
     return [[exchanges[index] for index in passage]
-            for passage in sorted(passages, key=lambda passage: str(rows[passage[0]]["created_at"]))]
+            for passage in sorted(passages, key=lambda passage: str(rows[passage[0]]["created_at"]))], later
 
 
 def _exchange(rows: Sequence[Any], index: int) -> Exchange:
@@ -272,7 +293,7 @@ def _moment(row: Any) -> float:
 
 
 async def _choose(
-    scope: MemoryScope, passages: list[list[Exchange]], words: str, just_before: Sequence[dict], conversation_id: str,
+    scope: MemoryScope, passages: list[list[Exchange]], later: Later, words: str, just_before: Sequence[dict], conversation_id: str,
     provider: Any, api_key: str | None,
 ) -> Page | None:
     from app.services.model_usage import usage_scope
@@ -299,17 +320,29 @@ async def _choose(
         return answer if isinstance(answer, dict) else {}
 
     answer = await ask(CHOOSE, "\n\n".join(["The earlier talks:", *blocks]))
-    chosen = _picked(answer.get("exchanges"), numbers) if _sure(answer.get("sure")) else []
+    chosen = _picked(answer.get("exchanges"), numbers)[:MAX_EXCHANGES] if _sure(answer.get("sure")) else []
     if not chosen:
         return None
     # Nearly every line ends above. What was found is doubted once more, by itself: one thing taken for another hurts most.
     numbers = {}
-    lines = [f"({_days_ago(exchange.at)} days ago) {line}"
-             for exchange in chosen for line in _numbered([exchange], told, numbers)]
-    answer = await ask(CHECK, "\n".join(["The old lines:", *lines]))
-    if answer.get("verdict") not in ("same", "maybe") or not (kept := _picked(answer.get("lines"), numbers)):
+    after = [exchange for exchange in later(chosen) if exchange not in chosen]
+    told |= await _read(scope, after)
+
+    def dated(exchanges: list[Exchange]) -> list[str]:
+        return [f"({_days_ago(exchange.at)} days ago) {line}"
+                for exchange in exchanges if told.get(exchange) for line in _numbered([exchange], told, numbers)]
+
+    lines = ["The old lines:", *dated(chosen)]
+    if since := dated(after):
+        lines += ["", "Later lines:", *since]
+    answer = await ask(CHECK, "\n".join(lines))
+    if answer.get("verdict") not in ("same", "maybe"):
         return None
-    return Page(tuple(kept), doubtful=answer["verdict"] == "maybe")
+    kept = [exchange for exchange in _picked(answer.get("lines"), numbers) if exchange in chosen]
+    if not kept:
+        return None
+    last = [exchange for exchange in _picked([answer.get("later")], numbers) if exchange in after]
+    return Page((*kept, *last), doubtful=answer["verdict"] == "maybe")
 
 
 def _numbered(exchanges: Sequence[Exchange], told: dict[Exchange, list[_Said]], numbers: dict[int, Exchange]) -> list[str]:
@@ -325,7 +358,7 @@ def _numbered(exchanges: Sequence[Exchange], told: dict[Exchange, list[_Said]], 
 def _picked(said: Any, numbers: dict[int, Exchange]) -> list[Exchange]:
     """The exchanges an answer points at, oldest first."""
     named = [numbers[number] for number in said if type(number) is int and number in numbers] if isinstance(said, list) else []
-    return sorted(dict.fromkeys(named[:MAX_EXCHANGES]), key=lambda exchange: exchange.first)
+    return sorted(dict.fromkeys(named), key=lambda exchange: exchange.first)
 
 
 def _sure(said: Any) -> bool:

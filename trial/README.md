@@ -71,7 +71,7 @@ python trial/talk.py /tmp/first --new --real --max-tokens 16000            # try
 python trial/spend.py run trial/one/find.py /tmp/first first --times 3     # count, without answers
 ```
 
-`--year` puts a year around them. A path in place of `first` takes a file of your own in the same form. The first run on a
+`--year` puts a year around them. A path in place of `first` takes a file of your own in the same form. `--quiet trial/one/same-kind-first.json` asks about other things of the same kind. The first run on a
 library reads all of it with the local embedder, some 30 ms an exchange.
 
 ### An ordinary visit
