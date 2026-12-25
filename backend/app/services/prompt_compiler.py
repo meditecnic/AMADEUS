@@ -1142,14 +1142,16 @@ _CALL_ME_BEFORE_QUOTE = re.compile(rf"{_CALL_ME}\s*$")
 _QUOTED_SPEECH = re.compile(r'「[^」]*」|『[^』]*』|“[^”]*”|‘[^’]*’|"[^"\n]*"')
 _SPEECH_SENTENCE_END = re.compile(r"[。．.!！?？;；\n]+")
 
-_RELAXED_SPEECH = re.compile(
+_PLAIN_SPEECH = re.compile(
     r"敬語(?:は不要|不要|は要らない|はいらない|なしで|抜きで|はやめて|をやめて|じゃなくていい)"
     r"|気楽に(?:話して|タメ口)"
     r"|タメ口(?:で話|でいい|にして|が(?:好き|いい|好み)|を(?:希望|好む))"
     r"|常体(?:で話|でいい|にして|を(?:希望|好む))"
     r"|(?:不用|不必|别|不要)(?:跟我|对我|和用户|跟用户|再)?(?:说|用|讲|端着)?(?:敬语|敬語)"
     r"|(?:说话|聊天|口吻|语气)(?:可以|不用那么拘谨，?)?(?:放松一点|随意一点|自然一点|像朋友一样)"
-    r"|(?:请|直接|以后|平时)?(?:叫我|称呼我(?:为)?)\s*"
+)
+_NAME_TO_CALL = re.compile(
+    r"(?:请|直接|以后|平时)?(?:叫我|称呼我(?:为)?)\s*"
     r"[A-Za-z0-9\u3040-\u30ff\u4e00-\u9fff_-]{1,10}(?:就行|就好|就可以)"
     rf"|(?:请|直接|以后){_CALL_ME}\s*{_PREFERRED_NAME}(?:吧|(?=$|[，,]))"
     rf"|{_CALL_ME}\s*「{_PREFERRED_NAME}」"
@@ -1162,6 +1164,34 @@ _RELAXED_SPEECH_NEGATION = re.compile(
     r"不喜欢|讨厌|反感|不习惯|不希望|不接受|别人|他人|老板|上司|同事|同僚|父母|妈妈|爸爸"
     r"|嫌い|苦手|怒られ"
 )
+_POLITE_WORD = r"(?:敬语|敬語|丁寧語|です・ます|ですます)"
+_POLITE_SPEECH = re.compile(
+    rf"(?:请|希望|要求|以后|还是|麻烦|喜欢|想让|(?:跟|和|对)(?:我|自己|用户))[^，,、]{{0,16}}(?:用|说|讲|改回|换回){_POLITE_WORD}"
+    rf"|(?:用|说|讲){_POLITE_WORD}(?:来)?(?:跟|和|对|同|与)(?:我|自己|用户)"
+    rf"|{_POLITE_WORD}(?:で|を)(?:話し(?:て|ま)|しゃべって|喋って|お願い|頼む|接して|使って|使い続けて|いて)"
+    rf"|{_POLITE_WORD}に(?:戻して|して)"
+)
+_NOT_POLITE_SPEECH = re.compile(
+    rf"(?:不|别|没必要|无需|少)[^，,、]{{0,12}}{_POLITE_WORD}|{_POLITE_WORD}[^，,、]{{0,8}}(?:な[いくし]|苦手|嫌い|やめ)"
+)
+_OTHERS_SPEECH = re.compile(
+    r"学|练|课|作文|老师|客户|客人|领导|上司|老板|同事|前辈|长辈|父母|爸|妈|面试|邮件|别人|他人|怎么用|什么时候"
+    r"|先生|先輩|同僚|お客|社長|会社|面接|メール|授業|習"
+)
+
+
+def _asked_register(text: Any) -> str | None:
+    """How this line asks to be spoken to: "initial" politely, "familiar" like a friend, None when it does not ask."""
+    asked = None
+    for sentence in _SPEECH_SENTENCE_END.split(_QUOTED_SPEECH.sub("\ufffc", str(text or ""))):
+        # The last thing asked for counts, also within a sentence.
+        for clause in re.split(r"[，,、]", sentence):
+            if _PLAIN_SPEECH.search(clause) and not _RELAXED_SPEECH_NEGATION.search(sentence):
+                asked = "familiar"
+            elif (_POLITE_SPEECH.search(clause) and not _NOT_POLITE_SPEECH.search(clause)
+                    and not _OTHERS_SPEECH.search(sentence)):
+                asked = "initial"
+    return asked
 
 
 def _has_relaxed_speech_preference(text: Any) -> bool:
@@ -1177,7 +1207,7 @@ def _has_relaxed_speech_preference(text: Any) -> bool:
         return "\ufffc"
 
     return any(
-        _RELAXED_SPEECH.search(sentence.strip())
+        (_PLAIN_SPEECH.search(sentence.strip()) or _NAME_TO_CALL.search(sentence.strip()))
         and not _RELAXED_SPEECH_NEGATION.search(sentence)
         for sentence in _SPEECH_SENTENCE_END.split(_QUOTED_SPEECH.sub(mask_quote, text))
     )
@@ -1188,14 +1218,18 @@ async def _self_familiarity(
     facts: Sequence[dict[str, Any]],
     user_message: str = "",
 ) -> str:
-    if any(
-        _has_relaxed_speech_preference(r.get("display_text"))
-        or _has_relaxed_speech_preference(r.get("fact_text"))
-        for r in facts
-    ):
-        return "familiar"
+    """What the person asked for, the newest first; how long they have talked only when they asked for nothing."""
     from app.db import get_db
+    from app.services.memory_v11.deleted_sources import forgotten_lines
 
+    forgotten = await forgotten_lines(
+        session.worldline, str(session.session_id), "self", str(getattr(session, "conversation_id", None) or ""))
+    said = [row.get("content") for row in getattr(session, "history", None) or []
+            if row.get("role") == "user" and row.get("id") not in forgotten]
+    for line in (user_message, *reversed(said)):
+        if asked := _asked_register(line if isinstance(line, str) else ""):
+            return asked
+    kept: list[Any] = [row.get(key) for row in facts for key in ("display_text", "fact_text")]
     try:
         mdb = await get_db(session.worldline, "memory")
         try:
@@ -1215,16 +1249,19 @@ async def _self_familiarity(
                            WHERE t.fact_id = f.fact_id
                              AND t.session_id = f.session_id
                              AND t.identity_mode = f.identity_mode
-                      )""",
+                      )
+                    ORDER BY v.valid_from DESC""",
                 (session.session_id,),
             )
-            rows = await fcur.fetchall()
-            if any(_has_relaxed_speech_preference(r["display_text"]) for r in rows):
-                return "familiar"
+            kept = [row["display_text"] for row in await fcur.fetchall()] + kept
         finally:
             await mdb.close()
     except Exception as exc:
         logger.warning("v11 prompt: familiarity fact check failed (%s)", type(exc).__name__)
+    if asked := next(filter(None, map(_asked_register, kept)), None):
+        return asked
+    if any(map(_has_relaxed_speech_preference, kept)):
+        return "familiar"
 
     h_rows = list(getattr(session, "history", None) or [])
     unsaved = sum(

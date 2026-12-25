@@ -45,7 +45,7 @@ async def save_message(
     delivered_image_ids: Sequence[str] = (),
     ending: ReplyEnding | None = None,
     sheets: list[dict] | None = None,
-) -> int:
+):
     """Store one message. ``sheets`` go in with it or neither does, and come back in the list as they were stored."""
     from app.services.sheets import insert_sheets
 
@@ -105,6 +105,25 @@ async def find_turn_message(
             (session_id, conversation_id, turn_id, role),
         )).fetchone()
         return int(row[0]) if row else None
+    finally:
+        await db.close()
+
+
+async def find_turn_conversation(
+    session_id: str,
+    turn_id: str,
+    role: str,
+    worldline: str = "steins_gate",
+) -> str | None:
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        row = await (await db.execute(
+            """SELECT conversation_id FROM messages
+               WHERE session_id=? AND turn_id=? AND role=?
+               ORDER BY id LIMIT 1""",
+            (session_id, turn_id, role),
+        )).fetchone()
+        return str(row[0]) if row else None
     finally:
         await db.close()
 

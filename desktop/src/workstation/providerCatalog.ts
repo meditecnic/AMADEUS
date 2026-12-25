@@ -64,6 +64,8 @@ export type CatalogEntry = {
   aliases?: string;
   /** A monthly plan, and what its terms allow. */
   plan?: PlanTerms;
+  /** What its own policy says it does with the talk, where we have read it. Said before connecting; the choice is the person's. */
+  keeps?: { note: string; url: string };
   /** Why AMADEUS cannot connect it yet (the backend is missing something). */
   waiting?: string;
   /** The entry to offer instead when this one cannot be connected. */
@@ -78,7 +80,8 @@ export const CATALOG: CatalogEntry[] = [
 
   // China
   { id: 'deepseek', builtin: 'deepseek', name: 'DeepSeek', blurb: '深度求索。中文好，价格低，国内直连。', group: 'cn', popular: true,
-    keyUrl: 'https://platform.deepseek.com/api_keys', prefer: ['deepseek-flash'], aliases: '深度求索' },
+    keyUrl: 'https://platform.deepseek.com/api_keys', prefer: ['deepseek-flash'], aliases: '深度求索',
+    keeps: { note: '聊天内容去掉身份信息后，可能被它用来训练模型。', url: 'https://cdn.deepseek.com/policies/zh-CN/deepseek-open-platform-privacy-policy.html' } },
   { id: 'dashscope', name: '通义千问（阿里云百炼）', blurb: '阿里云百炼平台的 Qwen 系列，按量付费。', group: 'cn', popular: true,
     regions: [{ label: '国内', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1' }, { label: '国际', baseUrl: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1' }],
     keyUrl: 'https://bailian.console.aliyun.com/', prefer: ['qwen-plus', 'qwen-max', 'qwen3'], aliases: 'qwen aliyun alibaba bailian 阿里 百炼 千问 通义' },
@@ -153,7 +156,8 @@ export const CATALOG: CatalogEntry[] = [
     keyHint: '订阅后在「订阅管理 › M Plan」里找订阅 Key（sk-cp- 开头）；它和按量付费的密钥不通用。',
     plan: { fit: 'ok', note: '官方写明可以接入任何 OpenAI 兼容的工具，日常聊天也在用途里。额度按 5 小时和每周刷新。', url: 'https://platform.minimax.io/docs/m-plan/faq' } },
   { id: 'commandcode', name: 'Command Code', blurb: 'Command Code 的订阅。GOAT、Pro、Max 档带 API 用量，30 多个模型。', group: 'plan',
-    baseUrl: 'https://api.commandcode.ai/provider/v1', keyUrl: 'https://commandcode.ai/', prefer: ['deepseek/deepseek-v4-flash'], aliases: 'command code goat 套餐 订阅',
+    baseUrl: 'https://api.commandcode.ai/provider/v1', keyUrl: 'https://commandcode.ai/', prefer: ['deepseek/deepseek-v4.1-flash'], aliases: 'command code goat 套餐 订阅',
+    keeps: { note: '聊天内容最多在它那里保留 30 天；免费模型的还可能用来改进模型。', url: 'https://commandcode.ai/privacy' },
     keyHint: '订阅 GOAT 或更高档后，在 Studio 的 API keys 里新建；最低的 Go 档不含 API。',
     plan: { fit: 'ok', note: '官方写明除 Go 档外都能调用 API，从套餐额度里扣。', url: 'https://commandcode.ai/docs/provider' } },
   { id: 'kimi-code', name: 'Kimi Code（Kimi 会员）', blurb: 'Kimi 会员附带的编程额度，Plus 档起可用。', group: 'plan',

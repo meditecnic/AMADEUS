@@ -809,9 +809,13 @@ async def _apply_operation(db, *, op, obs_map, session, mode, source_by_id, rean
                 "expected_version_mismatch",
                 f"expected={expected} active={active_version}",
             )
+        # What the person confirmed was so when they said it, and may change when they say otherwise.
+        # Words they wrote on the memory page themselves are theirs to change.
         authority = await (await db.execute(
-            "SELECT 1 FROM stable_fact_versions WHERE fact_id=? AND change_kind='user_edit' LIMIT 1",
-            (target,),
+            """SELECT 1 FROM stable_fact_versions WHERE fact_id=? AND version_no=? AND change_kind='user_edit'
+                  AND NOT (json_valid(semantic_json)
+                           AND COALESCE(json_extract(semantic_json, '$.qualifiers.source'), '')='user_confirm')""",
+            (target, active_version),
         )).fetchone()
         if authority is not None:
             raise MemoryValidationError("user_fact_protected", "Automatic extraction cannot replace user authority")

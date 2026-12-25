@@ -274,8 +274,10 @@ def _write_part(path: Path, data: bytes) -> None:
 
 def _settle(path: Path) -> None:
     """Give a written file its real name once its row is committed."""
-    if _part(path).exists():
+    try:
         os.replace(_part(path), path)
+    except FileNotFoundError:
+        pass
 
 
 async def stage_saved_voice(relative: str, data: bytes) -> None:
@@ -585,8 +587,13 @@ async def sweep_orphans(worldline: str, *, now: datetime | None = None) -> int:
             final = f"{folder}/{path.name.removesuffix('.part')}"
             if final in known:
                 await asyncio.to_thread(_settle, _absolute(final))
-            elif datetime.fromtimestamp(path.stat().st_mtime, timezone.utc) < cutoff and await asyncio.to_thread(
-                _unlink, f"{folder}/{path.name}"
-            ):
-                strays += 1
+            else:
+                try:
+                    mtime = path.stat().st_mtime
+                except OSError:
+                    continue
+                if datetime.fromtimestamp(mtime, timezone.utc) < cutoff and await asyncio.to_thread(
+                    _unlink, f"{folder}/{path.name}"
+                ):
+                    strays += 1
     return strays + await sweep_pending_deletions(worldline)

@@ -69,4 +69,36 @@ describe('shared /ws/chat sequences (contracts/sequences.v1.json)', () => {
     }
     socket.close();
   });
+
+  it('deduplicates send_id on implicit history and draft chat.send', () => {
+    const mock = createMockRuntime();
+    const query = '?session_id=implicit-send-id&worldline=steins_gate';
+    const frames: Frame[] = [];
+    const first = mock.connect(url('/ws/chat?session_id=implicit-send-id'), (frame) => frames.push(frame));
+    first.receive({ type: 'auth', client: 'desktop', worldline: 'steins_gate', conversation_mode: 'draft' });
+    first.receive({ type: 'chat.send', content: 'draft once', send_id: 'draft-1' });
+    vi.advanceTimersByTime(0);
+    const accepted = frames.find((frame) => frame.type === 'turn.accepted');
+    expect(accepted).toMatchObject({ type: 'turn.accepted', task_id: 'draft-1', queued: false });
+    expect(accepted?.repeated).toBeUndefined();
+    const cid = String(accepted?.conversation_id);
+    first.receive({ type: 'chat.send', content: 'draft once', send_id: 'draft-1' });
+    vi.advanceTimersByTime(0);
+    expect(frames.filter((frame) => frame.type === 'turn.accepted').at(-1)).toMatchObject({
+      type: 'turn.accepted', task_id: 'draft-1', conversation_id: cid, queued: false, repeated: true,
+    });
+    first.close();
+
+    const retryFrames: Frame[] = [];
+    const second = mock.connect(url('/ws/chat?session_id=implicit-send-id'), (frame) => retryFrames.push(frame));
+    second.receive({ type: 'auth', client: 'desktop', worldline: 'steins_gate', conversation_mode: 'draft' });
+    second.receive({ type: 'chat.send', content: 'draft once', send_id: 'draft-1' });
+    vi.advanceTimersByTime(0);
+    expect(retryFrames.find((frame) => frame.type === 'turn.accepted')).toMatchObject({
+      type: 'turn.accepted', task_id: 'draft-1', conversation_id: cid, queued: false, repeated: true,
+    });
+    const list = mock.rest(url(`/api/conversations${query}`), 'GET').body as Array<{ id: string }>;
+    expect(list.filter((row) => row.id === cid)).toHaveLength(1);
+    second.close();
+  });
 });

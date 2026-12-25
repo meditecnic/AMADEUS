@@ -528,12 +528,12 @@ class ChatConnection:
             return
         if binding.mode == "history" and binding.conversation_id is not None:
             await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=False,
-                               attachment_ids=attachment_ids, voice_preview_id=preview_id)
+                               attachment_ids=attachment_ids, voice_preview_id=preview_id, send_id=send_id)
             return
         if attachment_ids:
             self.reply(SEND_INVALID_ATTACHMENTS)
             return
-        await self.send_from_draft(content, binding, voice_preview_id=preview_id)
+        await self.send_from_draft(content, binding, voice_preview_id=preview_id, send_id=send_id)
 
     def still_valid(self, conversation_id: str, explicit: bool):
         def check():
@@ -572,13 +572,29 @@ class ChatConnection:
                 send_id=send_id,
             )
 
-    async def send_from_draft(self, content: str, binding, *, voice_preview_id: str | None = None) -> None:
+    async def send_from_draft(
+        self,
+        content: str,
+        binding,
+        *,
+        voice_preview_id: str | None = None,
+        send_id: str | None = None,
+    ) -> None:
         session = self.session
-        try:
-            conversation_id = await create_draft_conversation(session)
-        except MaterializeFailed:
+        if send_id and not await session.turn_queue.settled_elsewhere(send_id, self.connection_id):
             self.reply(SEND_FAILED)
             return
+        conversation_id = (
+            await session.turn_queue.find_send_conversation(send_id, binding.worldline)
+            if send_id
+            else None
+        )
+        if conversation_id is None:
+            try:
+                conversation_id = await create_draft_conversation(session)
+            except MaterializeFailed:
+                self.reply(SEND_FAILED)
+                return
         async with conversation_admission(binding.worldline, session.session_id, conversation_id):
             try:
                 await materialize(session, self.connection_id, binding, conversation_id)
@@ -586,15 +602,15 @@ class ChatConnection:
                 moved = self.manager.implicit(self.connection_id) is not binding
                 self.reply(SEND_MISMATCH if moved else SEND_FAILED)
                 return
-            turn = await session.turn_queue.enqueue(
+            await session.turn_queue.enqueue(
                 self.connection_id, content, self.send_queue,
                 worldline=binding.worldline, conversation_id=conversation_id,
                 reasoning_effort=session.reasoning_effort,
                 still_valid=self.still_valid(conversation_id, False),
                 voice_preview_id=voice_preview_id,
+                send_id=send_id,
+                on_reject=lambda: self.manager.forget(self.connection_id),
             )
-            if turn is None:
-                self.manager.forget(self.connection_id)
 
     async def disconnect(self) -> None:
         session = self.session
