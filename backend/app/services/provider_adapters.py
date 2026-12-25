@@ -658,11 +658,11 @@ class OpenAIResponsesAdapter(LLMInterface):
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise self._refused(response.status_code, response.text, api_key)
+                    raise self._refused(response, response.text, api_key)
                 yield response
 
-    def _refused(self, status: int, body: str, api_key: str | None) -> ProviderRequestError:
-        return ProviderRequestError(self.provider_id, status, body, api_key)
+    def _refused(self, response: httpx.Response, body: str, api_key: str | None) -> ProviderRequestError:
+        return ProviderRequestError(self.provider_id, response.status_code, body, api_key)
 
     def _lines(self, response: httpx.Response, api_key: str | None) -> AsyncIterator[str]:
         return iter_provider_lines(response)
@@ -689,7 +689,7 @@ class OpenAIResponsesAdapter(LLMInterface):
                     if event_type in {"response.failed", "error"}:
                         # The failed response repeats the request; only its error is about the failure.
                         error = (event.get("response") or event).get("error") or event
-                        raise self._refused(response.status_code, json.dumps(error), api_key)
+                        raise self._refused(response, json.dumps(error), api_key)
                     if event_type == "response.completed":
                         finish_reason = "stop"
                     elif event_type == "response.incomplete":

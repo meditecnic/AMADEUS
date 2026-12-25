@@ -118,6 +118,8 @@ class OpenAI:
         self.lifetime, self.earliest_refresh_at = 3600, None
         self.down: set[str] = set()  # paths that answer 503
         self.id_token = lambda claims: sign(claims)
+        self.key: dict = {}  # changes what the key set says of the signing key
+        self.scopes = SCOPES  # what a renewal still grants
         self.callback = lambda answer: answer
         self.answer = lambda body: [said("はい。"), completed()]
         self.refusal = lambda body: None  # (status, body) before a stream opens
@@ -212,7 +214,7 @@ class OpenAI:
             if path == "auth.openai.com/.well-known/jwks.json":
                 modulus, _ = signing_key(734)
                 return httpx.Response(200, json={"keys": [
-                    {"kty": "RSA", "kid": "key-1", "alg": "RS256", "use": "sig", "n": _b64(modulus.to_bytes(256)), "e": "AQAB"},
+                    {"kty": "RSA", "kid": "key-1", "alg": "RS256", "use": "sig", "n": _b64(modulus.to_bytes(256)), "e": "AQAB", **self.key},
                 ]})
             if path == "auth.openai.com/api/accounts/oauth/token":
                 return self.token(_form(request))
@@ -252,7 +254,7 @@ class OpenAI:
         if family is None or family["client_id"] != form["client_id"]:
             return httpx.Response(400, json={"error": "invalid_grant"})
         self.spent.add(form["refresh_token"])
-        return self._grant(form["client_id"], family["scope"])
+        return self._grant(form["client_id"], self.scopes)
 
     def _grant(self, client_id: str, scope: str, claims: dict | None = None) -> httpx.Response:
         access, refresh = self._secret("access"), self._secret("refresh")

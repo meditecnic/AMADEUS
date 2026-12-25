@@ -24,7 +24,7 @@ from app.services import credentials
 from app.services.provider_adapters import ProviderRequestError
 from app.services.provider_runtime import deepseek_service
 from app.services.reply_ending import ReplyCutOff
-from chatgpt_server import LIMIT, OpenAI, calls, completed, failed, said, sign, signing_key
+from chatgpt_server import LIMIT, SCOPES, OpenAI, calls, completed, failed, said, sign, signing_key
 from contract_validator import validate_http_response
 
 TOOL = {"type": "function", "function": {
@@ -213,6 +213,12 @@ def test_an_id_token_that_is_not_right_connects_nothing(client, openai, forge, p
     assert openai.refresh_tokens == {}  # What was issued meanwhile is given back.
 
 
+@pytest.mark.parametrize(("key", "header"), [({"use": "enc"}, {}), ({"alg": "PS256"}, {}), ({"kid": None}, {"kid": None})])
+def test_a_key_that_is_not_for_signing_id_tokens_signs_none(client, openai, key, header):
+    openai.key, openai.id_token = key, lambda claims: sign(claims, header=header)
+    assert sign_in(client)["problem"] == "rejected"
+
+
 def test_the_signature_check_accepts_a_known_good_token():
     from app.services.chatgpt_oauth import _b64decode, _rs256
 
@@ -237,6 +243,25 @@ def test_a_new_registration_must_name_its_client(client, openai):
     openai.callback = lambda answer: {**answer, "client_id": "dynamic_agent_client"}
     assert sign_in(client)["problem"] == "rejected"
     assert openai.seen["POST auth.openai.com/api/accounts/oauth/token"] == 0
+
+
+@pytest.mark.parametrize(("person", "state", "problem"), [("refuses", "signed_out", "denied"), ("agrees", "connected", None)])
+async def test_the_first_look_after_the_attempt_knows_how_it_ended(openai, person, state, problem):
+    class Slow(RecordInMemory):
+        def read(self):
+            kept = super().read()
+            time.sleep(0.2)  # The attempt ends meanwhile.
+            return kept
+
+    async def nothing():
+        pass
+
+    openai.person = person
+    account = ChatGPTAccount(Slow())
+    await account.sign_in(another=False, then=nothing)
+    while (status := await account.status())["state"] == "waiting":
+        pass
+    assert (status["state"], status["problem"]) == (state, problem)
 
 
 # Signing out, coming back, another account
@@ -355,6 +380,30 @@ async def test_the_token_is_not_renewed_before_openai_allows_it(openai, clock, s
     assert await signed_in.access_token(signed_in.current) == renewed and openai.renewals == 1
     clock(150)
     assert await signed_in.access_token(signed_in.current) != renewed and openai.renewals == 2
+
+
+async def test_a_token_that_is_turned_down_early_is_renewed_all_the_same(signed_in, openai, clock):
+    openai.earliest_refresh_at = time.time() + 3400 + 3000
+    clock(3400)
+    await signed_in.access_token(signed_in.current)
+    openai.forget_access_tokens()
+    assert await adapter(signed_in).translate_to_zh("はい。", api_key=signed_in.current, model="gpt-6.2-sol") == "はい。"
+    assert openai.renewals == 2
+
+
+async def test_a_renewal_without_leave_to_use_the_plan_ends_it_and_says_so(signed_in, openai, clock):
+    openai.scopes = "email openid profile offline_access"
+    clock(3400)
+    with pytest.raises(ProviderRequestError) as refused:
+        await adapter(signed_in).translate_to_zh("はい。", api_key=signed_in.current, model="gpt-6.2-sol")
+    assert refused.value.ending.reason == "sign_in_again" and openai.requests == []
+    status = await signed_in.status()
+    assert (status["state"], status["problem"]) == ("sign_in_again", "plan_not_allowed")
+    assert openai.refresh_tokens == {}
+
+    openai.scopes = SCOPES
+    assert (await signed_in.connect())["state"] == "connected"
+    assert openai.authorizations[-1]["prompt"] == "consent"
 
 
 async def test_a_clock_turned_back_does_not_keep_an_old_token(signed_in, openai, clock):
@@ -693,6 +742,31 @@ async def test_nothing_that_is_kept_shown_or_logged_repeats_a_token(signed_in, o
         (tmp_path / "auth" / "chatgpt.bin").read_bytes().decode("latin-1"),
     ):
         assert not [secret for secret in private if secret in text]
+
+
+async def test_what_the_plan_says_in_a_stream_is_shown_without_the_token(signed_in, openai):
+    openai.answer = lambda body: [{"type": "response.failed", "response": {"error": {
+        "code": "x", "message": f"bad {next(iter(openai.access_tokens))}"}}}]
+    with pytest.raises(ProviderRequestError) as refused:
+        await adapter(signed_in).complete_json(ASK, api_key=signed_in.current, model="gpt-6.2-sol")
+    assert refused.value.ending.detail == "bad ***"
+
+
+def test_the_support_archive_leaves_out_a_sign_out_that_is_not_confirmed_yet(client, openai, isolated_user_dirs, monkeypatch):
+    sign_in(client)
+    refresh, = openai.refresh_tokens
+    logs = Path(isolated_user_dirs) / "logs"
+    logs.mkdir(exist_ok=True)
+    (logs / "backend-stdout.log").write_text(f"seen {refresh} here", encoding="utf-8")
+    made = []
+    # Between two attempts to tell OpenAI.
+    monkeypatch.setattr(accounts.oauth.time, "sleep", lambda _seconds: made.append(client.post("/api/diagnostics/bundle").json()["path"]))
+    openai.down.add("auth.openai.com/api/accounts/oauth/revoke")
+    call(client, "DELETE", "/api/providers/chatgpt/account")
+    with zipfile.ZipFile(made[0]) as archive:
+        contents = [archive.read(name) for name in archive.namelist()]
+    assert any(b"seen " in content for content in contents)
+    assert not any(refresh.encode() in content for content in contents)
 
 
 def test_no_token_in_the_replies_backups_exports_and_support_archive(client, openai, isolated_user_dirs, monkeypatch):
