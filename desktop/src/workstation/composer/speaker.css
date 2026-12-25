@@ -6,7 +6,7 @@
 .ws2-speaker label { position: relative; min-width: 0; cursor: pointer; }
 .ws2-speaker input { position: absolute; inset: -8px -6px; margin: 0; opacity: 0; cursor: pointer; }
 .ws2-speaker span {
-  display: block; padding-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  display: block; max-width: 86px; padding-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--ws-serif); font-weight: 500; font-size: 12px; line-height: 14px; letter-spacing: .2em;
   color: var(--ws-ink-3); border-bottom: 1px solid transparent;
   transition: color var(--dur-quick) var(--ease-press), border-color var(--dur-quick) var(--ease-press);

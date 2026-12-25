@@ -58,6 +58,8 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   /** A line containing this delays `turn.started` by `startDelayMs` so pre-start `turn.cancel` can be exercised. */
   /** How long after a sentence its subtitle comes, and how long for a line with the trigger. */
   subtitleDelayMs: number;
+  /** A line containing this gets its whole reply in one go, the way a model writes it. */
+  burstTrigger?: string;
   lateSubtitleTrigger?: string;
   lateSubtitleMs?: number;
   startDelayTrigger?: string;

@@ -845,10 +845,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       }
       const subtitleDelay = scenario.lateSubtitleTrigger && turn.content.includes(scenario.lateSubtitleTrigger)
         ? scenario.lateSubtitleMs ?? 0 : scenario.subtitleDelayMs;
+      const burst = Boolean(scenario.burstTrigger && turn.content.includes(scenario.burstTrigger));
       const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
       let voiced = 0;
       (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
-        elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
+        elapsed += burst && segmentId ? 20 : sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
           const said: Said = { ja: sentence.ja, zh: sentence.zh };
@@ -874,7 +875,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         });
       });
       const memory = mockMemoryForTurn(turn.content, turn.worldline);
-      schedule(Math.max(elapsed + scenario.dialogue.completionDelayMs, voiced), () => {
+      schedule(Math.max(elapsed + (burst ? 20 : scenario.dialogue.completionDelayMs), voiced), () => {
         if (!running()) return;
         if (broken) { leaveUnfinished(turn, broken.ending); return; }
         assistant.id = ++clientState.nextMessageId;

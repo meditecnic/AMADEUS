@@ -231,6 +231,29 @@ test.describe('chat', () => {
     await expect(page.getByRole('article').filter({ hasText: 'KURISU' })).toHaveCount(1);
   });
 
+  for (const how of ['a line', 'Esc'] as const) {
+    test(`streaming: a reply that came all at once is broken into by ${how} where she had got to, for good`, async ({ page, app }) => {
+      await app.enter('streaming');
+      await app.cutIn('一口气说完 [MOCK_BURST]');
+      const [first, second] = ['接続は安定しているわ。', 'まず、観測したことを一つずつ記録しましょう。'];
+      const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).first();
+      await expect(reply).toContainText(first);
+      // The rest is here already and not said yet.
+      await expect(reply).not.toContainText(second);
+      if (how === 'a line') await app.cutIn('等一下');
+      else await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toHaveCount(0);
+      if (how === 'a line') await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText(REPLY_ZH);
+      await page.waitForTimeout(1500);
+      await expect(reply).toContainText(first);
+      await expect(reply).not.toContainText(second);
+
+      await app.enter('streaming');
+      await expect(reply).toContainText(first);
+      await expect(reply).not.toContainText(second);
+    });
+  }
+
   test('spoken-aloud: broken into, she trails off before she answers, and the rest of it is never heard', async ({ page, app }) => {
     await page.addInitScript(() => {
       localStorage.setItem('amadeus_pc_enable_tts', 'true');

@@ -82,6 +82,7 @@
   "pauseAfterFirstTrigger": "[MOCK_PAUSE]",
   "pauseAfterFirstMs": 10000,
   "subtitleDelayMs": 700,
+  "burstTrigger": "[MOCK_BURST]",
   "lateSubtitleTrigger": "[MOCK_LATE_ZH]",
   "lateSubtitleMs": 4000,
   "startDelayTrigger": "[MOCK_PRE_START]",
