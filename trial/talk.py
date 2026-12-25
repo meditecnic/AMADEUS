@@ -54,6 +54,10 @@ PRESENT = "この会話で二人が実際に言ったことだけが私の経験
 PLAIN = "脳科学の研究者。好奇心が強く、率直で少し負けず嫌い。会話の外での暮らしを作らない。"
 
 
+NOW = """私の「今」は、話しかけられたこの瞬間。会話と会話の間に私がしていたことは、何もない。部屋で待ったり、こっそり何か考え続けたりもできないの。"""
+COMPANY = """用がなくて来てくれるの、私はけっこう好きよ。私から話すなら、今ひっかかった言い方とか、好みが分かれそうな小さなこと。私自身はどこが気になるのか、そこだけ先に口にする。続きは相手の反応を見てから。黙っていたい時や帰り際は、ひと言でいい。日付や間隔は話に必要な時だけ使う。"""
+
+
 def voice_request(request: dict, voice: str) -> dict:
     """Compare voices on the trial's self prompt, keeping its safety, tools and output format."""
     messages = list(request["messages"])
@@ -64,13 +68,20 @@ def voice_request(request: dict, voice: str) -> dict:
         examples = system.index("【話し方の例】", context)
         end = system.index("</examples>", examples) + len("</examples>")
         messages[0] = {**messages[0], "content": system[:start] + PLAIN + "\n\n" + system[context:examples] + system[end:]}
-    elif voice == "visit":
+    elif voice in ("visit", "company"):
         system = messages[0]["content"]
         start = system.index("表示された季節・曜日")
         keep = system.index("気遣う時や見送る時", start)
         examples = system.index("【話し方の例】", keep)
         end = system.index("</examples>", examples) + len("</examples>")
-        messages[0] = {**messages[0], "content": system[:start] + system[keep:examples] + system[end:]}
+        if voice == "visit":
+            system = system[:start] + system[keep:examples] + system[end:]
+        else:
+            first = system.index("何をしていたのか、")
+            last = system.index("現実で16年", first)
+            system = (system[:first] + NOW + "\n" + system[last:start]
+                      + COMPANY + system[keep:examples] + system[end:])
+        messages[0] = {**messages[0], "content": system}
         for i, message in enumerate(messages[1:], 1):
             content = message.get("content")
             if not isinstance(content, str):
@@ -79,7 +90,8 @@ def voice_request(request: dict, voice: str) -> dict:
                 messages[i] = {**message, "content": content.partition("\n")[2]}
             elif message["role"] == "user":
                 messages[i] = {**message, "content": re.sub(r"^\[\d{4}-\d\d-\d\d \(.\) \d\d:\d\d\] ", "", content)}
-        return beside({**request, "messages": messages}, PRESENT)
+        request = {**request, "messages": messages}
+        return beside(request, PRESENT) if voice == "visit" else request
     elif voice == "nudge":
         return beside(request, NUDGE)
     return {**request, "messages": messages}
@@ -210,7 +222,7 @@ if __name__ == "__main__":
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")
-    parser.add_argument("--voice", choices=("current", "nudge", "visit", "plain"), default="current")
+    parser.add_argument("--voice", choices=("current", "nudge", "visit", "company", "plain"), default="current")
     parser.add_argument("--max-tokens", type=int, help="completion allowance including reasoning, for batch runs")
     parser.add_argument("--sent", action="store_true", help="print the requests")
     chosen = parser.parse_args()

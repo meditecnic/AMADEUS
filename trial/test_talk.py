@@ -53,13 +53,14 @@ def test_a_page_laid_by_hand_goes_with_the_next_line_only(tmp_path):
 def test_voice_comparison_keeps_the_page_and_the_person_separate(tmp_path):
     page = tmp_path / "note.txt"
     page.write_text("二人の話", encoding="utf-8")
-    for voice in ("current", "nudge", "visit", "plain"):
+    for voice in ("current", "nudge", "visit", "company", "plain"):
         sent, = requests(run(tmp_path / voice, "晚上好", "--new", "--sent",
                              "--voice", voice, "--beside", page, "--max-tokens", 16000))
         assert sent[-2] == {"role": "system", "content": "二人の話"}
         assert sent[-1]["role"] == "user" and sent[-1]["content"].endswith("晚上好")
         assert "【安全と出力】" in sent[0]["content"]
         assert ("<examples>" in sent[0]["content"]) == (voice in ("current", "nudge"))
-        assert (sent[-1]["content"] == "晚上好") == (voice == "visit")
-        assert any("【今の時刻と前回から】" in m["content"] for m in sent) == (voice != "visit")
+        clock = voice not in ("visit", "company")
+        assert (sent[-1]["content"] == "晚上好") == (not clock)
+        assert any("【今の時刻と前回から】" in m["content"] for m in sent) == clock
         assert ("自分から言いたくなった" in sent[-3]["content"]) == (voice == "nudge")
