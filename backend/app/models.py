@@ -44,7 +44,11 @@ async def save_message(
     attachment_ids: Sequence[str] = (),
     delivered_image_ids: Sequence[str] = (),
     ending: ReplyEnding | None = None,
-):
+    sheets: list[dict] | None = None,
+) -> int:
+    """Store one message. ``sheets`` go in with it or neither does, and come back in the list as they were stored."""
+    from app.services.sheets import insert_sheets
+
     wl = normalize_worldline(worldline)
     cid = await _resolve_conversation_id(session_id, wl, conversation_id)
     db = await get_db(wl, "history")
@@ -76,7 +80,10 @@ async def save_message(
                      AND message_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))""",
                 (session_id, cid, json.dumps(delivered_image_ids)),
             )
+        stored = await insert_sheets(db, session_id, cid, message_id, sheets) if sheets else []
         await db.commit()
+        if sheets:
+            sheets[:] = stored
         return message_id
     finally:
         await db.close()

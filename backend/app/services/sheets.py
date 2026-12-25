@@ -111,19 +111,6 @@ async def _last_number(db, conversation_id: str, *, sources: bool = False) -> in
     return int(row[0])
 
 
-async def store(worldline: str, session_id: str, conversation_id: str, message_id: int,
-                sheets: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    if not sheets:
-        return []
-    db = await get_db(normalize_worldline(worldline), "history")
-    try:
-        stored = await insert_sheets(db, session_id, conversation_id, message_id, sheets)
-        await db.commit()
-        return stored
-    finally:
-        await db.close()
-
-
 async def insert_sheets(db, session_id, conversation_id, message_id, sheets):
     numbers = {sources: await _last_number(db, conversation_id, sources=sources) for sources in (False, True)}
     stored = []

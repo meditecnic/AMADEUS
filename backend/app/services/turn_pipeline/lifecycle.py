@@ -2,7 +2,6 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from app import models
-from app.services import sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.reply_ending import ReplyEnding, ending_of
@@ -57,11 +56,9 @@ async def _persist_unfinished(turn) -> bool:
                 turn_id=turn.turn_id, revision=turn.epoch, conversation_id=conversation_id,
                 translation=translation or None, ending=turn.delivery.ending,
                 delivered_image_ids=turn.offered_image_ids if content else (),
-            )
-            if message_id is not None:
                 # Words said after a lookup keep their sources, which is also what keeps them out of memory.
-                await sheets.store(worldline, session.session_id, conversation_id, int(message_id),
-                                   [*turn.drawn, *(turn.sources if content else ())])
+                sheets=[*turn.drawn, *(turn.sources if content else ())],
+            )
     except Exception as exc:
         print(
             f"[Turn] unfinished reply not stored ({type(exc).__name__})",

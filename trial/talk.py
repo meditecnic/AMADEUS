@@ -3,10 +3,14 @@
     python trial/world.py /tmp/year --days 365
     python trial/talk.py /tmp/year "在干嘛" "我刚把头发剪短了"             a played model: free, always the same words
     python trial/talk.py /tmp/year "在干嘛" --real                          the real one, under the limit of spend.py
+    python trial/talk.py /tmp/year --new --real                             sit down and talk; an empty line ends it
+    python trial/talk.py /tmp/year "在干嘛" --real --beside page.txt         with a page of your own laid beside the line
 
 It runs the product's own turn: persona, memory, tools, storage. The library is written to; copy it to try a line twice.
 The key is read from DEEPSEEK_API_KEY. Import `open_library` and `say` to write an experiment; what was sent is in
-the answer under "sent", with the system text first. What she remembers of a talk is written by the running app's
+the answer under "sent", with the system text first. `BESIDE` (or `--beside`) is put before the newest line of the
+person in every request and is stored nowhere: a hand-written page of what they went through shows what perfect memory
+would be worth before any of it is built. What she remembers of a talk is written by the running app's
 background jobs, not here: give it to `world.add` as notes.
 """
 from __future__ import annotations
@@ -22,6 +26,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend/tests"), str(ROOT / "trial")]
 SENT: list[dict] = []
+BESIDE = ""
 
 
 def played(_request):
@@ -31,6 +36,13 @@ def played(_request):
              {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}]
     return httpx.Response(200, headers={"content-type": "text/event-stream"},
                           text="".join(f"data: {json.dumps(part)}\n\n" for part in parts) + "data: [DONE]\n\n")
+
+
+def beside(request: dict, page: str) -> dict:
+    messages = list(request["messages"])
+    newest = max(index for index, message in enumerate(messages) if message["role"] == "user")
+    messages[newest] = {**messages[newest], "content": f"{page}\n\n{messages[newest]['content']}"}
+    return {**request, "messages": messages}
 
 
 def connect(real: bool) -> None:
@@ -47,6 +59,8 @@ def connect(real: bool) -> None:
 
         @asynccontextmanager
         async def stream(self, method, url, **kwargs):
+            if BESIDE and kwargs.get("json"):
+                kwargs["json"] = beside(kwargs["json"], BESIDE)
             SENT.append(kwargs.get("json"))
             async with super().stream(method, url, **kwargs) as response:
                 yield response
@@ -100,9 +114,18 @@ async def say(state, text: str) -> dict:
             "error": next((str(event) for event in events if event.get("type") == "error"), None)}
 
 
+async def lines(given: list[str]):
+    for text in given:
+        yield text
+    while not given and (text := (await asyncio.to_thread(input, "> ")).strip()):
+        yield text
+
+
 async def main(args) -> None:
+    global BESIDE
+    BESIDE = args.beside.read_text(encoding="utf-8").strip() if args.beside else ""
     state = await open_library(args.data, model=args.model, new=args.new)
-    for text in args.lines:
+    async for text in lines(args.lines):
         answer = await say(state, text)
         print(f"他：{text}\n她：{answer['reply'] or answer['error']}   （{len(answer['sent'])} 次请求）\n", flush=True)
         if args.sent:
@@ -112,7 +135,8 @@ async def main(args) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data", type=Path)
-    parser.add_argument("lines", nargs="+")
+    parser.add_argument("lines", nargs="*")
+    parser.add_argument("--beside", type=Path, help="a text file laid beside every line")
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")
