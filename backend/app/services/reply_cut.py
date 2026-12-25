@@ -36,10 +36,13 @@ class ReplyCut:
             return None
         if not isinstance(value, dict) or not isinstance(value.get("turn_id"), str) or not value["turn_id"]:
             raise ValueError("cut needs a turn_id")
-        counts = [value.get(name) for name in ("said", "heard")]
-        if any(count is not None and (type(count) is not int or count < 0) for count in counts):
+        said = value.get("said")
+        heard = value.get("heard")
+        if (said is not None and (type(said) is not int or said < 0)) or (
+            heard is not None and (type(heard) is not int or heard < 0)
+        ):
             raise ValueError("cut counts sentences")
-        return cls(value["turn_id"], *counts, stopped)
+        return cls(value["turn_id"], said, heard, stopped)
 
     @property
     def ending(self) -> ReplyEnding:

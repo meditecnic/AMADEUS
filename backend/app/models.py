@@ -68,6 +68,8 @@ async def save_message(
              ending.as_json() if ending else None, _cut_json(cut)),
         )
         message_id = cur.lastrowid
+        if message_id is None:
+            raise RuntimeError("messages insert returned no lastrowid")
         if attachment_ids:
             unique_ids = list(dict.fromkeys(attachment_ids))
             bound = await db.execute(
