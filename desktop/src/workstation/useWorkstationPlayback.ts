@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { apiFetch } from '../apiBase';
 import type { Message } from '../hooks/useAmadeusWS';
+import { silenceBetween } from '../hooks/amadeusWS/pace';
 import type { VoiceProgress } from '../hooks/amadeusWS/types';
 import { audioPlayer, useAudioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
@@ -246,7 +247,7 @@ export function useWorkstationPlayback({
       queue.shift();
       if (source) throughRef.current = { turnId: source.turnId, count: sentenceId + 1 };
       setSpeaking(queue[0] ?? null);
-    });
+    }, () => silenceBetween(queue[0]?.source?.ja, queue[1]?.source?.ja));
   }, []);
 
   const handleAudioDegraded = useCallback((reason: string) => {

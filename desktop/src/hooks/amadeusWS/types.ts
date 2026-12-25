@@ -52,6 +52,8 @@ export interface UseAmadeusWSParams {
   onAudioDegraded?: (reason: string) => void;
   /** How far her voice has got with this reply; null when nothing of it is spoken aloud. */
   voiceOf?: (turnId: string) => VoiceProgress | null;
+  /** Her sentences appear at the speed they are read or heard, not as the network brings them. */
+  paced?: boolean;
   /** The line on screen was taken or refused. */
   onSendSettled?: (accepted: boolean) => void;
   onSessionReady?: (details: {
@@ -296,6 +298,8 @@ export interface UseAmadeusWSReturn {
     requestEpoch?: number,
     reasoningEffort?: string | null,
   ) => boolean;
+  /** Her voice has begun this sentence. */
+  voiceReached: (turnId: string, sentenceId: number) => void;
   switchWorldline: (
     worldline: Worldline,
     requestId?: string,

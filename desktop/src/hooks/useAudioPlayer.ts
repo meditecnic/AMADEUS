@@ -16,7 +16,8 @@ const readPersistedVoiceVolume = () => {
   }
 };
 
-type PlaybackCallbacks = { onEnded?: () => void; onSettled?: () => void };
+/** `silence`: how many ms the segment still takes, unheard, after its sound. */
+type PlaybackCallbacks = { onEnded?: () => void; onSettled?: () => void; silence?: () => number };
 type DecodedSegment = PlaybackCallbacks & { buffer: AudioBuffer | null };
 
 export class AudioPlayerManager {
@@ -59,8 +60,8 @@ export class AudioPlayerManager {
 
     this.gainNode.gain.setValueAtTime(this.isMuted ? 0 : this.voiceVolume, this.ctx.currentTime);
     const backlog = this.encodedBacklog.splice(0);
-    backlog.forEach(({ base64Data, onEnded, onSettled }) => {
-      void this.playBase64(base64Data, onEnded, onSettled);
+    backlog.forEach(({ base64Data, onEnded, onSettled, silence }) => {
+      void this.playBase64(base64Data, onEnded, onSettled, silence);
     });
     return true;
   }
@@ -131,9 +132,9 @@ export class AudioPlayerManager {
   }
 
   /** onSettled runs after the segment plays or is skipped, in queue order. */
-  async playBase64(base64Data: string, onEnded?: () => void, onSettled?: () => void) {
+  async playBase64(base64Data: string, onEnded?: () => void, onSettled?: () => void, silence?: () => number) {
     if (!this.init() || !this.ctx || !this.analyser) {
-      this.encodedBacklog.push({ base64Data, onEnded, onSettled });
+      this.encodedBacklog.push({ base64Data, onEnded, onSettled, silence });
       if (this.encodedBacklog.length > 32) this.encodedBacklog.shift();
       return;
     }
@@ -159,7 +160,7 @@ export class AudioPlayerManager {
         return;
       }
 
-      this.decodedQueue.set(sequence, { buffer: audioBuffer, onEnded, onSettled });
+      this.decodedQueue.set(sequence, { buffer: audioBuffer, onEnded, onSettled, silence });
     } catch (err) {
       if (generation !== this.currentPlayId) return;
       if (this.onDecodeError) this.onDecodeError(err);
@@ -210,7 +211,7 @@ export class AudioPlayerManager {
   private processQueue() {
     if (!this.ctx || !this.analyser) return;
     while (!this.holding && this.audioQueue.length > 0) {
-      const { buffer, onEnded, onSettled } = this.audioQueue.shift()!;
+      const { buffer, onEnded, onSettled, silence } = this.audioQueue.shift()!;
       if (!buffer) {
         onSettled?.();
         continue;
@@ -221,7 +222,7 @@ export class AudioPlayerManager {
         source.buffer = buffer;
         source.connect(this.analyser);
         const playingSource = source;
-        source.onended = () => {
+        const settle = () => {
           if (this.currentSource !== playingSource) return;
           this.currentSource = null;
           playingSource.disconnect();
@@ -231,6 +232,11 @@ export class AudioPlayerManager {
           } finally {
             this.processQueue();
           }
+        };
+        source.onended = () => {
+          const ms = silence?.() ?? 0;
+          if (ms > 0) window.setTimeout(settle, ms);
+          else settle();
         };
         source.start(0);
       } catch (err) {

@@ -482,6 +482,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     applyTruncate,
     switchConversation,
     switchWorldline,
+    voiceReached,
   } = useAmadeusWS({
     enabled: !locked,
     sessionId,
@@ -500,6 +501,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     onAudioChunk: playback.enqueueAudioChunk,
     onAudioDegraded: playback.handleAudioDegraded,
     voiceOf: playback.voiceOf,
+    paced: true,
     onSendSettled: playback.settleSentence,
     onTurnStarted: (conversationId) => {
       playback.stopReplay();
@@ -703,6 +705,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setGlitchState('none');
     }, duration);
   }, []);
+
+  const speakingTurnId = playback.speakingSource?.turnId;
+  useEffect(() => {
+    if (speakingTurnId && playback.speakingId !== null) voiceReached(speakingTurnId, playback.speakingId);
+  }, [playback.speakingId, speakingTurnId, voiceReached]);
 
   const speakingConversationId = playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId;
   convBridgeRef.current = {

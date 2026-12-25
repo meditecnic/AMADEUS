@@ -475,7 +475,7 @@ it('restores the saved user line when the queued reply runs in the foreground', 
       segment_id: 0, ja: '今は返事できるわ。', emotion: 'neutral' });
     latest().emit({ type: 'turn.completed', conversation_id: 'new', turn_id: 'queued-id', generation: 2 });
   });
-  await flush(100);
+  await flush(800);
   expect(screen.getAllByText('排队后开始这句')).toHaveLength(1);
   expect(screen.getAllByText('今は返事できるわ。')).toHaveLength(1);
 });
