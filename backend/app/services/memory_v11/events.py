@@ -166,7 +166,7 @@ async def _deliver(scope, job, changes):
 
 async def referenced_items_for_turn(scope, compiled, recall_ids):
     """Admit only budgeted sources, excluding residents across every source."""
-    residents = set(getattr(compiled, "resident_fact_ids", ()))
+    residents = {*getattr(compiled, "resident_fact_ids", ()), *getattr(compiled, "fresh_fact_ids", ())}
     seen = {("fact", fact_id) for fact_id in residents}
     items = []
     for kind, via, ids in (

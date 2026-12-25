@@ -184,7 +184,7 @@ async def test_what_this_conversation_no_longer_carries_is_found_but_not_the_que
     patch_pipeline(monkeypatch, "effective_request_budget", lambda *_: (9000, "test"))
     calls = await _requests(owner, monkeypatch, "雾铜七号在哪来着？", conversation=conversation, answers=[_call("雾铜七号")])
     said = [str(row["content"]) for row in calls[0]["active_history"] if row["role"] == "user"]
-    assert not any("阁楼" in text for text in said) and "雾铜七号在哪来着？" in said
+    assert not any("阁楼" in text for text in said) and said[-1].endswith("雾铜七号在哪来着？")
     results = [row["content"] for row in calls[1]["active_history"] if row["role"] == "tool"]
     assert "雾铜七号放在阁楼了" in results[0] and "在哪来着" not in results[0]
 
@@ -372,10 +372,11 @@ async def test_a_reply_with_a_file_or_asked_for_again_brings_up_no_plan(turn):
     owner = f"o-{uuid4()}"
     plan = await _plan(owner, 1)
     session = await _processor_session(owner, provider_id="deepseek", model="deepseek-v4-flash")
-    assert plan in await compile_for_session(session, "晚上好")
+    await compile_for_session(session, "晚上好")
+    assert plan in session.turn_compiled_prompt.fresh_text
     if turn == "again":
         session.turn = SimpleNamespace(replacement=SimpleNamespace(reply_id=1, user_id=1))
         prompt = await compile_for_session(session, "晚上好")
     else:
         prompt = await compile_for_session(session, "晚上好", with_files=True)
-    assert plan not in prompt
+    assert plan not in prompt + session.turn_compiled_prompt.fresh_text

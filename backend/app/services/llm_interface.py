@@ -83,10 +83,13 @@ def _only_what_was_said(messages: list[dict]) -> list[dict]:
         role = message.get("role")
         if role == "assistant" and not message.get("content") and not message.get("tool_calls"):
             continue
-        if role == "user" and joined and joined[-1].get("role") == "user":
-            joined[-1] = {**message, "content": _joined_content(joined[-1].get("content"), message.get("content"))}
-        else:
-            joined.append(message)
+        if role == "user" and joined:
+            # Her notes for this moment may stand between the two.
+            before = -2 if is_tail_reminder(joined[-1]) and len(joined) > 1 else -1
+            if joined[before].get("role") == "user":
+                unanswered = joined.pop(before)
+                message = {**message, "content": _joined_content(unanswered.get("content"), message.get("content"))}
+        joined.append(message)
     return joined
 
 
@@ -123,6 +126,9 @@ def build_stream_messages(
 
 class LLMInterface(ABC):
     """Abstract base class for LLM service providers."""
+
+    # Whether a system message in the middle of the chat is read where it stands.
+    reads_notes_in_place = False
 
     @abstractmethod
     async def get_chat_stream(

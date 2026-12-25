@@ -556,9 +556,12 @@ def test_persona_core_episodes_and_examples_order_with_separate_supplement():
     episode = RetrievedMemory(id=1, kind="episodic", content="去年京都へ行った", score=1, confidence=1, importance=0.5, pinned=False)
     compiled = compiler.compile_with_report(_inputs(profile, supplement=supplement, episodic=[episode]))
     order = [compiled.text.index(heading) for heading in (
-        "【わたしについて】", FACTS_HEADERS["self"], "【最近のやりとりと気になっていること】", "【話し方の例】",
+        "【わたしについて】", FACTS_HEADERS["self"], "【話し方の例】",
     )]
     assert order == sorted(order)
+    assert "去年京都へ行った" not in compiled.text
+    assert compiled.fresh_text.startswith("【最近のやりとりと気になっていること】")
+    assert compiled.fresh_text.endswith("- 去年京都へ行った")
     assert "MEMORY CANDIDATES" not in compiled.text
     assert "紅茶はアールグレイが好き" in compiled.supplement_text
     assert "MEMORY_CANDIDATE_DATA" in compiled.supplement_text
@@ -666,7 +669,7 @@ def test_global_budget_drops_supplement_before_episodic():
     profile = compiler.select_resident_profile([_row("f1", "猫を飼っている")], tool_capable=True)
     full = compiler.compile_with_report(_inputs(profile, supplement=supplement, episodic=episodes))
     count_tokens = cache(compiler.token_counter)
-    total = count_tokens(full.text) + count_tokens(full.supplement_text)
+    total = count_tokens(full.text) + count_tokens(full.supplement_text) + count_tokens(full.fresh_text)
     seen_states = []
     for budget in range(total, 100, -4):
         report = PromptCompiler(token_counter=count_tokens, input_budget=budget).compile_with_report(
@@ -675,8 +678,8 @@ def test_global_budget_drops_supplement_before_episodic():
         state = (
             "SUP1" in report.supplement_text,
             "SUP2" in report.supplement_text,
-            "EP0" in report.text,
-            "EP1" in report.text,
+            "EP0" in report.fresh_text,
+            "EP1" in report.fresh_text,
         )
         seen_states.append(state)
         assert list(report.supplement_fact_ids) == [

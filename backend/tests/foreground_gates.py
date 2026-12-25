@@ -4,6 +4,7 @@ import asyncio
 import io
 import json
 import queue
+import re
 import threading
 import time
 import wave
@@ -30,6 +31,11 @@ def wav(duration_ms: int = 53, sample_rate: int = 16000) -> bytes:
         handle.setframerate(sample_rate)
         handle.writeframes(b"\x00\x00" * int(sample_rate * duration_ms / 1000))
     return buf.getvalue()
+
+
+def said(content: str) -> str:
+    """The user's words, without the time the request puts in front of some of them."""
+    return re.sub(r"^\[\d{4}-\d\d-\d\d \(.\) \d\d:\d\d\] ", "", content)
 
 
 class Gate:
@@ -132,7 +138,7 @@ class Provider:
         return self.replies.setdefault(text, Reply())
 
     async def get_chat_stream(self, active_history, model=None, api_key=None, **kwargs):
-        user_text = [m["content"] for m in active_history if m["role"] == "user"][-1]
+        user_text = said([m["content"] for m in active_history if m["role"] == "user"][-1])
         reply = self.replies.get(user_text)
         if reply is None:
             reply = Reply()

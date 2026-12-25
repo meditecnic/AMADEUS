@@ -451,6 +451,7 @@ class Product:
 
     async def reply(self, session, user, thinking, evidence=None):
         from app.services.turn_pipeline import model_request
+        from app.services.turn_tool_orchestrator import split_current_turn
 
         session.append_message({"role": "user", "content": user})
         context = session.eval_context
@@ -476,11 +477,13 @@ class Product:
             if evidence:
                 history = self.web_context(history, [(user, evidence)])
             return await self.guarded_reply(session, history, thinking)
-        request_prompt = model_request.request_system_prompt(session, history, None, 0)
+        in_place = getattr(self.adapter, "reads_notes_in_place", False)
+        request_prompt = model_request.request_system_prompt(session, history, None, 0, in_place=in_place)
         request_prompt += note
         if evidence:
             history = self.web_context(history, [(user, evidence)])
-        history.append(model_request.turn_tail_message(session, history))
+        old, current = split_current_turn(history)
+        history = [*old, *model_request.with_notes(session, current, None, in_place=in_place)]
         return await self.direct_reply(session, history, request_prompt, thinking)
 
     def reply_limit(self, thinking):

@@ -278,7 +278,7 @@ async def test_experience_stays_on_first_prompt_facts_use_tool(isolated_store, m
         identity_acknowledged=False,
     )
     prompt = await compile_for_session(session, "喝茶")
-    assert "去年只喝茶" in prompt
+    assert "去年只喝茶" in session.turn_compiled_prompt.fresh_text
     # Dispatch 55: the stable fact is resident in CORE FACTS; recall stays usable.
     assert "- 我每天早上喝美式咖啡，不加糖。" in prompt
     assert "について覚えていること】" in prompt

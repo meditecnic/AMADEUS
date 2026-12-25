@@ -61,6 +61,8 @@ def build_chat_payload(
 
 
 class DeepSeekService(LLMInterface):
+    reads_notes_in_place = True
+
     def __init__(self):
         self.api_key = ""
         self.model = config.DEEPSEEK_MODEL  # defaults to catalog preferred request ID

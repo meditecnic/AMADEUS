@@ -2,6 +2,7 @@ import asyncio
 import time
 
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
+from app.models import user_message_times
 from app.services import attachments, sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.prompt_compiler import drop_deleted_memories, recompile_without_tools
@@ -77,6 +78,9 @@ class TurnRequests:
         if prepared_attachments.vision_degraded:
             await self.send_status(notice=VISION_DEGRADED_NOTICE, reason="vision_degraded")
         self.model_history = prepared_attachments.history
+        self.turn.session.turn_message_times = await user_message_times(
+            self.turn.session.session_id, self.turn.turn_worldline, self.turn.conversation_id,
+        )
         self.turn.offered_image_ids = prepared_attachments.offered_image_ids
         await self.note_offered(self.provider.provider_id)
         self.turn_record = orchestrator.TurnExecutionRecord(

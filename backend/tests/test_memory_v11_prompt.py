@@ -318,17 +318,15 @@ async def test_r5_v11_prompt_injects_both_sections(isolated_store, monkeypatch):
         session_id=session_id,
         display_text=f"{exp_marker} このすばのイベントに行った",
     )
-    prompt = await compile_for_session(_session_obj(session_id), "このすば")
-    assert fact_marker in prompt
-    assert exp_marker in prompt
+    session = _session_obj(session_id)
+    prompt = await compile_for_session(session, "このすば")
+    on_her_mind = session.turn_compiled_prompt.fresh_text
+    assert "【あなたについて覚えていること】" in prompt and fact_marker in prompt
     assert "自然な日本語に直して話す" in prompt
-    assert "話の流れに合う時だけ自然に触れて" in prompt
-    assert "【あなたについて覚えていること】" in prompt
-    assert "【最近のやりとりと気になっていること】" in prompt
-    assert (
-        prompt.index("【あなたについて覚えていること】")
-        < prompt.index("【最近のやりとりと気になっていること】")
-    )
+    # What this message brought to mind changes with every message, so it is not part of the front.
+    assert exp_marker not in prompt and exp_marker in on_her_mind
+    assert on_her_mind.startswith("【最近のやりとりと気になっていること】")
+    assert "話の流れに合う時だけ自然に触れて" in on_her_mind
 
 
 @pytest.mark.asyncio
@@ -353,7 +351,8 @@ async def test_r5_v11_no_legacy_episodic_leak(isolated_store, monkeypatch):
         session_id=session_id,
         display_text=f"{v11_marker} このすばのイベントに行った",
     )
-    prompt = await compile_for_session(_session_obj(session_id), "このすば")
+    session = _session_obj(session_id)
+    prompt = await compile_for_session(session, "このすば") + session.turn_compiled_prompt.fresh_text
     assert legacy_marker not in prompt
     assert v11_marker in prompt
 
@@ -387,6 +386,15 @@ async def test_r5_experience_retrieval_failure_fail_soft(isolated_store, monkeyp
     assert exp_marker not in prompt, "failed experience retrieval must omit experiences"
     assert "自然な日本語に直して話す" in prompt
     assert "【あなたについて覚えていること】" in prompt
+
+
+def _with_moments(prompt: str, session: SimpleNamespace) -> str:
+    """The prompt with what came to mind in front of its principles, where both can be measured as one text."""
+    from app.services.prompt_compiler import persona_bible
+
+    front, principles, rest = prompt.partition("\n\n" + persona_bible.guidance["interval"])
+    return f"{front}\n\n{session.turn_compiled_prompt.fresh_text}{principles}{rest}"
+
 
 def _split_prompt_around_memory(prompt: str, header: str) -> tuple[str, list[str], str]:
     """Split a compiled prompt into (before_memory, memory_lines, after_memory)."""
@@ -469,7 +477,8 @@ async def test_r5_final_prompt_experience_whole_item_under_global_pressure(
         seeded.append((marker, text))
         await _seed_prompt_experience(session_id=session_id, display_text=text)
 
-    baseline_prompt = await compile_for_session(_session_obj(session_id), "秋葉原")
+    baseline = _session_obj(session_id)
+    baseline_prompt = _with_moments(await compile_for_session(baseline, "秋葉原"), baseline)
 
     real_counter = pc_module.prompt_compiler.token_counter
     monkeypatch.setattr(
@@ -482,7 +491,7 @@ async def test_r5_final_prompt_experience_whole_item_under_global_pressure(
     monkeypatch.setattr(pc_module.prompt_compiler, "input_budget", 8100)
 
     session = _session_obj(session_id)
-    prompt = await compile_for_session(session, "秋葉原")
+    prompt = _with_moments(await compile_for_session(session, "秋葉原"), session)
     _assert_frame_and_whole_memories(
         prompt,
         baseline_prompt=baseline_prompt,

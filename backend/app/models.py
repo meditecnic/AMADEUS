@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime, timezone
 import json
 import sqlite3
 
@@ -177,6 +178,27 @@ async def get_messages_after(
         ]
     finally:
         await db.close()
+
+
+async def user_message_times(session_id: str, worldline: str, conversation_id: str) -> dict[int, datetime]:
+    """When each message of the user in this conversation was sent, in local time."""
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        cur = await db.execute(
+            "SELECT id,created_at FROM messages WHERE session_id=? AND conversation_id=? AND role='user' ORDER BY id",
+            (session_id, conversation_id),
+        )
+        rows = await cur.fetchall()
+    finally:
+        await db.close()
+    times = {}
+    for row in rows:
+        try:
+            at = datetime.fromisoformat(str(row["created_at"]).replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        times[int(row["id"])] = (at if at.tzinfo else at.replace(tzinfo=timezone.utc)).astimezone()
+    return times
 
 
 async def get_session_messages(

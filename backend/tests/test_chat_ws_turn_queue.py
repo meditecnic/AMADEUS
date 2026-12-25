@@ -20,7 +20,7 @@ from app.services.conversations import ConversationNotFound, conversation_servic
 from app.services.memory_v11 import jobs
 from app.services.memory_v11.jobs import enqueue_memory_job
 from app.services.model_usage import usage_call
-from foreground_gates import select_conversation
+from foreground_gates import said, select_conversation
 
 
 def _wav(duration_ms: int = 53, sample_rate: int = 16000) -> bytes:
@@ -69,9 +69,7 @@ class Provider:
         return self.replies.setdefault(text, ReplyGate())
 
     async def get_chat_stream(self, active_history, model, api_key, **kwargs):
-        user_text = [message["content"] for message in active_history if message["role"] == "user"][
-            -1
-        ]
+        user_text = said([message["content"] for message in active_history if message["role"] == "user"][-1])
         gate = self.replies[user_text]
         gate.history = active_history
         gate.model, gate.key = model, api_key
@@ -720,7 +718,7 @@ def test_queued_draft_binds_at_enqueue_and_uses_latest_history_without_selecting
         asyncio.run(models.save_message(owner, "user", "待機中に保存した文", conversation_id=b))
         first.finish.set()
         assert draft.started.wait(5)
-        assert any(row.get("content") == "待機中に保存した文" for row in draft.history)
+        assert any(said(row["content"]) == "待機中に保存した文" for row in draft.history)
         draft.finish.set()
         receive(ws, "turn.history_saved", conversation_id=b)
         assert client.portal.call(conversation_service.get_selected, owner, SG)["id"] == c
@@ -979,7 +977,7 @@ def test_completion_keeps_summary_invalidation_during_reply(chat, monkeypatch):
         submit(ws, "次の質問をする")
         receive(ws, "turn.completed", conversation_id=cid)
     assert old_summary not in following.system_prompt
-    assert [(row["role"], row["content"]) for row in following.history[:2]] == [
+    assert [(row["role"], said(row["content"])) for row in following.history[:2]] == [
         ("user", "要約を確認する"),
         ("assistant", following.history[1]["content"]),
     ]

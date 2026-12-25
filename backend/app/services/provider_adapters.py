@@ -165,6 +165,8 @@ class OpenAICompatibleAdapter(LLMInterface):
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self.provider_id = provider_id
+        # DeepSeek's published V4.1 encoding renders a system message where it stands.
+        self.reads_notes_in_place = provider_id == "deepseek"
         self.base_url = base_url.rstrip("/")
         self.model = default_model
         self._message_builder = message_builder
@@ -252,10 +254,9 @@ class OpenAICompatibleAdapter(LLMInterface):
             system_prompt,
             isolated=isolated,
         )
-        if self.provider_id != "deepseek":
-            # DeepSeek's published V4.1 encoding renders a system message after
-            # the user turn in place; other compatible backends may hoist or
-            # reject it, so the reminder rides inside the last user message.
+        if not self.reads_notes_in_place:
+            # Other compatible backends may hoist or reject a system message
+            # in the middle, so the reminder rides inside the last user message.
             messages = fold_tail_reminder(messages)
         payload: dict[str, Any] = {
             "model": model or self.model,

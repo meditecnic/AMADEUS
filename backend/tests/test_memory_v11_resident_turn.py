@@ -295,7 +295,7 @@ async def test_processor_deepseek_first_round_profile_and_recall_exclusion(isola
     lines = _fact_lines(first)
     assert len(lines) == 32 and lines[:2] == list(PINNED_TEXTS) and RESIDENT_TEA_TEXT in lines
     assert _core_section(first).splitlines()[1:3] == PARTIAL_TOOL_RULE.splitlines()
-    assert sorted(_supplement_records(calls[0]["active_history"][-1]["content"])) == sorted(LOW_TEXTS[:2])
+    assert sorted(_supplement_records(calls[0]["active_history"][-2]["content"])) == sorted(LOW_TEXTS[:2])
     assert "(none)" not in first
     record = session.turn_execution
     injected_texts = set(lines) | set(LOW_TEXTS[:2])

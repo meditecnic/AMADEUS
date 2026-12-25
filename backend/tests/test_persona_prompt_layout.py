@@ -17,6 +17,7 @@ from app.services.turn_pipeline.processor import processor_loop
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.turn_pipeline.model_request import turn_tail_message
 from app import config, models
+from app.agent_tools import DRAW_SHEET_TOOL, WEB_SEARCH_TOOL
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
 from app.services import chat_sessions
@@ -25,6 +26,7 @@ from app.services.conversations import conversation_service
 from app.services.llm_interface import TAIL_REMINDER_HEADER
 from app.services.memory_v11.recall import unavailable_result
 from app.services.prompt_compiler import (
+    REPLY_FORMAT,
     PromptCompiler,
     PromptInputs,
     compile_for_session,
@@ -173,13 +175,16 @@ async def test_history_current_message_and_tail_reminder_across_all_adapters(
             assert "CURRENT USER MESSAGE" not in texts[0]
             assert "要約：温度条件を比較中" in texts[0]
 
+            in_place = adapter in {"deepseek_service", "compatible_deepseek"}
             reminder = render_tail_reminder(
-                identity_mode="self", now_local=session.turn_now_local, familiarity="initial",
+                identity_mode="self", now_local=session.turn_now_local, familiarity="initial", before_words=in_place,
             )
             assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
-            if adapter in {"deepseek_service", "compatible_deepseek"}:
-                assert sent[-1] == ("system", reminder)
-                assert sent[-2] == ("user", CURRENT)
+            assert sum(text.count(REPLY_FORMAT) for _role, text in sent) == 1
+            if in_place:
+                assert sent[-1] == ("user", CURRENT)
+                assert sent[-2] == ("system", reminder)
+                assert sent[0][1].endswith(REPLY_FORMAT)
             else:
                 assert sent[-1] == ("user", f"{CURRENT}\n\n{reminder}")
                 assert TAIL_REMINDER_HEADER not in sent[0][1]
@@ -204,6 +209,37 @@ async def test_second_round_with_tool_evidence_sends_history_once(isolated_store
         assert sum(text.count(row["content"]) for text in texts) == 1, row["content"]
     assert sum(text.count("WEB BODY 温度") for text in texts) == 1
     assert sent[-1][1].startswith(TAIL_REMINDER_HEADER)
+
+
+@pytest.mark.asyncio
+async def test_a_question_left_unanswered_is_joined_with_the_next_one(isolated_store, monkeypatch):
+    for adapter in ADAPTERS:
+        with monkeypatch.context() as mp:
+            captured: list[dict] = []
+            session = _session()
+            session.system_prompt = await compile_for_session(session, CURRENT)
+            rows = [*HISTORY, {"role": "user", "content": "返事のない質問"}, {"role": "assistant", "content": ""},
+                    {"role": "user", "content": CURRENT}]
+            await _send(session, _provider(adapter, captured, mp), rows)
+            asked = [text for role, text in _sent(captured[0]) if role == "user"]
+            assert "返事のない質問" in asked[-1] and CURRENT in asked[-1], adapter
+            assert len(asked) == sum(row["role"] == "user" for row in HISTORY) + 1, adapter
+
+
+@pytest.mark.asyncio
+async def test_looking_something_up_leaves_what_was_sent_before_as_it_was(isolated_store, monkeypatch):
+    captured: list[dict] = []
+    session = _session()
+    session.system_prompt = await compile_for_session(session, CURRENT)
+    provider = _provider("deepseek_service", captured, monkeypatch)
+    for rows in (session.history, [*session.history, *searched("温度", "WEB BODY 温度")]):
+        await get_clean_text_stream(
+            active_history=rows, memory_summary="", session=session, tools=[WEB_SEARCH_TOOL, DRAW_SHEET_TOOL],
+            provider_snapshot=SimpleNamespace(adapter=provider, model_id="layout-model", temperature=None,
+                                              reasoning_effort=None, context_window=None, max_output_tokens=None),
+        )
+    first, second = map(_sent, captured)
+    assert second[: len(first)] == first and len(second) > len(first)
 
 
 @pytest.mark.asyncio
@@ -451,7 +487,9 @@ async def test_normal_request_retains_all_raw_history_and_resident_facts(isolate
     sent = _sent(captured[0])
     assert sent[0][1].count("<example>") == 6 and "【わたしについて】" in sent[0][1]
     assert all(text in sent[0][1] for text in facts)
-    assert sent[1:-1] == [(row["role"], row["content"]) for row in session.history]
+    assert [row for row in sent[1:] if row[0] != "system"] == [
+        (row["role"], row["content"]) for row in session.history
+    ]
 
 
 @pytest.mark.parametrize(
@@ -527,11 +565,14 @@ async def test_second_round_request_budget_keeps_history_and_current_turn(
                 await _send(session, _provider(adapter, captured, mp), rows)
                 sent = _sent(captured[0])
                 assert sum(text.count(CURRENT) for _role, text in sent) == 1
-                assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1
+                in_place = adapter == "deepseek_service"
+                assert sum(text.count(TAIL_REMINDER_HEADER) for _role, text in sent) == 1 + in_place
                 reminder = render_tail_reminder(now_local=session.turn_now_local, searched=with_web)
                 assert sum(text.count("【今回のネット検索：実施") for _role, text in sent) == int(with_web)
                 assert not any("WEB BODY" in text for role, text in sent if role == "system")
-                if adapter == "deepseek_service":
+                if in_place:
+                    asked = next(at for at, (role, text) in enumerate(sent) if role == "user" and CURRENT in text)
+                    assert sent[asked - 1][1].startswith(TAIL_REMINDER_HEADER)
                     assert sent[-1] == ("system", reminder)
                     assert sent[-2][0] == "tool" and ("WEB BODY 温度" in sent[-2][1]) == with_web
                 else:
