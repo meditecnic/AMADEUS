@@ -155,8 +155,8 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
             finally:
                 await response.aclose()
 
-    def _refused(self, status: int, body: str, api_key: str | None) -> ProviderRequestError:
-        return PlanRequestError(status, body, api_key)
+    def _refused(self, response: httpx.Response, body: str, api_key: str | None) -> ProviderRequestError:
+        return PlanRequestError(response.status_code, body, response.request.headers["Authorization"].removeprefix("Bearer "))
 
     async def _lines(self, response: httpx.Response, api_key: str | None) -> AsyncIterator[str]:
         lines = iter_provider_lines(response)

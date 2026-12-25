@@ -210,15 +210,18 @@ def verified_identity(id_token: str, keys: list[dict], *, client_id: str, nonce:
     try:
         signed, signature = id_token.rsplit(".", 1)
         header, claims = (json.loads(_b64decode(part)) for part in signed.split("."))
-        known = [key for key in keys if key.get("kid") == header["kid"] and key.get("kty") == "RSA"]
+        known = [
+            key for key in keys if key.get("kid") == header["kid"] and key.get("kty") == "RSA"
+            and key.get("use", "sig") == "sig" and key.get("alg", "RS256") == "RS256"
+        ]
         audience = claims["aud"] if isinstance(claims["aud"], list) else [claims["aud"]]
         right = (
-            header["alg"] == "RS256" and "crit" not in header
+            header["alg"] == "RS256" and "crit" not in header and isinstance(header["kid"], str) and header["kid"] != ""
             and any(_rs256(key, signed.encode(), _b64decode(signature)) for key in known)
             and claims["iss"] == ISSUER
             and client_id in audience
             and claims.get("azp", client_id if len(audience) == 1 else None) == client_id
-            and hmac.compare_digest(str(claims["nonce"]).encode(), nonce.encode())
+            and isinstance(claims["nonce"], str) and hmac.compare_digest(claims["nonce"].encode(), nonce.encode())
             and isinstance(claims["sub"], str) and claims["sub"] != ""
             and claims.get("at_hash", of_access) == of_access
         )

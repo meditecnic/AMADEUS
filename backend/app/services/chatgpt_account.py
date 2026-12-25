@@ -155,7 +155,7 @@ class ChatGPTAccount:
             # A clock that was turned back says nothing about the age of the token.
             alive = tokens.saved_at - oauth.CLOCK_LEEWAY_SECONDS <= now < tokens.expires_at
             wanted = rejected == tokens.access or not alive or now >= tokens.expires_at - REFRESH_AHEAD_SECONDS
-            too_early = alive and tokens.not_before is not None and now < tokens.not_before
+            too_early = alive and rejected is None and tokens.not_before is not None and now < tokens.not_before
             waiting = alive and rejected is None and time.monotonic() < self._refresh_after
             if not wanted or too_early or waiting:
                 if self._unsaved is not None:
@@ -164,6 +164,10 @@ class ChatGPTAccount:
             try:
                 with oauth.http_client() as client:
                     record.tokens = oauth.refresh(client, record.client_id or "", tokens)
+                    if oauth.PLAN_SCOPE not in record.tokens.scopes:
+                        logger.warning("chatgpt sign-in no longer covers the plan")
+                        oauth.revoke(client, record.client_id or "", record.tokens.refresh, waits=())
+                        record.tokens, record.declined = None, True
             except RefreshOver as over:
                 logger.warning("chatgpt sign-in ended")
                 record.tokens = None
@@ -180,6 +184,10 @@ class ChatGPTAccount:
                 if delayed.refused:
                     raise SignInOver from None
                 raise
+            if record.tokens is None:
+                self._unsaved = None
+                self._save_locked(record)
+                raise SignInOver
             self._unsaved = (connection, record.tokens)
             self._keep_locked(record)
             return record.tokens.access
@@ -214,18 +222,20 @@ class ChatGPTAccount:
         return await run_in_thread(self._status)
 
     def _status(self) -> dict[str, object]:
-        problem = self._problem
+        # Before the record, so that an attempt that ends meanwhile is looked at once more and not taken for none.
+        waiting = self._waiting is not None
+        problem = None if waiting else self._problem
         try:
             with self._store.locked():
                 record = self._load_locked()
         except UnreadableRecord:
             record, problem = None, problem or "storage"
-        if self._waiting is not None:
+        if waiting:
             state = "waiting"
         elif record is None or record.connection is None:
             state = "signed_out"
         elif record.tokens is None:
-            state, problem = "sign_in_again", problem or "ended"
+            state, problem = "sign_in_again", problem or ("plan_not_allowed" if record.declined else "ended")
         else:
             state = "connected"
         return {
@@ -291,7 +301,8 @@ class ChatGPTAccount:
             if waiting.server is not None:
                 waiting.server.close()
             if self._waiting is waiting:
-                self._waiting, self._problem = None, problem
+                self._problem = problem  # First: whoever sees no attempt any more also sees how it ended.
+                self._waiting = None
 
     def _complete(self, waiting: _Waiting, client_id: str, code: str) -> None:
         attempt = waiting.attempt
@@ -405,7 +416,8 @@ class ChatGPTAccount:
         if record is None:
             return []
         tokens = (record.tokens.access, record.tokens.refresh) if record.tokens else ()
-        return [value for value in (*tokens, record.email, record.subject, record.client_id) if value]
+        leaving = (record.leaving or {}).values()
+        return [value for value in (*tokens, *leaving, record.email, record.subject, record.client_id) if value]
 
 
 def _expire(limit: asyncio.Timeout) -> None:
