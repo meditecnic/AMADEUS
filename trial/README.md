@@ -53,6 +53,24 @@ gone with the next one, stored nowhere. Write by hand what she should have on he
 memory would be worth before building any of it. `--script` gives every line its own page or none, so the same talk can
 be had with and without; `/page FILE` does it by hand.
 
+### An ordinary visit
+
+Use a fresh directory for each comparison. Keep the spending limit in the same shell for the whole visit.
+
+```bash
+export TRIAL_CAP=20
+python trial/world.py /tmp/visit --past trial/past/windows.json --day 365
+python trial/talk.py /tmp/visit --new --voice visit --real --max-tokens 16000 --beside trial/pages/window.txt
+```
+
+Try “今天我坐的是反方向的车。” and follow the conversation wherever it goes. Leave off `--beside` when dropping in with nothing particular to say. For the following day, start a fresh library with `river.json` at day 366 and try “白天看清楚了，那两盏灯中间居然还有一张长椅。” with `trial/pages/river.txt`. The five turns by the river are a fictional trial conversation, with translations added by hand.
+
+Compare the default `current` voice with `nudge` alone, `nudge` with a page, and `plain` with that page. The last uses a brief character description with the same safety, relationship, recent context and tools. To isolate the page, give it to `current` too. The experimental `visit` voice removes the clock announcement, user timestamps and speaking examples, and adds a reminder about shared experience. It is for casual visits with the self identity on this branch. It lacks the usual time cues for time-sensitive questions. These options affect only the trial conversation. In scripts, place each page inside the relevant pair.
+
+Choose a page when the new line makes a particular exchange matter. Keep both sides, the detail that shaped her view and what remains unknown. Check the latest turn that could have changed her mind. A joke is still a joke, a suggestion is still optional. Leave the slot empty for generic matches, quiet visits and changes of subject. She can notice something new without mentioning the earlier conversation.
+
+See [the frozen visits](exam/README.md) for the exact first requests and what to listen for.
+
 ## The ChatGPT plan
 
 This branch lets at most 200 requests go to the plan, all together (`backend/app/services/trial_requests.py`). Every POST
