@@ -259,6 +259,40 @@ test.describe('system pages', () => {
     await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText('别急着下结论，等下一次结果。');
   });
 
+  test('signing in with ChatGPT: the browser asks, the plan answers, and signing out leaves the other connection', async ({ page, app, console }) => {
+    console.allow(/409/); // The composer asks for the models once more while the account is leaving.
+    await app.enter('streaming');
+    await app.openSystemPage(/^连接/);
+    await page.getByRole('region', { name: '添加' }).getByRole('button', { name: /^ChatGPT/ }).click();
+    const sheet = page.getByRole('dialog', { name: 'ChatGPT' });
+    await expect(sheet.getByText(/背后要多发几次请求/)).toBeVisible();
+    await sheet.getByRole('button', { name: '用 ChatGPT 登录' }).click();
+    await expect(sheet.getByRole('status')).toHaveText('在浏览器里登录并同意，然后回到这里。');
+    await sheet.getByRole('button', { name: '取消登录' }).click();
+    await sheet.getByRole('button', { name: '用 ChatGPT 登录' }).click();
+    await expect(sheet.getByRole('status')).toHaveText('已登录 mock@example.invalid。');
+    await sheet.getByRole('button', { name: '现在就用它' }).click();
+    const connected = page.getByRole('region', { name: /^已接入/ });
+    const row = connected.getByRole('listitem').filter({ hasText: 'ChatGPT' }).first();
+    await expect(row).toContainText('当前');
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '模型', exact: true })).toContainText('gpt-6.2-sol');
+    await app.send('用套餐聊一句');
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText('别急着下结论，等下一次结果。');
+
+    await app.openSystemPage(/^连接/);
+    await connected.getByRole('button', { name: /^ChatGPT/ }).click();
+    await expect(row).toContainText('mock@example.invalid');
+    await connected.getByRole('button', { name: '退出登录' }).click();
+    const leaving = page.getByRole('alertdialog', { name: '退出 ChatGPT？' });
+    await leaving.getByRole('button', { name: '退出登录' }).click();
+    await expect(row).toContainText('没登录');
+    await expect(connected.getByRole('button', { name: /^Mock DeepSeek/ })).toBeVisible();
+    await connected.getByRole('button', { name: '登录', exact: true }).click();
+    await expect(sheet.getByRole('button', { name: '用 mock@example.invalid 登录' })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: '换一个账号' })).toBeVisible();
+  });
+
   test('an explicit lookup: without a source the reply offers one to turn on; with a key it footnotes its sources, links only http(s)', async ({ page, app }) => {
     await app.enter('streaming');
     await app.send('帮我搜一下今天的新闻');

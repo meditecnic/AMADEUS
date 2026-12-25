@@ -238,8 +238,8 @@
       "properties": {
         "reason": {
           "type": "string",
-          "enum": ["stopped", "interrupted", "length", "cut", "timeout", "unreachable", "no_key", "key_rejected", "balance", "rate_limited", "too_long", "refused", "no_images", "model_missing", "provider_down", "provider_error", "attachment", "empty", "failed"],
-          "description": "stopped: turn.cancel. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app."
+          "enum": ["stopped", "interrupted", "length", "cut", "timeout", "unreachable", "no_key", "key_rejected", "balance", "rate_limited", "too_long", "refused", "no_images", "model_missing", "provider_down", "provider_error", "attachment", "empty", "failed", "sign_in_again", "plan_limit", "plan_refused"],
+          "description": "stopped: turn.cancel. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app. sign_in_again: the ChatGPT sign-in is over. plan_limit: the usage limit of the ChatGPT plan, or the one set for this app there, is reached. plan_refused: ChatGPT does not let this account use its plan here."
         },
         "detail": { "type": "string", "minLength": 1, "description": "The provider's own words, shortened, without keys or URL parameters." }
       },
@@ -396,6 +396,26 @@
         "configuration_version": { "type": ["string", "null"] },
         "catalog_id": { "type": ["string", "null"] },
         "visible_models": { "type": ["array", "null"], "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "chatgpt_account": {
+      "type": "object",
+      "description": "The ChatGPT account whose plan pays for the provider `chatgpt`. No token, code or authorization address is ever in it.",
+      "required": ["state", "email", "known", "problem"],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["signed_out", "waiting", "connected", "sign_in_again"],
+          "description": "waiting: the sign-in page is open in the browser. sign_in_again: the account is still chosen, but ChatGPT ended the sign-in."
+        },
+        "email": { "type": ["string", "null"], "description": "Names the account to the person: the one in use, or the last one." },
+        "known": { "type": "boolean", "description": "There is a last account, and signing in without `another` goes back to it." },
+        "problem": {
+          "type": ["string", "null"],
+          "enum": [null, "denied", "plan_not_allowed", "timeout", "different_account", "browser", "unreachable", "rejected", "clock", "storage", "ended", "not_revoked"],
+          "description": "What went wrong last. denied: the person said no. plan_not_allowed: signed in, but without leave to use the plan. timeout: nobody answered on the page. different_account: another account than the last one came back. browser: no browser opened. unreachable: OpenAI could not be reached. rejected: its answer did not pass the checks. clock: the clock of this computer is wrong. storage: the sign-in could not be stored or read. ended: the sign-in was ended by ChatGPT. not_revoked: signed out here, but ChatGPT did not confirm it."
+        }
       },
       "additionalProperties": false
     },
@@ -2703,6 +2723,61 @@
         },
         "error_statuses": [401, 402, 409, 422, 429, 502, 504]
       },
+      "GET /api/providers/chatgpt/account": {
+        "method": "GET",
+        "path": "/api/providers/chatgpt/account",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/chatgpt_account" }
+          }
+        }
+      },
+      "POST /api/providers/chatgpt/sign-in": {
+        "notes": "Opens the sign-in page of OpenAI in the browser of this computer and answers at once with state waiting; the result is read from GET account. A second call replaces the attempt before it. 409 already_signed_in: sign out first.",
+        "method": "POST",
+        "path": "/api/providers/chatgpt/sign-in",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "another": { "type": "boolean", "description": "Not the last account." }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/chatgpt_account" }
+          }
+        },
+        "error_statuses": [409, 422]
+      },
+      "DELETE /api/providers/chatgpt/sign-in": {
+        "notes": "Stops waiting for the browser.",
+        "method": "DELETE",
+        "path": "/api/providers/chatgpt/sign-in",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/chatgpt_account" }
+          }
+        }
+      },
+      "DELETE /api/providers/chatgpt/account": {
+        "notes": "Signs out: what runs on the plan stops, the sign-in is revoked at OpenAI and removed from this computer. problem not_revoked: removed here, not confirmed there.",
+        "method": "DELETE",
+        "path": "/api/providers/chatgpt/account",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/chatgpt_account" }
+          }
+        }
+      },
       "POST /api/providers/custom-profiles": {
         "method": "POST",
         "path": "/api/providers/custom-profiles",
@@ -2841,7 +2916,7 @@
             }
           }
         },
-        "error_statuses": [404, 422]
+        "error_statuses": [404, 409, 422]
       },
       "DELETE /api/providers/{provider_id}/credentials": {
         "method": "DELETE",
@@ -2861,7 +2936,7 @@
             }
           }
         },
-        "error_statuses": [404]
+        "error_statuses": [404, 409]
       },
       "POST /api/providers/model-catalog/refresh": {
         "method": "POST",

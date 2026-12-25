@@ -34,6 +34,7 @@ BUILTINS = {
     "deepseek": ("deepseek", "chat-completions"),
     "glm": ("zhipuai", "chat-completions"),
     "openai": ("openai", "responses"),
+    "chatgpt": ("openai", "responses"),
     "gemini": ("google", "generate-content"),
 }
 

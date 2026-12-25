@@ -3,11 +3,12 @@ import { SalieriSelect } from '../components/SalieriSelect';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { CapabilityGroup } from './CapabilityHints';
 import { ConfirmDialog } from './ConfirmDialog';
-import { CATALOG, entryFor, type CatalogEntry, type CatalogGroup } from './providerCatalog';
+import { CATALOG, catalogEntry, entryFor, type CatalogEntry, type CatalogGroup } from './providerCatalog';
 import { SearchPoolGroup, type SearchPoolPreview } from './SearchPool';
 import { useSystemMenuSectionActive } from './SystemMenu';
 import { useSearchSettingsContext, type SearchGroupBinding } from './useSearchSettings';
 import { AddProviderSection, CatalogList } from './connections/AddProviderSection';
+import { ChatGPTSheet } from './connections/ChatGPTSheet';
 import { ConnectedSection } from './connections/ConnectedSection';
 import {
   ConnectionSheet,
@@ -23,6 +24,12 @@ import { SearchFallbackSection } from './connections/SearchFallbackSection';
 import { VoiceSection } from './connections/VoiceSection';
 
 export { normalizeCustomBaseUrl };
+
+const LEAVING: Record<ConnectionConfirmRequest['kind'], { title: (name: string) => string; act: string; what: string }> = {
+  remove: { title: (name) => `移除「${name}」？`, act: '移除', what: '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。' },
+  clear: { title: (name) => `清除 ${name} 的密钥？`, act: '清除密钥', what: '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。' },
+  sign_out: { title: (name) => `退出 ${name}？`, act: '退出登录', what: '登录信息从这台电脑上删掉，正在用它说的、翻的会停下。之后要用它，需要重新登录。' },
+};
 
 export type ConnectionsPanelProps = ConnectionActions & {
   search?: SearchGroupBinding;
@@ -78,7 +85,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
 
   return (
     <div className="ws2-cx" ref={anchor}>
-      <ConnectedSection rows={rows} actions={props} onRequestConfirm={setConfirmTarget} />
+      <ConnectedSection rows={rows} actions={props} onRequestConfirm={setConfirmTarget} onSignIn={() => setConnecting(catalogEntry('chatgpt')!)} />
       {activeRow && props.activeModelId ? (
         <CapabilityGroup
           providerId={activeRow.id}
@@ -107,7 +114,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
               <ConnectionSheet
                 anchor={anchor}
                 title="全部服务商"
-                sub="选一家，下一步粘贴密钥。按月订阅的套餐在「套餐」里。"
+                sub="选一家接入。按月订阅的套餐在「套餐」里。"
                 onClose={() => setCatalogOpen(null)}
                 leaving={leaving}
                 onExited={done}
@@ -122,18 +129,13 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
             )}
           </PresenceModal>
           <PresenceModal value={connecting} resetKey={connecting?.id}>
-            {(entry, { leaving, done }) => (
-              <ConnectWizardSheet
-                anchor={anchor}
-                entry={entry}
-                onSwitch={setConnecting}
-                existing={entry.builtin ? providers.find((row) => row.id === entry.builtin) : undefined}
-                {...props}
-                leaving={leaving}
-                onExited={done}
-                onClose={() => setConnecting(null)}
-              />
-            )}
+            {(entry, { leaving, done }) => {
+              const sheet = {
+                ...props, anchor, entry, leaving, onExited: done, onClose: () => setConnecting(null),
+                existing: entry.builtin ? providers.find((row) => row.id === entry.builtin) : undefined,
+              };
+              return entry.id === 'chatgpt' ? <ChatGPTSheet {...sheet} /> : <ConnectWizardSheet {...sheet} onSwitch={setConnecting} />;
+            }}
           </PresenceModal>
           <PresenceModal
             value={confirmTarget}
@@ -142,8 +144,8 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
             {(target, { leaving, done }) => (
               <OnSheet anchor={anchor}>
                 <ConfirmDialog
-                  title={target.kind === 'remove' ? `移除「${target.row.display_name}」？` : `清除 ${target.row.display_name} 的密钥？`}
-                  confirmLabel={target.kind === 'remove' ? '移除' : '清除密钥'}
+                  title={LEAVING[target.kind].title(target.row.display_name)}
+                  confirmLabel={LEAVING[target.kind].act}
                   danger
                   leaving={leaving}
                   onExited={done}
@@ -159,11 +161,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
                   }}
                   onCancel={() => { if (!confirmBusy) setConfirmTarget(null); }}
                 >
-                  <p>
-                    {target.kind === 'remove'
-                      ? '它会从列表和模型菜单里消失；用过它的对话还在，换个服务就能接着聊。'
-                      : '密钥从这台电脑上删掉。之后要用它，需要重新粘贴密钥。'}
-                  </p>
+                  <p>{LEAVING[target.kind].what}</p>
                   {usedBy > 0 && choices.some((choice) => choice.providerId !== target.row.id) ? (
                     <div className="ws2-cx-move">
                       <p>有 {usedBy} 段对话在用它，以后改用：</p>

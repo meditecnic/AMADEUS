@@ -36,6 +36,7 @@ from fastapi.testclient import TestClient
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from chatgpt_server import OpenAI
 from pipeline_patch import patch_pipeline
 from app.domain.segments import AudioErrorCode, SegmentPipeline
 from app.main import app
@@ -1189,6 +1190,19 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     r = app_client.delete("/api/providers/deepseek/credentials")
     assert r.status_code == 200
     _assert_http(r, "DELETE", "/api/providers/{provider_id}/credentials", observed_http)
+
+    OpenAI(person="walks_away").install(monkeypatch)
+    sign_in_body = {"another": False}
+    validate_http_request("POST", "/api/providers/chatgpt/sign-in", sign_in_body)
+    for method, path, body, state in (
+        ("GET", "/api/providers/chatgpt/account", None, "signed_out"),
+        ("POST", "/api/providers/chatgpt/sign-in", sign_in_body, "waiting"),
+        ("DELETE", "/api/providers/chatgpt/sign-in", None, "signed_out"),
+        ("DELETE", "/api/providers/chatgpt/account", None, "signed_out"),
+    ):
+        r = app_client.request(method, path, json=body)
+        assert r.status_code == 200 and r.json()["state"] == state, r.text
+        _assert_http(r, method, path, observed_http)
 
     profile_body = {
         "display_name": "Contract Local Profile",

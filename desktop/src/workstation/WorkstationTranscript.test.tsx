@@ -53,7 +53,7 @@ describe('WorkstationTranscript', () => {
   ] as const)('%s: invites a first line once connected, and offers the key or another connection while one is missing', (worldline, invitation) => {
     const base = {
       worldline, kind: 'ready',
-      setupPending: false, connecting: false, canReconnect: false, onReconnect: vi.fn(),
+      setupPending: false, connecting: false, canReconnect: false, onReconnect: vi.fn(), access: '填写密钥',
     };
     const { rerender } = render(
       <EmptyNote {...base} usable needsApiKey={false} message="" onOpenConnections={vi.fn()} />,
