@@ -220,6 +220,7 @@ class FuzzSession:
         self._ws_cm: Any = None
         self.ws: WSClient | None = None
         self._headers: dict[str, str] = {}
+        self.default_identity_mode: str = "okabe"
 
     def _next_token(self) -> str:
         self.token_counter += 1
@@ -239,6 +240,7 @@ class FuzzSession:
         from app.security.local_transport import LOCAL_API_TOKEN
 
         _reset_backend_caches()
+        self.default_identity_mode = "okabe"
         headers = {"host": "localhost", "origin": "http://localhost:1420"}
         if LOCAL_API_TOKEN:
             headers["X-Amadeus-Token"] = LOCAL_API_TOKEN
@@ -294,6 +296,7 @@ class FuzzSession:
             payload["conversation_id"] = conversation_id
         if identity_mode:
             payload["default_identity_mode"] = identity_mode
+            self.default_identity_mode = identity_mode
         self.ws.send(payload)
         return self.ws.wait_for(lambda f: f.get("type") in ("session.ready", "error"), timeout=WAIT_TIMEOUT)
 
@@ -323,7 +326,20 @@ class FuzzSession:
         assert self.ws is not None
         wl = self.ws.confirmed_worldline
         cid = self.ws.confirmed_conversation_id
-        ident = self.conv_scope.get(cid, (wl, "okabe"))[1] if cid else "okabe"
+        if cid is not None and cid not in self.conv_scope and self._client is not None:
+            resp = self._client.get(
+                "/api/conversations",
+                params={"session_id": self.owner, "worldline": wl},
+            )
+            if resp.status_code == 200:
+                for item in resp.json():
+                    if str(item.get("id")) == cid:
+                        ident_val = str(item.get("identity_mode") or "okabe")
+                        self.conv_scope[cid] = (wl, ident_val)
+                        if cid not in self.conversations[(wl, ident_val)]:
+                            self.conversations[(wl, ident_val)].append(cid)
+                        break
+        ident = self.conv_scope.get(cid, (wl, self.default_identity_mode))[1] if cid else self.default_identity_mode
         return wl, ident, cid
 
     def _send_message(
@@ -336,6 +352,7 @@ class FuzzSession:
         token: str | None = None,
         worldline_override: str | None = None,
         cid_override: str | None = None,
+        identity_override: str | None = None,
     ) -> tuple[str, Any]:
         assert self.ws is not None
         tok = token or self._next_token()
@@ -343,14 +360,15 @@ class FuzzSession:
         wl, ident, cid = self._current_scope()
         target_wl = worldline_override or wl
         target_cid = cid_override if cid_override is not None else cid
+        target_ident = identity_override or ident
         if target_cid is None and explicit_conv:
-            target_cid = self._ensure_conversation(target_wl, ident)
+            target_cid = self._ensure_conversation(target_wl, target_ident)
             self._switch_to_conv(target_cid)
             wl, ident, target_cid = self._current_scope()
         if target_cid is not None:
-            scope = self.conv_scope.get(target_cid, (target_wl, ident))
+            scope = self.conv_scope.get(target_cid, (target_wl, target_ident))
         else:
-            scope = (target_wl, ident)
+            scope = (target_wl, target_ident)
 
         self.sent_tokens.setdefault(
             tok,
@@ -1136,6 +1154,329 @@ class FuzzSession:
                     reauth_mode=str(p.get("reauth_mode", "history")),
                     send_after=bool(p.get("send_after", True)),
                 )
+
+        elif op == "draft_switch_race":
+            draft_wl = str(p.get("draft_worldline", "steins_gate"))
+            draft_ident = str(p.get("draft_identity", "okabe"))
+            racer = str(p.get("racer", "switch_worldline"))
+            timing = str(p.get("timing", "pre_start"))
+            self._connect_and_auth(
+                worldline=draft_wl,
+                conversation_id=None,
+                mode="draft",
+                identity_mode=draft_ident,
+            )
+            sid = self._next_send_id()
+            _, gate = self._send_message(
+                faults,
+                explicit_conv=False,
+                send_id=sid,
+                worldline_override=draft_wl,
+                cid_override=None,
+                identity_override=draft_ident,
+            )
+            if timing == "mid_stream":
+                if (
+                    faults.model in ("slow", "stall")
+                    or faults.search in ("slow", "stall")
+                    or faults.translation in ("slow", "stall")
+                    or faults.tts in ("slow", "stall")
+                ):
+                    gate.entered.wait(timeout=1.5)
+                else:
+                    self.ws.wait_for(
+                        lambda f: f.get("type") in ("turn.started", "segment.text", "error"),
+                        timeout=1.5,
+                    )
+
+            other_wl = "beta" if draft_wl == "steins_gate" else "steins_gate"
+            other_ident = "self" if draft_ident == "okabe" else "okabe"
+            switched_wl = draft_wl
+            switched_cid: str | None = None
+            if racer == "switch_worldline":
+                switched_wl = other_wl
+                switched_cid = self._ensure_conversation(other_wl, draft_ident)
+                req = self._next_req("wl")
+                self.ws.send(
+                    {
+                        "type": "worldline.switch",
+                        "target_worldline": other_wl,
+                        "conversation_mode": "history",
+                        "conversation_id": switched_cid,
+                        "request_id": req,
+                    }
+                )
+                self.ws.wait_for(
+                    lambda f: f.get("type") in ("worldline.switched", "worldline.switch_error")
+                    and f.get("request_id") == req,
+                    timeout=WAIT_TIMEOUT,
+                )
+            elif racer == "switch_identity":
+                switched_cid = self._ensure_conversation(draft_wl, other_ident)
+                self._switch_to_conv(switched_cid)
+            else:
+                switched_wl = other_wl
+                switched_cid = self._ensure_conversation(other_wl, draft_ident)
+                self._close_ws()
+                self._connect_and_auth(
+                    worldline=other_wl,
+                    conversation_id=switched_cid,
+                    mode="history",
+                )
+            gate.release.set()
+            if p.get("send_after", True) and switched_cid is not None:
+                _, g2 = self._send_message(
+                    FaultProfile(),
+                    explicit_conv=True,
+                    cid_override=switched_cid,
+                    worldline_override=switched_wl,
+                )
+                g2.release.set()
+
+        elif op == "takeover_chain":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+
+            # Socket A actively streaming
+            ws_a = self.ws
+            ws_a_cm = self._ws_cm
+            _, gate_a = self._send_message(faults, explicit_conv=True, cid_override=cid, worldline_override=wl)
+            gate_a.entered.wait(timeout=1.5)
+
+            # Socket B takes over from Socket A
+            ws_b_cm = self._client.websocket_connect(f"/ws/chat?session_id={self.owner}")
+            ws_b = WSClient(ws_b_cm.__enter__())
+            ws_b.send(
+                {
+                    "type": "auth",
+                    "client": "desktop",
+                    "enable_tts": True,
+                    "worldline": wl,
+                    "conversation_mode": "history",
+                    "conversation_id": cid,
+                }
+            )
+            ready_b = ws_b.wait_for(lambda f: f.get("type") in ("session.ready", "error"), timeout=WAIT_TIMEOUT)
+            self.ws = ws_b
+            self._ws_cm = ws_b_cm
+            gate_a.release.set()
+
+            closed_a = ws_a.wait_for(lambda f: f.get("type") == "<closed>", timeout=WAIT_TIMEOUT)
+            if closed_a is None:
+                self.violations.append(
+                    InvariantViolation(
+                        "INV2_DISPLACED_WS_NOT_CLOSED",
+                        "Displaced Socket A did not close during chained takeover",
+                        {"conversation_id": cid, "stage": "A->B", "new_ready": bool(ready_b and ready_b.get("type") == "session.ready")},
+                    )
+                )
+
+            # Socket B starts streaming
+            mid_phase_b = str(p.get("mid_phase_b", "model"))
+            faults_b = FaultProfile(
+                model="slow" if mid_phase_b == "model" else "ok",
+                search="slow" if mid_phase_b == "search" else "ok",
+                translation="slow" if mid_phase_b == "translation" else "reorder",
+                tts="stall" if mid_phase_b == "tts" else "ok",
+                use_search=(mid_phase_b == "search"),
+            )
+            tok_b, gate_b = self._send_message(faults_b, explicit_conv=True, cid_override=cid, worldline_override=wl)
+            gate_b.entered.wait(timeout=1.5)
+
+            # Socket C takes over from Socket B mid-stream
+            reauth_mode = str(p.get("reauth_mode", "history"))
+            ws_c_cm = self._client.websocket_connect(f"/ws/chat?session_id={self.owner}")
+            ws_c = WSClient(ws_c_cm.__enter__())
+            auth_c: dict[str, Any] = {
+                "type": "auth",
+                "client": "desktop",
+                "enable_tts": True,
+                "worldline": wl,
+                "conversation_mode": reauth_mode,
+            }
+            if reauth_mode == "history":
+                auth_c["conversation_id"] = cid
+            ws_c.send(auth_c)
+            ready_c = ws_c.wait_for(lambda f: f.get("type") in ("session.ready", "error"), timeout=WAIT_TIMEOUT)
+            self.ws = ws_c
+            self._ws_cm = ws_c_cm
+            gate_b.release.set()
+
+            closed_b = ws_b.wait_for(lambda f: f.get("type") == "<closed>", timeout=WAIT_TIMEOUT)
+            if closed_b is None:
+                self.violations.append(
+                    InvariantViolation(
+                        "INV2_DISPLACED_WS_NOT_CLOSED",
+                        "Displaced Socket B did not close during chained takeover",
+                        {"conversation_id": cid, "stage": "B->C", "new_ready": bool(ready_c and ready_c.get("type") == "session.ready")},
+                    )
+                )
+
+            tok_c: str | None = None
+            if p.get("send_after", True) and ready_c and ready_c.get("type") == "session.ready":
+                tok_c, gate_c = self._send_message(FaultProfile(), explicit_conv=True)
+                gate_c.release.set()
+                self.ws.wait_for(lambda f: f.get("type") in TERMINAL_FRAME_TYPES, timeout=WAIT_TIMEOUT)
+
+            for label, displaced_ws, forbidden_tokens in (
+                ("A", ws_a, [t for t in (tok_b, tok_c) if t]),
+                ("B", ws_b, [t for t in (tok_c,) if t]),
+            ):
+                displaced_ws.drain_nowait()
+                saw_closed = False
+                for frame in displaced_ws.frames:
+                    ftype = frame.get("type")
+                    if ftype == "<closed>":
+                        saw_closed = True
+                        continue
+                    if saw_closed and ftype in ("segment.text", "segment.translation", "segment.audio"):
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV2_DISPLACED_WS_LEAK",
+                                f"Displaced Socket {label} received {ftype} after close during chained takeover",
+                                {"socket": label, "frame_type": ftype, "turn_id": frame.get("turn_id")},
+                            )
+                        )
+                    for ft in forbidden_tokens:
+                        if ft in str(frame.get("text") or ""):
+                            self.violations.append(
+                                InvariantViolation(
+                                    "INV2_DISPLACED_WS_LEAK",
+                                    f"Displaced Socket {label} received post-takeover token {ft}",
+                                    {"socket": label, "frame_type": ftype, "token": ft},
+                                )
+                            )
+
+            self.all_ws_frames.extend(ws_a.frames)
+            self.all_ws_frames.extend(ws_b.frames)
+            for displaced_ws, displaced_cm in ((ws_a, ws_a_cm), (ws_b, ws_b_cm)):
+                displaced_ws.close()
+                if displaced_cm is not None:
+                    try:
+                        displaced_cm.__exit__(None, None, None)
+                    except Exception:
+                        pass
+
+        elif op == "search_attach_regen_reopen":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            self.suite.release_all()
+            self._wait_backend_idle()
+
+            kind = str(p.get("kind", "text"))
+            if kind == "image":
+                att_resp = self._client.post(
+                    f"/api/conversations/{cid}/attachments",
+                    params={"session_id": self.owner, "worldline": wl, "name": "sourced.png"},
+                    content=TINY_PNG,
+                    headers={**self._headers, "content-type": "image/png"},
+                )
+            else:
+                att_resp = self._client.post(
+                    f"/api/conversations/{cid}/attachments",
+                    params={"session_id": self.owner, "worldline": wl, "name": "sourced.txt"},
+                    content=b"attachment body paired with search and regenerate",
+                    headers={**self._headers, "content-type": "text/plain"},
+                )
+            att_ids = [att_resp.json()["id"]] if att_resp.status_code == 201 else []
+
+            search_faults = FaultProfile(
+                model=faults.model if faults.model in ("ok", "reorder") else "ok",
+                translation=faults.translation if faults.translation in ("ok", "error", "reorder") else "error",
+                tts=faults.tts if faults.tts in ("ok", "error", "reorder") else "error",
+                search="ok",
+                use_search=True,
+            )
+            tok1, gate1 = self._send_message(
+                search_faults,
+                explicit_conv=True,
+                attachment_ids=att_ids,
+                cid_override=cid,
+                worldline_override=wl,
+            )
+            gate1.release.set()
+            self._wait_backend_idle()
+
+            msgs = self._client.get(
+                f"/api/conversations/{cid}/messages",
+                params={"session_id": self.owner, "worldline": wl},
+            ).json()
+            if len(msgs) >= 2 and msgs[-1].get("role") == "assistant":
+                last_asst = msgs[-1]
+                last_asst_id = int(last_asst["id"])
+                asst_text = EMO_PREFIX_RE.sub("", str(last_asst.get("content") or ""))
+                searched = any(tok1 in q for q in self.suite.search_calls)
+                has_sources = any(
+                    isinstance(s, dict) and s.get("kind") == "sources"
+                    for s in (last_asst.get("sheets") or [])
+                )
+                if searched and asst_text.strip() and not has_sources:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV3_SOURCES_LOST_IN_HISTORY",
+                            f"Sourced attachment reply {last_asst_id} missing sources sheet before regenerate",
+                            {"conversation_id": cid, "message_id": last_asst_id, "token": tok1},
+                        )
+                    )
+
+                regen_phase = str(p.get("regen_phase", "model"))
+                regen_faults = FaultProfile(
+                    model="slow" if regen_phase == "model" else "ok",
+                    search="slow" if regen_phase == "search" else "ok",
+                    translation="slow" if regen_phase == "translation" else search_faults.translation,
+                    tts="stall" if regen_phase == "tts" else search_faults.tts,
+                    use_search=True,
+                )
+                regen_gate = self.suite.register_token(tok1, regen_faults)
+                reg_resp = self._client.post(
+                    f"/api/conversations/{cid}/regenerate",
+                    params={"session_id": self.owner, "worldline": wl},
+                    json={"message_id": last_asst_id},
+                )
+                if reg_resp.status_code == 202:
+                    self.regenerated_conversations.add(cid)
+                    regen_gate.entered.wait(timeout=1.5)
+                    stop_kind = str(p.get("stop_kind", "turn.cancel"))
+                    self.ws.send({"type": stop_kind})
+                    self.ws.wait_for(
+                        lambda f: (f.get("type") == "status" and f.get("state") in ("cancelled", "voice_stopped"))
+                        or f.get("type") in ("turn.cancelled", "error"),
+                        timeout=WAIT_TIMEOUT,
+                    )
+                    regen_gate.release.set()
+                elif reg_resp.status_code >= 500:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV5_REGENERATE_SERVER_ERROR",
+                            f"Regenerate returned HTTP {reg_resp.status_code}: {reg_resp.text[:200]}",
+                            {"conversation_id": cid, "status_code": reg_resp.status_code},
+                        )
+                    )
+                    regen_gate.release.set()
+                else:
+                    regen_gate.release.set()
+
+            self._stop_server()
+            self._start_server()
+            self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
+
+            if p.get("reopen_sourced_followup", True):
+                fresh_cid = self._create_conversation(wl, ident)
+                self._switch_to_conv(fresh_cid)
+                _, gate_f = self._send_message(
+                    search_faults,
+                    explicit_conv=True,
+                    cid_override=fresh_cid,
+                    worldline_override=wl,
+                )
+                gate_f.release.set()
+                self._wait_backend_idle()
 
         elif op == "attachments":
             assert self._client is not None

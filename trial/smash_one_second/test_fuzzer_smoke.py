@@ -26,8 +26,16 @@ def test_seeded_generator_is_deterministic_and_covers_alphabet():
     seq_a = generate_sequence(42, steps=40, fault_rate=0.8)
     seq_b = generate_sequence(42, steps=40, fault_rate=0.8)
     assert seq_a == seq_b
-    seen_ops = {action.op for seed in range(1, 35) for action in generate_sequence(seed, steps=24).actions}
-    for expected_op in ("takeover_ws", "prestart_burst", "mid_turn_truncate", "interrupt_translation_tts"):
+    seen_ops = {action.op for seed in range(1, 45) for action in generate_sequence(seed, steps=24).actions}
+    for expected_op in (
+        "takeover_ws",
+        "prestart_burst",
+        "mid_turn_truncate",
+        "interrupt_translation_tts",
+        "draft_switch_race",
+        "takeover_chain",
+        "search_attach_regen_reopen",
+    ):
         assert expected_op in ALL_ACTIONS
     assert set(ALL_ACTIONS).issubset(seen_ops)
 
@@ -135,6 +143,62 @@ def test_harness_smoke_round3_prestart_truncate_and_translation_tts_chaos():
         ),
     )
     result = run_sequence(SequenceSpec(seed=9003, actions=actions))
+    assert result.passed, f"Unexpected violations: {result.violations}"
+    assert result.frames_seen > 0
+
+
+def test_harness_smoke_round4_draft_race_takeover_chain_and_search_attach_regen():
+    actions = (
+        ActionSpec(
+            "draft_switch_race",
+            {
+                "draft_worldline": "steins_gate",
+                "draft_identity": "okabe",
+                "racer": "switch_worldline",
+                "timing": "pre_start",
+                "send_after": True,
+            },
+            FaultProfile(model="slow", translation="reorder", tts="error"),
+        ),
+        ActionSpec(
+            "draft_switch_race",
+            {
+                "draft_worldline": "beta",
+                "draft_identity": "self",
+                "racer": "switch_identity",
+                "timing": "mid_stream",
+                "send_after": True,
+            },
+            FaultProfile(model="ok", tts="stall"),
+        ),
+        ActionSpec(
+            "draft_switch_race",
+            {
+                "draft_worldline": "steins_gate",
+                "draft_identity": "okabe",
+                "racer": "disconnect_reconnect",
+                "timing": "pre_start",
+                "send_after": True,
+            },
+            FaultProfile(model="reorder", translation="error", tts="reorder"),
+        ),
+        ActionSpec(
+            "takeover_chain",
+            {"mid_phase_a": "search", "mid_phase_b": "tts", "reauth_mode": "history", "send_after": True},
+            FaultProfile(model="ok", search="slow", use_search=True, translation="error", tts="error"),
+        ),
+        ActionSpec(
+            "search_attach_regen_reopen",
+            {"kind": "text", "stop_kind": "turn.cancel", "regen_phase": "model", "reopen_sourced_followup": True},
+            FaultProfile(model="reorder", translation="error", tts="error", search="ok", use_search=True),
+        ),
+        ActionSpec(
+            "search_attach_regen_reopen",
+            {"kind": "image", "stop_kind": "voice.stop", "regen_phase": "tts", "reopen_sourced_followup": True},
+            FaultProfile(model="ok", translation="reorder", tts="error", search="ok", use_search=True),
+        ),
+    )
+    result = run_sequence(SequenceSpec(seed=9004, actions=actions))
     assert result.passed, f"Unexpected violations: {result.violations}"
     assert result.frames_seen > 0
 
