@@ -150,7 +150,7 @@ OPEN_ESTIMATE_TOOL = {
             "tell them. Nor for a sum with all its figures given, a fact to look up, or small talk that only mentions a number. "
             "When they are bored and want something to do with you, name one such question out of their own day, and lay it "
             "out once they take it up. Guess first and honestly, from the gut: my_guess is locked for good and need not match "
-            "your lines. Leave at least one line that only the user can know without a value; they fill it in."
+            "your lines. Leave at least one line that only the user can know without a value, and stand behind at least one with a figure of your own."
         ),
         "parameters": {
             "type": "object",

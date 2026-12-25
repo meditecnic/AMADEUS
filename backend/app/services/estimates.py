@@ -430,6 +430,8 @@ def her_frame(asked: dict[str, Any], at: int, opened: Sheet | None = None) -> li
         raise MoveRefused("lines")
     if all(line["value"] is not None for line in lines):
         raise MoveRefused("no_empty_line")
+    if all(line["value"] is None for line in lines):
+        raise MoveRefused("nothing_of_hers")
     times, wanted = without_many(_words(asked.get("unit"), _LONGEST_UNIT, "unit"))
     answer = str(asked.get("answer") or "").strip()
     _checked(answer, wanted, {line["name"]: (line["value"], line["unit"]) for line in lines}, {line["name"] for line in lines})
@@ -646,6 +648,7 @@ _REFUSALS = {
     "unit": "unit に答えの単位を書く。",
     "lines": "行は二つから九つまで。",
     "no_empty_line": "答えの式に使う行のうち、相手が一番よく知っているか、見て確かめられるものを一つ選んで、その value を外す。行は足さない。",
+    "nothing_of_hers": "全部が空欄では張り合いがない。自分の見立てを少なくとも一行には書く。",
     "bad_line": "行の名前は十六字以内で重ならないように、単位は短く書く。",
     "not_a_number": "数は正の数で書く。",
     "answer_missing": "行を足す時は、それを使った answer も書く。",
