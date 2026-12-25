@@ -8,7 +8,9 @@ installed **next to** the real app. This branch is the common start for such exp
 | `which` | The copy this branch builds: `her`, `table`, `live` or `chatgpt`. Set it in the first commit: the budget follows from it, and `live` has none |
 | `her.json`, `table.json`, `live.json`, `chatgpt.json` | Name and identifier of each copy |
 | `spend.py` | The limit on what an experiment may spend at DeepSeek. Every real request goes through it |
-| `world.py` | Makes a library that holds years of use, in seconds |
+| `world.py` | Makes a library that holds years of use, or a written past as it stands on any day of it, in seconds |
+| `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form |
+| `story.py` | Follows that story through the product and prints which parts of it she still has |
 | `plan.py` | Shows how many requests were made on the ChatGPT plan |
 | `talk.py` | Says something to her on any library without the app, with a played or the real model |
 
@@ -29,6 +31,9 @@ python3.14 -m venv backend/.venv && . backend/.venv/bin/activate && pip install 
 python trial/world.py /tmp/year --days 365                 # copy a library to try the same line twice
 python trial/talk.py /tmp/year "在干嘛"                    # a played model, free
 python trial/talk.py /tmp/year "在干嘛" --real              # the real one, within the budget of `which`
+python trial/world.py /tmp/day40 --past trial/past/photo.json --day 40     # a written past, forty days in
+python trial/talk.py /tmp/day40 --new --real               # sit down and talk
+python trial/story.py                                      # what is left of one shared afternoon
 python trial/spend.py                                      # what is spent so far, and the limit
 ```
 
@@ -40,6 +45,11 @@ machine at a time.
 
 A branch that goes to `main` is made from `main`, not from here. To try it next to the real app, merge it and this
 branch into a third one that is only built, never merged.
+
+## Perfect memory first
+
+`talk.py --beside page.txt` lays a page of your own beside every line of the person and stores it nowhere. Write by hand
+what she should have on her mind today, and hear what the best memory would be worth before building any of it.
 
 ## The ChatGPT plan
 

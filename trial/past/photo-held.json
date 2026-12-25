@@ -1,0 +1,40 @@
+{
+ "about": "One picture, two talks a month apart. In photo.json she changes her mind about cutting the corner, in photo-held.json she does not; everything else is the same.",
+ "talks": [
+  {
+   "day": 0,
+   "at": "17:00",
+   "title": "两张相纸",
+   "photo": 0,
+   "lines": [
+    [
+     "给我挑一张洗出来。甲，只有海。乙，伸进来半只手，画面也斜了。",
+     "一枚だけなら甲。乙なら、左下は切るわね。",
+     "只洗一张就选甲。换成乙的话，我会把左下角裁掉。"
+    ],
+    [
+     "我偏要留乙。",
+     "……じゃ、何で私に選ばせたのよ。",
+     "……那你干嘛还让我挑啊。"
+    ],
+    [
+     "行了，晚饭吃什么。",
+     "カレーでしょ。甘口は却下。",
+     "当然是咖喱。甜口的不行。"
+    ]
+   ]
+  },
+  {
+   "day": 32,
+   "at": "17:00",
+   "title": "又扫了一遍",
+   "lines": [
+    [
+     "多扫出一格底片。赶来自拍的是我爸，就赶上那么一点。",
+     "それでも、そこは切るわね。",
+     "即使如此，那块我还是会裁。"
+    ]
+   ]
+  }
+ ]
+}
