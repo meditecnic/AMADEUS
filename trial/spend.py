@@ -12,6 +12,11 @@ a stopped run costs the account little.
 trial/ledger.json is the account: commit it, so that a new machine goes on counting where the last one stopped. Branches
 and worktrees of one clone share a copy in .git, so a checkout cannot bring back an older count. Spend on one machine at
 a time. Clients that are not httpx (curl, requests) and child processes are not seen: do not reach DeepSeek through them.
+
+TRIAL_VIA=plan sends the same requests to DeepSeek V4.1 Flash Fast on a Command Code plan (key: COMMANDCODE_API_KEY). They
+take from the plan's monthly allowance, counted in US dollars in trial/ledger-plan.json with a limit of its own; TRIAL_PLAN_CAP
+lowers it. When it is reached they are refused, never paid for at DeepSeek instead. Only plain talk with deepseek-flash goes
+there: another model, DeepSeek's own search and anything else still goes to DeepSeek and into its account.
 """
 from __future__ import annotations
 
@@ -25,6 +30,7 @@ import runpy
 import subprocess
 import sys
 import time
+import uuid
 
 import httpx
 
@@ -35,6 +41,13 @@ YUAN = 7.25  # per US dollar, a little above the rate
 # Peak US dollars per million tokens: fresh input, cached input, output. Half of it off peak. Checked 2026-12-25.
 PRICES = {"deepseek-flash": (0.30, 0.006, 1.20), "deepseek-v4-pro": (1.32, 0.044, 3.96)}
 LOOKUPS = {"/v1/tools/search": 0.00075, "/v1/tools/fetch": 0.00075}  # US dollars each
+# The plan: what takes the place of a DeepSeek model, its list price at peak (checked 2026-12-25), and the most of the allowance to use.
+PLAN_URL = "https://api.commandcode.ai/provider/v1/chat/completions"
+PLAN_MODELS = {"deepseek-flash": "deepseek/deepseek-v4.1-flash-fast"}
+PRICES["deepseek/deepseek-v4.1-flash-fast"] = (0.32, 0.032, 1.16)
+PLAN_LIMIT = 20.0  # US dollars. GOAT allows $45 a month for this model.
+PLAN_HOST = httpx.URL(PLAN_URL).host
+SESSION = str(uuid.uuid4())  # Command Code wants one per conversation; without it a request fails.
 NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
 refused: list[str] = []  # why requests of this process were not sent; the app itself only sees a failed one
 
@@ -47,18 +60,27 @@ def which() -> str:
     return (HERE / "which").read_text(encoding="utf-8").strip()
 
 
-def limit() -> float:
+def limit(plan: bool = False) -> float:
     most = LIMITS.get(which(), 0.0)
-    return min(most, float(os.environ["TRIAL_CAP"])) if os.environ.get("TRIAL_CAP") else most
+    if plan:
+        most = PLAN_LIMIT if most else 0.0
+    lowered = os.environ.get("TRIAL_PLAN_CAP" if plan else "TRIAL_CAP")
+    return min(most, float(lowered)) if lowered else most
 
 
-def ledgers() -> list[Path]:
+def money(amount: float, plan: bool) -> str:
+    return f"${amount:.2f} of the plan" if plan else f"¥{amount:.2f}"
+
+
+def ledgers(plan: bool = False) -> list[Path]:
     """Where the account is kept: first the copy every branch of this clone shares, then the one to commit."""
+    suffix = "-plan" if plan else ""
     if os.environ.get("TRIAL_LEDGER"):
-        return [Path(os.environ["TRIAL_LEDGER"])]
+        named = Path(os.environ["TRIAL_LEDGER"])
+        return [named.with_name(named.stem + suffix + named.suffix)]
     git = subprocess.run(["git", "-C", str(HERE), "rev-parse", "--path-format=absolute", "--git-common-dir"], capture_output=True, text=True)
-    shared = [Path(git.stdout.strip()) / f"trial-ledger-{which()}.json"] if git.returncode == 0 else []
-    return [*shared, HERE / "ledger.json"]
+    shared = [Path(git.stdout.strip()) / f"trial-ledger-{which()}{suffix}.json"] if git.returncode == 0 else []
+    return [*shared, HERE / f"ledger{suffix}.json"]
 
 
 def longest(body: dict) -> int:
@@ -77,15 +99,35 @@ def peak(now: datetime | None = None) -> bool:
 
 
 def cost(model: str, fresh: int, cached: int, output: int, dear: bool = True) -> float:
+    """In yuan; in US dollars for a model on the plan."""
     prices = PRICES.get(model, max(PRICES.values()))
     dollars = (fresh * prices[0] + cached * prices[1] + output * prices[2]) / 1e6
-    return dollars * YUAN * (1 if dear else 0.5)
+    return dollars * (1 if model in PLAN_MODELS.values() else YUAN) * (1 if dear else 0.5)
+
+
+def on_plan(request: httpx.Request) -> httpx.Request:
+    """The same request for the plan, or as it is when it cannot go there."""
+    if os.environ.get("TRIAL_VIA") != "plan" or not request.url.path.endswith("/chat/completions"):
+        return request
+    with contextlib.suppress(ValueError):
+        body = json.loads(request.content or b"{}")
+        if body.get("model") not in PLAN_MODELS or any(tool.get("type") != "function" for tool in body.get("tools") or []):
+            return request
+        body["model"] = PLAN_MODELS[body["model"]]
+        # Said in Command Code's words, as the product does it (backend/app/services/provider_adapters.py).
+        thinking = (body.pop("thinking", None) or {}).get("type")
+        effort = body.get("reasoning_effort") or "high"
+        body["reasoning_effort"] = "off" if thinking == "disabled" or effort == "none" else effort
+        return httpx.Request("POST", PLAN_URL, json=body, extensions=request.extensions, headers={
+            "authorization": f"Bearer {os.environ.get('COMMANDCODE_API_KEY') or 'no-key'}", "accept": "text/event-stream",
+            "user-agent": request.headers.get("user-agent", "trial"), "commandcode-session-id": SESSION, "x-cmd-zdr": "1"})
+    return request
 
 
 @contextlib.contextmanager
-def account():
+def account(plan: bool = False):
     """The ledger, locked for one change. Works between processes on Windows and Linux."""
-    books = ledgers()
+    books = ledgers(plan)
     lock = books[0].with_suffix(".lock")
     for _ in range(2000):
         try:
@@ -121,6 +163,7 @@ class Meter:
         body = body if isinstance(body, dict) else {}
         path = request.url.path
         self.model = str(body.get("model") or "")
+        self.plan = request.url.host == PLAN_HOST
         self.flat = LOOKUPS.get(path, 0.0) * YUAN
         if path.endswith("/chat/completions") and all(tool.get("type") == "function" for tool in body.get("tools") or []):
             self.input, self.output = len(request.content) + 2000, longest(body)  # A token is at least one byte.
@@ -140,15 +183,16 @@ class Meter:
 
     def hold(self) -> bool:
         """Set aside the most it could cost. False: it fits once others are billed."""
-        cap = limit()
-        with account() as data:
+        cap = limit(self.plan)
+        with account(self.plan) as data:
             now = time.time()
             for key in [key for key, row in data["held"].items() if now - row[1] > 1800]:
                 gone = data["held"].pop(key)[0]  # Its process was killed.
                 data.update(spent=data["spent"] + gone, unbilled=data.get("unbilled", 0) + gone)
             held = sum(row[0] for row in data["held"].values())
             if self.most and data["spent"] + self.most > cap:
-                self.refuse(f"¥{data['spent']:.2f} spent, up to ¥{self.most:.2f} more for this one, limit ¥{cap:.2f} ({which()})")
+                self.refuse(f"{money(data['spent'], self.plan)} spent, up to {money(self.most, self.plan)} more for this one, "
+                            f"limit {money(cap, self.plan)} ({which()})")
             if data["spent"] + held + self.most > cap and self.most:
                 return False
             data["held"][self.id] = [self.most, now]
@@ -170,13 +214,13 @@ class Meter:
                     break
         dear = self.dear or peak()  # The price may change while she answers: count the dearer one.
         if usage:
-            cached = usage.get("prompt_cache_hit_tokens") or 0
+            cached = usage.get("prompt_cache_hit_tokens") or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
             spent = cost(self.model, usage["prompt_tokens"] - cached, cached, usage["completion_tokens"], dear)
         elif not sent or status >= 400:
             spent = 0.0
         else:  # No bill came. DeepSeek may write on, and charge, after the connection is gone: count the most it could be.
             spent = self.flat or cost(self.model, self.input, 0, self.output, dear)
-        with account() as data:
+        with account(self.plan) as data:
             data["held"].pop(self.id, None)
             data["spent"] = round(data["spent"] + spent, 6)
             data["calls"] += 1
@@ -218,9 +262,10 @@ def install() -> None:
         return
 
     def counted(self, request):
-        if request.url.host != HOST:
+        if request.url.host not in (HOST, PLAN_HOST):
             return send(self, request)
         request.read()
+        request = on_plan(request)
         request.headers["accept-encoding"] = "identity"
         meter = Meter(request)
         while not meter.hold():
@@ -234,9 +279,10 @@ def install() -> None:
         return response
 
     async def acounted(self, request):
-        if request.url.host != HOST:
+        if request.url.host not in (HOST, PLAN_HOST):
             return await asend(self, request)
         await request.aread()
+        request = on_plan(request)
         request.headers["accept-encoding"] = "identity"
         meter = Meter(request)
         while not meter.hold():
@@ -255,8 +301,12 @@ def install() -> None:
 
 def main() -> None:
     if sys.argv[1:2] != ["run"]:
-        with account() as data:
-            print(f"¥{data['spent']:.2f} of ¥{limit():.2f} ({which()}) in {data['calls']} requests; ¥{data.get('unbilled', 0):.2f} of it is the most that requests without a bill can have cost")
+        for plan in (False, True):
+            with account(plan) as data:
+                if plan and not data["calls"]:
+                    continue
+                print(f"{money(data['spent'], plan)} of {money(limit(plan), plan)} ({which()}) in {data['calls']} requests; "
+                      f"{money(data.get('unbilled', 0), plan)} of it is the most that requests without a bill can have cost")
         return
     install()
     target, module = sys.argv[2], sys.argv[2] == "-m"
