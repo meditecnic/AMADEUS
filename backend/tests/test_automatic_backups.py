@@ -118,3 +118,59 @@ def test_stopped_weekly_does_not_affect_manual_backup(data_root):
     manifest = backups.create_backup()
     assert manifest['reason'] == 'manual'
     assert backups.list_backups()[0]['can_restore']
+
+
+def _redate_backup(data_root, backup_id: str, when: datetime) -> str:
+    reason = backup_id.split('Z-', 1)[1]
+    new_id = f"{when.strftime('%Y%m%dT%H%M%S%fZ')}-{reason}"
+    old_dir = data_root / 'backups' / backup_id
+    new_dir = data_root / 'backups' / new_id
+    old_dir.rename(new_dir)
+    manifest_path = new_dir / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+    manifest['id'] = new_id
+    manifest['created_at'] = when.isoformat()
+    manifest_path.write_text(json.dumps(manifest), encoding='utf-8')
+    return new_id
+
+
+def test_future_dated_backup_does_not_starve_weekly_backup(data_root):
+    make_database(data_root)
+    now = datetime.now(timezone.utc)
+    future_id = _redate_backup(data_root, backups.create_backup('weekly')['id'], now + timedelta(days=365))
+    old_id = _redate_backup(data_root, backups.create_backup('weekly')['id'], now - timedelta(days=8))
+
+    backups.weekly_backup_if_due()
+    listed = backups.list_backups()
+    created_ids = [item['id'] for item in listed if item['id'] not in {future_id, old_id}]
+    assert len(created_ids) == 1
+    assert next(item for item in listed if item['id'] == created_ids[0])['can_restore']
+
+    backups.weekly_backup_if_due()
+    assert len(backups.list_backups()) == 3
+
+
+def test_future_dated_backup_preserves_recent_weekly_cadence(data_root):
+    make_database(data_root)
+    now = datetime.now(timezone.utc)
+    _redate_backup(data_root, backups.create_backup('weekly')['id'], now + timedelta(days=365))
+    _redate_backup(data_root, backups.create_backup('weekly')['id'], now - timedelta(days=2))
+
+    backups.weekly_backup_if_due()
+    assert len(backups.list_backups()) == 2
+
+
+def test_three_future_dated_weekly_backups_do_not_prune_new_weekly_backup(data_root):
+    make_database(data_root)
+    now = datetime.now(timezone.utc)
+    future_ids = {
+        _redate_backup(data_root, backups.create_backup('weekly')['id'], now + timedelta(days=30 * (index + 1)))
+        for index in range(3)
+    }
+
+    backups.weekly_backup_if_due()
+    listed = backups.list_backups()
+    current = [item for item in listed if item['id'] not in future_ids]
+    assert len(current) == 1
+    assert current[0]['reason'] == 'weekly'
+    assert current[0]['can_restore']
