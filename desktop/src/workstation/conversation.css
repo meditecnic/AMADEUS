@@ -58,8 +58,9 @@
 @media (prefers-reduced-motion: reduce) {
   .ws2-line.ws2-arrive, .ws2 .bilingual-message .s.arrive { animation: none; }
 }
-/* Truthful but still: a genuinely late translation is a label, not another moving region beside the arriving sentence. */
-.ws2 .translation-pending { font-style: normal; font-size: 12px; letter-spacing: .12em; color: var(--ws-ink-3); }
+/* A subtitle usually follows within a second, so its place stays empty; only a late one is given a word. */
+.ws2 .translation-pending { font-style: normal; font-size: 12px; letter-spacing: .12em; color: var(--ws-ink-3); animation: ws2-late var(--dur-panel) 2s linear backwards; }
+@keyframes ws2-late { from { opacity: 0; } }
 .ws2 .translation-scope { margin: 0 0 6px; font-family: var(--ws-mono); font-size: 10px; letter-spacing: .2em; color: var(--ws-ink-3); }
 .ws2 .translation-degraded { margin: 8px 0 0; font-size: 12px; color: var(--ws-ink-3); }
 @keyframes ws2-pulse { 50% { opacity: .25; } }

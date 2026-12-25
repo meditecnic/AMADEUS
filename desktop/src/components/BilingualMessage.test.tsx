@@ -104,7 +104,27 @@ describe('BilingualMessage', () => {
     expect(screen.queryByText('未译')).toBeNull();
     rerender(<BilingualMessage segments={mixed} streaming layout="paragraph" />);
     expect(screen.queryByText('未译')).toBeNull();
-    expect(screen.getByText('翻译中')).toBeInTheDocument();
+  });
+
+  it('keeps her words in one place from their arrival to their subtitle, and marks the next one that is awaited', () => {
+    const said = (...zh: string[]) => zh.map((text, id) => ({ id, ja: `日本語${id}。`, zh: text, ...(text ? {} : { subtitle: 'coming' as const }) }));
+    const { rerender } = render(<BilingualMessage segments={said('', '')} streaming layout="paragraph" />);
+    const words = screen.getByText('日本語0。').parentElement!;
+    const place = words.className;
+    expect(screen.getAllByText('翻译中')).toHaveLength(1);
+    rerender(<BilingualMessage segments={said('', '第二句。')} streaming={false} layout="paragraph" />);
+    expect(screen.getAllByText('翻译中')).toHaveLength(1);
+    expect(screen.queryByText('未译')).toBeNull();
+    rerender(<BilingualMessage segments={said('第一句。', '第二句。')} streaming={false} layout="paragraph" />);
+    expect(screen.queryByText('翻译中')).toBeNull();
+    expect(screen.getByText('日本語0。').parentElement).toBe(words);
+    expect(words.className).toBe(place);
+  });
+
+  it('says nothing about the Chinese that a stop kept from coming', () => {
+    render(<BilingualMessage segments={[segments[0], { id: 1, ja: '日本語二。', zh: '', subtitle: 'never' }]} streaming={false} layout="paragraph" />);
+    expect(screen.queryByText('未译')).toBeNull();
+    expect(screen.queryByText('翻译中')).toBeNull();
   });
 
   it('does not set tabIndex on paragraph sentences so drag-selection across punctuation is not interrupted', () => {

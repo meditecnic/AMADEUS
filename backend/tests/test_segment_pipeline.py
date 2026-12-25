@@ -120,10 +120,11 @@ async def test_segment_pipeline_passes_optional_segment_and_emotion_to_translate
     seg0 = Segment(0, "一。", "embarrassed")
     seg1 = Segment(1, "二。", "intellectual")
     await pipeline.run([seg0, seg1])
+    await pipeline.translated()
 
     assert seen_segments == [("一。", seg0, "embarrassed"), ("二。", seg1, "intellectual")]
-    ready = [event for event in events if event["type"] == "segment.ready"]
-    assert [event["zh"] for event in ready] == ["embarrassed:一。", "intellectual:二。"]
+    subtitles = [event for event in events if event["type"] == "segment.translated"]
+    assert [event["zh"] for event in subtitles] == ["embarrassed:一。", "intellectual:二。"]
 
 
 @pytest.mark.asyncio
@@ -151,7 +152,7 @@ async def test_segment_pipeline_emits_in_order_despite_out_of_order_completion()
     assert ready_ids == [0, 1, 2]
     assert audio_ids == [0, 1, 2]
     assert events[0]["type"] == "turn.started"
-    assert events[-1]["type"] == "turn.completed"
+    assert [event for event in events if event["type"] != "segment.translated"][-1]["type"] == "turn.completed"
 
 
 @pytest.mark.asyncio
@@ -169,6 +170,7 @@ async def test_segment_pipeline_exposes_committed_translation_for_history():
         synthesize=synthesize,
     )
     await pipeline.run([Segment(0, "一。"), Segment(1, "二。")])
+    await pipeline.translated()
 
     assert pipeline.translation_text == "中:一。中:二。"
 
@@ -201,7 +203,7 @@ async def test_transient_tts_retries_once_and_one_failure_does_not_block_later_s
     assert attempts["retry。"] == 2
     assert [event["segment_id"] for event in events if event["type"] == "segment.audio_error"] == [1]
     assert [event["segment_id"] for event in events if event["type"] == "segment.audio"] == [0, 2]
-    assert events[-1]["type"] == "turn.completed"
+    assert [event for event in events if event["type"] != "segment.translated"][-1]["type"] == "turn.completed"
 
 
 @pytest.mark.asyncio
@@ -229,10 +231,11 @@ async def test_translation_retries_transient_failure_and_keeps_error_code_stable
     )
     await pipeline.run([Segment(0, "sentence")])
 
-    ready = next(event for event in events if event["type"] == "segment.ready")
+    await pipeline.translated()
+    subtitle = next(event for event in events if event["type"] == "segment.translated")
     assert attempts == 2
-    assert ready["zh"] == "translated"
-    assert "translation_error" not in ready
+    assert subtitle["zh"] == "translated"
+    assert "translation_error" not in subtitle
 
 
 @pytest.mark.asyncio
@@ -263,9 +266,10 @@ async def test_translation_retries_retryable_provider_status():
     )
     await pipeline.run([Segment(0, "sentence")])
 
-    ready = next(event for event in events if event["type"] == "segment.ready")
+    await pipeline.translated()
+    subtitle = next(event for event in events if event["type"] == "segment.translated")
     assert attempts == 2
-    assert ready["zh"] == "recovered"
+    assert subtitle["zh"] == "recovered"
 
 
 @pytest.mark.asyncio
@@ -289,11 +293,12 @@ async def test_translation_timeout_degrades_without_exposing_provider_exception(
     )
     await pipeline.run([Segment(0, "sentence")])
 
-    ready = next(event for event in events if event["type"] == "segment.ready")
-    assert ready["zh"] == ""
-    assert ready["translation_error"] == "translation_timeout"
+    await pipeline.translated()
+    subtitle = next(event for event in events if event["type"] == "segment.translated")
+    assert subtitle["zh"] == ""
+    assert subtitle["translation_error"] == "translation_timeout"
     assert pipeline.has_translation_errors is True
-    assert "late" not in str(ready)
+    assert "late" not in subtitle.values()
     assert any(event["type"] == "segment.audio" for event in events)
 
 
@@ -327,7 +332,7 @@ async def test_voice_stop_keeps_text_but_invalidates_audio_results():
         event["type"] == "segment.audio_error" and event["reason"] == "voice_stopped"
         for event in events
     )
-    assert events[-1]["type"] == "turn.completed"
+    assert [event for event in events if event["type"] != "segment.translated"][-1]["type"] == "turn.completed"
 
 
 @pytest.mark.asyncio
@@ -337,7 +342,7 @@ async def test_turn_cancel_drops_late_events_and_never_completes():
 
     async def translate(text):
         started.set()
-        await asyncio.sleep(60)
+        await asyncio.sleep(0.02)
         return "late translation"
 
     async def synthesize(text, _emotion):
@@ -355,7 +360,7 @@ async def test_turn_cancel_drops_late_events_and_never_completes():
     await pipeline.cancel()
     await running
 
-    assert [event["type"] for event in events] == ["turn.started", "turn.cancelled"]
+    assert [event["type"] for event in events] == ["turn.started", "segment.ready", "turn.cancelled"]
 
 
 @pytest.mark.asyncio
@@ -396,11 +401,12 @@ async def test_batch_translation_fires_first_segment_immediately_and_batches_res
     pipeline.submit(Segment(1, "二。"))
     pipeline.submit(Segment(2, "三。"))
     await pipeline.finish(segment_count=3)
+    await pipeline.translated()
 
     assert single_calls == ["一。"]
     assert batch_calls == [[1, 2]]
-    ready = [e for e in events if e["type"] == "segment.ready"]
-    assert [e["zh"] for e in ready] == ["single:一。", "batch:二。", "batch:三。"]
+    subtitles = [e for e in events if e["type"] == "segment.translated"]
+    assert [e["zh"] for e in subtitles] == ["single:一。", "batch:二。", "batch:三。"]
 
 
 @pytest.mark.asyncio
@@ -431,8 +437,9 @@ async def test_batch_translation_isolates_missing_item_and_batch_failure():
     )
     await pipeline.run([Segment(0, "零。"), Segment(1, "一。"), Segment(2, "二。"), Segment(3, "三。")])
 
-    ready = [e for e in events if e["type"] == "segment.ready"]
-    assert [(e["segment_id"], e["zh"], e.get("translation_error")) for e in ready] == [
+    await pipeline.translated()
+    subtitles = [e for e in events if e["type"] == "segment.translated"]
+    assert sorted((e["segment_id"], e["zh"], e.get("translation_error")) for e in subtitles) == [
         (0, "single:零。", None),
         (1, "batch:一。", None),
         (2, "", "translation_unavailable"),
@@ -456,8 +463,9 @@ async def test_batch_translation_isolates_missing_item_and_batch_failure():
     )
     await pipeline2.run([Segment(0, "零。"), Segment(1, "一。"), Segment(2, "二。"), Segment(3, "三。")])
 
-    ready2 = [e for e in events2 if e["type"] == "segment.ready"]
-    assert [(e["segment_id"], e["zh"], e.get("translation_error")) for e in ready2] == [
+    await pipeline2.translated()
+    subtitles2 = [e for e in events2 if e["type"] == "segment.translated"]
+    assert sorted((e["segment_id"], e["zh"], e.get("translation_error")) for e in subtitles2) == [
         (0, "single:零。", None),
         (1, "single:一。", None),
         (2, "", "translation_unavailable"),

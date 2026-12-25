@@ -64,7 +64,8 @@ def test_a_line_sent_into_a_reply_ends_it_there_and_is_answered(chat, provider):
 
     accepted = next(index for index, frame in enumerate(frames) if frame["type"] == "turn.accepted")
     assert frames[accepted]["queued"] is False
-    after = [frame for frame in frames[accepted:] if frame.get("turn_id") == running]
+    after = [frame for frame in frames[accepted:] if frame.get("turn_id") == running
+             and (frame["type"], frame.get("segment_id")) != ("segment.translated", 0)]
     assert [(frame["type"], frame["ending"]) for frame in after] == [("turn.history_saved", {"reason": "cut_in"})]
     assert lines(chat) == [
         ("user", "今日は何しよう", None), ("assistant", f"[EMO:happy] {SAID[0]}", "cut_in"),

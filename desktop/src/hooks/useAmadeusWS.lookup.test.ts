@@ -72,7 +72,7 @@ describe('what a reply hands over about its lookups', () => {
     const hook = setup();
     act(() => {
       hook.socket.emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search' });
-      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '調べたわ。', zh: '查过了。', emotion: 'neutral' });
+      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '調べたわ。', emotion: 'neutral' });
       hook.socket.emit({ type: 'turn.completed', ...turn, segment_count: 1, sheets: [sources] });
     });
     expect(reply(hook)?.sheets).toEqual([sources]);
@@ -87,7 +87,7 @@ describe('what a reply hands over about its lookups', () => {
     act(() => hook.socket.emit({ type: 'turn.sheets', ...turn, turn_id: 'another', sheets: [] }));
     expect(reply(hook)?.sheets).toEqual([half]);
     act(() => {
-      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '書いたわ。', zh: '写好了。', emotion: 'neutral' });
+      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '書いたわ。', emotion: 'neutral' });
       hook.socket.emit({ type: 'turn.completed', ...turn, segment_count: 1, sheets: [page, sources] });
     });
     expect(reply(hook)?.sheets).toEqual([page, sources]);
@@ -118,7 +118,7 @@ describe('what a reply hands over about its lookups', () => {
     const hook = setup();
     act(() => {
       hook.socket.emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: 'lookup_failed' });
-      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '調べたわ。', zh: '查过了。', emotion: 'neutral' });
+      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '調べたわ。', emotion: 'neutral' });
       hook.socket.emit({ type: 'turn.completed', ...turn, segment_count: 1, sheets: [sources] });
     });
     expect(reply(hook)?.sheets).toEqual([sources]);
@@ -131,7 +131,7 @@ describe('what a reply hands over about its lookups', () => {
     act(() => hook.socket.emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: 'add_search_key' }));
     expect(hook.result.current.activeTool).toBeNull();
     act(() => {
-      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '今は調べられないわ。', zh: '现在查不了。', emotion: 'neutral' });
+      hook.socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '今は調べられないわ。', emotion: 'neutral' });
       hook.socket.emit({ type: 'turn.completed', ...turn, segment_count: 1 });
     });
     expect(reply(hook)?.lookupMissed).toEqual([{ tool: 'web_search', reason: 'add_search_key' }]);

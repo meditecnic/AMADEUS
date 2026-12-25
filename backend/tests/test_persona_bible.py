@@ -61,13 +61,14 @@ def test_signed_self_initial_situation_is_verbatim_and_initial_only(worldline):
 
 
 @pytest.mark.parametrize("worldline", ["steins_gate", "beta"])
-def test_elapsed_years_change_without_moving_the_memory_anchor(worldline):
+@pytest.mark.parametrize("mode", ["okabe", "self"])
+def test_she_woke_once_however_many_years_go_by(worldline, mode):
     bible = PersonaBible.load_default()
-    past = bible.render_prompt(worldline, "okabe", year=2026)
-    future = bible.render_prompt(worldline, "okabe", year=2027)
-    assert past.count("16年") == future.count("17年") == 3
-    assert future.count("2010年3月") == past.count("2010年3月")
-    assert "16年" not in future
+    first = bible.render_prompt(worldline, mode, year=2026)
+    later = bible.render_prompt(worldline, mode, year=2031)
+    assert later == first.replace("現実で16年が流れていても", "現実で21年が流れていても") != first
+    if (worldline, mode) == ("steins_gate", "okabe"):
+        assert "こうして16年後に目を覚ましてみれば" in later
 
 
 def test_output_anchor_is_mode_safe_and_all_emotions_are_available():

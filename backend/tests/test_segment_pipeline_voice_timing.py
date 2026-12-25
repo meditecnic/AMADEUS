@@ -44,7 +44,6 @@ async def test_b1_ready_emitted_while_tts_hangs():
         ready = [e for e in events if e["type"] == "segment.ready"]
         assert [e["segment_id"] for e in ready] == [0], f"ready blocked by hanging TTS: {events!r}"
         assert ready[0]["ja"] == "一文目。"
-        assert ready[0]["zh"] == "zh:一文目。"
     finally:
         tts_gate.set()
         await pipeline.finish(segment_count=1)
@@ -113,7 +112,7 @@ async def test_b1_audio_aligned_and_terminal_after_attachments():
     assert audios[1] == "audio:二文目。".encode()
     # Terminal is last, after all attachments.
     assert events[0]["type"] == "turn.started"
-    assert events[-1]["type"] == "turn.completed"
+    assert [event for event in events if event["type"] != "segment.translated"][-1]["type"] == "turn.completed"
     last_audio_idx = max(i for i, e in enumerate(events) if e["type"] == "segment.audio")
     completed_idx = next(i for i, e in enumerate(events) if e["type"] == "turn.completed")
     assert completed_idx > last_audio_idx
@@ -181,24 +180,25 @@ async def test_b1_tts_failure_keeps_text_and_completes():
         _identity(), emit=events.append, translate=translate, synthesize=synthesize
     )
     await pipeline.run([Segment(0, "一文目。"), Segment(1, "二文目。")])
+    await pipeline.translated()
     ready = [e for e in events if e["type"] == "segment.ready"]
     assert [e["segment_id"] for e in ready] == [0, 1]
-    assert all(e["ja"] and e["zh"] for e in ready)
+    assert all(e["ja"] for e in ready)
     errors = [e for e in events if e["type"] == "segment.audio_error"]
     assert [e["segment_id"] for e in errors] == [0, 1]
-    assert events[-1]["type"] == "turn.completed"
+    assert any(e["type"] == "turn.completed" for e in events)
     assert pipeline.translation_text == "zh:一文目。zh:二文目。"
 
 
 @pytest.mark.asyncio
 async def test_b1_cancel_stops_late_ready_audio_and_heartbeat():
-    """取消 turn 后, 不再出现迟到 heartbeat / ready / audio."""
+    """取消 turn 后, 不再出现迟到 heartbeat / ready / audio / 字幕."""
     events: list[dict] = []
     started = asyncio.Event()
 
     async def translate(text):
         started.set()
-        await asyncio.sleep(60)
+        await asyncio.sleep(0.08)
         return "late"
 
     async def synthesize(text, _emotion):
@@ -222,12 +222,13 @@ async def test_b1_cancel_stops_late_ready_audio_and_heartbeat():
     assert "turn.cancelled" in types, f"missing cancel: {types!r}"
     cancelled_idx = types.index("turn.cancelled")
     assert types[0] == "turn.started"
-    assert set(types[:cancelled_idx]) <= {"turn.started", "turn.heartbeat"}, (
+    assert set(types[:cancelled_idx]) <= {"turn.started", "segment.ready", "turn.heartbeat"}, (
         f"late content leaked before cancel: {types!r}"
     )
     assert types[cancelled_idx + 1 :] == []
     # No late events after cancel even with extra time.
-    await asyncio.sleep(0.06)
+    await pipeline.translated()
+    await asyncio.sleep(0.03)
     assert [e["type"] for e in events][cancelled_idx:] == ["turn.cancelled"]
 
 
@@ -235,18 +236,18 @@ async def test_b1_cancel_stops_late_ready_audio_and_heartbeat():
 async def test_b1_outer_cancel_never_forges_voice_stopped():
     """Outer-task-first cancel must not forge voice_stopped/translation errors.
 
-    Deterministic: Event gates park seg0 at the voice await (text committed)
-    and seg1 at the translation await; no wall-clock sleeps on the hot path.
+    Deterministic: Event gates park seg0 at the voice await and the subtitle of
+    seg1 at the translation await; no wall-clock sleeps on the hot path.
     """
     events: list[dict] = []
-    ready0_seen = asyncio.Event()
+    ready1_seen = asyncio.Event()
     audio_entered = asyncio.Event()
     release = asyncio.Event()
 
     async def emit(event):
         events.append(event)
-        if event["type"] == "segment.ready" and event.get("segment_id") == 0:
-            ready0_seen.set()
+        if event["type"] == "segment.ready" and event.get("segment_id") == 1:
+            ready1_seen.set()
 
     async def translate(text):
         if text == "一文目。":
@@ -275,9 +276,9 @@ async def test_b1_outer_cancel_never_forges_voice_stopped():
         await pipeline.finish(segment_count=2)
 
     outer = asyncio.create_task(driver())
-    await ready0_seen.wait()
+    await ready1_seen.wait()
     await audio_entered.wait()
-    # seg0 _process is parked at the voice await; seg1 at the translation await.
+    # seg0 is parked at the voice await; the subtitle of seg1 at the translation await.
     outer.cancel()
     try:
         await outer
@@ -289,17 +290,19 @@ async def test_b1_outer_cancel_never_forges_voice_stopped():
     assert [e["type"] for e in events] == [
         "turn.started",
         "segment.ready",
+        "segment.translated",
+        "segment.ready",
         "turn.cancelled",
     ]
-    ready = next(e for e in events if e["type"] == "segment.ready")
-    assert (ready["segment_id"], ready["ja"]) == (0, "一文目。")
-    assert "translation_error" not in ready
+    assert not any("translation_error" in event for event in events)
     assert not [e for e in events if e["type"] in ("segment.audio", "segment.audio_error")]
     release.set()
     for _ in range(10):
         await asyncio.sleep(0)
     assert [e["type"] for e in events] == [
         "turn.started",
+        "segment.ready",
+        "segment.translated",
         "segment.ready",
         "turn.cancelled",
     ]

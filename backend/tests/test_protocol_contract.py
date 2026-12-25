@@ -177,8 +177,8 @@ class _StubDeepSeek:
     async def translate_to_zh(self, text, **kwargs):
         self.translation_calls += 1
         if self.fail_first_translation and self.translation_calls == 1:
-            # ValueError is non-retryable in SegmentPipeline so segment.ready
-            # emits translation_error and post-turn repair runs immediately.
+            # ValueError is non-retryable in SegmentPipeline so segment.translated
+            # carries translation_error and post-turn repair runs immediately.
             raise ValueError("stubbed non-retryable translation failure")
         return "我、我才不是在担心你呢。"
 
@@ -566,11 +566,12 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         _ws_send(ws, "/ws/chat", {"type": "config_update", "reasoning_effort": "high"})
         assert _ws_recv(ws, "/ws/chat")["type"] == "config_applied"
 
-        # Full v2 chat turn -> turn.started, status(thinking), segment.ready, segment.audio, status(done), turn.completed.
+        # Full v2 chat turn -> turn.started, status(thinking), segment.ready, segment.translated, segment.audio,
+        # status(done), turn.completed.
         _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "你好红莉栖"})
         turn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
         turn_types = {f["type"] for f in turn_frames}
-        assert {"turn.started", "segment.ready", "segment.audio", "turn.completed"}.issubset(turn_types)
+        assert {"turn.started", "segment.ready", "segment.translated", "segment.audio", "turn.completed"}.issubset(turn_types)
         assert any(f["type"] == "status" and f["state"] == "thinking" for f in turn_frames)
         assert any(f["type"] == "status" and f["state"] == "done" for f in turn_frames)
         conv_id = next(f["conversation_id"] for f in turn_frames if f["type"] == "turn.started")
@@ -653,12 +654,12 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             withdraw_state = _recv_until(ws, "/ws/chat", {"conversation.turn_state"})[-1]
             assert accepted["task_id"] not in withdraw_state["queued"]
 
-            # Release turn 1 -> segment.ready (with translation_error), segment.audio_error,
+            # Release turn 1 -> segment.ready, segment.translated (with translation_error), segment.audio_error,
             # turn.completed, followed by background turn.translation_repaired.
             stub_ds_q.release.set()
             done_frames = _recv_until(ws, "/ws/chat", {"turn.translation_repaired"})
             assert any(f["type"] == "segment.audio_error" and f["reason"] == "service_unavailable" for f in done_frames)
-            assert any(f["type"] == "segment.ready" and f.get("translation_error") == "translation_unavailable" for f in done_frames)
+            assert any(f["type"] == "segment.translated" and f.get("translation_error") == "translation_unavailable" for f in done_frames)
             assert any(f["type"] == "turn.completed" for f in done_frames)
             repaired = next(f for f in done_frames if f["type"] == "turn.translation_repaired")
             assert repaired["content"] == "我、我才不是在担心你呢。"
