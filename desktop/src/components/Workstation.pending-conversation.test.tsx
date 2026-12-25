@@ -454,6 +454,31 @@ it('[613] P2-3: a withdrawn queued message that ends as failed is handed back on
   expect(screen.getByLabelText('输入消息')).toHaveValue('撤回这句\n\n已有草稿');
 });
 
+it('opens the conversation that was left last time, once', async () => {
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(300);
+  if (latest().readyState === 0) await act(async () => latest().open());
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+
+  // Going on from there is the person's business: a refreshed list does not turn the page back.
+  await clickHistory('new');
+  expect(active()).toBe('new');
+  await flush(600);
+  expect(active()).toBe('new');
+});
+
+it('starts on a fresh page when nothing was left open', async () => {
+  rows = [{ ...oldRow, is_selected: false }, newRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(300);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByRole('radio', { name: 'OKABE' })).toBeChecked();
+});
+
 it('restores the saved user line when the queued reply runs in the foreground', async () => {
   rows = [oldRow, newRow];
   await startOld(false);
@@ -472,10 +497,10 @@ it('restores the saved user line when the queued reply runs in the foreground', 
     latest().emit({ type: 'conversation.turn_state', conversation_id: 'new', running: true, queued: [] });
     latest().emit({ type: 'turn.started', conversation_id: 'new', turn_id: 'queued-id', generation: 2 });
     latest().emit({ type: 'segment.ready', conversation_id: 'new', turn_id: 'queued-id', generation: 2,
-      segment_id: 0, ja: '今は返事できるわ。', zh: '现在可以回了。', emotion: 'neutral' });
+      segment_id: 0, ja: '今は返事できるわ。', emotion: 'neutral' });
     latest().emit({ type: 'turn.completed', conversation_id: 'new', turn_id: 'queued-id', generation: 2 });
   });
-  await flush(100);
+  await flush(800);
   expect(screen.getAllByText('排队后开始这句')).toHaveLength(1);
   expect(screen.getAllByText('今は返事できるわ。')).toHaveLength(1);
 });
@@ -508,7 +533,7 @@ it.each([false, true])('reconciles a full reply after returning, completion befo
     latest().emit({ type: 'conversation.turn_state', conversation_id: 'old', running: true, queued: [] });
     latest().emit({ type: 'turn.started', conversation_id: 'old', turn_id: 'returning', generation: 2 });
     latest().emit({ type: 'segment.ready', conversation_id: 'old', turn_id: 'returning', generation: 2,
-      segment_id: 0, ja: '一部分。', zh: '一部分。', emotion: 'neutral' });
+      segment_id: 0, ja: '一部分。', emotion: 'neutral' });
   });
   await clickHistory('new');
   wireHistory.set('old', [{ id: 14, role: 'user', turn_id: 'returning', content: '在旧对话继续问' }]);
@@ -668,6 +693,7 @@ it('does not remember a history target when its HTTP history request returns 404
 });
 
 it.each([false, true])('self mode waits for confirmation before its first line (socket drops after POST=%s)', async dropAfterPost => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
   await act(async () => latest().open());
@@ -1013,6 +1039,7 @@ it('PR16 followup 2: a send that goes out lets her end the sentence she is on', 
 });
 
 it('PR16 followup 2: self mode decides after the conversation is created, then lets her end her sentence before sending', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1214,6 +1241,7 @@ it('dispatch67 item 1: a failed DELETE does not cancel the pending HTTP entry', 
 });
 
 it('a self first line whose transport closes after confirmation waits on screen and keeps playback', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1266,6 +1294,7 @@ it('history entry keeps playback when its HTTP response stages the target', asyn
 });
 
 it('the self new-conversation button keeps playback before confirmation', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);

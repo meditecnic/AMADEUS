@@ -371,6 +371,8 @@ class ChatTurnQueue:
             turn.cut = cut
             if turn.state is not None and turn.state.active_segment_pipeline is not None:
                 turn.state.active_segment_pipeline.seal()
+                if cut.said is not None:
+                    turn.state.active_segment_pipeline.silence(cut.said)
             # Until its question is stored it runs on, and then ends by itself.
             if turn.task is not None and turn.question_stored:
                 turn.task.cancel()

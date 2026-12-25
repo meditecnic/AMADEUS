@@ -22,7 +22,7 @@ export interface PendingConversationTarget {
 }
 
 export interface VoiceProgress {
-  /** Sentences she has got through, and the same with the one she is just saying. */
+  /** Sentences she has got through, and the same with the one she is just saying if she says it to its end. */
   through: number;
   finishing: number;
   /** Something of it is still to be heard. */
@@ -52,6 +52,10 @@ export interface UseAmadeusWSParams {
   onAudioDegraded?: (reason: string) => void;
   /** How far her voice has got with this reply; null when nothing of it is spoken aloud. */
   voiceOf?: (turnId: string) => VoiceProgress | null;
+  /** She is heard at this moment, whatever it is she says. */
+  voiceBusy?: () => boolean;
+  /** Her sentences appear at the speed they are read or heard, not as the network brings them. */
+  paced?: boolean;
   /** The line on screen was taken or refused. */
   onSendSettled?: (accepted: boolean) => void;
   onSessionReady?: (details: {
@@ -115,6 +119,17 @@ export interface UseAmadeusWSParams {
 
 export type WSStatus = 'CONNECTING' | 'READY' | 'ERROR' | 'CLOSED';
 
+export interface Sentence {
+  id: number;
+  ja: string;
+  zh: string;
+  translationError?: string;
+  /** Its Chinese is on the way, or never comes because the person stopped her. */
+  subtitle?: 'coming' | 'never';
+  /** Its Chinese came after the sentence, also when the reply was over by then. */
+  late?: boolean;
+}
+
 export interface Message {
   id: string;
   /** Persistent history DB primary key. */
@@ -125,7 +140,7 @@ export interface Message {
   translationScope?: 'turn';
   emotion?: Emotion;
   turnId?: string;
-  segments?: Array<{ id: number; ja: string; zh: string; translationError?: string }>;
+  segments?: Sentence[];
   streaming?: boolean;
   systemError?: boolean;
   /** Local failed-entry notice: keep it visible after rolling back to another provider. */
@@ -285,6 +300,8 @@ export interface UseAmadeusWSReturn {
     requestEpoch?: number,
     reasoningEffort?: string | null,
   ) => boolean;
+  /** Her voice has begun this sentence. */
+  voiceReached: (turnId: string, sentenceId: number) => void;
   switchWorldline: (
     worldline: Worldline,
     requestId?: string,

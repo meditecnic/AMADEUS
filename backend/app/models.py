@@ -48,9 +48,9 @@ async def save_message(
     attachment_ids: Sequence[str] = (),
     delivered_image_ids: Sequence[str] = (),
     ending: ReplyEnding | None = None,
-    sheets: list[dict] | None = None,
     cut: dict | None = None,
-) -> int:
+    sheets: list[dict] | None = None,
+):
     """Store one message. ``sheets`` go in with it or neither does, and come back in the list as they were stored."""
     from app.services.sheets import insert_sheets
 
@@ -68,8 +68,6 @@ async def save_message(
              ending.as_json() if ending else None, _cut_json(cut)),
         )
         message_id = cur.lastrowid
-        if message_id is None:
-            raise RuntimeError("messages insert returned no lastrowid")
         if attachment_ids:
             unique_ids = list(dict.fromkeys(attachment_ids))
             bound = await db.execute(
@@ -148,10 +146,12 @@ async def update_message_translation(
     conversation_id: str,
     translation: str,
     worldline: str = "steins_gate",
+    *,
+    cut_short: bool = False,
 ) -> bool:
     """Repair one assistant translation without crossing owner or conversation scope.
 
-    A reply that was cut short since keeps the translation of the words it still has.
+    A reply that was cut short takes one only from a caller that knows which words it still has.
     """
     wl = normalize_worldline(worldline)
     db = await get_db(wl, "history")
@@ -159,8 +159,8 @@ async def update_message_translation(
         cur = await db.execute(
             """UPDATE messages SET translation=?
                WHERE id=? AND session_id=? AND conversation_id=? AND role='assistant'
-                     AND NOT (cut IS NOT NULL AND ending IS NOT NULL)""",
-            (translation, message_id, session_id, conversation_id),
+                     AND (? OR cut IS NULL OR ending IS NULL)""",
+            (translation, message_id, session_id, conversation_id, cut_short),
         )
         await db.commit()
         return cur.rowcount == 1

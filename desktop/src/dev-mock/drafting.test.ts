@@ -44,7 +44,7 @@ function open(conversationId: string, worldline: 'steins_gate' | 'beta') {
     vi.advanceTimersByTime(30_000);
     const out = frames.slice(from);
     const sheets = (out.find((frame) => frame.type === 'turn.completed')?.sheets ?? []) as Sheet[];
-    return { out, sheets, zh: out.filter((f) => f.type === 'segment.ready').map((f) => f.zh).join('') };
+    return { out, sheets, zh: out.filter((f) => f.type === 'segment.translated').map((f) => f.zh).join('') };
   };
   return { frames, send, rest, say };
 }

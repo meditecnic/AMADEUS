@@ -19,8 +19,6 @@ export function StageColumn({
   onVoiceVolume,
   onToggleMute,
   onScopeStop,
-  packInstalled,
-  onInstallPack,
   saying,
 }: {
   presence: PresenceState;
@@ -35,8 +33,6 @@ export function StageColumn({
   onVoiceVolume: (value: number) => void;
   onToggleMute: () => void;
   onScopeStop: () => void;
-  packInstalled: boolean;
-  onInstallPack: () => void;
   /** What she is saying in the open conversation, while a page covers it. */
   saying: string;
 }) {
@@ -138,15 +134,6 @@ export function StageColumn({
             onToggleMute={onToggleMute}
             onStop={onScopeStop}
           />
-          {!packInstalled && (
-            <button
-              type="button"
-              className="ws2-plate-pack"
-              onClick={onInstallPack}
-            >
-              装素材包
-            </button>
-          )}
         </div>
       </section>
   );

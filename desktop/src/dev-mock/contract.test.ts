@@ -60,6 +60,7 @@ const EXPECTED_DEV_MOCK_WS_S2C = new Set([
   'conversation.turn_state',
   'turn.started',
   'segment.ready',
+  'segment.translated',
   'turn.completed',
   'turn.cancelled',
   'turn.history_saved',

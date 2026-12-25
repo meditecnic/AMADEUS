@@ -40,7 +40,11 @@ const params: UseAmadeusWSParams = {
   reasoningEffort: 'high',
 };
 
-function setup() {
+const subtitle = (id: number, turn = 't1') => ({
+  type: 'segment.translated', conversation_id: 'c', turn_id: turn, generation: 1, segment_id: id, zh: ['早上好。', '还好吗？'][id],
+});
+
+function setup(subtitles = true) {
   const hook = renderHook(() => useAmadeusWS(params));
   const socket = FakeWebSocket.instances[0];
   act(() => socket.onopen?.());
@@ -51,13 +55,14 @@ function setup() {
     socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't1', generation: 1 });
     socket.emit({
       type: 'segment.ready', conversation_id: 'c', turn_id: 't1', generation: 1,
-      segment_id: 1, ja: '元気？', zh: '还好吗？', emotion: 'happy',
+      segment_id: 1, ja: '元気？', emotion: 'happy',
     });
     socket.emit({
       type: 'segment.ready', conversation_id: 'c', turn_id: 't1', generation: 1,
-      segment_id: 0, ja: 'おはよう。', zh: '早上好。', emotion: 'happy',
+      segment_id: 0, ja: 'おはよう。', emotion: 'happy',
     });
     socket.emit({ type: 'turn.completed', conversation_id: 'c', turn_id: 't1', generation: 1 });
+    if (subtitles) for (const id of [1, 0]) socket.emit(subtitle(id));
   });
   return { ...hook, socket };
 }
@@ -81,6 +86,50 @@ describe('useAmadeusWS transcript', () => {
     expect(reply?.translation).toBe('早上好。还好吗？');
     expect(reply?.streaming).toBe(false);
     expect(result.current.messages.find((m) => m.role === 'user')?.turnId).toBe('t1');
+    unmount();
+  });
+
+  it('puts a subtitle under its own sentence, however late it is and whatever has been sent since', () => {
+    const { result, socket, unmount } = setup(false);
+    const reply = () => result.current.messages.find((m) => m.turnId === 't1' && m.role === 'assistant')!;
+    expect(reply().streaming).toBe(false);
+    expect(reply().segments?.map((s) => [s.ja, s.zh, s.subtitle])).toEqual([['おはよう。', '', 'coming'], ['元気？', '', 'coming']]);
+    act(() => { result.current.sendChat('在做什么'); });
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't2', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
+      socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't2', generation: 2 });
+      socket.emit(subtitle(1));
+    });
+    expect(reply().translation).toBe('还好吗？');
+    act(() => socket.emit(subtitle(0)));
+    expect(reply().translation).toBe('早上好。还好吗？');
+    expect(result.current.messages.at(-1)).toMatchObject({ turnId: 't2', content: '' });
+    unmount();
+  });
+
+  it('takes no subtitle for a reply that was stopped, from the press of the key on', () => {
+    const { result, socket, unmount } = setup();
+    act(() => { result.current.sendChat('再说一次'); });
+    act(() => {
+      socket.emit({ type: 'turn.accepted', task_id: 't2', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
+      socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't2', generation: 1 });
+      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't2', generation: 1, segment_id: 0, ja: 'おはよう。', emotion: 'neutral' });
+    });
+    act(() => result.current.cancelTurn());
+    act(() => socket.emit(subtitle(0, 't2')));
+    expect(result.current.messages.at(-1)).toMatchObject({ content: 'おはよう。', translation: '' });
+    unmount();
+  });
+
+  it('gets the Chinese a lost connection kept back from the saved reply', () => {
+    const { result, socket, unmount } = setup(false);
+    act(() => { socket.close(); socket.onclose?.(); });
+    const rows = [
+      { id: 11, role: 'user' as const, turn_id: 't1', content: '早上好' },
+      { id: 12, role: 'assistant' as const, turn_id: 't1', content: 'おはよう。元気？', translation: '早上好。还好吗？' },
+    ];
+    act(() => result.current.hydrateMessageIds?.(rows, true));
+    expect(result.current.messages.at(-1)).toMatchObject({ dbId: 12, translation: '早上好。还好吗？' });
     unmount();
   });
 
@@ -134,7 +183,7 @@ describe('useAmadeusWS transcript', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't2', generation: 2 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't2', generation: 2,
-        segment_id: 0, ja: '長くなるわよ。', zh: '会很长哦。', emotion: 'neutral',
+        segment_id: 0, ja: '長くなるわよ。', emotion: 'neutral',
       });
       socket.emit({ type: 'turn.completed', conversation_id: 'c', turn_id: 't2', generation: 2, segment_count: 1, ending: { reason: 'length' } });
     });

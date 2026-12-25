@@ -1170,7 +1170,6 @@
             "generation",
             "segment_id",
             "ja",
-            "zh",
             "emotion"
           ],
           "properties": {
@@ -1180,8 +1179,22 @@
             "generation": { "type": "integer", "minimum": 1 },
             "segment_id": { "type": "integer", "minimum": 0 },
             "ja": { "type": "string" },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "segment.translated": {
+          "tier": "v2",
+          "type": "object",
+          "description": "The subtitle of a sentence sent as segment.ready. Nothing waits for it: it can come after later sentences, after the sentence's audio and after turn.completed. One comes for every sentence, with an empty zh and translation_error when there is none, but none after the person stopped the reply.",
+          "required": ["type", "conversation_id", "turn_id", "generation", "segment_id", "zh"],
+          "properties": {
+            "type": { "type": "string", "const": "segment.translated" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
             "zh": { "type": "string" },
-            "emotion": { "$ref": "#/definitions/emotion" },
             "translation_error": { "$ref": "#/definitions/translation_error_code" }
           },
           "additionalProperties": false

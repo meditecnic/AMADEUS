@@ -74,14 +74,14 @@ const NONE: SentenceArrivals = { ja: new Set(), zh: new Set() };
 export function sentenceArrivals(
   memory: ArrivalMemory,
   messageId: string,
-  segments: ReadonlyArray<{ id: number; ja: string; zh: string }> | undefined,
+  segments: ReadonlyArray<{ id: number; ja: string; zh: string; late?: boolean }> | undefined,
   live: boolean,
 ): SentenceArrivals {
   const ja = new Set<number>();
   const zh = new Set<number>();
   for (const segment of segments ?? []) {
     if (segment.ja && memory.arriving(`j:${messageId}:${segment.id}`, live)) ja.add(segment.id);
-    if (segment.zh && memory.arriving(`z:${messageId}:${segment.id}`, live)) zh.add(segment.id);
+    if (segment.zh && memory.arriving(`z:${messageId}:${segment.id}`, live || Boolean(segment.late))) zh.add(segment.id);
   }
   return ja.size || zh.size ? { ja, zh } : NONE;
 }

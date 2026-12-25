@@ -56,12 +56,15 @@ type MockTurn = {
   script?: Script;
   /** When the sheets of the script are all drawn. */
   drawn?: boolean;
-  /** Her reply as far as it is said, and the sentences of it. */
+  /** Her reply as far as it is said, and its sentences; once it has ended, the stored one. */
   reply?: HistoryMessage;
-  said?: Array<{ ja: string; zh: string }>;
+  said?: Said[];
+  stopped?: boolean;
   /** The line that came next broke into it. */
   cut?: Cut;
 };
+/** A sentence, and whether its subtitle is there. */
+type Said = { ja: string; zh: string; subtitled?: boolean };
 type Cut = { turn_id: string; said?: number; heard?: number };
 const readCut = (value: unknown): Cut | null | 'invalid' => {
   if (value === undefined) return null;
@@ -431,7 +434,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       if (method === 'GET') {
         const query = url.searchParams.get('query')?.trim().toLowerCase();
         if (!query) {
-          return ok(rows.filter(row => sealed.get(row.id) !== 'delete').sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned)).map(summary));
+          const owner = JSON.stringify([url.searchParams.get('session_id'), url.searchParams.get('worldline')]);
+          const selected = state(name, client).selectedConversations.get(owner);
+          return ok(rows.filter(row => sealed.get(row.id) !== 'delete').sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned))
+            .map(row => ({ ...summary(row), is_selected: row.id === selected })));
         }
         return ok(rows.flatMap(row => {
           if (sealed.has(row.id)) return [];
@@ -605,7 +611,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     let closed = false;
     let generation = 0;
     const lanes = new Map<string, MockTurn[]>();
-    const saidOf = new WeakMap<HistoryMessage, Array<{ ja: string; zh: string }>>();
+    const turnOf = new WeakMap<HistoryMessage, MockTurn>();
     const boxOf = (turn: MockTurn) => `${turn.worldline}:${turn.conversation.identity_mode}`;
     let confirmed = true;
     const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -738,19 +744,26 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     }
 
     /** Only the sentences the client had let out were said. */
-    function trim(row: HistoryMessage, sentences: Array<{ ja: string; zh: string }>, cut: Cut | null) {
-      if (cut?.said === undefined || cut.said >= sentences.length) return false;
-      sentences.length = cut.said;
-      row.content = sentences.map((sentence) => sentence.ja).join('');
-      row.translation = sentences.map((sentence) => sentence.zh).join('');
+    function trim(turn: MockTurn, cut: Cut | null) {
+      if (cut?.said === undefined || cut.said >= turn.said!.length) return false;
+      turn.said!.length = cut.said;
+      retell(turn);
       return true;
+    }
+
+    function retell(turn: MockTurn) {
+      turn.reply!.content = turn.said!.map((sentence) => sentence.ja).join('');
+      turn.reply!.translation = turn.said!.map((sentence) => (sentence.subtitled ? sentence.zh : '')).join('');
     }
 
     /** A reply that is complete already ends in its stored row, without a frame. */
     function cutStored(conversation: Conversation, cut: Cut, reason: 'stopped' | 'cut_in') {
       const last = conversation.messages[conversation.messages.length - 1];
       if (last?.role !== 'assistant' || last.turn_id !== cut.turn_id || last.ending) return;
-      if (trim(last, saidOf.get(last) ?? [], cut)) last.ending = { reason };
+      const turn = turnOf.get(last);
+      if (!turn) return;
+      turn.stopped = reason === 'stopped';
+      if (trim(turn, cut)) last.ending = { reason };
     }
 
     /** The reply ends where it is, or was never begun, and is kept with the reason. */
@@ -760,8 +773,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         if (ending.reason !== 'stopped' && !turn.replacing.content) turn.replacing.ending = ending;
         emit({ type: 'turn.cancelled', ...scope(turn), ...(ending.reason === 'stopped' ? { reason: 'stopped' } : { reason: 'failed', ending }) });
       } else {
-        trim(turn.reply!, turn.said ?? [], turn.cut ?? null);
-        const row = { ...turn.reply!, ...withSheets(sheets), id: ++state(name, client).nextMessageId, ending };
+        trim(turn, turn.cut ?? null);
+        turn.stopped = ending.reason === 'stopped';
+        const row = Object.assign(turn.reply!, withSheets(sheets), { id: ++state(name, client).nextMessageId, ending });
         conversation.messages.push(row);
         conversation.last_active_at = new Date().toISOString();
         if (row.content && ending.reason !== 'stopped' && ending.reason !== 'cut_in' && !turn.hidden) {
@@ -793,7 +807,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       });
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
       turn.said = [];
-      saidOf.set(assistant, turn.said);
+      turnOf.set(assistant, turn);
       if (turn.cut) { leaveUnfinished(turn, { reason: 'cut_in' }); return; }
       const running = () => lanes.get(boxOf(turn))?.[0] === turn;
       let elapsed = scenario.slowReplyTrigger && turn.content.includes(scenario.slowReplyTrigger) ? scenario.slowReplyMs ?? 0 : 0;
@@ -829,18 +843,29 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
         });
       }
+      const subtitleDelay = scenario.lateSubtitleTrigger && turn.content.includes(scenario.lateSubtitleTrigger)
+        ? scenario.lateSubtitleMs ?? 0 : scenario.subtitleDelayMs;
+      const burst = Boolean(scenario.burstTrigger && turn.content.includes(scenario.burstTrigger));
       const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
       let voiced = 0;
       (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
-        elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
+        elapsed += burst && segmentId ? 20 : sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
-          assistant.content += sentence.ja;
-          assistant.translation += sentence.zh;
-          turn.said!.push(sentence);
-          if (!turn.hidden && !original) {
-            emit({ type: 'segment.ready', ...scope(turn), segment_id: segmentId, ja: sentence.ja, zh: sentence.zh, emotion: sentence.emotion });
-          }
+          const said: Said = { ja: sentence.ja, zh: sentence.zh };
+          turn.said!.push(said);
+          if (turn.hidden || original) { said.subtitled = true; retell(turn); return; }
+          retell(turn);
+          emit({ type: 'segment.ready', ...scope(turn), segment_id: segmentId, ja: sentence.ja, emotion: sentence.emotion });
+          schedule(subtitleDelay, () => {
+            said.subtitled = true;
+            retell(turn);
+            if (turn.stopped || !turn.said!.includes(said) || conversationId !== turn.conversation.id || worldline !== turn.worldline) return;
+            emit({
+              type: 'segment.translated', ...scope(turn), segment_id: segmentId, zh: sentence.zh,
+              ...(sentence.zh ? {} : { translation_error: 'translation_empty' }),
+            });
+          });
         });
         if (!scenario.fakeVoiceMs || !enableTts || original) return;
         voiced = Math.max(voiced, elapsed) + scenario.fakeVoiceMs;
@@ -850,7 +875,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         });
       });
       const memory = mockMemoryForTurn(turn.content, turn.worldline);
-      schedule(Math.max(elapsed + scenario.dialogue.completionDelayMs, voiced), () => {
+      schedule(Math.max(elapsed + (burst ? 20 : scenario.dialogue.completionDelayMs), voiced), () => {
         if (!running()) return;
         if (broken) { leaveUnfinished(turn, broken.ending); return; }
         assistant.id = ++clientState.nextMessageId;
@@ -1212,6 +1237,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           conversation.model_id = selectedModel;
           currentRows().unshift(conversation);
           conversationId = conversation.id;
+          state(name, client).selectedConversations.set(selectionKey(worldline), conversationId);
         }
         const sendId = wanted !== null && typeof frame.send_id === 'string' ? frame.send_id : null;
         if (sendId !== null && (conversation.messages.some((row) => row.turn_id === sendId)

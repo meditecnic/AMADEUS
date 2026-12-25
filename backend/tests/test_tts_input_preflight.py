@@ -16,6 +16,7 @@ from app.domain.segments import (
     prepare_tts_text,
 )
 from app.services.tts_queue import TTSQueueManager, TTSServiceError
+from subtitles import subtitles
 
 
 # Real-incident fixtures from the 2026-07 P0 TTS input pollution report.
@@ -261,7 +262,7 @@ async def test_concurrent_segments_keep_immutable_source_text():
     assert all(not item[0].startswith("译:") for item in synthesized)
     ready = [event for event in events if event["type"] == "segment.ready"]
     assert [event["ja"] for event in ready] == ["一。", "二。"]
-    assert [event["zh"] for event in ready] == ["译:一。", "译:二。"]
+    assert subtitles(events) == ["译:一。", "译:二。"]
 
 
 @pytest.mark.asyncio

@@ -4,15 +4,17 @@ import type { ReplayStatus } from './MessageMenu';
 import { Tip } from './Tip';
 
 const KEEP_TIP: Record<KeepState, string> = {
-  open: '存下这句语音', keeping: '存下这句语音', kept: '已存下，点一下取消', leaving: '已取消，再点一下放回去',
+  open: '存下这段语音', keeping: '存下这段语音', kept: '已存下，点一下取消', leaving: '已取消，再点一下放回去',
 };
 
 /** The end of her Japanese line: a ribbon that keeps her voice, and a mark that plays it again. */
-export function VoiceMarks({ replay, speaking, keep, disabled, onKeep, onPlay, onStop }: {
+export function VoiceMarks({ replay, speaking, stored, keep, disabled, onKeep, onPlay, onStop }: {
   /** This line's own replay, while it runs. */
   replay: ReplayStatus | null;
   /** She is saying it for the first time. */
   speaking: boolean;
+  /** The line is in the history, so its voice can be kept. */
+  stored: boolean;
   keep: KeepState;
   disabled: boolean;
   onKeep: () => void;
@@ -24,7 +26,7 @@ export function VoiceMarks({ replay, speaking, keep, disabled, onKeep, onPlay, o
     <span className="ws2-voice-marks" data-keep={keep} data-heard={replay?.phase ?? (speaking ? 'playing' : undefined)} lang="zh-CN"
       style={{ '--drop-after': `${DROP_AFTER_MS}ms` } as CSSProperties}>
       <span>
-        <Tip label={KEEP_TIP[keep]} side="top">
+        {stored && <Tip label={KEEP_TIP[keep]} side="top">
           <button type="button" className="ws2-keep" aria-label="存下这句语音" aria-pressed={keep === 'kept'}
             aria-busy={keep === 'keeping'} disabled={disabled || keep === 'keeping'} onClick={onKeep}>
             <svg width="11" height="15" viewBox="0 0 11 15" aria-hidden="true">
@@ -32,7 +34,7 @@ export function VoiceMarks({ replay, speaking, keep, disabled, onKeep, onPlay, o
               <path className="line" d="M1 1h9v13l-4.5-3.6L1 14z" />
             </svg>
           </button>
-        </Tip>
+        </Tip>}
         {stop ? (
           <Tip label={replay?.source === 'synthesized' ? '停止（补合成的声音）' : stop} side="top">
             <button type="button" className="ws2-hear" aria-label={stop} onClick={onStop}>
