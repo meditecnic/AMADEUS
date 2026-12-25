@@ -48,3 +48,16 @@ def test_a_page_laid_by_hand_goes_with_the_next_line_only(tmp_path):
     typed = f"/page {tmp_path / 'page.txt'}\n在干嘛\n换个话题\n/page\n说回来\n\n"
     sent = requests(run(library(tmp_path), "--new", "--sent", typed=typed))
     assert ["手写的一页" in json.dumps(messages, ensure_ascii=False) for messages in sent] == [True, False, True]
+
+
+def test_voice_comparison_keeps_the_page_and_the_person_separate(tmp_path):
+    page = tmp_path / "note.txt"
+    page.write_text("二人の話", encoding="utf-8")
+    for voice in ("current", "nudge", "plain"):
+        sent, = requests(run(tmp_path / voice, "晚上好", "--new", "--sent",
+                             "--voice", voice, "--beside", page, "--max-tokens", 16000))
+        assert sent[-2] == {"role": "system", "content": "二人の話"}
+        assert sent[-1]["role"] == "user" and sent[-1]["content"].endswith("晚上好")
+        assert "【安全と出力】" in sent[0]["content"]
+        assert ("<examples>" in sent[0]["content"]) == (voice != "plain")
+        assert ("自分から言いたくなった" in sent[-3]["content"]) == (voice == "nudge")
