@@ -26,15 +26,20 @@ TODAY = "今天我坐的是反方向的车"
 
 
 class Chooser:
-    """Stands in for the model that points at old lines: it picks every exchange that has one of the wanted words."""
+    """Stands in for the model that points at old lines: it picks every exchange that has one of the wanted words.
 
-    def __init__(self, *wanted, wait=0.0, answer=None):
-        self.wanted, self.wait, self.answer, self.asked = wanted, wait, answer, []
+    Asked again whether what was found is that very matter, it says `verdict`, for the lines `about` it or all of them.
+    """
+
+    def __init__(self, *wanted, wait=0.0, answer=None, verdict="same", about=None):
+        self.wanted, self.wait, self.answer, self.verdict, self.about, self.asked = wanted, wait, answer, verdict, about, []
 
     async def __call__(self, messages, **_kwargs):
         question = messages[-1]["content"]
         self.asked.append(question)
         await asyncio.sleep(self.wait)
+        if question.startswith("The old lines:"):
+            return {"verdict": self.verdict, "lines": self.about or [int(number) for number in re.findall(r"\[(\d+)\]", question)]}
         if self.answer is not None:
             return self.answer
         blocks = re.split(r"\n(?=\[\d+\] )", question.split("Said just before:")[0].split("The person's line now:")[0])
@@ -122,6 +127,26 @@ async def test_a_page_the_model_doubts_is_left_out(sure, shown, choose, monkeypa
     choose(answer={"exchanges": [1], "sure": sure})
     said, _ = _beside((await _requests(owner, monkeypatch, TODAY))[0])
     assert (one_page.PAGE_HEAD in said) is shown
+
+
+@pytest.mark.parametrize(("verdict", "told"), [("same", one_page.PAGE_SAME), ("maybe", one_page.PAGE_MAYBE), ("other", ""), (None, "")])
+async def test_what_was_found_is_doubted_once_more(verdict, told, choose, monkeypatch):
+    owner = f"o-{uuid4()}"
+    await _talk(owner, COMIC)
+    await _index()
+    choose("漫画", verdict=verdict)
+    said, _ = _beside((await _requests(owner, monkeypatch, TODAY))[0])
+    assert (one_page.PAGE_HEAD in said) is bool(told) and told in said
+
+
+async def test_a_line_about_something_else_leaves_the_page(choose, monkeypatch):
+    owner = f"o-{uuid4()}"
+    await _talk(owner, COMIC, at=datetime.now(timezone.utc) - timedelta(days=4))
+    await _talk(owner, CAT, at=datetime.now(timezone.utc) - timedelta(days=3))
+    await _index()
+    choose("漫画", "橘猫", about=[1])
+    said, _ = _beside((await _requests(owner, monkeypatch, TODAY))[0])
+    assert "漫画" in said and "橘猫" not in said
 
 
 async def test_she_does_not_wait_long_for_a_page(choose, monkeypatch):

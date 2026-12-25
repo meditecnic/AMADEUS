@@ -40,12 +40,13 @@ def pasts(name: str) -> list[dict]:
     return rows
 
 
-async def build(library: Path, name: str, year: bool) -> None:
+async def build(name: str, year: bool, recent: bool) -> None:
     import world
 
-    talks = [{**talk, "day": talk["day"] * (6 if year else 1)} for row in pasts(name) for talk in row["talks"]]
-    for filler in ("everyday", "year") if year else ("everyday",):
-        talks += read(PAST / f"{filler}.json")["talks"]
+    around = [talk for filler in (("everyday", "year") if year else ("everyday",)) for talk in read(PAST / f"{filler}.json")["talks"]]
+    talks = [talk for row in pasts(name) for talk in row["talks"]]
+    later = max(talk["day"] for talk in around) - max(talk["day"] for talk in talks) if recent else 0
+    talks = around + [{**talk, "day": talk["day"] * (6 if year and not recent else 1) + later} for talk in talks]
     talks.sort(key=lambda talk: (talk["day"], talk["at"]))
     now, today = datetime.now().astimezone(), talks[-1]["day"] + 1
     for talk in talks:
@@ -55,7 +56,9 @@ async def build(library: Path, name: str, year: bool) -> None:
 
 
 def asked(name: str, quiet: Path) -> list[tuple[str, str, dict]]:
-    rows = [(kind, row["id"], {"today": row[key]}) for row in pasts(name) for kind, key in (("hit", "today"), ("trap", "trap"))]
+    # A past with an empty `page` was told for what should not come back: its line is one that goes on with nothing.
+    rows = [(kind if row.get("page", True) else "trap", row["id"], {"today": row[key]})
+            for row in pasts(name) for kind, key in (("hit", "today"), ("trap", "trap"))]
     return rows + [("quiet", str(number), line) for number, line in enumerate(read(quiet)["lines"])]
 
 
@@ -70,7 +73,7 @@ async def main(args: argparse.Namespace) -> None:
     empty = await (await history.execute("SELECT 1 FROM messages LIMIT 1")).fetchone() is None
     await history.close()
     if empty:
-        await build(args.library, args.set, args.year)
+        await build(args.set, args.year, args.recent)
     while await one_page.index_some("steins_gate"):
         pass
     if args.build:
@@ -102,7 +105,7 @@ async def main(args: argparse.Namespace) -> None:
         if odd:
             print(f"  {name:8} {line[:28]}  " + "; ".join(verdict + ("：" + " / ".join(text[:18] for text in said) if said else "") for verdict, said in odd))
     waits.sort()
-    print(args.set, "a year" if args.year else "two months", dict(counts),
+    print(args.set, "a year, pasts of its last two months" if args.recent else "a year" if args.year else "two months", dict(counts),
           f"wait p50 {waits[len(waits) // 2]:.2f} s, p90 {waits[int(len(waits) * .9)]:.2f} s")
     if args.out:
         args.out.write_text(json.dumps([{"kind": key[0], "id": key[1], "line": key[2], "answers": answers} for key, answers in details.items()],
@@ -115,6 +118,7 @@ if __name__ == "__main__":
     parser.add_argument("set", help="dev, first or second, or a file of your own")
     parser.add_argument("--build", action="store_true", help="only make the library, for talk.py")
     parser.add_argument("--year", action="store_true")
+    parser.add_argument("--recent", action="store_true", help="with --year: the pasts lie in its last two months")
     parser.add_argument("--times", type=int, default=1)
     parser.add_argument("--quiet", type=Path, default=HERE / "quiet.json")
     parser.add_argument("--model", default="deepseek-flash")
