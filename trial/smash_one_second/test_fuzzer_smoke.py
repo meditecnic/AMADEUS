@@ -23,11 +23,12 @@ def test_trial_which_stays_live():
 
 
 def test_seeded_generator_is_deterministic_and_covers_alphabet():
-    seq_a = generate_sequence(42, steps=40, fault_rate=0.7)
-    seq_b = generate_sequence(42, steps=40, fault_rate=0.7)
+    seq_a = generate_sequence(42, steps=40, fault_rate=0.8)
+    seq_b = generate_sequence(42, steps=40, fault_rate=0.8)
     assert seq_a == seq_b
-    seen_ops = {action.op for seed in range(1, 25) for action in generate_sequence(seed, steps=16).actions}
-    assert "takeover_ws" in ALL_ACTIONS
+    seen_ops = {action.op for seed in range(1, 35) for action in generate_sequence(seed, steps=24).actions}
+    for expected_op in ("takeover_ws", "prestart_burst", "mid_turn_truncate", "interrupt_translation_tts"):
+        assert expected_op in ALL_ACTIONS
     assert set(ALL_ACTIONS).issubset(seen_ops)
 
 
@@ -81,6 +82,59 @@ def test_harness_smoke_round2_takeover_and_mid_phase_races():
         ),
     )
     result = run_sequence(SequenceSpec(seed=9002, actions=actions))
+    assert result.passed, f"Unexpected violations: {result.violations}"
+    assert result.frames_seen > 0
+
+
+def test_harness_smoke_round3_prestart_truncate_and_translation_tts_chaos():
+    actions = (
+        ActionSpec(
+            "prestart_burst",
+            {"mode": "distinct_send_ids", "burst": 2, "cancel_kind": "turn.cancel"},
+            FaultProfile(model="reorder", translation="reorder", tts="error"),
+        ),
+        ActionSpec(
+            "prestart_burst",
+            {"mode": "same_send_id_explicit", "burst": 3, "cancel_kind": "none"},
+            FaultProfile(model="ok", translation="ok", tts="ok"),
+        ),
+        ActionSpec(
+            "prestart_burst",
+            {"mode": "regen_cancel_race", "cancel_kind": "voice.stop", "follow_up_send": True},
+            FaultProfile(model="slow", translation="error", tts="stall"),
+        ),
+        ActionSpec(
+            "mid_turn_truncate",
+            {"phase": "mid_stream", "mutation": "truncate_partial", "mid_phase": "model"},
+            FaultProfile(model="slow", translation="reorder", tts="ok"),
+        ),
+        ActionSpec(
+            "mid_turn_truncate",
+            {"phase": "mid_regenerate", "mutation": "truncate_all", "mid_phase": "tts"},
+            FaultProfile(model="ok", translation="error", tts="stall"),
+        ),
+        ActionSpec(
+            "resend_same_send_id",
+            {"timing": "after_reopen", "explicit_conv": True},
+            FaultProfile(model="ok", translation="reorder", tts="error", use_search=True),
+        ),
+        ActionSpec(
+            "resend_same_send_id",
+            {"timing": "after_reopen_mid_stream", "explicit_conv": True},
+            FaultProfile(model="slow", translation="error", tts="stall"),
+        ),
+        ActionSpec(
+            "interrupt_translation_tts",
+            {"interrupter": "switch_worldline", "target_worldline": "beta", "reauth_mode": "history", "send_after": True},
+            FaultProfile(model="reorder", translation="reorder", tts="stall", use_search=True),
+        ),
+        ActionSpec(
+            "interrupt_translation_tts",
+            {"interrupter": "takeover_ws", "reauth_mode": "history", "send_after": True},
+            FaultProfile(model="ok", translation="error", tts="reorder"),
+        ),
+    )
+    result = run_sequence(SequenceSpec(seed=9003, actions=actions))
     assert result.passed, f"Unexpected violations: {result.violations}"
     assert result.frames_seen > 0
 

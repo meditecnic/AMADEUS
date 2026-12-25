@@ -210,6 +210,7 @@ class FuzzSession:
         }
         self.conv_scope: dict[str, tuple[str, str]] = {}
         self.erased_conversations: set[str] = set()
+        self.partially_truncated_conversations: set[str] = set()
         self.regenerated_conversations: set[str] = set()
         self.sent_tokens: dict[str, dict[str, Any]] = {}
         self.accepted_send_ids: dict[str, str] = {}
@@ -405,6 +406,103 @@ class FuzzSession:
             time.sleep(0.01)
         return False
 
+    def _perform_takeover_ws(
+        self,
+        *,
+        wl: str,
+        cid: str,
+        gate: Any,
+        reauth_mode: str,
+        send_after: bool,
+    ) -> None:
+        assert self._client is not None
+        assert self.ws is not None
+        old_ws = self.ws
+        old_ws_cm = self._ws_cm
+
+        new_ws_cm = self._client.websocket_connect(f"/ws/chat?session_id={self.owner}")
+        raw_ws2 = new_ws_cm.__enter__()
+        new_ws = WSClient(raw_ws2)
+        auth_payload: dict[str, Any] = {
+            "type": "auth",
+            "client": "desktop",
+            "enable_tts": True,
+            "worldline": wl,
+            "conversation_mode": reauth_mode,
+        }
+        if reauth_mode == "history":
+            auth_payload["conversation_id"] = cid
+        new_ws.send(auth_payload)
+        ready = new_ws.wait_for(lambda f: f.get("type") in ("session.ready", "error"), timeout=WAIT_TIMEOUT)
+
+        self.ws = new_ws
+        self._ws_cm = new_ws_cm
+        gate.release.set()
+
+        closed_frame = old_ws.wait_for(lambda f: f.get("type") == "<closed>", timeout=WAIT_TIMEOUT)
+        if closed_frame is None:
+            self.violations.append(
+                InvariantViolation(
+                    "INV2_DISPLACED_WS_NOT_CLOSED",
+                    "Displaced WebSocket did not close after second client lease takeover",
+                    {"conversation_id": cid, "new_ready": bool(ready and ready.get("type") == "session.ready")},
+                )
+            )
+
+        post_tok: str | None = None
+        if send_after and ready and ready.get("type") == "session.ready":
+            post_tok, post_gate = self._send_message(FaultProfile(), explicit_conv=True)
+            post_gate.release.set()
+            self.ws.wait_for(lambda f: f.get("type") in TERMINAL_FRAME_TYPES, timeout=WAIT_TIMEOUT)
+
+        old_ws.drain_nowait()
+        saw_closed = False
+        for frame in old_ws.frames:
+            ftype = frame.get("type")
+            if ftype == "<closed>":
+                saw_closed = True
+                continue
+            if saw_closed and ftype in ("segment.text", "segment.translation", "segment.audio"):
+                self.violations.append(
+                    InvariantViolation(
+                        "INV2_DISPLACED_WS_LEAK",
+                        f"Displaced WebSocket received {ftype} after close during lease takeover",
+                        {"frame_type": ftype, "turn_id": frame.get("turn_id")},
+                    )
+                )
+            if post_tok and post_tok in str(frame.get("text") or ""):
+                self.violations.append(
+                    InvariantViolation(
+                        "INV2_DISPLACED_WS_LEAK",
+                        f"Displaced WebSocket received post-takeover token {post_tok}",
+                        {"frame_type": ftype, "token": post_tok},
+                    )
+                )
+
+        self.all_ws_frames.extend(old_ws.frames)
+        old_ws.close()
+        if old_ws_cm is not None:
+            try:
+                old_ws_cm.__exit__(None, None, None)
+            except Exception:
+                pass
+
+    def _check_no_emit_after_truncate(self, cid: str, watermark: int) -> None:
+        assert self.ws is not None
+        self.ws.drain_nowait()
+        for frame in self.ws.frames[watermark:]:
+            ftype = frame.get("type")
+            if ftype in ("segment.text", "segment.translation", "segment.audio"):
+                fcid = frame.get("conversation_id") or frame.get("_fg_cid")
+                if fcid == cid:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV2_EMIT_AFTER_TRUNCATE",
+                            f"Conversation {cid} emitted {ftype} after HTTP 200 truncate",
+                            {"conversation_id": cid, "frame_type": ftype, "turn_id": frame.get("turn_id")},
+                        )
+                    )
+
     def _execute_action(self, step: int, action: ActionSpec) -> None:
         assert self.ws is not None
         op = action.op
@@ -436,6 +534,104 @@ class FuzzSession:
                 gates.append(gate)
             for gate in gates:
                 gate.release.set()
+
+        elif op == "prestart_burst":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            mode = str(p.get("mode", "distinct_send_ids"))
+            burst = int(p.get("burst", 2))
+            cancel_kind = str(p.get("cancel_kind", "none"))
+            gates = []
+
+            if mode == "distinct_send_ids":
+                for _ in range(burst):
+                    sid = self._next_send_id()
+                    _, gate = self._send_message(
+                        faults, explicit_conv=True, send_id=sid, cid_override=cid, worldline_override=wl
+                    )
+                    gates.append(gate)
+                if cancel_kind in ("turn.cancel", "voice.stop"):
+                    self.ws.send({"type": cancel_kind})
+                for gate in gates:
+                    gate.release.set()
+
+            elif mode == "same_send_id_explicit":
+                sid = self._next_send_id()
+                tok = self._next_token()
+                for _ in range(burst):
+                    _, gate = self._send_message(
+                        faults, explicit_conv=True, send_id=sid, token=tok, cid_override=cid, worldline_override=wl
+                    )
+                    gates.append(gate)
+                if cancel_kind in ("turn.cancel", "voice.stop"):
+                    self.ws.send({"type": cancel_kind})
+                for gate in gates:
+                    gate.release.set()
+
+            elif mode == "send_cancel_race":
+                sid = self._next_send_id()
+                _, gate1 = self._send_message(
+                    faults, explicit_conv=True, send_id=sid, cid_override=cid, worldline_override=wl
+                )
+                gates.append(gate1)
+                self.ws.send({"type": cancel_kind if cancel_kind in ("turn.cancel", "voice.stop") else "turn.cancel"})
+                if p.get("follow_up_send"):
+                    _, gate2 = self._send_message(
+                        FaultProfile(), explicit_conv=True, send_id=self._next_send_id(),
+                        cid_override=cid, worldline_override=wl,
+                    )
+                    gates.append(gate2)
+                for gate in gates:
+                    gate.release.set()
+
+            else:
+                self.suite.release_all()
+                self._wait_backend_idle()
+                msgs = self._client.get(
+                    f"/api/conversations/{cid}/messages",
+                    params={"session_id": self.owner, "worldline": wl},
+                ).json()
+                if not (len(msgs) >= 2 and msgs[-1]["role"] == "assistant"):
+                    _, g = self._send_message(FaultProfile(), explicit_conv=True, cid_override=cid, worldline_override=wl)
+                    g.release.set()
+                    self._wait_backend_idle()
+                    msgs = self._client.get(
+                        f"/api/conversations/{cid}/messages",
+                        params={"session_id": self.owner, "worldline": wl},
+                    ).json()
+                if len(msgs) >= 2 and msgs[-1]["role"] == "assistant":
+                    last_asst_id = int(msgs[-1]["id"])
+                    last_user_tok = _TOKEN_RE.search(str(msgs[-2].get("content") or ""))
+                    regen_gate = self.suite.register_token(last_user_tok.group(0), faults) if last_user_tok else None
+                    resp = self._client.post(
+                        f"/api/conversations/{cid}/regenerate",
+                        params={"session_id": self.owner, "worldline": wl},
+                        json={"message_id": last_asst_id},
+                    )
+                    if resp.status_code == 202:
+                        self.regenerated_conversations.add(cid)
+                        self.ws.send(
+                            {"type": cancel_kind if cancel_kind in ("turn.cancel", "voice.stop") else "turn.cancel"}
+                        )
+                        if p.get("follow_up_send"):
+                            _, gate2 = self._send_message(
+                                FaultProfile(), explicit_conv=True, send_id=self._next_send_id(),
+                                cid_override=cid, worldline_override=wl,
+                            )
+                            gate2.release.set()
+                    elif resp.status_code >= 500:
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV5_REGENERATE_SERVER_ERROR",
+                                f"Regenerate returned HTTP {resp.status_code}: {resp.text[:200]}",
+                                {"conversation_id": cid, "status_code": resp.status_code},
+                            )
+                        )
+                    if regen_gate is not None:
+                        regen_gate.release.set()
 
         elif op == "stop":
             kind = str(p.get("kind", "turn.cancel"))
@@ -515,6 +711,36 @@ class FuzzSession:
                             self.erased_conversations.add(cid)
                         fresh = self._ensure_conversation(wl, ident)
                         self._switch_to_conv(fresh)
+                    elif interrupt_with == "truncate":
+                        cur_msgs = self._client.get(
+                            f"/api/conversations/{cid}/messages",
+                            params={"session_id": self.owner, "worldline": wl},
+                        ).json()
+                        if cur_msgs:
+                            tr_resp = self._client.post(
+                                f"/api/conversations/{cid}/truncate",
+                                params={"session_id": self.owner, "worldline": wl},
+                                json={
+                                    "from_message_id": int(cur_msgs[0]["id"]),
+                                    "expected_last_message_id": int(cur_msgs[-1]["id"]),
+                                },
+                            )
+                            if tr_resp.status_code >= 500:
+                                self.violations.append(
+                                    InvariantViolation(
+                                        "INV5_TRUNCATE_SERVER_ERROR",
+                                        f"Truncate returned HTTP {tr_resp.status_code}: {tr_resp.text[:200]}",
+                                        {"conversation_id": cid, "status_code": tr_resp.status_code},
+                                    )
+                                )
+                            elif tr_resp.status_code == 200:
+                                self.erased_conversations.add(cid)
+                                self.ws.drain_nowait()
+                                watermark = len(self.ws.frames)
+                                if regen_gate is not None:
+                                    regen_gate.release.set()
+                                self._wait_backend_idle()
+                                self._check_no_emit_after_truncate(cid, watermark)
                     if regen_gate is not None:
                         regen_gate.release.set()
                 elif resp.status_code >= 500:
@@ -612,77 +838,13 @@ class FuzzSession:
                 self._switch_to_conv(cid)
             _, gate = self._send_message(faults, explicit_conv=True, cid_override=cid, worldline_override=wl)
             gate.entered.wait(timeout=1.5)
-
-            old_ws = self.ws
-            old_ws_cm = self._ws_cm
-
-            new_ws_cm = self._client.websocket_connect(f"/ws/chat?session_id={self.owner}")
-            raw_ws2 = new_ws_cm.__enter__()
-            new_ws = WSClient(raw_ws2)
-            reauth_mode = str(p.get("reauth_mode", "history"))
-            auth_payload: dict[str, Any] = {
-                "type": "auth",
-                "client": "desktop",
-                "enable_tts": True,
-                "worldline": wl,
-                "conversation_mode": reauth_mode,
-            }
-            if reauth_mode == "history":
-                auth_payload["conversation_id"] = cid
-            new_ws.send(auth_payload)
-            ready = new_ws.wait_for(lambda f: f.get("type") in ("session.ready", "error"), timeout=WAIT_TIMEOUT)
-
-            self.ws = new_ws
-            self._ws_cm = new_ws_cm
-            gate.release.set()
-
-            closed_frame = old_ws.wait_for(lambda f: f.get("type") == "<closed>", timeout=WAIT_TIMEOUT)
-            if closed_frame is None:
-                self.violations.append(
-                    InvariantViolation(
-                        "INV2_DISPLACED_WS_NOT_CLOSED",
-                        "Displaced WebSocket did not close after second client lease takeover",
-                        {"conversation_id": cid, "new_ready": bool(ready and ready.get("type") == "session.ready")},
-                    )
-                )
-
-            post_tok: str | None = None
-            if p.get("send_after", True) and ready and ready.get("type") == "session.ready":
-                post_tok, post_gate = self._send_message(FaultProfile(), explicit_conv=True)
-                post_gate.release.set()
-                self.ws.wait_for(lambda f: f.get("type") in TERMINAL_FRAME_TYPES, timeout=WAIT_TIMEOUT)
-
-            old_ws.drain_nowait()
-            saw_closed = False
-            for frame in old_ws.frames:
-                ftype = frame.get("type")
-                if ftype == "<closed>":
-                    saw_closed = True
-                    continue
-                if saw_closed and ftype in ("segment.text", "segment.translation", "segment.audio"):
-                    self.violations.append(
-                        InvariantViolation(
-                            "INV2_DISPLACED_WS_LEAK",
-                            f"Displaced WebSocket received {ftype} after close during lease takeover",
-                            {"frame_type": ftype, "turn_id": frame.get("turn_id")},
-                        )
-                    )
-                if post_tok and post_tok in str(frame.get("text") or ""):
-                    self.violations.append(
-                        InvariantViolation(
-                            "INV2_DISPLACED_WS_LEAK",
-                            f"Displaced WebSocket received post-takeover token {post_tok}",
-                            {"frame_type": ftype, "token": post_tok},
-                        )
-                    )
-
-            self.all_ws_frames.extend(old_ws.frames)
-            old_ws.close()
-            if old_ws_cm is not None:
-                try:
-                    old_ws_cm.__exit__(None, None, None)
-                except Exception:
-                    pass
+            self._perform_takeover_ws(
+                wl=wl,
+                cid=cid,
+                gate=gate,
+                reauth_mode=str(p.get("reauth_mode", "history")),
+                send_after=bool(p.get("send_after", True)),
+            )
 
         elif op == "resend_same_send_id":
             wl, ident, cid = self._current_scope()
@@ -714,6 +876,16 @@ class FuzzSession:
                 gate.release.set()
                 self._wait_backend_idle()
                 self._stop_server()
+                self._start_server()
+                self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
+                self._send_message(
+                    FaultProfile(), explicit_conv=explicit_conv, send_id=sid, token=tok,
+                    cid_override=cid, worldline_override=wl,
+                )
+            elif timing == "after_reopen_mid_stream":
+                gate.entered.wait(timeout=1.5)
+                self._stop_server()
+                gate.release.set()
                 self._start_server()
                 self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
                 self._send_message(
@@ -786,6 +958,184 @@ class FuzzSession:
             # Ensure we have a live conversation to continue on
             fresh = self._ensure_conversation(wl, ident)
             self._switch_to_conv(fresh)
+
+        elif op == "mid_turn_truncate":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            self.suite.release_all()
+            self._wait_backend_idle()
+            msgs = self._client.get(
+                f"/api/conversations/{cid}/messages",
+                params={"session_id": self.owner, "worldline": wl},
+            ).json()
+            if not (len(msgs) >= 2 and msgs[-1]["role"] == "assistant"):
+                _, g = self._send_message(FaultProfile(), explicit_conv=True, cid_override=cid, worldline_override=wl)
+                g.release.set()
+                self._wait_backend_idle()
+                msgs = self._client.get(
+                    f"/api/conversations/{cid}/messages",
+                    params={"session_id": self.owner, "worldline": wl},
+                ).json()
+
+            phase = str(p.get("phase", "mid_stream"))
+            mutation = str(p.get("mutation", "truncate_partial"))
+            active_gate = None
+            if phase == "mid_regenerate" and len(msgs) >= 2 and msgs[-1]["role"] == "assistant":
+                last_asst_id = int(msgs[-1]["id"])
+                last_user_tok = _TOKEN_RE.search(str(msgs[-2].get("content") or ""))
+                if last_user_tok:
+                    active_gate = self.suite.register_token(last_user_tok.group(0), faults)
+                reg_resp = self._client.post(
+                    f"/api/conversations/{cid}/regenerate",
+                    params={"session_id": self.owner, "worldline": wl},
+                    json={"message_id": last_asst_id},
+                )
+                if reg_resp.status_code == 202:
+                    self.regenerated_conversations.add(cid)
+                    if active_gate is not None:
+                        active_gate.entered.wait(timeout=1.5)
+                elif reg_resp.status_code >= 500:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV5_REGENERATE_SERVER_ERROR",
+                            f"Regenerate returned HTTP {reg_resp.status_code}: {reg_resp.text[:200]}",
+                            {"conversation_id": cid, "status_code": reg_resp.status_code},
+                        )
+                    )
+            else:
+                _, active_gate = self._send_message(
+                    faults, explicit_conv=True, cid_override=cid, worldline_override=wl
+                )
+                active_gate.entered.wait(timeout=1.5)
+
+            cur_msgs = self._client.get(
+                f"/api/conversations/{cid}/messages",
+                params={"session_id": self.owner, "worldline": wl},
+            ).json()
+            if mutation in ("truncate_partial", "truncate_all") and cur_msgs:
+                user_msgs = [m for m in cur_msgs if m.get("role") == "user"]
+                if mutation == "truncate_partial" and len(user_msgs) >= 2:
+                    from_id = int(user_msgs[-1]["id"])
+                else:
+                    from_id = int(cur_msgs[0]["id"])
+                tr_resp = self._client.post(
+                    f"/api/conversations/{cid}/truncate",
+                    params={"session_id": self.owner, "worldline": wl},
+                    json={
+                        "from_message_id": from_id,
+                        "expected_last_message_id": int(cur_msgs[-1]["id"]),
+                    },
+                )
+                if tr_resp.status_code >= 500:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV5_TRUNCATE_SERVER_ERROR",
+                            f"Truncate returned HTTP {tr_resp.status_code}: {tr_resp.text[:200]}",
+                            {"conversation_id": cid, "status_code": tr_resp.status_code},
+                        )
+                    )
+                elif tr_resp.status_code == 200:
+                    if from_id == int(cur_msgs[0]["id"]):
+                        self.erased_conversations.add(cid)
+                    else:
+                        self.partially_truncated_conversations.add(cid)
+                    self.ws.drain_nowait()
+                    watermark = len(self.ws.frames)
+                    if active_gate is not None:
+                        active_gate.release.set()
+                    self._wait_backend_idle()
+                    self._check_no_emit_after_truncate(cid, watermark)
+            elif mutation == "delete":
+                del_resp = self._client.delete(
+                    f"/api/conversations/{cid}",
+                    params={"session_id": self.owner, "worldline": wl, "forget_long_term": "true"},
+                )
+                if del_resp.status_code in (204, 409):
+                    self.erased_conversations.add(cid)
+            elif mutation == "forget":
+                fg_resp = self._client.post(
+                    f"/api/conversations/{cid}/forget",
+                    params={"session_id": self.owner, "worldline": wl},
+                    json={"forget_long_term": True},
+                )
+                if fg_resp.status_code in (200, 409):
+                    self.erased_conversations.add(cid)
+
+            if active_gate is not None:
+                active_gate.release.set()
+            if cid in self.erased_conversations:
+                fresh = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(fresh)
+
+        elif op == "interrupt_translation_tts":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            _, gate = self._send_message(faults, explicit_conv=True, cid_override=cid, worldline_override=wl)
+            if faults.tts == "stall":
+                gate.entered.wait(timeout=1.5)
+            else:
+                self.ws.wait_for(
+                    lambda f: f.get("type") in ("segment.text", "segment.translation", "turn.started", "error"),
+                    timeout=1.5,
+                )
+
+            interrupter = str(p.get("interrupter", "switch_conversation"))
+            if interrupter == "switch_conversation":
+                target = self._create_conversation(wl, ident)
+                self._switch_to_conv(target)
+                gate.release.set()
+                if p.get("send_after", True):
+                    _, g2 = self._send_message(FaultProfile(), explicit_conv=True, cid_override=target, worldline_override=wl)
+                    g2.release.set()
+            elif interrupter == "switch_worldline":
+                target_wl = str(p.get("target_worldline", "beta"))
+                mode = str(p.get("reauth_mode", "history"))
+                target_cid = self._ensure_conversation(target_wl, "okabe") if mode == "history" else None
+                req = self._next_req("wl")
+                frame: dict[str, Any] = {
+                    "type": "worldline.switch",
+                    "target_worldline": target_wl,
+                    "conversation_mode": mode,
+                    "request_id": req,
+                }
+                if target_cid is not None:
+                    frame["conversation_id"] = target_cid
+                self.ws.send(frame)
+                self.ws.wait_for(
+                    lambda f: f.get("type") in ("worldline.switched", "worldline.switch_error")
+                    and f.get("request_id") == req,
+                    timeout=WAIT_TIMEOUT,
+                )
+                gate.release.set()
+                if p.get("send_after", True) and target_cid is not None:
+                    _, g2 = self._send_message(
+                        FaultProfile(), explicit_conv=True, cid_override=target_cid, worldline_override=target_wl
+                    )
+                    g2.release.set()
+            elif interrupter == "switch_identity":
+                target_ident = str(p.get("target_identity", "self"))
+                target_cid = self._ensure_conversation(wl, target_ident)
+                self._switch_to_conv(target_cid)
+                gate.release.set()
+                if p.get("send_after", True):
+                    _, g2 = self._send_message(
+                        FaultProfile(), explicit_conv=True, cid_override=target_cid, worldline_override=wl
+                    )
+                    g2.release.set()
+            else:
+                self._perform_takeover_ws(
+                    wl=wl,
+                    cid=cid,
+                    gate=gate,
+                    reauth_mode=str(p.get("reauth_mode", "history")),
+                    send_after=bool(p.get("send_after", True)),
+                )
 
         elif op == "attachments":
             assert self._client is not None
@@ -1034,6 +1384,8 @@ class FuzzSession:
                 continue
             asst_rows = assistant_by_turn.get(tid, [])
             if not asst_rows:
+                if cid in self.partially_truncated_conversations:
+                    continue
                 self.violations.append(
                     InvariantViolation(
                         "INV3_COMPLETED_TURN_MISSING_IN_DB",
