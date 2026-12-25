@@ -24,6 +24,7 @@ from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.provider_runtime import deepseek_service, provider_registry
 from app.services.reply_ending import ReplyCutOff, ReplyEnding
 from app.services.search import search_service
+from app.services.sheets import RECALLED
 from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surface
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
 from app.services.turn_pipeline.generation import get_clean_text_stream
@@ -364,8 +365,14 @@ class TurnState:
         self.active_history = []
         self.drawn: list[dict] = []
         self.sources: list[dict] = []
+        # She was shown old lines that may repeat a file or a page, so what she says now may repeat it too.
+        self.borrowed = False
         self.compiled_prompt = None
         self.pending_user = None
+
+    def origins(self) -> list[dict]:
+        """Where the words of the reply may come from, when they are not only hers."""
+        return [*self.sources, *([RECALLED] if self.borrowed else [])]
 
     async def receive(self, start_turn_deadline) -> bool:
         session, send_queue, epoch = self.session, self.send_queue, self.epoch

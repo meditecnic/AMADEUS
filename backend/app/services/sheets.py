@@ -39,6 +39,9 @@ _CLOSING = re.compile(r"[。！？!?.」』）)】”’\"]+")
 # How many of the newest sheets the model reads again in full; of older ones it is told the title.
 SHOWN_AGAIN = 4
 
+# Not a sheet to look at: it stays with a reply that was given with old lines about a file or a page at hand.
+RECALLED = {"kind": "recalled"}
+
 
 class SheetRefused(ValueError):
     pass
@@ -103,20 +106,19 @@ async def last_number(worldline: str, conversation_id: str) -> int:
         await db.close()
 
 
-async def _last_number(db, conversation_id: str, *, sources: bool = False) -> int:
+async def _last_number(db, conversation_id: str, kind: str = "text") -> int:
     row = await (await db.execute(
-        "SELECT COALESCE(MAX(no), 0) FROM message_sheets WHERE conversation_id=? AND (kind='sources')=?",
-        (conversation_id, sources),
+        "SELECT COALESCE(MAX(no), 0) FROM message_sheets WHERE conversation_id=? AND kind=?", (conversation_id, kind),
     )).fetchone()
     return int(row[0])
 
 
 async def insert_sheets(db, session_id, conversation_id, message_id, sheets):
-    numbers = {sources: await _last_number(db, conversation_id, sources=sources) for sources in (False, True)}
+    """Store them with their message; returns those that are shown."""
+    numbers = {sheet["kind"]: await _last_number(db, conversation_id, sheet["kind"]) for sheet in sheets}
     stored = []
     for sheet in sheets:
-        sources = sheet["kind"] == "sources"
-        numbers[sources] = number = numbers[sources] + 1
+        numbers[sheet["kind"]] = number = numbers[sheet["kind"]] + 1
         item = {"id": new_id(), **sheet, "no": number}
         await db.execute(
             "INSERT INTO message_sheets(id,session_id,conversation_id,message_id,no,kind,payload) "
@@ -124,7 +126,8 @@ async def insert_sheets(db, session_id, conversation_id, message_id, sheets):
             (item["id"], session_id, conversation_id, int(message_id), number, item["kind"],
              json.dumps(item, ensure_ascii=False)),
         )
-        stored.append(item)
+        if item["kind"] != RECALLED["kind"]:
+            stored.append(item)
     return stored
 
 
@@ -132,8 +135,8 @@ async def for_conversation(worldline: str, conversation_id: str) -> dict[int, li
     db = await get_db(normalize_worldline(worldline), "history")
     try:
         rows = await (await db.execute(
-            "SELECT message_id, payload FROM message_sheets WHERE conversation_id=? ORDER BY no",
-            (conversation_id,),
+            "SELECT message_id, payload FROM message_sheets WHERE conversation_id=? AND kind!=? ORDER BY no",
+            (conversation_id, RECALLED["kind"]),
         )).fetchall()
     finally:
         await db.close()

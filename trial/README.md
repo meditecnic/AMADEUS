@@ -9,8 +9,8 @@ installed **next to** the real app. This branch is the common start for such exp
 | `her.json`, `table.json`, `live.json`, `chatgpt.json` | Name and identifier of each copy |
 | `spend.py` | The limit on what an experiment may spend at DeepSeek. Every real request goes through it |
 | `world.py` | Makes a library that holds years of use, or a written past as it stands on any day of it, in seconds |
-| `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form |
-| `story.py` | Follows that story through the product and prints which parts of it she still has |
+| `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form. A past with `asks` says what has to be found again; `everyday.json` is two months of other talk |
+| `story.py` | Follows these stories through the product and prints which parts of them she still has. A new file in `past/` is followed too |
 | `plan.py` | Shows how many requests were made on the ChatGPT plan |
 | `talk.py` | Says something to her on any library without the app, with a played or the real model |
 

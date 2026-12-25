@@ -23,6 +23,7 @@ MATERIAL = "会员卡说明\n持卡人：林晓雯，会员编号 QH-7720。\n�
 PAGE_URL = "https://example.org/card-terms"
 USER_FACT = "大阪"
 STOP_MIDWAY = "先说一半"
+LOOK_BACK = "翻一翻"
 
 
 def _pieces(texts):
@@ -83,7 +84,13 @@ def _sse(content, tool_calls=None, *, unfinished=False):
 
 
 @pytest.fixture
-def fake_network(monkeypatch):
+def model_requests():
+    """Every request the made-up model got, as it was sent."""
+    return []
+
+
+@pytest.fixture
+def fake_network(monkeypatch, model_requests):
     lookups = []
     monkeypatch.setattr(search_service, "_cache", {})
 
@@ -99,10 +106,16 @@ def fake_network(monkeypatch):
             ], "query": body.get("query")})
         if request.url.path.endswith("/chat/completions"):
             request_json = json.loads(request.content.decode("utf-8"))
+            model_requests.append(request_json)
             raw = json.dumps(request_json, ensure_ascii=False)
             if request_json.get("stream"):
                 asked = [row for row in request_json["messages"] if row["role"] == "user"][-1]["content"]
-                if request_json["messages"][-2]["role"] != "tool" and (PAGE_URL in asked or "联网搜" in asked):
+                answered = any(row["role"] == "tool" for row in request_json["messages"])
+                if not answered and LOOK_BACK in asked:
+                    return _sse(None, [{"index": 0, "id": "look", "type": "function", "function": {
+                        "name": "recall_memory", "arguments": json.dumps({
+                            "needs": ["会员卡说明上写了什么"], "words": ["会员卡", "資料"]})}}])
+                if not answered and (PAGE_URL in asked or "联网搜" in asked):
                     name, arguments = (("web_fetch", {"url": PAGE_URL}) if PAGE_URL in asked
                                        else ("web_search", {"query": "会员卡 积分 清零"}))
                     return _sse(None, [{"index": 0, "id": "call", "type": "function", "function": {
@@ -421,6 +434,7 @@ def test_undelivered_image_does_not_poison_diary_or_memory_context(
         user_source = await jobs._load_user_source(
             session_id=session_id,
             worldline=WORLD,
+            identity_mode="self",
             conversation_id=conv_id,
             source_message_id=last_user["id"],
         )

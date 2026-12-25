@@ -131,6 +131,8 @@ class RecallResult:
     # Lines from earlier conversations (services/old_chats.py), found and as last read.
     passages: tuple[Any, ...] = ()
     conversations: str = ""
+    # Some of those lines may repeat what was in a file or on a page.
+    borrowed: bool = False
 
     @property
     def text(self) -> str:

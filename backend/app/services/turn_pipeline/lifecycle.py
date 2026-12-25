@@ -56,8 +56,8 @@ async def _persist_unfinished(turn) -> bool:
                 turn_id=turn.turn_id, revision=turn.epoch, conversation_id=conversation_id,
                 translation=translation or None, ending=turn.delivery.ending,
                 delivered_image_ids=turn.offered_image_ids if content else (),
-                # Words said after a lookup keep their sources, which is also what keeps them out of memory.
-                sheets=[*turn.drawn, *(turn.sources if content else ())],
+                # Words said after a lookup keep where they come from, which is also what keeps them out of memory.
+                sheets=[*turn.drawn, *(turn.origins() if content else ())],
             )
     except Exception as exc:
         print(
