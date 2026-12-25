@@ -13,6 +13,7 @@ from typing import Any
 from pydantic_core import from_json
 
 from app.db import get_db, normalize_worldline
+from app.services import estimates
 
 
 DRAWN_HEADER = "【図面：机に出した】"
@@ -108,7 +109,7 @@ async def _last_number(db, conversation_id: str, *, sources: bool = False) -> in
         "SELECT COALESCE(MAX(no), 0) FROM message_sheets WHERE conversation_id=? AND (kind='sources')=?",
         (conversation_id, sources),
     )).fetchone()
-    return int(row[0])
+    return int(row[0]) if sources else max(int(row[0]), await estimates.last_number(db, conversation_id))
 
 
 async def insert_sheets(db, session_id, conversation_id, message_id, sheets):
@@ -116,7 +117,9 @@ async def insert_sheets(db, session_id, conversation_id, message_id, sheets):
     stored = []
     for sheet in sheets:
         sources = sheet["kind"] == "sources"
-        numbers[sources] = number = numbers[sources] + 1
+        # A working sheet keeps the number it was laid down with, however often she writes on it.
+        number = sheet["no"] if sheet["kind"] == estimates.KIND else numbers[sources] + 1
+        numbers[sources] = max(numbers[sources], number)
         item = {"id": new_id(), **sheet, "no": number}
         await db.execute(
             "INSERT INTO message_sheets(id,session_id,conversation_id,message_id,no,kind,payload) "
@@ -139,8 +142,15 @@ async def for_conversation(worldline: str, conversation_id: str) -> dict[int, li
         await db.close()
     grouped: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
-        grouped.setdefault(int(row["message_id"]), []).append(json.loads(row["payload"]))
+        grouped.setdefault(int(row["message_id"]), []).append(outward(json.loads(row["payload"])))
     return grouped
+
+
+def outward(sheet: dict[str, Any]) -> dict[str, Any]:
+    """A sheet as it leaves the backend: of a working sheet only which moves are hers, for her number may lie face down."""
+    if sheet["kind"] != estimates.KIND:
+        return sheet
+    return {**{key: sheet[key] for key in ("id", "kind", "no", "title", "estimate_id")}, "moves": [move["at"] for move in sheet["moves"]]}
 
 
 async def with_drawn_sheets(history: list[dict[str, Any]], worldline: str, conversation_id: str) -> list[dict[str, Any]]:

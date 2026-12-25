@@ -15,6 +15,7 @@ from app.domain.segments import (
     TurnIdentity,
     prepare_tts_text,
 )
+from app.services import sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.diagnostics import diagnostic_runtime
@@ -161,7 +162,7 @@ class TurnDelivery:
                     **{key: payload[key] for key in ("conversation_id", "turn_id", "generation")},
                 }))
             if payload.get("type") == "turn.completed" and self.turn_sheets:
-                payload["sheets"] = self.turn_sheets
+                payload["sheets"] = [sheets.outward(sheet) for sheet in self.turn_sheets]
             if payload.get("type") == "turn.completed" and self.ending is not None:
                 payload["ending"] = self.ending.as_dict()
             delivered = await send_queue.put((epoch, payload))

@@ -1,9 +1,9 @@
 import asyncio
 import time
 
-from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
+from app.agent_tools import DRAW_SHEET_TOOL_NAME, ESTIMATE_TOOL_NAMES, OPEN_ESTIMATE_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.models import user_message_times
-from app.services import attachments, sheets
+from app.services import attachments, estimates, sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.prompt_compiler import drop_deleted_memories, recompile_without_tools
 from app.services.provider_adapters import ProviderRequestError
@@ -51,10 +51,17 @@ class TurnRequests:
         self.tools = None
         self.ending: ReplyEnding | None = None
         self.looking_back = asyncio.Lock()
+        self.at_the_desk = asyncio.Lock()
         self.turn_record: orchestrator.TurnExecutionRecord
         self.outbound = TurnOutbound(execute_tool_call, person=[
             str(row.get("content") or "") for row in turn.active_history if row.get("role") == "user"
         ])
+
+    @property
+    def replaced(self) -> int | None:
+        """The reply this one is written in place of."""
+        queued = self.turn.session.turn
+        return queued.replacement.reply_id if queued is not None and queued.replacement else None
 
     async def send_status(self, **fields) -> None:
         await self.turn.send_queue.put((self.turn.epoch, {
@@ -63,12 +70,15 @@ class TurnRequests:
 
     async def prepare(self):
         message_id = self.turn.user_message_id
+        worldline, conversation_id = self.turn.turn_worldline, self.turn.conversation_id
+        if isinstance(message_id, int) and self.replaced is None:
+            await estimates.take_along(worldline, conversation_id, message_id)
         prepared_attachments = await build_attachment_history(
             await sheets.with_drawn_sheets(
-                self.turn.active_history, self.turn.turn_worldline, self.turn.conversation_id,
+                await estimates.with_notes(self.turn.active_history, worldline, conversation_id), worldline, conversation_id,
             ),
-            worldline=self.turn.turn_worldline,
-            conversation_id=self.turn.conversation_id,
+            worldline=worldline,
+            conversation_id=conversation_id,
             provider_id=self.provider.provider_id,
             model_id=self.provider.model_id,
             base_url=getattr(self.provider.adapter, "base_url", None),
@@ -236,6 +246,10 @@ class TurnRequests:
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
+        if name in ESTIMATE_TOOL_NAMES:
+            # One at a time: what one writes is there for the next.
+            async with self.at_the_desk:
+                return {"content": await self.estimate(name, arguments)}
         if name not in WEB_TOOL_NAMES:
             return {"content": f"Error: Tool {name} not found."}
         try:
@@ -259,6 +273,41 @@ class TurnRequests:
             return sheets.not_drawn_text(str(exc))
         self.turn.drawn.append({"id": self.drawing.get(call["id"], {}).get("id") or sheets.new_id(), **sheet})
         return sheets.drawn_text(sheet)
+
+    async def estimate(self, name: str, asked: dict | None) -> str:
+        turn = self.turn
+        desk = await estimates.on_desk(turn.turn_worldline, turn.conversation_id, without_reply=self.replaced)
+        try:
+            if asked is None:
+                raise estimates.MoveRefused("bad_line")
+            there = next((one for one in desk if one["no"] == asked.get("sheet")), None)
+            if there is None and (asked.get("sheet") is not None or name != OPEN_ESTIMATE_TOOL_NAME):
+                raise estimates.MoveRefused("no_sheet")
+            lies = estimates.lay(estimates.told(there["moves"])) if there else None
+            at = estimates.next_time(there["moves"] if there else [])
+            if name == OPEN_ESTIMATE_TOOL_NAME:
+                if lies is not None and lies.formula:
+                    raise estimates.MoveRefused("already_laid")
+                moves = estimates.her_frame(asked, at, lies)
+            else:
+                if not lies.formula:
+                    raise estimates.MoveRefused("still_blank")
+                moves = estimates.her_changes(lies, asked, at)
+        except estimates.MoveRefused as refused:
+            return estimates.refused_text(str(refused))
+        there = there or {"id": estimates.new_id(), "no": await self.next_number(), "moves": []}
+        item = next((sheet for sheet in turn.drawn if sheet.get("estimate_id") == there["id"]), None)
+        if item is None:
+            title = next((move["question"] for move in [*there["moves"], *moves] if move["act"] == "open"), "")
+            item = {"id": sheets.new_id(), "kind": estimates.KIND, "no": there["no"], "title": title, "estimate_id": there["id"], "moves": []}
+            turn.drawn.append(item)
+        item["moves"] = [*item["moves"], *moves]
+        estimates.running(turn.turn_worldline, turn.conversation_id, [sheet for sheet in turn.drawn if sheet["kind"] == estimates.KIND])
+        return estimates.laid_text({**there, "moves": [*there["moves"], *moves]}, changed=name != OPEN_ESTIMATE_TOOL_NAME)
+
+    async def next_number(self) -> int:
+        last = await sheets.last_number(self.turn.turn_worldline, self.turn.conversation_id)
+        return last + sum(sheet.get("no", last + 1) > last for sheet in self.turn.drawn) + 1
 
     async def watch_drawing(self, calls) -> None:
         """Show each sheet while the model is still writing it."""
@@ -287,8 +336,16 @@ class TurnRequests:
         await turn.send_queue.put((turn.epoch, {
             "type": "turn.sheets", "conversation_id": turn.conversation_id, "turn_id": turn.turn_id,
             "generation": turn.delivery.segment_pipeline.identity.generation,
-            "sheets": [{**sheet, "no": number} for number, sheet in enumerate(self.shown, self.first_number)],
+            "sheets": self.numbered(self.shown, self.first_number),
         }))
+
+    @staticmethod
+    def numbered(drawn: list[dict], number: int) -> list[dict]:
+        found = []
+        for sheet in drawn:
+            found.append(sheets.outward({"no": number, **sheet}))
+            number = max(number, found[-1]["no"] + 1)
+        return found
 
     def handed_over(self) -> list[dict]:
         """What the reply leaves beside its words: the sheets she drew, then the sources she read."""
