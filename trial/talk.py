@@ -4,14 +4,18 @@
     python trial/talk.py /tmp/year "在干嘛" "我刚把头发剪短了"             a played model: free, always the same words
     python trial/talk.py /tmp/year "在干嘛" --real                          the real one, under the limit of spend.py
     python trial/talk.py /tmp/year --new --real                             sit down and talk; an empty line ends it
-    python trial/talk.py /tmp/year "在干嘛" --real --beside page.txt         with a page of your own laid beside the line
+    python trial/talk.py /tmp/year "在干嘛" --real --beside page.txt         with a page of your own laid beside that line
+    python trial/talk.py /tmp/year --new --real --script talk.json          line by line, each with its own page or none
 
 It runs the product's own turn: persona, memory, tools, storage. The library is written to; copy it to try a line twice.
 The key is read from DEEPSEEK_API_KEY. Import `open_library` and `say` to write an experiment; what was sent is in
-the answer under "sent", with the system text first. `BESIDE` (or `--beside`) is put before the newest line of the
-person in every request and is stored nowhere: a hand-written page of what they went through shows what perfect memory
-would be worth before any of it is built. What she remembers of a talk is written by the running app's
+the answer under "sent", with the system text first. What she remembers of a talk is written by the running app's
 background jobs, not here: give it to `world.add` as notes.
+
+A page shows what perfect memory would be worth before any of it is built. It is a message of its own, just before the
+person's line and never inside it, and goes with that one line: the next has none unless it is given one. It is stored
+nowhere. While talking, `/page FILE` lays a page beside the next line and `/page` lays the last one again. A script is a
+list of [line, page] or just line. `--log` keeps every line, its page and the answer.
 """
 from __future__ import annotations
 
@@ -41,8 +45,7 @@ def played(_request):
 def beside(request: dict, page: str) -> dict:
     messages = list(request["messages"])
     newest = max(index for index, message in enumerate(messages) if message["role"] == "user")
-    messages[newest] = {**messages[newest], "content": f"{page}\n\n{messages[newest]['content']}"}
-    return {**request, "messages": messages}
+    return {**request, "messages": [*messages[:newest], {"role": "system", "content": page}, *messages[newest:]]}
 
 
 def connect(real: bool) -> None:
@@ -59,7 +62,7 @@ def connect(real: bool) -> None:
 
         @asynccontextmanager
         async def stream(self, method, url, **kwargs):
-            if BESIDE and kwargs.get("json"):
+            if BESIDE:
                 kwargs["json"] = beside(kwargs["json"], BESIDE)
             SENT.append(kwargs.get("json"))
             async with super().stream(method, url, **kwargs) as response:
@@ -95,39 +98,63 @@ async def open_library(data: Path, *, owner: str = "trial", worldline: str = "st
     return state
 
 
-async def say(state, text: str) -> dict:
+async def say(state, text: str, page: str = "") -> dict:
+    global BESIDE
     from app.services.turn_pipeline.processor import processor_loop
 
     import spend
 
     SENT.clear()
+    BESIDE = page.strip()
     state.append_message({"role": "user", "content": text, "id": None})
     frames: asyncio.Queue = asyncio.Queue()
-    await asyncio.wait_for(processor_loop(state, text, frames, state.current_epoch), 180)
+    try:
+        await asyncio.wait_for(processor_loop(state, text, frames, state.current_epoch), 180)
+    finally:
+        BESIDE = ""
     events = []
     while not frames.empty():
         events.append(frames.get_nowait()[1])
     if spend.refused:
         raise spend.OverLimit(spend.refused[-1])
     last = state.history[-1]
-    return {"said": text, "reply": last["content"] if last["role"] == "assistant" else "", "sent": list(SENT), "events": events,
+    return {"said": text, "page": page.strip(), "reply": last["content"] if last["role"] == "assistant" else "", "sent": list(SENT), "events": events,
             "error": next((str(event) for event in events if event.get("type") == "error"), None)}
 
 
-async def lines(given: list[str]):
-    for text in given:
-        yield text
-    while not given and (text := (await asyncio.to_thread(input, "> ")).strip()):
-        yield text
+async def lines(args):
+    """Each line of the person, with the page that goes with it."""
+    read = lambda path: Path(path).read_text(encoding="utf-8")
+    page = last = read(args.beside) if args.beside else ""
+    if args.script:
+        for line in json.loads(read(args.script)):
+            yield (line, "") if isinstance(line, str) else (line[0], line[1])
+        return
+    for text in args.lines:
+        yield text, page
+        page = ""
+    while not args.lines and (text := (await asyncio.to_thread(input, "> ")).strip()):
+        if text.split()[0] != "/page":
+            yield text, page
+            page = ""
+            continue
+        try:
+            page = last = read(text[5:].strip()) if text[5:].strip() else last
+        except OSError as error:
+            print(f"（没有这一页：{error}）")
+        else:
+            print("（下一句旁边放这一页）" if page.strip() else "（下一句旁边什么都不放）")
 
 
 async def main(args) -> None:
-    global BESIDE
-    BESIDE = args.beside.read_text(encoding="utf-8").strip() if args.beside else ""
     state = await open_library(args.data, model=args.model, new=args.new)
-    async for text in lines(args.lines):
-        answer = await say(state, text)
-        print(f"他：{text}\n她：{answer['reply'] or answer['error']}   （{len(answer['sent'])} 次请求）\n", flush=True)
+    async for text, page in lines(args):
+        answer = await say(state, text, page)
+        if args.log:
+            with args.log.open("a", encoding="utf-8") as log:
+                kept = {key: answer[key] for key in ("said", "page", "reply", "error")}
+                log.write(json.dumps({**kept, "model": args.model, "real": args.real}, ensure_ascii=False) + "\n")
+        print(f"他：{text}\n她：{answer['reply'] or answer['error']}   （{len(answer['sent'])} 次请求{'，旁边有一页' if answer['page'] else ''}）\n", flush=True)
         if args.sent:
             print(json.dumps(answer["sent"], ensure_ascii=False, indent=1))
 
@@ -136,7 +163,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("data", type=Path)
     parser.add_argument("lines", nargs="*")
-    parser.add_argument("--beside", type=Path, help="a text file laid beside every line")
+    parser.add_argument("--beside", type=Path, help="a text file laid beside the first line, and only that one")
+    parser.add_argument("--script", type=Path, help="a JSON list of lines, each alone or as [line, page]")
+    parser.add_argument("--log", type=Path, help="add every line, its page and the answer to this file")
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")
