@@ -90,6 +90,9 @@ def _adapter_client(adapter, read_timeout: float = 120.0):
 class ProviderRequestError(RuntimeError):
     """Upstream failure. Its text has no response body, prompt or credential; `ending` has the reason."""
 
+    may_drop_tools = True  # A refusal that may be about the tools is answered with a request without them.
+    waits = False  # What runs in the background keeps its place and is not a failure.
+
     def __init__(self, provider_id: str, status_code: int, body: str = "", key: str | None = None) -> None:
         status_code, self.ending = explain_refusal(status_code, body, key)
         super().__init__(f"{provider_id} request failed with status {status_code}")

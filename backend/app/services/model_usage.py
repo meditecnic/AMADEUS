@@ -20,6 +20,12 @@ def current_conversation_id() -> str | None:
     return _context.get()[1]
 
 
+def in_background() -> bool:
+    """Whether this request belongs to work that nobody pressed a button for: a subtitle, a memory, a title, a diary."""
+    category, source = _context.get()[2:]
+    return category == "background" and source != "unspecified"
+
+
 def set_chat_context(worldline: str, conversation_id: str | None) -> None:
     # Called inside the dedicated turn task after its conversation is fixed.
     # Child translation/render tasks inherit this immutable snapshot.

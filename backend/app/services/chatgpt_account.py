@@ -17,6 +17,7 @@ import webbrowser
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlsplit
 
 from app.db import get_data_root
@@ -57,6 +58,7 @@ class _Record:
     email: str | None = None
     declined: bool = False
     connection: str | None = None
+    since: str | None = None  # when this account took the place of another one
     tokens: Tokens | None = None
     leaving: dict[str, str] | None = None  # signed out here, not yet at OpenAI
 
@@ -79,6 +81,7 @@ class ChatGPTAccount:
     def __init__(self, store: SealedFile | RecordInMemory) -> None:
         self._store = store
         self.current: str | None = None
+        self._since: datetime | None = None
         self._problem: str | None = None
         self._waiting: _Waiting | None = None
         self._one_at_a_time = asyncio.Lock()
@@ -112,8 +115,11 @@ class ChatGPTAccount:
         except UnreadableRecord:
             return _Record.new()
 
-    def _use(self, connection: str | None) -> None:
+    def _use(self, record: _Record | None) -> None:
         """What the product may use from here on. Answers that are still coming in for another sign-in stop."""
+        connection = record.connection if record else None
+        if record is not None and record.since is not None:
+            self._since = datetime.fromisoformat(record.since)
         self.current = connection
         if connection is None:
             credential_store.delete(PROVIDER_ID)
@@ -124,6 +130,10 @@ class ChatGPTAccount:
                 loop.call_soon_threadsafe(_expire, limit)
 
     # Requests
+
+    def came_after(self, moment: str) -> bool:
+        """Whether this account took the place of the one that work of that moment was meant for."""
+        return self._since is not None and datetime.fromisoformat(moment) < self._since
 
     async def access_token(self, connection: str | None, *, rejected: str | None = None) -> str:
         """The token of this sign-in, renewed when it is about to end or was just `rejected`."""
@@ -136,7 +146,7 @@ class ChatGPTAccount:
             except UnreadableRecord:
                 raise SignInOver from None
             if record is None or connection is None or record.connection != connection:
-                self._use(record.connection if record else None)
+                self._use(record)
                 raise AccountChanged
             tokens = record.tokens
             if tokens is None:
@@ -307,20 +317,22 @@ class ChatGPTAccount:
             raise SignInFailed("rejected")
         if returning and (record.client_id, record.subject) != (client_id, who.subject):
             raise SignInFailed("different_account")
+        if record.subject is not None and (record.client_id, record.subject) != (client_id, who.subject):
+            record.since = datetime.now(UTC).isoformat()
         record.client_id, record.subject, record.email = client_id, who.subject, who.email
         record.declined = oauth.PLAN_SCOPE not in tokens.scopes or not tokens.refresh
         if record.declined:
             if not returning:
                 record.connection = None
             self._save_locked(record)
-            self._use(record.connection)
+            self._use(record)
             raise SignInFailed("plan_not_allowed")
         if not returning or record.connection is None:
             record.connection = f"{PROVIDER_ID}-{uuid.uuid4()}"
         record.tokens = tokens
         self._save_locked(record)
         self._refresh_after = 0.0
-        self._use(record.connection)
+        self._use(record)
 
     async def cancel_sign_in(self) -> None:
         async with self._one_at_a_time:
@@ -381,7 +393,7 @@ class ChatGPTAccount:
         except (UnreadableRecord, OSError) as exc:
             logger.error("chatgpt sign-in not read (%s)", type(exc).__name__)
             record = None
-        self._use(record.connection if record else None)
+        self._use(record)
 
     def secrets(self) -> list[str]:
         """For the support archive, which must not repeat them."""

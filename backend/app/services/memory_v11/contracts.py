@@ -13,6 +13,8 @@ MAX_PINNED_FACTS_PER_SCOPE: Final[int] = 8
 AUTO_STABLE_CONFIDENCE: Final[float] = 0.85
 MAX_AUTO_RETRIES: Final[int] = 3
 DIARY_MAX_ATTEMPTS: Final[int] = 2
+# Until a job whose provider says to wait looks again whether it may go on.
+WAIT_SECONDS: Final[int] = 60
 LEASE_SECONDS: Final[int] = 120
 
 # D18 bounded contextual reanalysis (S3D-4): recent same-conversation pool cap,
