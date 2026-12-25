@@ -237,6 +237,7 @@
 .archive-governance button:last-child, .archive-delete-confirm button[data-testid="archive-delete-confirm-button"] { border-color: rgba(225, 155, 146, .48); color: var(--memory-danger); }
 .archive-editor, .archive-delete-confirm, .archive-discard-confirm { margin-top: 14px; padding: 12px; border: 1px solid var(--memory-line); border-radius: 6px; background: rgba(0, 0, 0, .12); }
 .archive-editor textarea { display: block; width: 100%; min-height: 112px; }
+.archive-editor-note { margin: 7px 0 0; color: var(--memory-muted); font-size: 12px; }
 .archive-editor-actions { margin-top: 9px; }
 .archive-conflict { margin-top: 10px; color: var(--memory-muted); }
 .archive-conflict blockquote { padding-left: 8px; border-left: 2px solid var(--memory-line-strong); }

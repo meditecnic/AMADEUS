@@ -23,6 +23,7 @@ from app.services.memory_v11.contracts import (
     MemoryJobErrorCode,
     PIPELINE_VERSION,
 )
+from app.services.memory_v11.deleted_sources import forgotten_lines
 from app.services.memory_v11.material import material_start, said_with_material
 from app.services.memory_v11.privacy import (
     classify_memory_sensitive_text,
@@ -620,10 +621,12 @@ async def _load_user_source(
     *,
     session_id: str,
     worldline: str,
+    identity_mode: str,
     conversation_id: str,
     source_message_id: int,
 ) -> dict[str, Any] | None:
     wl = normalize_worldline(worldline)
+    forgotten = await forgotten_lines(wl, session_id, identity_mode, conversation_id)
     db = await get_db(wl, "history")
     try:
         cur = await db.execute(
@@ -648,7 +651,7 @@ async def _load_user_source(
             )
         ).fetchone()
         previous_text = None
-        if (previous is not None and str(previous["role"]) == "assistant"
+        if (previous is not None and str(previous["role"]) == "assistant" and previous["id"] not in forgotten
                 and not said_with_material(material_from, previous["id"])):
             previous_text = _sanitize_assistant_context(
                 previous["content"],
@@ -1227,7 +1230,7 @@ async def process_memory_job(
             )
 
         source = await _load_user_source(
-            session_id=job["session_id"], worldline=wl,
+            session_id=job["session_id"], worldline=wl, identity_mode=job["identity_mode"],
             conversation_id=job["conversation_id"], source_message_id=int(job["source_message_id"]),
         )
         if source is None:
