@@ -1084,15 +1084,10 @@ async def _select_v11_prompt_diaries(
     conversation_id: str | None = None,
 ) -> list[PromptDiary]:
     from app.db import get_db
-    from app.services.memory_v11.diaries import list_diaries
+    from app.services.memory_v11.diaries import diaries_to_tell
 
     try:
-        payload = await list_diaries(
-            session_id=session_id,
-            identity_mode=identity_mode,
-            worldline=worldline,
-        )
-        rows = list(payload.get("diaries") or [])
+        rows = await diaries_to_tell(session_id=session_id, identity_mode=identity_mode, worldline=worldline)
         clean_ids = (
             sorted({int(mid) for mid in sent_message_ids if _is_pos_int(mid)}) if rows else []
         )
@@ -1416,7 +1411,8 @@ async def drop_deleted_memories(session) -> None:
     No other memory comes in during a reply, so a prompt that lost nothing stays word for word the same.
     What cannot be read again now goes too.
     """
-    from app.services.memory_v11.diaries import list_diaries
+    from app import models
+    from app.services.memory_v11.diaries import diaries_to_tell
     from app.services.memory_v11.recall import MemoryScope, load_resident_fact_candidates, serialize_ranked_result
 
     prev = getattr(session, "turn_compiled_prompt", None)
@@ -1446,9 +1442,15 @@ async def drop_deleted_memories(session) -> None:
         )
 
     async def diaries() -> list[PromptDiary]:
-        listed = await list_diaries(
+        told = await diaries_to_tell(
             session_id=scope.session_id, worldline=scope.worldline, identity_mode=scope.identity_mode)
-        return [PromptDiary(str(row["diary_id"]), str(row["body_ja"] or "").strip()) for row in listed["diaries"]]
+        return [PromptDiary(str(row["diary_id"]), str(row["body_ja"] or "").strip()) for row in told]
+
+    async def summary() -> list[str]:
+        """Any summary of this conversation will do; there is none left once a line it may tell of was deleted."""
+        kept, _ = await models.get_summary_and_reach(
+            scope.session_id, scope.worldline, getattr(session, "conversation_id", None))
+        return [inputs.working_summary] if kept else []
 
     async def experiences() -> list[_PromptExperience]:
         return await _select_v11_prompt_memories(
@@ -1462,8 +1464,10 @@ async def drop_deleted_memories(session) -> None:
     if supplement is not None and len(offered := await facts(supplement.result.ranked_items)) < len(supplement.result.ranked_items):
         supplement = MemorySupplement(
             serialize_ranked_result(previous=supplement.result, kept_items=offered)) if offered else None
+    summaries = await still_there([inputs.working_summary] if inputs.working_summary else [], str, summary)
     kept = replace(
         inputs,
+        working_summary=summaries[0] if summaries else "",
         resident_profile=resident,
         memory_supplement=supplement,
         episodic=await still_there(inputs.episodic, lambda item: (item.id, item.content), experiences),
