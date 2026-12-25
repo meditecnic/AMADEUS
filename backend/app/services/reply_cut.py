@@ -39,7 +39,7 @@ class ReplyCut:
         counts = [value.get(name) for name in ("said", "heard")]
         if any(count is not None and (type(count) is not int or count < 0) for count in counts):
             raise ValueError("cut counts sentences")
-        return cls(value["turn_id"], *counts, stopped)
+        return cls(value["turn_id"], said=counts[0], heard=counts[1], stopped=stopped)
 
     @property
     def ending(self) -> ReplyEnding:
