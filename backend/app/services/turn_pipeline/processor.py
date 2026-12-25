@@ -16,8 +16,10 @@ from app.domain.segments import (
     prepare_tts_text,
 )
 from app.services.conversation_admission import conversation_admission
+from app.services import one_page
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.diagnostics import diagnostic_runtime
+from app.services.memory_v11.recall import MemoryScope
 from app.services.model_catalog import ModelUnavailableError, model_catalog
 from app.services.prompt_compiler import compile_for_session
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
@@ -369,6 +371,19 @@ class TurnState:
         self.borrowed = False
         self.compiled_prompt = None
         self.pending_user = None
+        self.page: asyncio.Task[one_page.Page | None] | None = None
+
+    def look_for_page(self) -> None:
+        """Look for the one thing from before that belongs beside this line while the prompt is written."""
+        session = self.session
+        session.turn_page = ""
+        self.page = asyncio.create_task(one_page.find(
+            MemoryScope(session.session_id, self.turn_worldline, session.identity_mode), self.user_msg,
+            conversation_id=self.conversation_id or "",
+            in_view_from=min((row["id"] for row in self.active_history if row.get("id")), default=None),
+            just_before=one_page.just_before(self.active_history),
+            provider=self.turn_provider, api_key=self.turn_api_key,
+        ))
 
     def origins(self) -> list[dict]:
         """Where the words of the reply may come from, when they are not only hers."""
@@ -459,6 +474,7 @@ class TurnState:
         target = session.turn.replacement if session.turn else None
         session.turn_previous_user_at = await _previous_user_interaction(session, target.user_id if target else None)
         session.turn_compiled_prompt = None
+        self.look_for_page()
         session.system_prompt = await compile_for_session(
             session, user_msg, provider=self.turn_provider, with_files=bool(self.attachment_ids),
         )
@@ -724,9 +740,13 @@ async def processor_loop(
     async with lifecycle.run():
         if not await turn.receive(lifecycle.start_turn_deadline):
             return
-        await turn.prepare_context()
-        requests = turn.requests()
-        await requests.prepare()
+        try:
+            await turn.prepare_context()
+            requests = turn.requests()
+            await requests.prepare()
+        finally:
+            if turn.page is not None:
+                turn.page.cancel()
         _, final_emotion, emo_tag_found = await requests.generate()
         ending = turn.delivery.ending = requests.ending
         await turn.delivery.finish(final_emotion)

@@ -5,6 +5,7 @@
     python trial/talk.py /tmp/year "在干嘛" --real                          the real one, under the limit of spend.py
     python trial/talk.py /tmp/year --new --real                             sit down and talk; an empty line ends it
     python trial/talk.py /tmp/year "在干嘛" --real --beside page.txt         with a page of your own laid beside that line
+    python trial/talk.py /tmp/year "在干嘛" --real --no-page                 without the page she finds by herself
     python trial/talk.py /tmp/year --new --real --script talk.json          line by line, each with its own page or none
 
 It runs the product's own turn: persona, memory, tools, storage. The library is written to; copy it to try a line twice.
@@ -12,7 +13,10 @@ The key is read from DEEPSEEK_API_KEY. Import `open_library` and `say` to write 
 the answer under "sent", with the system text first. What she remembers of a talk is written by the running app's
 background jobs, not here: give it to `world.add` as notes.
 
-A page shows what perfect memory would be worth before any of it is built. It is a message of its own, just before the
+She may find a page by herself (`app/services/one_page.py`): it is shown after the answer. The first talk on a library reads
+it into the index, about a minute for every two thousand exchanges.
+
+A page of yours shows what perfect memory would be worth before any of it is built. It is a message of its own, just before the
 person's line and never inside it, and goes with that one line: the next has none unless it is given one. It is stored
 nowhere. While talking, `/page FILE` lays a page beside the next line and `/page` lays the last one again. A script is a
 list of [line, page] or just line. `--log` keeps every line, its page and the answer.
@@ -113,10 +117,11 @@ def connect(real: bool, voice: str = "current", max_tokens: int | None = None) -
 
 
 async def open_library(data: Path, *, owner: str = "trial", worldline: str = "steins_gate", identity: str = "self",
-                       model: str = "deepseek-flash", new: bool = False):
+                       model: str = "deepseek-flash", new: bool = False, page: bool = True):
     os.environ["AMADEUS_DATA_DIR"] = str(Path(data).resolve())
     os.environ.setdefault("AMADEUS_CREDENTIAL_BACKEND", "memory")
     from app.db import init_db
+    from app.services import one_page
     from app.services.conversations import conversation_service
     from app.services.provider_runtime import deepseek_service
     from app.services.turn_pipeline.session_state import SessionState
@@ -129,6 +134,14 @@ async def open_library(data: Path, *, owner: str = "trial", worldline: str = "st
     # Subtitles and titles are requests of their own; an experiment on her words does not pay for them.
     type(deepseek_service).translate_to_zh = staticmethod(untranslated)
     type(conversation_service).schedule_auto_title = staticmethod(lambda *_a, **_k: asyncio.get_running_loop().create_task(asyncio.sleep(0)))
+    found = one_page.find
+
+    async def find(*args, **kwargs):
+        return await found(*args, **kwargs) if page and not BESIDE else None
+
+    one_page.find = find
+    while page and await one_page.index_some(worldline):
+        pass
     if new or not (await conversation_service.get_selected(owner, worldline)).get("provider_id"):
         await create_selected(owner, worldline, provider_id="deepseek", model_id=model, identity_mode=identity)
     state = SessionState(owner)
@@ -159,7 +172,7 @@ async def say(state, text: str, page: str = "") -> dict:
     if spend.refused:
         raise spend.OverLimit(spend.refused[-1])
     last = state.history[-1]
-    return {"said": text, "page": page.strip(), "reply": last["content"] if last["role"] == "assistant" else "", "sent": list(SENT), "events": events,
+    return {"said": text, "page": page.strip() or state.turn_page, "reply": last["content"] if last["role"] == "assistant" else "", "sent": list(SENT), "events": events,
             "error": next((str(event) for event in events if event.get("type") == "error"), None)}
 
 
@@ -188,14 +201,16 @@ async def lines(args):
 
 
 async def main(args) -> None:
-    state = await open_library(args.data, model=args.model, new=args.new)
+    state = await open_library(args.data, model=args.model, new=args.new, page=not args.no_page)
     async for text, page in lines(args):
         answer = await say(state, text, page)
         if args.log:
             with args.log.open("a", encoding="utf-8") as log:
                 kept = {key: answer[key] for key in ("said", "page", "reply", "error")}
                 log.write(json.dumps({**kept, "model": args.model, "real": args.real}, ensure_ascii=False) + "\n")
-        print(f"他：{text}\n她：{answer['reply'] or answer['error']}   （{len(answer['sent'])} 次请求{'，旁边有一页' if answer['page'] else ''}）\n", flush=True)
+        print(f"他：{text}\n她：{answer['reply'] or answer['error']}   （{len(answer['sent'])} 次请求）\n", flush=True)
+        if answer["page"]:
+            print(f"  旁边那一页：\n    {answer['page'].replace(chr(10), chr(10) + '    ')}\n", flush=True)
         if args.sent:
             print(json.dumps(answer["sent"], ensure_ascii=False, indent=1))
 
@@ -207,6 +222,7 @@ if __name__ == "__main__":
     parser.add_argument("--beside", type=Path, help="a text file laid beside the first line, and only that one")
     parser.add_argument("--script", type=Path, help="a JSON list of lines, each alone or as [line, page]")
     parser.add_argument("--log", type=Path, help="add every line, its page and the answer to this file")
+    parser.add_argument("--no-page", action="store_true", help="do not look for a page from before")
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")

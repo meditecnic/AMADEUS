@@ -90,6 +90,8 @@ class SessionState:
         self.turn_compiled_prompt: CompiledPrompt | None = None
         self.turn_execution: TurnExecutionRecord | None = None
         self.turn_injected_fact_ids: tuple[str, ...] = ()
+        # What she has beside the person's new line, for this turn only (one_page.py).
+        self.turn_page = ""
         self.content_epoch = 0
         self.erasure_pending = False
         self.trimming_told: set[str | None] = set()

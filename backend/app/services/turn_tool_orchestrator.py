@@ -230,7 +230,7 @@ def bind_facts_injected(result: RecallResult, facts_injected: bool) -> RecallRes
     return result
 
 
-def _recall_scope(record: TurnExecutionRecord) -> MemoryScope:
+def recall_scope(record: TurnExecutionRecord) -> MemoryScope:
     return MemoryScope(
         session_id=record.snapshot.session_id,
         worldline=record.snapshot.worldline,
@@ -264,7 +264,7 @@ async def execute_recall(
         return bind_facts_injected(invalid_result(reason), record.facts_injected)
     if len(record.recalls) >= MAX_LOOK_BACKS:
         return RecallResult(status="empty", conversations=_LOOKED_ENOUGH)
-    scope = _recall_scope(record)
+    scope = recall_scope(record)
     result = RecallResult(status="empty") if record.facts_complete else await recall_stable_facts(
         scope=scope,
         request=RecallRequest(needs=tuple(request.needs)),
@@ -320,12 +320,12 @@ async def recheck_recall(
     items = [item for item in result.ranked_items if item.get("ref") in result.records]
     # What cannot be checked now is not sent.
     kept = await _in_time(_revalidate(
-        _recall_scope(record), items, record.snapshot, snapshot_from_session(session, provider),
+        recall_scope(record), items, record.snapshot, snapshot_from_session(session, provider),
     )) or []
     checked = serialize_ranked_result(previous=result, kept_items=kept) if result.records else result
     lines = result.conversations
     if result.passages:
-        shown = await _in_time(old_chats.render(_recall_scope(record), result.passages, record.look_back_budget))
+        shown = await _in_time(old_chats.render(recall_scope(record), result.passages, record.look_back_budget))
         lines = shown.text if shown else _LOOK_BACK_FAILED
     return bind_facts_injected(
         replace(checked, passages=result.passages, conversations=lines), record.facts_injected,

@@ -365,6 +365,13 @@ CREATE TABLE IF NOT EXISTS message_sheets (
 );
 CREATE INDEX IF NOT EXISTS idx_message_sheets_message ON message_sheets(message_id);
 CREATE INDEX IF NOT EXISTS idx_message_sheets_conversation ON message_sheets(conversation_id, no);
+-- What an exchange is about, as numbers: a line of the person with the reply it got. It goes with either of them.
+CREATE TABLE IF NOT EXISTS exchange_vectors (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    reply_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    vector BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_exchange_vectors_reply ON exchange_vectors(reply_id);
 """
 
 ERASURE_REQUEST_DDL = """
