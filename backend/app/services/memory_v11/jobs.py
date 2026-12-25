@@ -22,6 +22,7 @@ from app.services.memory_v11.contracts import (
     MAX_AUTO_RETRIES,
     MemoryJobErrorCode,
     PIPELINE_VERSION,
+    WAIT_SECONDS,
 )
 from app.services.memory_v11.material import material_start, said_with_material
 from app.services.memory_v11.privacy import (
@@ -365,7 +366,10 @@ async def _transition_owned(
     attempt_count: int = 0,
     expected_truncate: int | None = None,
 ) -> dict[str, Any]:
-    """Complete/fail/cancel only while this owner still holds an unexpired processing lease."""
+    """Complete/fail/cancel only while this owner still holds an unexpired processing lease.
+
+    `requeue` starts over now, `wait` a little later; neither counts as an attempt.
+    """
     now = _utc_now()
     now_s = _iso(now)
     db = await get_db(worldline, "memory")
@@ -384,7 +388,9 @@ async def _transition_owned(
             hashlib.sha256(error_code.encode("utf-8")).hexdigest()[:16] if error_code else None
         )
         next_attempt = None
-        final_state = "pending" if state == "requeue" else state
+        final_state = "pending" if state in {"requeue", "wait"} else state
+        if state == "wait":
+            next_attempt = _iso(now + timedelta(seconds=WAIT_SECONDS))
         # S4-ARCHIVE Gate 2: stamp the persisted retry-eligibility authority at
         # the moment the failure lands. permanent → 0; transient (including
         # auto-retry exhaustion) → 1. Non-failed outcomes keep the neutral 1.
@@ -420,7 +426,7 @@ async def _transition_owned(
                AND lease_expires_at > ?""",
             (
                 final_state,
-                int(state == "requeue"),
+                int(state in {"requeue", "wait"}),
                 final_retryable,
                 error_code,
                 err_hash,
@@ -1264,7 +1270,9 @@ async def process_memory_job(
                     for index, plan in enumerate(plans, 1)
                 ]} if plans else {}),
             )
-        except Exception:
+        except Exception as exc:
+            if getattr(exc, "waits", False):
+                return await transition("wait", expected_truncate=expected_truncate)
             return await fail_or_retry(MemoryJobErrorCode.PROVIDER_UNAVAILABLE.value)
         if not isinstance(completion_payload, Mapping):
             return await fail_or_retry(MemoryJobErrorCode.INVALID_JSON.value)

@@ -8,8 +8,11 @@ to a key, another provider or a request without tools.
 from __future__ import annotations
 
 import json
+import math
+import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing, asynccontextmanager
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
@@ -18,6 +21,7 @@ from app.services.chatgpt_account import PROVIDER_ID, AccountChanged, ChatGPTAcc
 from app.services.chatgpt_oauth import RESOURCE, RefreshDelayed
 from app.services.model_headers import model_headers
 from app.services.model_response import visible_model_text
+from app.services.model_usage import in_background
 from app.services.provider_adapters import (
     OpenAIResponsesAdapter,
     ProviderRequestError,
@@ -43,10 +47,16 @@ _REASONS = {
 }
 
 
-class PlanRequestError(ProviderRequestError):
-    """`final`: what was refused must not be asked again in another shape."""
+# What ends by itself is asked about again after a while; anything else waits until the person's own request goes well.
+_PASSING = {"unreachable", "provider_down", "rate_limited", "timeout"}
+_WAITS = _PASSING | {"plan_limit", "plan_refused", "sign_in_again"}
+REST_SECONDS = 300
 
-    final = True
+
+class PlanRequestError(ProviderRequestError):
+    """She keeps her tools: a refusal of them is told, never answered with a request without them."""
+
+    may_drop_tools = False
 
     def __init__(self, status_code: int, body: str = "", key: str | None = None, *, reason: str | None = None) -> None:
         super().__init__(PROVIDER_ID, status_code, body, key)
@@ -58,6 +68,7 @@ class PlanRequestError(ProviderRequestError):
             reason = "plan_refused"  # Turned away before the Responses API: the region, or a policy.
         if reason is not None:
             self.ending = ReplyEnding(reason, self.ending.detail)
+        self.waits = self.ending.reason in _WAITS
 
 
 def _code(body: str) -> str:
@@ -68,6 +79,16 @@ def _code(body: str) -> str:
     error = answer.get("error", answer) if isinstance(answer, dict) else None
     code = error.get("code") if isinstance(error, dict) else None
     return code if isinstance(code, str) else ""
+
+
+@dataclass(frozen=True, slots=True)
+class _Rest:
+    """The plan said no: until `ends`, work in the background is answered here and sends nothing."""
+
+    connection: str
+    reason: str
+    status: int
+    ends: float
 
 
 class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
@@ -81,6 +102,7 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
         super().__init__(**options)
         self._account = account
         self.listed: tuple[str, ...] = ()
+        self._resting: _Rest | None = None
 
     async def _token(self, connection: str | None, *, rejected: str | None = None) -> str:
         if not connection:
@@ -110,6 +132,8 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
                     response = await client.send(request, stream=True)
             except AccountChanged:
                 raise _of_another_account() from None
+            except (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError):
+                raise PlanRequestError(503, reason="unreachable") from None
             if response.status_code == 200:
                 return response
             try:
@@ -147,10 +171,20 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
             yield line
 
     async def _reply(self, payload: dict[str, Any], api_key: str | None, *, whole: bool):
+        rest = self._resting
+        if rest is not None and rest.connection == api_key and time.monotonic() < rest.ends and in_background():
+            raise PlanRequestError(rest.status, reason=rest.reason)
         # Only `response.completed` says that a request on the plan went well.
-        async with aclosing(super()._reply(payload, api_key, whole=True)) as chunks:
-            async for chunk in chunks:
-                yield chunk
+        try:
+            async with aclosing(super()._reply(payload, api_key, whole=True)) as chunks:
+                async for chunk in chunks:
+                    yield chunk
+        except PlanRequestError as refusal:
+            if refusal.waits and api_key:
+                ends = time.monotonic() + REST_SECONDS if refusal.ending.reason in _PASSING else math.inf
+                self._resting = _Rest(api_key, refusal.ending.reason, refusal.status_code, ends)
+            raise
+        self._resting = None
 
     async def _complete_text(
         self, messages: list[dict], *, api_key: str | None, model: str | None, json_mode: bool = False,
@@ -173,6 +207,8 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
             {"id": row["slug"], "display_name": row.get("display_name")} for row in rows
             if isinstance(row, dict) and row.get("visibility") == "list" and isinstance(row.get("slug"), str)
         ]
+        if self._resting is not None and self._resting.reason == "sign_in_again":
+            self._resting = None
         self.listed = tuple(row["id"] for row in models if isinstance(row, dict))
         return models
 

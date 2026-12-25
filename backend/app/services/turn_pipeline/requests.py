@@ -156,7 +156,10 @@ class TurnRequests:
         long = refusal.status_code in _TOO_LONG and orchestrator.may_be_too_long(
             self.provider, self.turn_record.request_tokens,
         )
-        offered = self.tools is not None and not self.called and refusal.status_code in _TOOLS_REFUSED
+        offered = (
+            self.tools is not None and not self.called
+            and refusal.status_code in _TOOLS_REFUSED and refusal.may_drop_tools
+        )
         # A refusal does not say which of the two it was, so only what then gets an answer is remembered.
         tools = self.tools
         for shorter, toolless in ((True, False), (False, True), (True, True)):
