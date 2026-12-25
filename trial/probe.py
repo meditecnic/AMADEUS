@@ -77,7 +77,8 @@ class Notes:
         self.path = path
         self.kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
             "started": datetime.now().astimezone().isoformat(timespec="seconds"), "steps": {}, "requests": []}
-        self.secrets: list[str] = []
+        self.secrets: set[str] = set()
+        self.account = None
 
     def clean(self, text: str) -> str:
         for secret in self.secrets:
@@ -85,6 +86,8 @@ class Notes:
         return SECRET.sub("<removed>", text)
 
     def save(self) -> None:
+        if self.account is not None:  # A token is renewed on the way; the old ones are still secrets.
+            self.secrets.update(self.account.secrets())
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(self.clean(json.dumps(self.kept, ensure_ascii=False, indent=1)), encoding="utf-8")
         temporary.replace(self.path)
@@ -291,7 +294,7 @@ async def probe(account, notes: Notes, fake: bool) -> None:
     await asyncio.to_thread(account.restore)
     if (await account.status())["state"] != "connected":
         raise Stop("还没有登录。先在 Amadeus Trial ChatGPT 的「系统 → 02 连接」里登录，再运行一次。")
-    notes.secrets = account.secrets()
+    notes.account = account
     soul_engine.load_profiles()
     plan = observed(notes, account)
     print(f"这台电脑已经发过 {take(0)['sent']} 次，这一条命令停在 {limit()} 次。", flush=True)

@@ -330,6 +330,7 @@ def holds(name: str, raw: bytes, wanted: list[bytes]) -> list[str]:
 async def look_over(args, notes, backend: Backend) -> None:
     """After the last round: what is still missing, and whether a secret lies anywhere it should not."""
     kept = notes.kept
+    notes.save()
     for _ in range(10 if "stopped" in kept else 300):
         if not {"pending", "processing"} & set((remembered := jobs()).values()):
             break
@@ -399,9 +400,10 @@ async def through(args, notes) -> None:
         if (await backend.get(account))["state"] != "connected":
             raise Stop("还没有登录，或者要重新登录。在 Amadeus Trial ChatGPT 的「系统 → 02 连接」里登录，再运行一次。")
         if args.fake:  # The parent cannot read the record of the played sign-in; its secrets are known by their form.
-            notes.secrets = ["example.invalid", "oaiapp_", "access-", "refresh-"]
+            notes.secrets = {"example.invalid", "oaiapp_", "access-", "refresh-"}
         else:
-            notes.secrets = ChatGPTAccount(SealedFile(lambda: args.sign_in)).secrets()
+            notes.account = ChatGPTAccount(SealedFile(lambda: args.sign_in))
+        notes.save()
         try:
             await converse(args, notes, backend)
         except Stop as stop:
