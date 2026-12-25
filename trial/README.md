@@ -69,6 +69,8 @@ Compare the default `current` voice with `nudge` alone, `nudge` with a page, and
 
 Choose a page when the new line makes a particular exchange matter. Keep both sides, the detail that shaped her view and what remains unknown. Check the latest turn that could have changed her mind. A joke is still a joke, a suggestion is still optional. Leave the slot empty for generic matches, quiet visits and changes of subject. She can notice something new without mentioning the earlier conversation.
 
+For `window`, `door` and `entry`, compare the full page with `-facts.txt` (what the visitor supplied) and `-short.txt` (one shared detail, without assigning a speaker). The short form suits a shared image or joke. Retain speaker and evidence when a disagreement or change of mind hinges on who said what.
+
 See [the frozen visits](exam/README.md) for the exact first requests and what to listen for.
 
 ## The ChatGPT plan
