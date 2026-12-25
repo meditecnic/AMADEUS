@@ -44,7 +44,11 @@ async def save_message(
     attachment_ids: Sequence[str] = (),
     delivered_image_ids: Sequence[str] = (),
     ending: ReplyEnding | None = None,
+    sheets: list[dict] | None = None,
 ):
+    """Store one message. ``sheets`` go in with it or neither does, and come back in the list as they were stored."""
+    from app.services.sheets import insert_sheets
+
     wl = normalize_worldline(worldline)
     cid = await _resolve_conversation_id(session_id, wl, conversation_id)
     db = await get_db(wl, "history")
@@ -76,7 +80,10 @@ async def save_message(
                      AND message_id IS NOT NULL AND id IN (SELECT value FROM json_each(?))""",
                 (session_id, cid, json.dumps(delivered_image_ids)),
             )
+        stored = await insert_sheets(db, session_id, cid, message_id, sheets) if sheets else []
         await db.commit()
+        if sheets:
+            sheets[:] = stored
         return message_id
     finally:
         await db.close()
@@ -98,6 +105,25 @@ async def find_turn_message(
             (session_id, conversation_id, turn_id, role),
         )).fetchone()
         return int(row[0]) if row else None
+    finally:
+        await db.close()
+
+
+async def find_turn_conversation(
+    session_id: str,
+    turn_id: str,
+    role: str,
+    worldline: str = "steins_gate",
+) -> str | None:
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        row = await (await db.execute(
+            """SELECT conversation_id FROM messages
+               WHERE session_id=? AND turn_id=? AND role=?
+               ORDER BY id LIMIT 1""",
+            (session_id, turn_id, role),
+        )).fetchone()
+        return str(row[0]) if row else None
     finally:
         await db.close()
 

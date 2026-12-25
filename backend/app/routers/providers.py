@@ -906,12 +906,12 @@ async def check_selected_model_chat(provider_id: str, request: ChatCheckRequest)
         )
         async with asyncio.timeout(20):
             async with aclosing(stream):
+                # To the end: a service may begin to answer and still fail.
                 async for chunk in stream:
-                    if str(chunk.get("content") or "").strip():
-                        answered = True
-                        break
+                    answered = answered or bool(str(chunk.get("content") or "").strip())
     except Exception as exc:
-        raise _request_failure(exc) from exc
+        if not (answered and isinstance(exc, TimeoutError)):
+            raise _request_failure(exc) from exc
 
     if not answered:
         raise HTTPException(status_code=502, detail={"code": "empty_response"})

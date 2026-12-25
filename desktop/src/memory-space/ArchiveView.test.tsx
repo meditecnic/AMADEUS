@@ -226,6 +226,7 @@ describe('ArchiveView list and reading', () => {
     expect(screen.getByTestId('archive-toggle-pin')).toHaveTextContent('取消置顶');
     fireEvent.click(screen.getByTestId('archive-edit-fact'));
     expect(screen.getByTestId('archive-editor-input')).toHaveValue('喜欢黑咖啡');
+    expect(screen.getByTestId('archive-editor-input')).toHaveAccessibleDescription('你改过的，她不会自己再改。');
     expect(module.snapshot().editor?.baseVersion).toBe(1);
     fireEvent.click(screen.getByRole('button', { name: '放弃草稿' }));
     fireEvent.click(screen.getByTestId('archive-delete-record'));
@@ -234,6 +235,7 @@ describe('ArchiveView list and reading', () => {
     expect(dialog).not.toHaveTextContent('后端');
     expect(dialog).toHaveTextContent('无法撤销');
     expect(screen.getByTestId('archive-delete-confirm')).toHaveTextContent('喜欢黑咖啡');
+    expect(screen.getByTestId('archive-delete-confirm')).toHaveTextContent('删除后无法撤销。记下它的那句话，她也不会再看到；你在原对话里还看得到。');
     expect(screen.getByTestId('archive-delete-confirm')).toHaveTextContent(BACKUP_RESIDUE_NOTE);
     expect(module.snapshot().deleteFlow?.expectedVersion).toBe(1);
     fireEvent.click(screen.getByTestId('archive-delete-cancel'));
@@ -482,7 +484,7 @@ describe('ArchiveView secondary 待处理 region', () => {
     expect(toggle).toHaveTextContent('展开');
     expect(pending).toHaveAttribute('data-open', 'false');
     expect(pending.querySelector('.archive-pending-fold')).toHaveAttribute('inert');
-    expect(pending.querySelector('.archive-pending-hint')).toHaveTextContent('确认后记入「认知」，忽略则不再保留');
+    expect(pending.querySelector('.archive-pending-hint')).toHaveTextContent('确认后记入「认知」，忘掉那段对话时也会保留；忽略则不再保留');
     // no repeated per-row prefix
     expect(pending.textContent).not.toContain('候选观察：');
 
@@ -602,6 +604,8 @@ describe('ArchiveView diaries and topic management', () => {
     expect(confirm.textContent).toContain('确认删除这条手记？');
     expect(confirm.textContent).toContain('正文会永久删除');
     expect(confirm.textContent).toContain('不会为这段对话重新写一篇');
+    // Only the diary goes: she can still look the conversation up.
+    expect(confirm.textContent).toContain('原来的对话还在，她还翻得到。');
     fireEvent.click(screen.getByTestId('archive-delete-confirm-button'));
 
     await waitFor(() => {

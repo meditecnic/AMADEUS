@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from app.db import get_db, normalize_identity_mode, normalize_worldline
 from app.services.conversation_erasure import sources_erased
 from app.services.memory_v11.contracts import MemoryValidationError
+from app.services.memory_v11.deleted_sources import forgotten_lines, forgotten_sources
 from app.services.memory_v11.material import MATERIAL_DIARY_STANDIN, material_start, said_with_material
 
 _CLEAR_BODY = """state='discarded', deleted_at=?, body_ja=NULL, body_zh=NULL,
@@ -118,7 +119,9 @@ async def load_diary_source(*, worldline: str, window: dict) -> list[dict] | Non
         if not _matches_source(window, source):
             return None
         material_from = await material_start(history, window["conversation_id"])
-        rows = [dict(message) for message in source]
+        forgotten = await forgotten_lines(
+            worldline, window["session_id"], window["identity_mode"], window["conversation_id"])
+        rows = [dict(message) for message in source if message["id"] not in forgotten]
         for row in rows:
             if row["role"] == "assistant" and said_with_material(material_from, row["id"]):
                 row["content"], row["translation"] = MATERIAL_DIARY_STANDIN, None
@@ -178,6 +181,22 @@ async def list_diaries(*, session_id: str, identity_mode: str, worldline: str) -
                 "diaries": [dict(row) for row in rows]}
     finally:
         await db.close()
+
+
+async def diaries_to_tell(*, session_id: str, identity_mode: str, worldline: str) -> list[dict]:
+    """The diaries she may be reminded of: none about a talk with a line in it that she was to forget."""
+    scope = {"session_id": session_id, "identity_mode": normalize_identity_mode(identity_mode)}
+    rows = (await list_diaries(**scope, worldline=worldline))["diaries"]
+    if not rows:
+        return []
+    db = await get_db(worldline, "memory")
+    try:
+        forgotten = await forgotten_sources(db, **scope)
+    finally:
+        await db.close()
+    return [row for row in rows if not any(
+        row["first_message_id"] <= source <= row["last_message_id"]
+        for source in forgotten.get(str(row["conversation_id"]), ()))]
 
 
 async def delete_diary(*, session_id: str, identity_mode: str, worldline: str, diary_id: str) -> None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
@@ -282,6 +283,7 @@ class ChatTurnQueue:
         voice_preview_id: str | None = None,
         attachment_ids: tuple[str, ...] = (),
         send_id: str | None = None,
+        on_reject: Callable[[], None] | None = None,
     ) -> ChatTurn | None:
         from app import models
 
@@ -290,10 +292,14 @@ class ChatTurnQueue:
             record = await conversation_service.require_owned(conversation_id, view.session_id, worldline)
         except ConversationNotFound:
             outbox.put_nowait((None, SEND_NOT_FOUND))
+            if on_reject is not None:
+                on_reject()
             return None
         except Exception as exc:
             logger.warning("[Turn] could not enqueue turn (%s)", type(exc).__name__)
             outbox.put_nowait((None, SEND_FAILED))
+            if on_reject is not None:
+                on_reject()
             return None
         rejection = still_valid() if still_valid is not None else None
         if rejection is None and registry.sealed(worldline, view.session_id, conversation_id):
@@ -328,6 +334,8 @@ class ChatTurnQueue:
                     rejection = SEND_INVALID_ATTACHMENTS
         if rejection is not None:
             outbox.put_nowait((None, rejection))
+            if on_reject is not None:
+                on_reject()
             return None
         box = Box(worldline, normalize_identity_mode(record["identity_mode"]))
         turn = ChatTurn(
@@ -349,6 +357,14 @@ class ChatTurnQueue:
             turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
         await self.stop_speech(except_conversation=conversation_id)
         return self.register(turn)
+
+    async def find_send_conversation(self, send_id: str, worldline: str) -> str | None:
+        from app import models
+
+        for turn in self.turns():
+            if turn.id == send_id and turn.worldline == worldline:
+                return turn.conversation_id
+        return await models.find_turn_conversation(self.view.session_id, send_id, "user", worldline)
 
     async def settled_elsewhere(self, send_id: str, owner: str) -> bool:
         """A line sent again may still be running for the connection that was lost: wait until that has ended."""
