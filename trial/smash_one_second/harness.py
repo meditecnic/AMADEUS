@@ -1,0 +1,1051 @@
+"""Real-FastAPI + WebSocket execution harness and 5-invariant oracle for smash-one-second."""
+
+from __future__ import annotations
+
+import base64
+from contextlib import ExitStack
+from dataclasses import dataclass, field
+import json
+import os
+from pathlib import Path
+import queue
+import re
+import sqlite3
+import sys
+import tempfile
+import threading
+import time
+from typing import Any
+
+from trial.smash_one_second.actions import ActionSpec, IDENTITIES, SequenceSpec, WORLDLINES
+from trial.smash_one_second.providers import FakeProviderSuite, FaultProfile, _TOKEN_RE
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+BACKEND_DIR = REPO_ROOT / "backend"
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.append(str(BACKEND_DIR))
+
+WAIT_TIMEOUT = 8.0
+EMO_PREFIX_RE = re.compile(r"^\[EMO:[^\]]+\]\s*")
+TINY_PNG = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAD0lEQVR42mP4jwMwDC0JALoev0GJ6La7AAAAAElFTkSuQmCC"
+)
+TERMINAL_FRAME_TYPES = frozenset({"turn.completed", "turn.history_saved", "turn.cancelled"})
+
+
+@dataclass(frozen=True)
+class InvariantViolation:
+    invariant: str
+    message: str
+    details: dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "invariant": self.invariant,
+            "message": self.message,
+            "details": self.details,
+        }
+
+
+@dataclass
+class RunResult:
+    seed: int
+    passed: bool
+    violations: list[InvariantViolation] = field(default_factory=list)
+    trace: list[str] = field(default_factory=list)
+    frames_seen: int = 0
+    elapsed_seconds: float = 0.0
+
+    def primary_key(self) -> str | None:
+        if not self.violations:
+            return None
+        return self.violations[0].invariant
+
+
+class WSClient:
+    """Thread-backed WebSocket client for Starlette TestClient with bounded waits."""
+
+    def __init__(self, ws: Any) -> None:
+        self._ws = ws
+        self._inbox: queue.Queue[dict[str, Any]] = queue.Queue()
+        self.frames: list[dict[str, Any]] = []
+        self.closed = False
+        self.close_code: int | None = None
+        self.confirmed_worldline: str = "steins_gate"
+        self.confirmed_conversation_id: str | None = None
+        self.confirmed_generation: int = 0
+        self._reader = threading.Thread(target=self._read_loop, daemon=True)
+        self._reader.start()
+
+    def _read_loop(self) -> None:
+        try:
+            while True:
+                msg = self._ws.receive()
+                if msg["type"] == "websocket.close":
+                    self.close_code = msg.get("code")
+                    self._inbox.put({"type": "<closed>", "code": self.close_code})
+                    return
+                if msg.get("text") is not None:
+                    self._inbox.put(json.loads(msg["text"]))
+                elif msg.get("bytes") is not None:
+                    self._inbox.put({"type": "<binary>"})
+        except Exception as exc:
+            self._inbox.put({"type": "<closed>", "error": type(exc).__name__})
+
+    def send(self, frame: dict[str, Any]) -> None:
+        self._ws.send_json(frame)
+
+    def close(self) -> None:
+        self.closed = True
+        try:
+            self._ws.close()
+        except Exception:
+            pass
+
+    def _record(self, frame: dict[str, Any]) -> dict[str, Any]:
+        ftype = frame.get("type")
+        if ftype == "<closed>":
+            self.closed = True
+        elif ftype == "session.ready":
+            self.confirmed_worldline = str(frame.get("worldline") or self.confirmed_worldline)
+            self.confirmed_conversation_id = frame.get("conversation_id")
+            self.confirmed_generation = int(frame.get("generation") or 0)
+        elif ftype == "conversation.switched":
+            self.confirmed_worldline = str(frame.get("worldline") or self.confirmed_worldline)
+            self.confirmed_conversation_id = frame.get("conversation_id")
+            self.confirmed_generation = int(frame.get("generation") or self.confirmed_generation)
+        elif ftype == "worldline.switched":
+            self.confirmed_worldline = str(frame.get("worldline") or self.confirmed_worldline)
+            self.confirmed_conversation_id = frame.get("conversation_id")
+            self.confirmed_generation = int(frame.get("generation") or self.confirmed_generation)
+        annotated = {
+            **frame,
+            "_fg_wl": self.confirmed_worldline,
+            "_fg_cid": self.confirmed_conversation_id,
+            "_fg_gen": self.confirmed_generation,
+            "_idx": len(self.frames),
+        }
+        self.frames.append(annotated)
+        return annotated
+
+    def drain_nowait(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        while True:
+            try:
+                raw = self._inbox.get_nowait()
+            except queue.Empty:
+                break
+            out.append(self._record(raw))
+        return out
+
+    def wait_for(self, predicate, timeout: float = WAIT_TIMEOUT) -> dict[str, Any] | None:
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            try:
+                raw = self._inbox.get(timeout=min(left, 0.05))
+            except queue.Empty:
+                if self.closed:
+                    return None
+                continue
+            frame = self._record(raw)
+            if predicate(frame):
+                return frame
+            if frame.get("type") == "<closed>":
+                return None
+
+
+def _verify_trial_which_live() -> None:
+    which_path = REPO_ROOT / "trial" / "which"
+    mode = which_path.read_text(encoding="utf-8").strip()
+    if mode != "live":
+        raise RuntimeError(f"trial/which must stay 'live', found {mode!r}")
+
+
+def _reset_backend_caches() -> None:
+    from app.services.conversation_slots import registry
+    from app.services.chat_sessions import sessions
+    from app.services.credentials import credential_store
+
+    sessions.clear()
+    registry.clear()
+    credential_store.set("deepseek", "fake-offline-token")
+
+
+class FuzzSession:
+    """Executes a single SequenceSpec against a fresh isolated AMADEUS backend."""
+
+    def __init__(self, spec: SequenceSpec) -> None:
+        self.spec = spec
+        self.owner = f"smash1s-{spec.seed}"
+        self.suite = FakeProviderSuite()
+        self.trace: list[str] = []
+        self.violations: list[InvariantViolation] = []
+        self.all_ws_frames: list[dict[str, Any]] = []
+        self.token_counter = 0
+        self.req_counter = 0
+        self.send_id_counter = 0
+
+        # Tracked ground truth
+        self.conversations: dict[tuple[str, str], list[str]] = {
+            (wl, ident): [] for wl in WORLDLINES for ident in IDENTITIES
+        }
+        self.conv_scope: dict[str, tuple[str, str]] = {}
+        self.erased_conversations: set[str] = set()
+        self.regenerated_conversations: set[str] = set()
+        self.sent_tokens: dict[str, dict[str, Any]] = {}
+        self.accepted_send_ids: dict[str, str] = {}
+
+        self._client: Any = None
+        self._client_cm: Any = None
+        self._ws_cm: Any = None
+        self.ws: WSClient | None = None
+        self._headers: dict[str, str] = {}
+
+    def _next_token(self) -> str:
+        self.token_counter += 1
+        return f"TOK-S{self.spec.seed}-{self.token_counter:03d}"
+
+    def _next_req(self, prefix: str = "r") -> str:
+        self.req_counter += 1
+        return f"{prefix}-{self.req_counter}"
+
+    def _next_send_id(self) -> str:
+        self.send_id_counter += 1
+        return f"sid-{self.spec.seed}-{self.send_id_counter:03d}"
+
+    def _start_server(self) -> None:
+        from starlette.testclient import TestClient
+        from app.main import app
+        from app.security.local_transport import LOCAL_API_TOKEN
+
+        _reset_backend_caches()
+        headers = {"host": "localhost", "origin": "http://localhost:1420"}
+        if LOCAL_API_TOKEN:
+            headers["X-Amadeus-Token"] = LOCAL_API_TOKEN
+        self._headers = headers
+        cm = TestClient(app, base_url="http://localhost", headers=headers)
+        self._client = cm.__enter__()
+        self._client_cm = cm
+
+    def _stop_server(self) -> None:
+        self._close_ws()
+        self.suite.release_all()
+        if self._client_cm is not None:
+            try:
+                self._client_cm.__exit__(None, None, None)
+            finally:
+                self._client_cm = None
+                self._client = None
+
+    def _close_ws(self) -> None:
+        if self.ws is not None:
+            self.ws.drain_nowait()
+            self.all_ws_frames.extend(self.ws.frames)
+            self.ws.close()
+            self.ws = None
+        if self._ws_cm is not None:
+            try:
+                self._ws_cm.__exit__(None, None, None)
+            except Exception:
+                pass
+            self._ws_cm = None
+
+    def _connect_and_auth(
+        self,
+        *,
+        worldline: str = "steins_gate",
+        conversation_id: str | None = None,
+        mode: str = "history",
+        identity_mode: str | None = None,
+    ) -> dict[str, Any] | None:
+        self._close_ws()
+        assert self._client is not None
+        self._ws_cm = self._client.websocket_connect(f"/ws/chat?session_id={self.owner}")
+        raw_ws = self._ws_cm.__enter__()
+        self.ws = WSClient(raw_ws)
+        payload: dict[str, Any] = {
+            "type": "auth",
+            "client": "desktop",
+            "enable_tts": True,
+            "worldline": worldline,
+            "conversation_mode": mode if (mode == "draft" or conversation_id) else "draft",
+        }
+        if conversation_id and payload["conversation_mode"] == "history":
+            payload["conversation_id"] = conversation_id
+        if identity_mode:
+            payload["default_identity_mode"] = identity_mode
+        self.ws.send(payload)
+        return self.ws.wait_for(lambda f: f.get("type") in ("session.ready", "error"), timeout=WAIT_TIMEOUT)
+
+    def _create_conversation(self, worldline: str, identity_mode: str) -> str:
+        assert self._client is not None
+        resp = self._client.post(
+            "/api/conversations",
+            json={
+                "session_id": self.owner,
+                "worldline": worldline,
+                "identity_mode": identity_mode,
+            },
+        )
+        assert resp.status_code == 201, f"create_conversation failed: {resp.status_code} {resp.text}"
+        cid = str(resp.json()["id"])
+        self.conversations[(worldline, identity_mode)].append(cid)
+        self.conv_scope[cid] = (worldline, identity_mode)
+        return cid
+
+    def _ensure_conversation(self, worldline: str, identity_mode: str) -> str:
+        live = [c for c in self.conversations[(worldline, identity_mode)] if c not in self.erased_conversations]
+        if live:
+            return live[-1]
+        return self._create_conversation(worldline, identity_mode)
+
+    def _current_scope(self) -> tuple[str, str, str | None]:
+        assert self.ws is not None
+        wl = self.ws.confirmed_worldline
+        cid = self.ws.confirmed_conversation_id
+        ident = self.conv_scope.get(cid, (wl, "okabe"))[1] if cid else "okabe"
+        return wl, ident, cid
+
+    def _send_message(
+        self,
+        faults: FaultProfile,
+        *,
+        explicit_conv: bool = True,
+        send_id: str | None = None,
+        attachment_ids: list[str] | None = None,
+        token: str | None = None,
+        worldline_override: str | None = None,
+        cid_override: str | None = None,
+    ) -> tuple[str, Any]:
+        assert self.ws is not None
+        tok = token or self._next_token()
+        gate = self.suite.register_token(tok, faults)
+        wl, ident, cid = self._current_scope()
+        target_wl = worldline_override or wl
+        target_cid = cid_override if cid_override is not None else cid
+        if target_cid is None and explicit_conv:
+            target_cid = self._ensure_conversation(target_wl, ident)
+            self._switch_to_conv(target_cid)
+            wl, ident, target_cid = self._current_scope()
+        if target_cid is not None:
+            scope = self.conv_scope.get(target_cid, (target_wl, ident))
+        else:
+            scope = (target_wl, ident)
+
+        self.sent_tokens.setdefault(
+            tok,
+            {
+                "worldline": scope[0],
+                "identity": scope[1],
+                "conversation_id": target_cid,
+                "faults": faults,
+                "send_id": send_id,
+            },
+        )
+        frame: dict[str, Any] = {
+            "type": "chat.send",
+            "content": f"テスト {tok}",
+        }
+        if explicit_conv and target_cid is not None:
+            frame["conversation_id"] = target_cid
+            frame["worldline"] = scope[0]
+        if send_id is not None:
+            frame["send_id"] = send_id
+        if attachment_ids:
+            frame["attachment_ids"] = attachment_ids
+        self.ws.send(frame)
+        return tok, gate
+
+    def _switch_to_conv(self, cid: str) -> dict[str, Any] | None:
+        assert self.ws is not None
+        req = self._next_req("sw")
+        self.ws.send({"type": "conversation.switch", "conversation_id": cid, "request_id": req})
+        return self.ws.wait_for(
+            lambda f: f.get("type") in ("conversation.switched", "conversation.switch_error")
+            and f.get("request_id") == req,
+            timeout=WAIT_TIMEOUT,
+        )
+
+    def _wait_backend_idle(self, timeout: float = WAIT_TIMEOUT) -> bool:
+        from app.services.chat_sessions import sessions
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if self.ws is not None:
+                self.ws.drain_nowait()
+            session = sessions.get(self.owner)
+            if session is None:
+                return True
+            has_work = session.turn_queue.has_work()
+            bg = [t for t in getattr(session, "background_tasks", set()) if not t.done()]
+            if not has_work and not bg:
+                if self.ws is not None:
+                    self.ws.drain_nowait()
+                return True
+            time.sleep(0.01)
+        return False
+
+    def _execute_action(self, step: int, action: ActionSpec) -> None:
+        assert self.ws is not None
+        op = action.op
+        p = action.params
+        faults = action.faults
+        self.trace.append(f"{step:02d} {op} params={p} faults={faults.to_dict()}")
+
+        if self.ws.closed:
+            wl = self.ws.confirmed_worldline
+            cid = self._ensure_conversation(wl, "okabe")
+            self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
+
+        if op == "send":
+            tok, gate = self._send_message(faults, explicit_conv=bool(p.get("explicit_conv", True)))
+            if faults.model in ("slow", "stall") or faults.translation in ("slow", "stall") or faults.tts in ("slow", "stall") or faults.search in ("slow", "stall"):
+                gate.entered.wait(timeout=2.0)
+                gate.release.set()
+            if p.get("wait_settle"):
+                self.ws.wait_for(
+                    lambda f: f.get("type") in TERMINAL_FRAME_TYPES or f.get("type") == "error",
+                    timeout=WAIT_TIMEOUT,
+                )
+
+        elif op == "rapid_send":
+            burst = int(p.get("burst", 2))
+            gates = []
+            for _ in range(burst):
+                _, gate = self._send_message(faults, explicit_conv=bool(p.get("explicit_conv", True)))
+                gates.append(gate)
+            for gate in gates:
+                gate.release.set()
+
+        elif op == "stop":
+            kind = str(p.get("kind", "turn.cancel"))
+            _, gate = self._send_message(faults, explicit_conv=True)
+            gate.entered.wait(timeout=2.0)
+            self.ws.send({"type": kind})
+            self.ws.wait_for(
+                lambda f: (f.get("type") == "status" and f.get("state") in ("cancelled", "voice_stopped"))
+                or f.get("type") in ("turn.cancelled", "error"),
+                timeout=WAIT_TIMEOUT,
+            )
+            gate.release.set()
+
+        elif op == "send_while_speaking":
+            wait_for = str(p.get("wait_for", "segment.text"))
+            _, gate1 = self._send_message(faults, explicit_conv=True)
+            self.ws.wait_for(lambda f: f.get("type") in (wait_for, "turn.started", "error"), timeout=2.5)
+            _, gate2 = self._send_message(FaultProfile(), explicit_conv=True)
+            gate1.release.set()
+            gate2.release.set()
+            self.ws.wait_for(lambda f: f.get("type") in TERMINAL_FRAME_TYPES, timeout=WAIT_TIMEOUT)
+
+        elif op == "regenerate":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            # Ensure at least one completed user+assistant pair exists
+            self.suite.release_all()
+            self._wait_backend_idle()
+            msgs = self._client.get(
+                f"/api/conversations/{cid}/messages",
+                params={"session_id": self.owner, "worldline": wl},
+            ).json()
+            if not (len(msgs) >= 2 and msgs[-1]["role"] == "assistant"):
+                _, g = self._send_message(FaultProfile(), explicit_conv=True, cid_override=cid, worldline_override=wl)
+                g.release.set()
+                self._wait_backend_idle()
+                msgs = self._client.get(
+                    f"/api/conversations/{cid}/messages",
+                    params={"session_id": self.owner, "worldline": wl},
+                ).json()
+            if len(msgs) >= 2 and msgs[-1]["role"] == "assistant":
+                last_asst_id = int(msgs[-1]["id"])
+                last_user_tok = _TOKEN_RE.search(str(msgs[-2].get("content") or ""))
+                regen_gate = None
+                if last_user_tok:
+                    regen_gate = self.suite.register_token(last_user_tok.group(0), faults)
+                resp = self._client.post(
+                    f"/api/conversations/{cid}/regenerate",
+                    params={"session_id": self.owner, "worldline": wl},
+                    json={"message_id": last_asst_id},
+                )
+                if resp.status_code == 202:
+                    self.regenerated_conversations.add(cid)
+                    interrupt_with = str(p.get("interrupt_with", "none"))
+                    if regen_gate is not None:
+                        regen_gate.entered.wait(timeout=1.5)
+                    if interrupt_with == "stop":
+                        self.ws.send({"type": "turn.cancel"})
+                    elif interrupt_with == "switch_conversation":
+                        other = self._create_conversation(wl, ident)
+                        self._switch_to_conv(other)
+                    if regen_gate is not None:
+                        regen_gate.release.set()
+
+        elif op == "switch_conversation":
+            wl, ident, cid = self._current_scope()
+            gate = None
+            if p.get("mid_stream"):
+                _, gate = self._send_message(faults, explicit_conv=True)
+                gate.entered.wait(timeout=1.5)
+            live = [c for c in self.conversations[(wl, ident)] if c not in self.erased_conversations and c != cid]
+            if p.get("create_new") or not live:
+                target = self._create_conversation(wl, ident)
+            else:
+                target = live[0]
+            self._switch_to_conv(target)
+            if gate is not None:
+                gate.release.set()
+
+        elif op == "switch_worldline":
+            target_wl = str(p.get("target_worldline", "beta"))
+            mode = str(p.get("mode", "history"))
+            gate = None
+            if p.get("mid_stream"):
+                _, gate = self._send_message(faults, explicit_conv=True)
+                gate.entered.wait(timeout=1.5)
+            target_cid = self._ensure_conversation(target_wl, "okabe") if mode == "history" else None
+            req = self._next_req("wl")
+            frame: dict[str, Any] = {
+                "type": "worldline.switch",
+                "target_worldline": target_wl,
+                "conversation_mode": mode,
+                "request_id": req,
+            }
+            if target_cid is not None:
+                frame["conversation_id"] = target_cid
+            self.ws.send(frame)
+            self.ws.wait_for(
+                lambda f: f.get("type") in ("worldline.switched", "worldline.switch_error")
+                and f.get("request_id") == req,
+                timeout=WAIT_TIMEOUT,
+            )
+            if gate is not None:
+                gate.release.set()
+
+        elif op == "switch_identity":
+            target_ident = str(p.get("target_identity", "self"))
+            wl, _, _ = self._current_scope()
+            target_cid = self._ensure_conversation(wl, target_ident)
+            self._switch_to_conv(target_cid)
+            if p.get("send_after", True):
+                _, gate = self._send_message(faults, explicit_conv=True, cid_override=target_cid, worldline_override=wl)
+                gate.release.set()
+
+        elif op == "disconnect_reconnect":
+            wl, ident, cid = self._current_scope()
+            gate = None
+            if p.get("mid_stream"):
+                _, gate = self._send_message(faults, explicit_conv=True)
+                gate.entered.wait(timeout=1.5)
+            self._close_ws()
+            if gate is not None:
+                gate.release.set()
+            reauth_mode = str(p.get("reauth_mode", "history"))
+            target_cid = cid if (cid and cid not in self.erased_conversations) else self._ensure_conversation(wl, ident)
+            self._connect_and_auth(
+                worldline=wl,
+                conversation_id=target_cid if reauth_mode == "history" else None,
+                mode=reauth_mode,
+            )
+
+        elif op == "resend_same_send_id":
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            sid = self._next_send_id()
+            tok = self._next_token()
+            timing = str(p.get("timing", "immediate"))
+            explicit_conv = bool(p.get("explicit_conv", True))
+            _, gate = self._send_message(
+                faults, explicit_conv=explicit_conv, send_id=sid, token=tok,
+                cid_override=cid, worldline_override=wl,
+            )
+            if timing == "immediate":
+                self._send_message(
+                    faults, explicit_conv=explicit_conv, send_id=sid, token=tok,
+                    cid_override=cid, worldline_override=wl,
+                )
+                gate.release.set()
+            elif timing == "mid_stream":
+                gate.entered.wait(timeout=1.5)
+                self._send_message(
+                    faults, explicit_conv=explicit_conv, send_id=sid, token=tok,
+                    cid_override=cid, worldline_override=wl,
+                )
+                gate.release.set()
+            elif timing == "after_reopen":
+                gate.release.set()
+                self._wait_backend_idle()
+                self._stop_server()
+                self._start_server()
+                self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
+                self._send_message(
+                    FaultProfile(), explicit_conv=explicit_conv, send_id=sid, token=tok,
+                    cid_override=cid, worldline_override=wl,
+                )
+            else:
+                gate.entered.wait(timeout=1.5)
+                self._close_ws()
+                gate.release.set()
+                self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
+                self._send_message(
+                    FaultProfile(), explicit_conv=explicit_conv, send_id=sid, token=tok,
+                    cid_override=cid, worldline_override=wl,
+                )
+
+        elif op == "delete_speaking_turn":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            _, gate = self._send_message(faults, explicit_conv=True, cid_override=cid, worldline_override=wl)
+            gate.entered.wait(timeout=1.5)
+            erasure_op = str(p.get("erasure_op", "delete"))
+            if erasure_op == "delete":
+                resp = self._client.delete(
+                    f"/api/conversations/{cid}",
+                    params={"session_id": self.owner, "worldline": wl, "forget_long_term": "true"},
+                )
+                if resp.status_code in (204, 409):
+                    self.erased_conversations.add(cid)
+            elif erasure_op == "forget":
+                resp = self._client.post(
+                    f"/api/conversations/{cid}/forget",
+                    params={"session_id": self.owner, "worldline": wl},
+                    json={"forget_long_term": True},
+                )
+                if resp.status_code in (200, 409):
+                    self.erased_conversations.add(cid)
+            else:
+                msgs = self._client.get(
+                    f"/api/conversations/{cid}/messages",
+                    params={"session_id": self.owner, "worldline": wl},
+                ).json()
+                if msgs:
+                    resp = self._client.post(
+                        f"/api/conversations/{cid}/truncate",
+                        params={"session_id": self.owner, "worldline": wl},
+                        json={
+                            "from_message_id": int(msgs[0]["id"]),
+                            "expected_last_message_id": int(msgs[-1]["id"]),
+                        },
+                    )
+                    if resp.status_code == 200:
+                        self.erased_conversations.add(cid)
+            gate.release.set()
+            # Ensure we have a live conversation to continue on
+            fresh = self._ensure_conversation(wl, ident)
+            self._switch_to_conv(fresh)
+
+        elif op == "attachments":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+            kind = str(p.get("kind", "text"))
+            if kind == "image":
+                resp = self._client.post(
+                    f"/api/conversations/{cid}/attachments",
+                    params={"session_id": self.owner, "worldline": wl, "name": "sample.png"},
+                    content=TINY_PNG,
+                    headers={**self._headers, "content-type": "image/png"},
+                )
+            else:
+                resp = self._client.post(
+                    f"/api/conversations/{cid}/attachments",
+                    params={"session_id": self.owner, "worldline": wl, "name": "note.txt"},
+                    content=b"attachment body for smash-one-second",
+                    headers={**self._headers, "content-type": "text/plain"},
+                )
+            att_ids = [resp.json()["id"]] if resp.status_code == 201 else []
+            _, gate = self._send_message(faults, explicit_conv=True, attachment_ids=att_ids, cid_override=cid, worldline_override=wl)
+            gate.release.set()
+
+        elif op == "close_and_reopen":
+            wl, ident, cid = self._current_scope()
+            gate = None
+            if p.get("mid_stream"):
+                _, gate = self._send_message(faults, explicit_conv=True)
+                gate.entered.wait(timeout=1.5)
+            self._stop_server()
+            if gate is not None:
+                gate.release.set()
+            self._start_server()
+            target_cid = cid if (cid and cid not in self.erased_conversations) else self._ensure_conversation(wl, ident)
+            self._connect_and_auth(worldline=wl, conversation_id=target_cid, mode="history")
+
+        else:
+            raise ValueError(f"Unknown action op: {op!r}")
+
+    def _check_invariants(self, data_dir: Path) -> None:
+        # 1. Collect all WS frames
+        if self.ws is not None:
+            self.ws.drain_nowait()
+            self.all_ws_frames.extend(self.ws.frames)
+            self.ws.frames.clear()
+
+        self._check_inv2_silence_and_inv4_stream()
+        self._check_inv1_inv3_inv4_storage(data_dir)
+        self._check_inv5_settle_and_integrity(data_dir)
+
+    def _check_inv2_silence_and_inv4_stream(self) -> None:
+        cancelled_turns: set[str] = set()
+        for frame in self.all_ws_frames:
+            ftype = frame.get("type")
+            tid = frame.get("turn_id")
+            if ftype == "turn.cancelled" and isinstance(tid, str):
+                cancelled_turns.add(tid)
+                continue
+            if ftype in ("segment.text", "segment.translation", "segment.audio"):
+                if isinstance(tid, str) and tid in cancelled_turns:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV2_SILENT_AFTER_CANCEL",
+                            f"Turn {tid} emitted {ftype} after turn.cancelled",
+                            {"turn_id": tid, "frame_type": ftype},
+                        )
+                    )
+            if ftype in ("turn.started", "segment.text", "segment.translation", "turn.completed", "turn.sheets"):
+                cid = frame.get("conversation_id")
+                fg_cid = frame.get("_fg_cid")
+                fg_gen = frame.get("_fg_gen")
+                fgen = frame.get("generation")
+                if (
+                    isinstance(cid, str)
+                    and isinstance(fg_cid, str)
+                    and fg_cid
+                    and cid != fg_cid
+                    and isinstance(fgen, int)
+                    and isinstance(fg_gen, int)
+                    and fgen == fg_gen
+                ):
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV4_STREAM_ISOLATION",
+                            f"Frame {ftype} for conversation {cid} leaked onto foreground {fg_cid} at gen {fg_gen}",
+                            {"frame_type": ftype, "conversation_id": cid, "fg_cid": fg_cid, "generation": fg_gen},
+                        )
+                    )
+
+    def _check_inv1_inv3_inv4_storage(self, data_dir: Path) -> None:
+        # Build emitted turn map from WS frames
+        emitted_text: dict[str, dict[int, str]] = {}
+        emitted_trans: dict[str, dict[int, str]] = {}
+        repaired_trans: dict[str, str] = {}
+        trans_errors: set[str] = set()
+        completed_turns: dict[str, dict[str, Any]] = {}
+        search_turns_by_token: set[str] = {
+            _TOKEN_RE.search(q).group(0)
+            for q in self.suite.search_calls
+            if _TOKEN_RE.search(q) is not None
+        }
+
+        for frame in self.all_ws_frames:
+            ftype = frame.get("type")
+            tid = frame.get("turn_id")
+            if not isinstance(tid, str):
+                continue
+            if ftype == "segment.text":
+                emitted_text.setdefault(tid, {})[int(frame["segment_id"])] = str(frame.get("text") or "")
+            elif ftype == "segment.translation":
+                emitted_trans.setdefault(tid, {})[int(frame["segment_id"])] = str(frame.get("text") or "")
+            elif ftype == "segment.translation_error":
+                trans_errors.add(tid)
+            elif ftype == "turn.translation_repaired":
+                repaired_trans[tid] = str(frame.get("content") or "")
+            elif ftype == "turn.completed":
+                completed_turns[tid] = frame
+
+        # Inspect both worldlines' SQLite history DBs directly
+        user_token_rows: dict[str, list[dict[str, Any]]] = {}
+        assistant_by_turn: dict[str, list[dict[str, Any]]] = {}
+        all_rows_by_conv: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+        _wl_dir = {"steins_gate": "sg", "beta": "beta"}
+        for wl in WORLDLINES:
+            db_path = data_dir / "worldlines" / _wl_dir[wl] / "history.sqlite3"
+            if not db_path.exists():
+                continue
+            conn = sqlite3.connect(str(db_path))
+            conn.row_factory = sqlite3.Row
+            try:
+                rows = conn.execute(
+                    """SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.turn_id,
+                              c.identity_mode
+                       FROM messages m
+                       JOIN conversations c ON c.id = m.conversation_id
+                       ORDER BY m.id ASC"""
+                ).fetchall()
+                sheets_rows = conn.execute(
+                    "SELECT message_id, kind, payload FROM message_sheets ORDER BY no ASC"
+                ).fetchall()
+                sheets_by_msg: dict[int, list[dict[str, Any]]] = {}
+                for srow in sheets_rows:
+                    sheets_by_msg.setdefault(int(srow["message_id"]), []).append(dict(srow))
+
+                for row in rows:
+                    item = dict(row)
+                    item["worldline"] = wl
+                    item["sheets"] = sheets_by_msg.get(int(row["id"]), [])
+                    all_rows_by_conv.setdefault((wl, str(row["conversation_id"])), []).append(item)
+
+                    if row["role"] == "user":
+                        m = _TOKEN_RE.search(str(row["content"] or ""))
+                        if m:
+                            user_token_rows.setdefault(m.group(0), []).append(item)
+                    elif row["role"] == "assistant" and row["turn_id"]:
+                        assistant_by_turn.setdefault(str(row["turn_id"]), []).append(item)
+            finally:
+                conn.close()
+
+        # INV1: Every user message stored at most once and answered at most once
+        for tok, rows in user_token_rows.items():
+            if len(rows) > 1:
+                self.violations.append(
+                    InvariantViolation(
+                        "INV1_DUPLICATE_USER_MESSAGE",
+                        f"User token {tok} stored {len(rows)} times",
+                        {"token": tok, "rows": [(r["worldline"], r["conversation_id"], r["id"]) for r in rows]},
+                    )
+                )
+
+        for tid, rows in assistant_by_turn.items():
+            if len(rows) > 1:
+                self.violations.append(
+                    InvariantViolation(
+                        "INV1_DUPLICATE_ASSISTANT_REPLY",
+                        f"Turn {tid} stored {len(rows)} assistant rows",
+                        {"turn_id": tid, "row_ids": [r["id"] for r in rows]},
+                    )
+                )
+
+        for (wl, cid), rows in all_rows_by_conv.items():
+            consecutive_asst = 0
+            for r in rows:
+                if r["role"] == "assistant":
+                    consecutive_asst += 1
+                    if consecutive_asst > 1:
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV1_MULTIPLE_REPLIES_PER_USER",
+                                f"Conversation {cid} ({wl}) has consecutive assistant messages without intervening user message",
+                                {"worldline": wl, "conversation_id": cid, "message_id": r["id"]},
+                            )
+                        )
+                elif r["role"] == "user":
+                    consecutive_asst = 0
+
+        # INV4: Worldline and identity isolation in persisted history
+        for tok, rows in user_token_rows.items():
+            expected = self.sent_tokens.get(tok)
+            if not expected:
+                continue
+            for r in rows:
+                if r["worldline"] != expected["worldline"] or r["identity_mode"] != expected["identity"]:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV4_STORAGE_ISOLATION",
+                            f"Token {tok} expected in ({expected['worldline']}, {expected['identity']}) "
+                            f"but stored in ({r['worldline']}, {r['identity_mode']})",
+                            {"token": tok, "expected": (expected["worldline"], expected["identity"]),
+                             "actual": (r["worldline"], r["identity_mode"])},
+                        )
+                    )
+
+        # INV3: Stored == emitted & sources preserved
+        for tid, comp in completed_turns.items():
+            cid = str(comp.get("conversation_id") or "")
+            if cid in self.erased_conversations or cid in self.regenerated_conversations:
+                continue
+            asst_rows = assistant_by_turn.get(tid, [])
+            if not asst_rows:
+                self.violations.append(
+                    InvariantViolation(
+                        "INV3_COMPLETED_TURN_MISSING_IN_DB",
+                        f"turn.completed emitted for {tid} in {cid} but no assistant row in DB",
+                        {"turn_id": tid, "conversation_id": cid},
+                    )
+                )
+                continue
+            stored = asst_rows[0]
+            stored_text = EMO_PREFIX_RE.sub("", str(stored["content"] or ""))
+            segs = emitted_text.get(tid, {})
+            if segs:
+                emitted_joined = "".join(segs[k] for k in sorted(segs))
+                if stored_text != emitted_joined:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV3_STORED_MISMATCH_EMITTED_TEXT",
+                            f"Stored assistant text != emitted text for turn {tid}",
+                            {"turn_id": tid, "stored": stored_text, "emitted": emitted_joined},
+                        )
+                    )
+
+            # Translation check
+            if tid in repaired_trans:
+                if str(stored.get("translation") or "") != repaired_trans[tid]:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV3_STORED_MISMATCH_REPAIRED_TRANSLATION",
+                            f"Stored translation != repaired translation for turn {tid}",
+                            {"turn_id": tid, "stored": stored.get("translation"), "emitted": repaired_trans[tid]},
+                        )
+                    )
+            elif tid not in trans_errors and segs and tid in emitted_trans and len(emitted_trans[tid]) == len(segs):
+                emitted_tr_joined = "".join(emitted_trans[tid][k] for k in sorted(emitted_trans[tid]))
+                if str(stored.get("translation") or "") != emitted_tr_joined:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV3_STORED_MISMATCH_EMITTED_TRANSLATION",
+                            f"Stored translation != emitted translation for turn {tid}",
+                            {"turn_id": tid, "stored": stored.get("translation"), "emitted": emitted_tr_joined},
+                        )
+                    )
+
+            # Sources check: if turn.completed carried sources OR search succeeded for this token, DB must keep sources
+            comp_sheets = comp.get("sheets") or []
+            comp_has_sources = any(isinstance(s, dict) and s.get("kind") == "sources" for s in comp_sheets)
+            stored_has_sources = any(s.get("kind") == "sources" for s in stored.get("sheets", []))
+            tok_match = _TOKEN_RE.search(stored_text)
+            tok = tok_match.group(0) if tok_match else None
+            search_ok = (
+                tok is not None
+                and tok in search_turns_by_token
+                and tok in self.sent_tokens
+                and self.sent_tokens[tok]["faults"].search != "error"
+            )
+            if (comp_has_sources or search_ok) and stored_text.strip() and not stored_has_sources:
+                self.violations.append(
+                    InvariantViolation(
+                        "INV3_SOURCES_LOST_IN_HISTORY",
+                        f"Reply {tid} used web search / emitted sources but persisted history has no sources sheet",
+                        {"turn_id": tid, "conversation_id": cid, "token": tok},
+                    )
+                )
+
+    def _check_inv5_settle_and_integrity(self, data_dir: Path) -> None:
+        from app.services.chat_sessions import sessions
+        from app.services.conversation_slots import registry
+
+        settled = self._wait_backend_idle(timeout=WAIT_TIMEOUT)
+        session = sessions.get(self.owner)
+        if not settled or (session is not None and session.turn_queue.has_work()):
+            self.violations.append(
+                InvariantViolation(
+                    "INV5_STUCK_ACTIVE_TURN",
+                    "Backend did not settle to idle; active or queued turn work remains",
+                    {"settled": settled},
+                )
+            )
+
+        stuck_slots = [
+            key
+            for key, slot in list(registry._slots.items())
+            if slot.busy() or slot.sealed
+        ]
+        if stuck_slots:
+            self.violations.append(
+                InvariantViolation(
+                    "INV5_STUCK_CONVERSATION_SLOT",
+                    f"Conversation slots remained busy/sealed after settle: {stuck_slots}",
+                    {"slots": [list(k) for k in stuck_slots]},
+                )
+            )
+
+        # Close server cleanly before running PRAGMA integrity_check on every DB file
+        self._stop_server()
+
+        sqlite_files = sorted(data_dir.rglob("*.sqlite3"))
+        if not sqlite_files:
+            self.violations.append(
+                InvariantViolation(
+                    "INV5_NO_SQLITE_FILES",
+                    "Expected SQLite database files in AMADEUS_DATA_DIR, found none",
+                )
+            )
+        for db_file in sqlite_files:
+            conn = sqlite3.connect(str(db_file))
+            try:
+                result = conn.execute("PRAGMA integrity_check").fetchall()
+                if result != [("ok",)]:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV5_SQLITE_INTEGRITY_FAILED",
+                            f"PRAGMA integrity_check failed on {db_file.name}: {result}",
+                            {"file": str(db_file.relative_to(data_dir)), "result": result},
+                        )
+                    )
+            finally:
+                conn.close()
+
+    def run(self) -> RunResult:
+        _verify_trial_which_live()
+        t0 = time.monotonic()
+        with tempfile.TemporaryDirectory(prefix="amadeus_smash1s_") as tmp:
+            data_dir = Path(tmp)
+            old_data_dir = os.environ.get("AMADEUS_DATA_DIR")
+            old_db_path = os.environ.get("AMADEUS_DB_PATH")
+            old_cred = os.environ.get("AMADEUS_CREDENTIAL_BACKEND")
+            os.environ["AMADEUS_DATA_DIR"] = str(data_dir)
+            os.environ.pop("AMADEUS_DB_PATH", None)
+            os.environ["AMADEUS_CREDENTIAL_BACKEND"] = "memory"
+            try:
+                with self.suite.installed():
+                    self._start_server()
+                    initial_cid = self._create_conversation("steins_gate", "okabe")
+                    ready = self._connect_and_auth(
+                        worldline="steins_gate", conversation_id=initial_cid, mode="history"
+                    )
+                    if not ready or ready.get("type") != "session.ready":
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV5_INITIAL_AUTH_FAILED",
+                                f"Initial WS auth did not yield session.ready: {ready}",
+                            )
+                        )
+                    else:
+                        for idx, action in enumerate(self.spec.actions):
+                            self._execute_action(idx, action)
+                        self.suite.release_all(permanent=True)
+                        self._wait_backend_idle(timeout=WAIT_TIMEOUT)
+                    self._check_invariants(data_dir)
+            except Exception as exc:
+                self.violations.append(
+                    InvariantViolation(
+                        "INV5_UNHANDLED_EXCEPTION",
+                        f"Unhandled exception during fuzz run: {type(exc).__name__}: {exc}",
+                    )
+                )
+            finally:
+                self._stop_server()
+                if old_data_dir is None:
+                    os.environ.pop("AMADEUS_DATA_DIR", None)
+                else:
+                    os.environ["AMADEUS_DATA_DIR"] = old_data_dir
+                if old_db_path is not None:
+                    os.environ["AMADEUS_DB_PATH"] = old_db_path
+                if old_cred is None:
+                    os.environ.pop("AMADEUS_CREDENTIAL_BACKEND", None)
+                else:
+                    os.environ["AMADEUS_CREDENTIAL_BACKEND"] = old_cred
+
+        return RunResult(
+            seed=self.spec.seed,
+            passed=len(self.violations) == 0,
+            violations=self.violations,
+            trace=self.trace,
+            frames_seen=len(self.all_ws_frames),
+            elapsed_seconds=round(time.monotonic() - t0, 3),
+        )
+
+
+def run_sequence(spec: SequenceSpec) -> RunResult:
+    return FuzzSession(spec).run()
