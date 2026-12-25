@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Callable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import Any, Optional
 from weakref import WeakKeyDictionary
@@ -642,19 +642,33 @@ class OpenAIResponsesAdapter(LLMInterface):
         if effort is not None:
             payload["reasoning"] = {"effort": effort}
 
-        async with usage_call(self.provider_id, model or self.model) as usage, _adapter_client(self) as (client, request_options):
+        async with aclosing(self._reply(payload, api_key, whole=not isolated)) as chunks:
+            async for chunk in chunks:
+                yield chunk
+
+    @asynccontextmanager
+    async def _open(self, payload: dict[str, Any], api_key: str | None):
+        """Send one streamed request; what it gives is an answer that began well."""
+        async with _adapter_client(self) as (client, request_options):
             async with client.stream(
-                "POST",
-                f"{self.base_url}/responses",
-                headers=self._headers(api_key),
-                json=payload,
-                **request_options,
+                "POST", f"{self.base_url}/responses", headers=self._headers(api_key), json=payload, **request_options,
             ) as response:
                 if response.status_code != 200:
                     await response.aread()
-                    raise ProviderRequestError(self.provider_id, response.status_code, response.text, api_key)
+                    raise self._refused(response.status_code, response.text, api_key)
+                yield response
+
+    def _refused(self, status: int, body: str, api_key: str | None) -> ProviderRequestError:
+        return ProviderRequestError(self.provider_id, status, body, api_key)
+
+    def _lines(self, response: httpx.Response, api_key: str | None) -> AsyncIterator[str]:
+        return iter_provider_lines(response)
+
+    async def _reply(self, payload: dict[str, Any], api_key: str | None, *, whole: bool):
+        async with usage_call(self.provider_id, payload["model"]) as usage:
+            async with self._open(payload, api_key) as response:
                 finish_reason = None
-                async for line in iter_provider_lines(response):
+                async for line in self._lines(response, api_key):
                     usage.started = True
                     if not line.startswith("data:"):
                         continue
@@ -672,7 +686,7 @@ class OpenAIResponsesAdapter(LLMInterface):
                     if event_type in {"response.failed", "error"}:
                         # The failed response repeats the request; only its error is about the failure.
                         error = (event.get("response") or event).get("error") or event
-                        raise ProviderRequestError(self.provider_id, response.status_code, json.dumps(error), api_key)
+                        raise self._refused(response.status_code, json.dumps(error), api_key)
                     if event_type == "response.completed":
                         finish_reason = "stop"
                     elif event_type == "response.incomplete":
@@ -718,7 +732,7 @@ class OpenAIResponsesAdapter(LLMInterface):
                                 }
                             ],
                         }
-                if not isolated:
+                if whole:
                     require_whole(finish_reason)
 
     @staticmethod
@@ -736,6 +750,22 @@ class OpenAIResponsesAdapter(LLMInterface):
                     parts.append(text)
         return "".join(parts)
 
+    def _text_request(
+        self, messages: list[dict], *, model: str | None, json_mode: bool, reasoning_effort: str | None,
+    ) -> dict[str, Any]:
+        instructions, inputs = self._split_instructions(messages)
+        payload: dict[str, Any] = {
+            "model": model or self.model,
+            "instructions": instructions,
+            "input": inputs,
+        }
+        control = model_catalog.control_for(self.provider_id, payload["model"])
+        if control is not None:
+            payload["reasoning"] = {"effort": control.normalize(reasoning_effort or "none")}
+        if json_mode:
+            payload["text"] = {"format": {"type": "json_object"}}
+        return payload
+
     async def _complete_text(
         self,
         messages: list[dict],
@@ -745,18 +775,8 @@ class OpenAIResponsesAdapter(LLMInterface):
         json_mode: bool = False,
         reasoning_effort: str | None = None,
     ) -> str:
-        effective_model = model or self.model
-        instructions, inputs = self._split_instructions(messages)
-        payload: dict[str, Any] = {
-            "model": effective_model,
-            "instructions": instructions,
-            "input": inputs,
-        }
-        control = model_catalog.control_for(self.provider_id, effective_model)
-        if control is not None:
-            payload["reasoning"] = {"effort": control.normalize(reasoning_effort or "none")}
-        if json_mode:
-            payload["text"] = {"format": {"type": "json_object"}}
+        payload = self._text_request(messages, model=model, json_mode=json_mode, reasoning_effort=reasoning_effort)
+        effective_model = payload["model"]
         async with usage_call(self.provider_id, effective_model) as usage, _adapter_client(self, 30.0) as (client, request_options):
             response = await post_completion(
                 client,

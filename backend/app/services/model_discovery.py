@@ -1,7 +1,10 @@
 """Asks a provider which models it serves, and fills the catalog with the answer."""
 
+from dataclasses import replace
 from typing import Any
 
+from app.db import save_provider_configuration
+from app.services.chatgpt_plan import ChatGPTPlanAdapter
 from app.services.credentials import credential_store
 from app.services.model_catalog import ModelUnavailableError, model_catalog
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
@@ -71,6 +74,22 @@ async def reconciled_models(provider_id: str, *, refresh: bool = False):
         provider_id, result.models, result.metadata,
         base_url=str(snapshot.adapter.base_url) if snapshot.base_url_configurable else None,
     )
+
+
+async def choose_plan_model(*, refresh: bool = False) -> None:
+    """Give the ChatGPT connection a model of its account: the one it had, else the first the account lists."""
+    definition, adapter = provider_registry.entry("chatgpt")
+    assert isinstance(adapter, ChatGPTPlanAdapter)
+    result = await discover_models("chatgpt", refresh=refresh)
+    model_catalog.reconcile("chatgpt", result.models, result.metadata)
+    if definition.default_model in result.models or not adapter.listed:
+        return
+    definition = replace(definition, default_model=adapter.listed[0])
+    await save_provider_configuration(
+        "chatgpt", base_url=adapter.base_url, default_model=definition.default_model,
+        display_name=definition.display_name,
+    )
+    provider_registry.replace(definition, adapter)
 
 
 async def snapshot_with_model_discovery(provider_id: str, model_id: str | None) -> ProviderSnapshot:

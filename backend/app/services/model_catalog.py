@@ -24,7 +24,7 @@ _LIFECYCLES = {
     "unverified",
 }
 _BLOCKED_LIFECYCLES = {"retired", "unavailable"}
-_BUILTIN_DISCOVERY_PROVIDERS = {"deepseek", "glm", "openai", "gemini"}
+_BUILTIN_DISCOVERY_PROVIDERS = {"deepseek", "glm", "openai", "chatgpt", "gemini"}
 _REQUEST_MODES = {
     "thinking_and_effort",
     "openai_reasoning_effort",
@@ -753,8 +753,8 @@ class ModelCatalog:
 
     @staticmethod
     def _request_mode(provider_id: str, meta: PublicModel) -> str | None:
-        if provider_id in ("openai", "gemini"):
-            return "reasoning_effort" if provider_id == "openai" else "gemini_thinking_level"
+        if provider_id in ("openai", "chatgpt", "gemini"):
+            return "gemini_thinking_level" if provider_id == "gemini" else "reasoning_effort"
         if meta.provider.startswith(_THINKING_OBJECT) and (meta.toggle or meta.provider.startswith(("deepseek", "zai", "zhipuai"))):
             return "thinking_and_effort"
         if meta.provider.startswith(_DIRECT_EFFORT):
