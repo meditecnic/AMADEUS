@@ -254,3 +254,53 @@ async def test_execute_tool_call_rejects_empty_search_evidence():
 
     assert caught.value.code == "no_results"
     assert "local path" not in str(caught.value)
+
+
+@pytest.mark.asyncio
+async def test_search_service_state_leak_setup_fills_minute_window(
+    tmp_path, monkeypatch, isolated_provider_credentials
+):
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
+    isolated_provider_credentials.set(SEARCH_CREDENTIAL_ID, "tvly-leak-setup")
+    isolated_provider_credentials.set(SEARCH_ACTIVE_PROVIDER_ID, "tavily")
+    _mock_search_http(
+        monkeypatch,
+        lambda request: httpx.Response(200, json={"answer": "setup answer"}),
+    )
+    try:
+        for index in range(search_service.minute_limit):
+            response = await search_service.search(f"leak-check-query-{index}")
+            assert response.source == "tavily"
+    finally:
+        await search_service.close()
+
+
+@pytest.mark.asyncio
+async def test_search_service_state_leak_does_not_block_next_test(
+    tmp_path, monkeypatch, isolated_provider_credentials
+):
+    monkeypatch.setenv("AMADEUS_DATA_DIR", str(tmp_path))
+    reset_initialization_cache()
+    await init_db()
+    isolated_provider_credentials.set(SEARCH_CREDENTIAL_ID, "tvly-leak-next")
+    isolated_provider_credentials.set(SEARCH_ACTIVE_PROVIDER_ID, "tavily")
+    seen_paths: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(str(request.url.path))
+        return httpx.Response(200, json={"answer": "fresh answer"})
+
+    _mock_search_http(monkeypatch, respond)
+    try:
+        fresh = await search_service.search("leak-check-fresh")
+        repeated = await search_service.search("leak-check-query-0")
+    finally:
+        await search_service.close()
+
+    assert fresh.source == "tavily"
+    assert fresh.degraded_reason is None
+    assert repeated.source == "tavily"
+    assert repeated.cached is False
+    assert seen_paths == ["/search", "/search"]
