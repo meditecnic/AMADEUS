@@ -1,0 +1,19 @@
+/* The two people she may be talking to (Speaker.tsx): signatures over the composer's right corner, the lit one signs. */
+.ws2-speaker {
+  position: absolute; right: 2px; bottom: calc(100% + 11px); display: flex; gap: 18px; max-width: 60%;
+  animation: ws2-speaker-in var(--dur-base) var(--ease-enter) backwards;
+}
+.ws2-speaker label { position: relative; min-width: 0; cursor: pointer; }
+.ws2-speaker input { position: absolute; inset: -8px -6px; margin: 0; opacity: 0; cursor: pointer; }
+.ws2-speaker span {
+  display: block; padding-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--ws-serif); font-weight: 500; font-size: 12px; line-height: 14px; letter-spacing: .2em;
+  color: var(--ws-ink-3); border-bottom: 1px solid transparent;
+  transition: color var(--dur-quick) var(--ease-press), border-color var(--dur-quick) var(--ease-press);
+}
+.ws2-speaker label:hover span { color: var(--ws-ink-2); }
+.ws2-speaker input:checked + span { color: var(--ws-ink); border-color: var(--ws-line-2); }
+.ws2[data-wl='beta'] .ws2-speaker input:checked + span { color: var(--ws-accent); }
+.ws2-speaker input:focus-visible + span { border-color: var(--ws-accent); }
+@keyframes ws2-speaker-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .ws2-speaker { animation: none; } .ws2-speaker span { transition: none; } }

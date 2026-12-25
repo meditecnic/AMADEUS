@@ -41,7 +41,7 @@ vi.mock('./AvatarViewer', () => ({
 }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({
-  BilingualMessage: ({ fallbackJa }: { fallbackJa: string }) => <span>{fallbackJa}</span>,
+  BilingualMessage: ({ fallbackJa, tail }: { fallbackJa: string; tail?: React.ReactNode }) => <span>{fallbackJa}{tail}</span>,
 }));
 vi.mock('./ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
 vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
@@ -1125,7 +1125,7 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
     await flush(20);
 
     expect(input).toBeEnabled();
-    expect(screen.getByText('正在合成语音…')).toBeInTheDocument();
+    expect(screen.getByText('准备语音')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: '草稿中起草下一句' } });
     expect(input.value).toBe('草稿中起草下一句');
 

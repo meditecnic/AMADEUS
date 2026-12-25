@@ -72,9 +72,9 @@ test.describe('drafting', () => {
     await expect(pop).toHaveAttribute('aria-pressed', 'true');
     await expect(desk.getByRole('heading', { name: /^图纸 03：/ })).toBeFocused();
     // U 12-09: a window over the conversation, not over her; and the conversation stays in use under it.
-    const presence = page.getByRole('status').filter({ hasText: /^(聆听中|思考中|说话中|准备语音|连接中|未连接)$/ });
+    const voice = page.getByRole('slider', { name: '角色语音音量' });
     const clear = async () => {
-      const [w, her] = await Promise.all([desk.boundingBox(), presence.boundingBox()]);
+      const [w, her] = await Promise.all([desk.boundingBox(), voice.boundingBox()]);
       expect(w!.x + w!.width).toBeLessThanOrEqual(her!.x);
     };
     await clear();
