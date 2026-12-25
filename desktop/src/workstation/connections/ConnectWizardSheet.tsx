@@ -289,6 +289,14 @@ function KeySheet({
                 </button>
               </p>
             ) : null}
+            {entry.keeps ? (
+              <p className="ws2-m-note ws2-cx-plan">
+                {entry.keeps.note}
+                <button type="button" className="ws2-m-link" onClick={() => { void openExternal(entry.keeps!.url).catch(() => undefined); }}>
+                  隐私政策 ↗
+                </button>
+              </p>
+            ) : null}
             {entry.noKey ? (
               <p className="ws2-m-note">{entry.name} 在这台电脑上运行，不需要密钥。先确认它已经打开，并且下载了至少一个模型。</p>
             ) : (
