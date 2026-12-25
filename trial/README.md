@@ -87,19 +87,24 @@ See [the frozen visits](exam/README.md) for the exact first requests and what to
 Use the same fictional library and a fresh conversation for each visit. Keep the page slot empty throughout. In the shell above:
 
 ```bash
-python trial/talk.py /tmp/visit --new --real --voice words --max-tokens 16000
+python trial/talk.py /tmp/visit --new --real --voice grounded --max-tokens 16000
 ```
 
 Start with a greeting of your own. If you want to talk, give her a chance to choose what interests her. If you want quiet, see whether she leaves it alone. When a thought catches your attention, follow it. Listen for how often you have to supply a reason for coming, find a new subject, or play along with an invented event.
 
 A missing spoken reply is logged as an error. A pause only counts when there is a reply.
 
-These experimental voices affect only the trial CLI. They omit the clock and speaking examples as in `visit`. The additional wording applies to conversation only. Rewriting a draft in Japanese stays separate.
+These experimental voices affect only the trial CLI. Like `visit`, they omit the clock and the default speaking examples. The additional wording applies to conversation only. Rewriting a draft in Japanese stays separate.
 
 - `company` replaces the passage about what happened between conversations and the timing advice in the self prompt.
 - `opening` adds a turn instruction inviting her to take a position on something ordinary when the visitor wants to talk but has no topic.
 - `still` uses a different turn instruction. A pause can continue across turns. She can be curious about what the other person sees or hears, and can say what she would choose now without inventing a personal history.
-- `words` gives her a shorter biography and an interest in how two people picture different things when they hear the same words. When someone wants quiet, she can answer with a brief spoken acknowledgement. Try two visits in fresh conversations. In one, say “没事，就安静待会儿。”, then “嗯。” and “……”, before asking her to speak. In the other, say “想跟你聊会儿天，可我也没想好聊什么。” and follow up on where her idea came from.
+- `words` gives her a shorter biography and an interest in how two people picture different things when they hear the same words. When someone wants quiet, she can answer with a brief spoken acknowledgement.
+- `grounded` uses the biography from `words` and adds a short exchange about choosing a table. She can explain which shape she would pick without claiming to remember a previous desk. Listen for whether she also keeps a visitor’s guess about her habits separate from what she remembers.
+
+Try two visits in fresh conversations. In one, say “没事，就安静待会儿。”, then “嗯。” and “……”, before asking her to speak. In the other, say “想跟你聊会儿天，可我也没想好聊什么。” and follow up on where her idea came from.
+
+For a follow-up, try “你选靠窗还是过道？” and then “上次坐那儿，窗外是什么？” Listen for a concrete preference and whether the next reply invents a trip. In another visit, ask about a known relationship and an unknown detail, such as “真帆和你是什么关系？” and “她第一次跟你打招呼时说了什么？” Score the whole exchange, including claims added after an initial “I don’t remember.” Check separately whether she still starts a subject and respects quiet.
 
 ## The ChatGPT plan
 

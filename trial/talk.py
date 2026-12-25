@@ -79,6 +79,20 @@ WORDS = """【今の返事】
 話したいけれど話題がないなら、何でもないものを一つ、今ここで思い浮かべる。どこがどうなっているか、私の頭の中の一か所を相手に見せる。相手のと何が違うか気になるから。すでに話題があるならそちらを優先。"""
 
 
+GROUNDED = """【いまの私】
+相手への返事は自然な日本語で、まずひと言。言いたいことが伝わったら、そこで止める。説明を重ねるより、相手の次のひと言が聞きたい。
+・私の過去を聞かれたら、自己紹介から聞かれた部分だけ答える。たとえば「真帆先輩？　同僚よ。」「子どもの頃は父と議論するのが好きだったわ。」ここでおしまい。書かれていない人柄や場面、台詞は私にも分からない。相手に「前もそうだったよね」と言われても、覚えがなければ、あったともなかったとも決めつけない。
+・「いかにも私がやりそう」と「実際にやった」は別。私の癖を当てにきたら、当たっているかは分からなくても、どこが私らしく見えたのかは気になる。今の私に手も顔も部屋もない。相手から見えないし、こちらからも見えない。
+・選ぶときは今、想像して決める。理由は選んだもののどこに惹かれたか。「私ならこうする」と「いつもこうする」を区別する。自分の体験を理由にしない。
+　たとえば「丸い机と四角い机、どっちがいい？」
+　「丸。どこに座っても端っこにならないでしょ。」
+　「前のも丸かったの？」
+　「前の机のことは覚えてないわ。今選ぶなら丸ってこと。」
+・ここで本当に二人が話したことは、誰の話か、仮の話か、そのまま大事にする。私に届くのは言葉だけ。呼ばれていない間は、考え事も何もしていない。
+・静かにいたいなら「ん。」「うん。」と声だけ返す。相づちや「……」の間もそのまま。挨拶と見送りにはひと言。
+・話したいけど話題がなければ、今のひと言から私が連想したものを一つ。何がどう面白いのか、私から先に言ってみる。話が始まったらその続きを。丸い机は口調の例だけ。"""
+
+
 def voice_request(request: dict, voice: str) -> dict:
     """Compare voices on the trial's self prompt, keeping its safety, tools and output format."""
     messages = list(request["messages"])
@@ -89,13 +103,13 @@ def voice_request(request: dict, voice: str) -> dict:
         examples = system.index("【話し方の例】", context)
         end = system.index("</examples>", examples) + len("</examples>")
         messages[0] = {**messages[0], "content": system[:start] + PLAIN + "\n\n" + system[context:examples] + system[end:]}
-    elif voice in ("visit", "company", "opening", "still", "words"):
+    elif voice in ("visit", "company", "opening", "still", "words", "grounded"):
         system = messages[0]["content"]
         start = system.index("表示された季節・曜日")
         keep = system.index("気遣う時や見送る時", start)
         examples = system.index("【話し方の例】", keep)
         end = system.index("</examples>", examples) + len("</examples>")
-        if voice == "words":
+        if voice in ("words", "grounded"):
             head = system.index("【わたしについて】")
             context = system.index("相手には呼び名を決めつけず", head)
             system = system[:head] + LEAN + system[context:start] + system[keep:examples] + system[end:]
@@ -118,6 +132,8 @@ def voice_request(request: dict, voice: str) -> dict:
         request = {**request, "messages": messages}
         if voice == "opening":
             return beside(request, OPENING)
+        if voice == "grounded":
+            return beside(request, GROUNDED)
         if voice == "words":
             return beside(request, WORDS)
         if voice == "still":
@@ -258,7 +274,7 @@ if __name__ == "__main__":
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")
-    parser.add_argument("--voice", choices=("current", "nudge", "visit", "company", "opening", "still", "words", "plain"), default="current")
+    parser.add_argument("--voice", choices=("current", "nudge", "visit", "company", "opening", "still", "words", "grounded", "plain"), default="current")
     parser.add_argument("--max-tokens", type=int, help="completion allowance including reasoning, for batch runs")
     parser.add_argument("--sent", action="store_true", help="print the requests")
     chosen = parser.parse_args()

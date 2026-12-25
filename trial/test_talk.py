@@ -53,28 +53,29 @@ def test_a_page_laid_by_hand_goes_with_the_next_line_only(tmp_path):
 def test_voice_comparison_keeps_the_page_and_the_person_separate(tmp_path):
     page = tmp_path / "note.txt"
     page.write_text("二人の話", encoding="utf-8")
-    for voice in ("current", "nudge", "visit", "company", "opening", "still", "words", "plain"):
+    for voice in ("current", "nudge", "visit", "company", "opening", "still", "words", "grounded", "plain"):
         sent, = requests(run(tmp_path / voice, "晚上好", "--new", "--sent",
                              "--voice", voice, "--beside", page, "--max-tokens", 16000))
         assert sent[-2] == {"role": "system", "content": "二人の話"}
         assert sent[-1]["role"] == "user" and sent[-1]["content"].endswith("晚上好")
         assert "【安全と出力】" in sent[0]["content"]
         assert ("<examples>" in sent[0]["content"]) == (voice in ("current", "nudge"))
-        clock = voice not in ("visit", "company", "opening", "still", "words")
+        clock = voice not in ("visit", "company", "opening", "still", "words", "grounded")
         assert (sent[-1]["content"] == "晚上好") == (not clock)
         assert any("【今の時刻と前回から】" in m["content"] for m in sent) == clock
         assert ("自分から言いたくなった" in sent[-3]["content"]) == (voice == "nudge")
 
 
 def test_an_empty_visit_keeps_the_clock_out_of_subsequent_turns(tmp_path):
-    for voice in ("company", "opening", "still", "words"):
+    for voice in ("company", "opening", "still", "words", "grounded"):
         first, second = requests(run(tmp_path / voice, "嗨。", "……", "--new", "--sent", "--voice", voice))
         for messages in (first, second):
             assert "【今の時刻と前回から】" not in str(messages)
             assert sum("【今、話すこと】" in m["content"] for m in messages) == (voice == "opening")
             assert sum("【会話の今】" in m["content"] for m in messages) == (voice == "still")
             assert sum("【今の返事】" in m["content"] for m in messages) == (voice == "words")
-            assert ("同じ言葉から違うもの" in messages[0]["content"]) == (voice == "words")
+            assert sum("【いまの私】" in m["content"] for m in messages) == (voice == "grounded")
+            assert ("同じ言葉から違うもの" in messages[0]["content"]) == (voice in ("words", "grounded"))
             assert "相手には呼び名を決めつけず" in messages[0]["content"]
         assert [m["content"] for m in second if m["role"] == "user"] == ["嗨。", "……"]
 
