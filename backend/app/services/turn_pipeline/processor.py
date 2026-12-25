@@ -613,9 +613,10 @@ class TurnState:
                         delivered_image_ids=self.offered_image_ids, sheets=handed_over,
                     )
                     delivery.turn_sheets = handed_over
-                    reply = self.reply_so_far()
-                    reply.emotion = final_emotion
-                    self.keep_reply(reply)
+                    if self.assistant_message_id is not None:
+                        reply = self.reply_so_far()
+                        reply.emotion = final_emotion
+                        self.keep_reply(reply)
             if self.assistant_message_id is None:
                 self.interrupted_history_settled = True
                 if delivery.segment_pipeline is not None:

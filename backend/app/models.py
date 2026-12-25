@@ -48,9 +48,9 @@ async def save_message(
     attachment_ids: Sequence[str] = (),
     delivered_image_ids: Sequence[str] = (),
     ending: ReplyEnding | None = None,
-    sheets: list[dict] | None = None,
     cut: dict | None = None,
-) -> int:
+    sheets: list[dict] | None = None,
+):
     """Store one message. ``sheets`` go in with it or neither does, and come back in the list as they were stored."""
     from app.services.sheets import insert_sheets
 
