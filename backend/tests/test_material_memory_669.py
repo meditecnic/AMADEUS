@@ -434,6 +434,7 @@ def test_undelivered_image_does_not_poison_diary_or_memory_context(
         user_source = await jobs._load_user_source(
             session_id=session_id,
             worldline=WORLD,
+            identity_mode="self",
             conversation_id=conv_id,
             source_message_id=last_user["id"],
         )

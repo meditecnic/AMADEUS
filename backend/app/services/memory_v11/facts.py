@@ -18,6 +18,7 @@ from app.services.memory_v11.contracts import (
     MAX_PINNED_FACTS_PER_SCOPE,
     MemoryValidationError,
 )
+from app.services.memory_v11.deleted_sources import drop_summaries
 from app.services.memory_v11.indexing import (
     delete_version_embedding,
     insert_version_embedding,
@@ -349,6 +350,10 @@ async def delete_fact(
              WHERE fact_id=? AND session_id=? AND identity_mode=?""",
             (now, now, fid, session, mode),
         )
+        talks = await (await db.execute(
+            """SELECT DISTINCT conversation_id FROM memory_deleted_sources
+                WHERE fact_id=? AND session_id=? AND identity_mode=?""", (fid, session, mode),
+        )).fetchall()
         if _transaction is None:
             await db.commit()
     except Exception:
@@ -358,6 +363,8 @@ async def delete_fact(
     finally:
         if _transaction is None:
             await db.close()
+    if _transaction is None:
+        await drop_summaries(wl, session, {str(row["conversation_id"]) for row in talks})
 
     return {
         "fact_id": fid,
