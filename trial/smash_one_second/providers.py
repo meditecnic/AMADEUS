@@ -100,6 +100,7 @@ class FaultProfile:
     use_search: bool = False
     error_mid_stream: bool = False
     sentences: int = 2
+    late_translation: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -112,6 +113,8 @@ class FaultProfile:
         }
         if self.sentences != 2:
             data["sentences"] = self.sentences
+        if self.late_translation:
+            data["late_translation"] = True
         return data
 
     @classmethod
@@ -126,6 +129,7 @@ class FaultProfile:
             use_search=bool(data.get("use_search", False)),
             error_mid_stream=bool(data.get("error_mid_stream", False)),
             sentences=max(1, int(data.get("sentences", 2))),
+            late_translation=bool(data.get("late_translation", False)),
         )
 
 
@@ -181,6 +185,7 @@ class FakeProviderSuite:
         self._active_token_profile: FaultProfile = FaultProfile()
         self._gates: list[GateHandle] = []
         self._gates_by_token: dict[str, GateHandle] = {}
+        self._translation_gates_by_token: dict[str, GateHandle] = {}
         self._released_all: bool = False
         self._translate_reorder = _ReorderCoordinator()
         self._tts_reorder = _ReorderCoordinator()
@@ -198,8 +203,27 @@ class FakeProviderSuite:
         with self._lock:
             self._profiles_by_token[token] = profile
             gate = GateHandle()
+            if self._released_all:
+                gate.release.set()
             self._gates_by_token[token] = gate
             self._gates.append(gate)
+            if profile.late_translation:
+                tr_gate = GateHandle()
+                if self._released_all:
+                    tr_gate.release.set()
+                self._translation_gates_by_token[token] = tr_gate
+                self._gates.append(tr_gate)
+            return gate
+
+    def get_translation_gate(self, token: str) -> GateHandle:
+        with self._lock:
+            gate = self._translation_gates_by_token.get(token)
+            if gate is None:
+                gate = GateHandle()
+                if self._released_all:
+                    gate.release.set()
+                self._translation_gates_by_token[token] = gate
+                self._gates.append(gate)
             return gate
 
     def get_profile(self, token: str) -> FaultProfile:
@@ -471,11 +495,11 @@ class FakeModelAdapter:
 
         if profile.translation == "error":
             raise RuntimeError("fake translation error")
-        if profile.translation == "slow":
-            gate = self.suite.get_gate(tok) if tok in self.suite._gates_by_token else self.suite.new_gate()
-            await gate.wait_for_release()
-        elif profile.translation == "stall":
-            gate = self.suite.get_gate(tok) if tok in self.suite._gates_by_token else self.suite.new_gate()
+        if profile.translation in ("slow", "stall"):
+            if profile.late_translation:
+                gate = self.suite.get_translation_gate(tok)
+            else:
+                gate = self.suite.get_gate(tok) if tok in self.suite._gates_by_token else self.suite.new_gate()
             await gate.wait_for_release()
         elif profile.translation == "reorder":
             await self.suite._translate_reorder.yield_for_reorder(f"tr:{tok}", is_first=(idx == 0))

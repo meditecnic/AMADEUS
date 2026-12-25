@@ -30,7 +30,25 @@ ALL_ACTIONS: tuple[str, ...] = (
     "cut_in_reply",
     "cut_in_rapid_chain",
     "cut_in_race",
+    "late_subtitle_race",
     "attachments",
+    "close_and_reopen",
+)
+
+LATE_SUBTITLE_RACERS: tuple[str, ...] = (
+    "settle_and_reopen",
+    "cut_in_reply",
+    "cut_in_cancel",
+    "stop",
+    "voice_stop",
+    "delete_speaking_turn",
+    "mid_turn_truncate",
+    "regenerate",
+    "takeover_ws",
+    "switch_conversation",
+    "switch_worldline",
+    "switch_identity",
+    "disconnect_reconnect",
     "close_and_reopen",
 )
 
@@ -373,28 +391,36 @@ def generate_sequence(seed: int, steps: int = 12, *, fault_rate: float = 0.45) -
                 "follow_up_send": rng.random() < 0.55,
             }
             if wait_stage == "completed":
+                late_tr = rng.random() < 0.55
+                tr_mode = rng.choice(("slow", "stall", "reorder", "error")) if late_tr else rng.choice(("ok", "reorder", "error"))
                 faults = FaultProfile(
                     model=rng.choice(("ok", "reorder")),  # type: ignore[arg-type]
-                    translation=rng.choice(("ok", "reorder", "error")),  # type: ignore[arg-type]
+                    translation=tr_mode,  # type: ignore[arg-type]
                     tts=rng.choice(("ok", "reorder", "error")),  # type: ignore[arg-type]
                     search=rng.choice(("ok", "error")),  # type: ignore[arg-type]
                     use_search=rng.random() < 0.35,
                     sentences=sentences,
+                    late_translation=(late_tr and tr_mode in ("slow", "stall")),
                 )
             else:
                 base_faults = _pick_mid_phase_faults(rng, mid_phase)
+                late_tr = rng.random() < 0.45
+                tr_mode = rng.choice(("slow", "stall", "reorder", "error")) if late_tr else base_faults.translation
                 faults = FaultProfile(
                     model=base_faults.model,
-                    translation=base_faults.translation,
+                    translation=tr_mode,  # type: ignore[arg-type]
                     tts=base_faults.tts,
                     search=base_faults.search,
                     use_search=base_faults.use_search,
                     error_mid_stream=base_faults.error_mid_stream,
                     sentences=sentences,
+                    late_translation=(late_tr and tr_mode in ("slow", "stall")),
                 )
         elif op == "cut_in_rapid_chain":
             mid_phase = rng.choice(MID_PHASES)
             base_faults = _pick_mid_phase_faults(rng, mid_phase)
+            late_tr = rng.random() < 0.5
+            tr_mode = rng.choice(("slow", "stall", "reorder", "error")) if late_tr else base_faults.translation
             params = {
                 "chain_len": rng.choice((2, 3)),
                 "explicit_conv": rng.random() < 0.7,
@@ -406,16 +432,19 @@ def generate_sequence(seed: int, steps: int = 12, *, fault_rate: float = 0.45) -
             }
             faults = FaultProfile(
                 model=base_faults.model,
-                translation=base_faults.translation,
+                translation=tr_mode,  # type: ignore[arg-type]
                 tts=base_faults.tts,
                 search=base_faults.search,
                 use_search=base_faults.use_search,
                 sentences=rng.choice((2, 3)),
+                late_translation=(late_tr and tr_mode in ("slow", "stall")),
             )
         elif op == "cut_in_race":
             mid_phase = rng.choice(MID_PHASES)
             racer = rng.choice(CUT_IN_RACERS)
             base_faults = _pick_mid_phase_faults(rng, mid_phase)
+            late_tr = rng.random() < 0.45
+            tr_mode = rng.choice(("slow", "stall", "reorder", "error")) if late_tr else base_faults.translation
             params = {
                 "racer": racer,
                 "said": rng.choice((0, 1, None)),
@@ -430,11 +459,40 @@ def generate_sequence(seed: int, steps: int = 12, *, fault_rate: float = 0.45) -
             }
             faults = FaultProfile(
                 model=base_faults.model,
-                translation=base_faults.translation,
+                translation=tr_mode,  # type: ignore[arg-type]
                 tts=base_faults.tts,
                 search=base_faults.search,
                 use_search=base_faults.use_search,
                 sentences=rng.choice((2, 3)),
+                late_translation=(late_tr and tr_mode in ("slow", "stall")),
+            )
+        elif op == "late_subtitle_race":
+            racer = rng.choice(LATE_SUBTITLE_RACERS)
+            trans_mode = rng.choice(("slow", "stall", "reorder", "error"))
+            sentences = rng.choice((2, 3))
+            said = rng.choice((0, 1, 2, None) if sentences == 3 else (0, 1, None))
+            heard = rng.choice((None, 0, 1))
+            if isinstance(said, int) and isinstance(heard, int) and heard > said:
+                heard = said
+            params = {
+                "racer": racer,
+                "wait_until": rng.choice(("turn.completed", "segment.ready")),
+                "said": said,
+                "heard": heard,
+                "explicit_conv": rng.random() < 0.75,
+                "with_send_id": rng.random() < 0.8,
+                "target_worldline": rng.choice(WORLDLINES),
+                "target_identity": rng.choice(IDENTITIES),
+                "reauth_mode": rng.choice(("history", "draft")),
+            }
+            faults = FaultProfile(
+                model=rng.choice(("ok", "reorder")),  # type: ignore[arg-type]
+                translation=trans_mode,  # type: ignore[arg-type]
+                tts=rng.choice(("ok", "reorder", "error")),  # type: ignore[arg-type]
+                search=rng.choice(("ok", "error")),  # type: ignore[arg-type]
+                use_search=rng.random() < 0.25,
+                sentences=sentences,
+                late_translation=(trans_mode in ("slow", "stall")),
             )
         elif op == "attachments":
             params = {

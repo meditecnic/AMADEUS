@@ -38,6 +38,7 @@ def test_seeded_generator_is_deterministic_and_covers_alphabet():
         "cut_in_reply",
         "cut_in_rapid_chain",
         "cut_in_race",
+        "late_subtitle_race",
     ):
         assert expected_op in ALL_ACTIONS
     assert set(ALL_ACTIONS).issubset(seen_ops)
@@ -293,6 +294,61 @@ def test_harness_smoke_round5_cut_in_actions_and_races():
         ),
     )
     result = run_sequence(SequenceSpec(seed=9005, actions=actions))
+    assert result.passed, f"Unexpected violations: {result.violations}"
+    assert result.frames_seen > 0
+
+
+def test_harness_smoke_round6_late_subtitle_races():
+    actions = (
+        ActionSpec(
+            "late_subtitle_race",
+            {"racer": "settle_and_reopen", "wait_until": "turn.completed"},
+            FaultProfile(model="ok", translation="slow", tts="ok", sentences=2, late_translation=True),
+        ),
+        ActionSpec(
+            "late_subtitle_race",
+            {
+                "racer": "cut_in_reply",
+                "wait_until": "segment.ready",
+                "said": 1,
+                "heard": 0,
+                "explicit_conv": True,
+                "with_send_id": True,
+            },
+            FaultProfile(model="slow", translation="slow", tts="ok", sentences=3, late_translation=True),
+        ),
+        ActionSpec(
+            "late_subtitle_race",
+            {"racer": "cut_in_cancel", "wait_until": "turn.completed", "said": 1, "heard": 0},
+            FaultProfile(model="ok", translation="stall", tts="ok", sentences=2, late_translation=True),
+        ),
+        ActionSpec(
+            "late_subtitle_race",
+            {"racer": "stop", "wait_until": "segment.ready"},
+            FaultProfile(model="ok", translation="stall", tts="reorder", sentences=2, late_translation=True),
+        ),
+        ActionSpec(
+            "late_subtitle_race",
+            {"racer": "delete_speaking_turn", "wait_until": "turn.completed"},
+            FaultProfile(model="ok", translation="slow", tts="ok", sentences=2, late_translation=True),
+        ),
+        ActionSpec(
+            "late_subtitle_race",
+            {"racer": "takeover_ws", "wait_until": "turn.completed", "reauth_mode": "history"},
+            FaultProfile(model="ok", translation="slow", tts="ok", sentences=2, late_translation=True),
+        ),
+        ActionSpec(
+            "late_subtitle_race",
+            {"racer": "close_and_reopen", "wait_until": "turn.completed"},
+            FaultProfile(model="ok", translation="stall", tts="error", sentences=2, late_translation=True),
+        ),
+        ActionSpec(
+            "late_subtitle_race",
+            {"racer": "settle_and_reopen", "wait_until": "turn.completed"},
+            FaultProfile(model="ok", translation="error", tts="ok", sentences=2, late_translation=False),
+        ),
+    )
+    result = run_sequence(SequenceSpec(seed=9006, actions=actions))
     assert result.passed, f"Unexpected violations: {result.violations}"
     assert result.frames_seen > 0
 

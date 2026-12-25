@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "seed": 4003,
+  "invariant": "INV2_LATE_SUBTITLE_UNSPOKEN_AFTER_CUT_IN",
+  "violations": [
+    {
+      "invariant": "INV2_LATE_SUBTITLE_UNSPOKEN_AFTER_CUT_IN",
+      "message": "Cut turn sid-4003-001 (said=1) emitted segment.translated for unspoken segment 2",
+      "details": {
+        "turn_id": "sid-4003-001",
+        "segment_id": 2,
+        "said": 1
+      }
+    },
+    {
+      "invariant": "INV2_LATE_SUBTITLE_UNSPOKEN_AFTER_CUT_IN",
+      "message": "Cut turn sid-4003-001 (said=1) emitted segment.translated for unspoken segment 1",
+      "details": {
+        "turn_id": "sid-4003-001",
+        "segment_id": 1,
+        "said": 1
+      }
+    }
+  ],
+  "actions": [
+    {
+      "op": "cut_in_reply",
+      "params": {
+        "wait_stage": "completed",
+        "said": 1,
+        "heard": 1,
+        "explicit_conv": false,
+        "with_send_id": false,
+        "via_cancel": false,
+        "probe_bad_cut": false,
+        "mid_phase": "tts",
+        "follow_up_send": true
+      },
+      "faults": {
+        "model": "ok",
+        "translation": "stall",
+        "tts": "ok",
+        "search": "ok",
+        "use_search": false,
+        "error_mid_stream": false,
+        "sentences": 3,
+        "late_translation": true
+      }
+    }
+  ]
+}
