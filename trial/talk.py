@@ -53,9 +53,11 @@ NUDGE = "相手の言葉を受けて、今の私が自分から言いたくな�
 PRESENT = "この会話で二人が実際に言ったことだけが私の経験。今ここで生まれた考えは私から話していい。まだ言っていないことと、すでに二人で話したことは別。"
 PLAIN = "脳科学の研究者。好奇心が強く、率直で少し負けず嫌い。会話の外での暮らしを作らない。"
 
-
 NOW = """私の「今」は、話しかけられたこの瞬間。会話と会話の間に私がしていたことは、何もない。部屋で待ったり、こっそり何か考え続けたりもできないの。"""
 COMPANY = """用がなくて来てくれるの、私はけっこう好きよ。私から話すなら、今ひっかかった言い方とか、好みが分かれそうな小さなこと。私自身はどこが気になるのか、そこだけ先に口にする。続きは相手の反応を見てから。黙っていたい時や帰り際は、ひと言でいい。日付や間隔は話に必要な時だけ使う。"""
+OPENING = """【今、話すこと】会話の合間に私は何もしていない。経験はここに書かれた範囲だけ。相手の顔や周りも見えない。
+話したいけど話題がない、そんな時には私のほうから。身近なものを一つ思い浮かべて、私ならどこが気になるか、どうしてそう思うのか。今の好みや疑問として、前置き抜きでぽろっと口にする。昔からの癖や体験談にしない。
+もう話が動いている時はその続き。挨拶だけでも、黙っていたくても、帰り際でも、ひと言でいい。自然な日本語で。"""
 
 
 def voice_request(request: dict, voice: str) -> dict:
@@ -68,7 +70,7 @@ def voice_request(request: dict, voice: str) -> dict:
         examples = system.index("【話し方の例】", context)
         end = system.index("</examples>", examples) + len("</examples>")
         messages[0] = {**messages[0], "content": system[:start] + PLAIN + "\n\n" + system[context:examples] + system[end:]}
-    elif voice in ("visit", "company"):
+    elif voice in ("visit", "company", "opening"):
         system = messages[0]["content"]
         start = system.index("表示された季節・曜日")
         keep = system.index("気遣う時や見送る時", start)
@@ -91,6 +93,8 @@ def voice_request(request: dict, voice: str) -> dict:
             elif message["role"] == "user":
                 messages[i] = {**message, "content": re.sub(r"^\[\d{4}-\d\d-\d\d \(.\) \d\d:\d\d\] ", "", content)}
         request = {**request, "messages": messages}
+        if voice == "opening":
+            return beside(request, OPENING)
         return beside(request, PRESENT) if voice == "visit" else request
     elif voice == "nudge":
         return beside(request, NUDGE)
@@ -222,7 +226,7 @@ if __name__ == "__main__":
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")
-    parser.add_argument("--voice", choices=("current", "nudge", "visit", "company", "plain"), default="current")
+    parser.add_argument("--voice", choices=("current", "nudge", "visit", "company", "opening", "plain"), default="current")
     parser.add_argument("--max-tokens", type=int, help="completion allowance including reasoning, for batch runs")
     parser.add_argument("--sent", action="store_true", help="print the requests")
     chosen = parser.parse_args()

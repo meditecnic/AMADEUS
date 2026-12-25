@@ -58,7 +58,7 @@ be had with and without; `/page FILE` does it by hand.
 Use a fresh directory for each comparison. Keep the spending limit in the same shell for the whole visit.
 
 ```bash
-export TRIAL_CAP=20
+export TRIAL_CAP=15
 python trial/world.py /tmp/visit --past trial/past/windows.json --day 365
 python trial/talk.py /tmp/visit --new --voice visit --real --max-tokens 16000 --beside trial/pages/window.txt
 ```
@@ -72,6 +72,18 @@ Choose a page when the new line makes a particular exchange matter. Keep both si
 For `window`, `door` and `entry`, compare the full page with `-facts.txt` (what the visitor supplied) and `-short.txt` (one shared detail, without assigning a speaker). The short form suits a shared image or joke. Retain speaker and evidence when a disagreement or change of mind hinges on who said what.
 
 See [the frozen visits](exam/README.md) for the exact first requests and what to listen for.
+
+### Dropping in with nothing to report
+
+Use the same fictional library and a fresh conversation for each visit. Keep the page slot empty throughout. In the shell above:
+
+```bash
+python trial/talk.py /tmp/visit --new --real --voice opening --max-tokens 16000
+```
+
+Start with a greeting of your own. If you want to talk, give her a chance to choose what interests her. If you want quiet, see whether she leaves it alone. When a thought catches your attention, follow it. Listen for how often you have to supply a reason for coming, find a new subject, or play along with an invented event.
+
+Both `company` and `opening` use the same clock and example omissions as `visit`. They replace the passage about what happened between conversations and the timing advice in the self prompt. The difference is a single extra turn instruction in `opening`. It invites her to take a position on something ordinary, in the present, when the visitor wants to talk but has no topic. The instruction stays separate from any recalled information. These are experimental voices for casual conversation. These options affect only the trial CLI.
 
 ## The ChatGPT plan
 
