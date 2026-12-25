@@ -73,7 +73,7 @@ credits before anything but one shortest request leaves, and writes what it foun
 `python trial/thirty.py` comes after that. It starts the backend of this checkout on a library of its own and talks thirty
 rounds: eight looks back at old talks, two interruptions, one killed and restarted backend, one hour that ends the first
 token. It counts to 180 with everything sent before. A subtitle is one request for each sentence or few, so how far 180
-go depends on how much she says: everything but the plain talk of the last rounds is over by round 25. What it found lies in
+go depends on how much she says: everything but the plain talk of the last rounds is over by round 24. What it found lies in
 `%LOCALAPPDATA%\amadeus-trial-thirty\result.json`, also when it stopped earlier; start it again to go on.
 
 ## Libraries

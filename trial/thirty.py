@@ -33,8 +33,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "backend" / "tests"), str(ROOT / "trial")]
 MOST = 180
 HOUR = 61 * 60
-RESTART_AFTER, HOUR_AFTER, NEW_CONVERSATION = 15, 20, (1, 11, 21)
+RESTART_AFTER, HOUR_AFTER, NEW_CONVERSATION = 17, 21, (1, 11, 22)
 
+# What has to be seen comes early, for the requests may not last for all of it.
 # What is said; for a look back also words to find it by and what has to be in the answer; "cut" to interrupt her.
 ROUNDS: list[tuple] = [
     ("晚上好。刚把阳台收拾完，腰有点酸。",),
@@ -49,19 +50,19 @@ ROUNDS: list[tuple] = [
     ("那我先去洗个澡，回头聊。",),
     ("洗好了。你说我要不要剪短头发？",),
     ("跟老周那盘棋，我是输了几目？", ["老周", "围棋", "囲碁"], r"四目半|4\s*目半|4[.．]5|四点五"),
+    ("你好好给我讲一遍，围棋开局为什么先占角。", "cut"),
+    ("停，太长了。一句话说完。",),
     ("他今天又来敲门约棋，我说改天。",),
     ("我当时说再输就请你吃东西，你点的是什么？", ["请你吃", "豆腐"], r"杏仁"),
     ("好，记在账上。",),
     ("刚才停电了一下，现在好了。你还在吧？",),
     ("表弟摔那次，膝盖缝了几针？", ["表弟", "従弟", "膝盖"], r"七|7|７"),
-    ("他昨天拆线了，活蹦乱跳的。",),
     ("他拆线之后说要去哪家面馆来着？", ["面馆", "表弟"], r"槐"),
     ("我去吃个饭，大概一个钟头。",),
     ("回来了，吃撑了。",),
     ("我那把落在公交上的伞，是几路车？什么颜色？", ["公交", "伞", "傘"], r"12|１２|十二"),
-    ("你好好给我讲一遍，围棋开局为什么先占角。", "cut"),
-    ("停，太长了。一句话说完。",),
     ("我下周三要去干什么，你还有印象吗？", ["下周三", "体检"], r"体检|健診|検診|健康診断|人間ドック"),
+    ("他昨天拆线了，活蹦乱跳的。",),
     ("明天想早起跑步，估计起不来。",),
     ("如果我真起来了，你得夸我一句。",),
     ("今天话有点多，不烦吧？",),
