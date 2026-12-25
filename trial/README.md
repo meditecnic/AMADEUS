@@ -65,6 +65,12 @@ limit the caller gets a 429 with the code `trial_request_limit`. Scripts and the
 - `python trial/plan.py` prints the count by purpose. `AMADEUS_TRIAL_REQUESTS=15` lowers the
   limit for one run.
 
+## The table
+
+A fresh `table` copy opens with three working sheets left half way (`backend/app/services/trial_table.json`, played with the real
+model): one waits for your guess, one hangs on two figures, on one she proposes another way. 图纸 → 出一道题，一起估 begins an empty
+one. In a development backend, `AMADEUS_TRIAL=table` with a new data directory does the same.
+
 ## Libraries
 
 The person in a trial copy is always `trial`, so a library made here opens in the installed copy when it is put into its `data` directory. In a browser, set
