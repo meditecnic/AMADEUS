@@ -36,7 +36,9 @@ import {
   withHistoryIds,
   withReplyStarted,
   withSegment,
+  withSubtitle,
   withTurnTranslation,
+  withoutSubtitles,
   withHandover,
 } from './amadeusWS/transcript';
 import type {
@@ -978,6 +980,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
           }
 
+          case 'segment.translated':
+            setMessages((prev) => withSubtitle(prev, msg));
+            break;
+
           case 'segment.audio':
             if (
               msg.turn_id === speechRef.current?.turn_id &&
@@ -1038,11 +1044,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
 
           case 'turn.translation_repaired':
-            if (
-              msg.turn_id !== activeTurnIdRef.current ||
-              msg.generation !== activeGenerationRef.current
-            ) break;
-            setMessages((prev) => withTurnTranslation(prev, activeAssistantMessageId, msg.content || ''));
+            setMessages((prev) => withTurnTranslation(prev, `assist_${msg.turn_id}`, msg.content || ''));
             break;
 
           case 'memory.referenced': {
@@ -1590,7 +1592,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     if (cancelledTurnId) {
       setMessages((prev) => prev.map((message) =>
         message.role === 'assistant' && message.turnId === cancelledTurnId
-          ? { ...message, streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
+          ? { ...withoutSubtitles(message, 'never'), streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
           : message
       ));
     }

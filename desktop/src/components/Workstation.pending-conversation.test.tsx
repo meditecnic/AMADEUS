@@ -472,7 +472,7 @@ it('restores the saved user line when the queued reply runs in the foreground', 
     latest().emit({ type: 'conversation.turn_state', conversation_id: 'new', running: true, queued: [] });
     latest().emit({ type: 'turn.started', conversation_id: 'new', turn_id: 'queued-id', generation: 2 });
     latest().emit({ type: 'segment.ready', conversation_id: 'new', turn_id: 'queued-id', generation: 2,
-      segment_id: 0, ja: '今は返事できるわ。', zh: '现在可以回了。', emotion: 'neutral' });
+      segment_id: 0, ja: '今は返事できるわ。', emotion: 'neutral' });
     latest().emit({ type: 'turn.completed', conversation_id: 'new', turn_id: 'queued-id', generation: 2 });
   });
   await flush(100);
@@ -508,7 +508,7 @@ it.each([false, true])('reconciles a full reply after returning, completion befo
     latest().emit({ type: 'conversation.turn_state', conversation_id: 'old', running: true, queued: [] });
     latest().emit({ type: 'turn.started', conversation_id: 'old', turn_id: 'returning', generation: 2 });
     latest().emit({ type: 'segment.ready', conversation_id: 'old', turn_id: 'returning', generation: 2,
-      segment_id: 0, ja: '一部分。', zh: '一部分。', emotion: 'neutral' });
+      segment_id: 0, ja: '一部分。', emotion: 'neutral' });
   });
   await clickHistory('new');
   wireHistory.set('old', [{ id: 14, role: 'user', turn_id: 'returning', content: '在旧对话继续问' }]);

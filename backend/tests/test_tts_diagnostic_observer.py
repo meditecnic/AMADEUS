@@ -116,6 +116,7 @@ async def test_observer_failure_does_not_change_turn_events_or_escape():
     assert [event["type"] for event in emitted] == [
         "turn.started",
         "segment.ready",
+        "segment.translated",
         "segment.audio",
         "turn.completed",
     ]

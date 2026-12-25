@@ -848,7 +848,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const saying = () => {
     if (isThinking || !(turnActive || playback.isPlaying || isSynthesizing)) return '';
     const latest = visibleMessages.find((msg) => msg.id === lastAssistantId);
-    return (latest?.segments ?? []).map((segment) => segment.zh).join('') || latest?.translation || latest?.content || '';
+    const sentences = latest?.segments ?? [];
+    return sentences.map((segment) => segment.zh).join('') || latest?.translation
+      || (sentences.some((segment) => segment.subtitle === 'coming') ? '' : latest?.content || '');
   };
   const activeConversationTurns = activeConversationId ? conversationTurns?.[activeConversationId] : undefined;
   const queuedTurns = activeConversationTurns?.queued ?? [];

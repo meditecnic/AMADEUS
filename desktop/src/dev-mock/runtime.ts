@@ -56,8 +56,9 @@ type MockTurn = {
   script?: Script;
   /** When the sheets of the script are all drawn. */
   drawn?: boolean;
-  /** Her reply as far as it is said. */
+  /** Her reply as far as it is said; once it has ended, the stored one. */
   reply?: HistoryMessage;
+  stopped?: boolean;
 };
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -707,7 +708,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         if (ending.reason !== 'stopped' && !turn.replacing.content) turn.replacing.ending = ending;
         emit({ type: 'turn.cancelled', ...scope(turn), ...(ending.reason === 'stopped' ? { reason: 'stopped' } : { reason: 'failed', ending }) });
       } else {
-        const row = { ...turn.reply!, ...withSheets(sheets), id: ++state(name, client).nextMessageId, ending };
+        turn.stopped = ending.reason === 'stopped';
+        const row = Object.assign(turn.reply!, withSheets(sheets), { id: ++state(name, client).nextMessageId, ending });
         conversation.messages.push(row);
         conversation.last_active_at = new Date().toISOString();
         if (row.content && ending.reason !== 'stopped' && !turn.hidden) {
@@ -772,16 +774,29 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking' });
         });
       }
+      const subtitleDelay = scenario.lateSubtitleTrigger && turn.content.includes(scenario.lateSubtitleTrigger)
+        ? scenario.lateSubtitleMs ?? 0 : scenario.subtitleDelayMs;
+      const chinese: string[] = [];
       const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
       (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
         elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
           assistant.content += sentence.ja;
-          assistant.translation += sentence.zh;
-          if (!turn.hidden && !original) {
-            emit({ type: 'segment.ready', ...scope(turn), segment_id: segmentId, ja: sentence.ja, zh: sentence.zh, emotion: sentence.emotion });
-          }
+          const subtitle = () => {
+            chinese[segmentId] = sentence.zh;
+            assistant.translation = chinese.join('');
+          };
+          if (turn.hidden || original) { subtitle(); return; }
+          emit({ type: 'segment.ready', ...scope(turn), segment_id: segmentId, ja: sentence.ja, emotion: sentence.emotion });
+          schedule(subtitleDelay, () => {
+            subtitle();
+            if (turn.stopped || conversationId !== turn.conversation.id || worldline !== turn.worldline) return;
+            emit({
+              type: 'segment.translated', ...scope(turn), segment_id: segmentId, zh: sentence.zh,
+              ...(sentence.zh ? {} : { translation_error: 'translation_empty' }),
+            });
+          });
         });
       });
       const memory = mockMemoryForTurn(turn.content, turn.worldline);

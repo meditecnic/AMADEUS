@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from pipeline_patch import patch_pipeline
+from subtitles import read_with_subtitles, subtitles
 from app.routers import chat_ws
 from app.services import tts_queue
 from app.services.deepseek import DeepSeekService
@@ -122,7 +123,7 @@ def _whole_turn(app_client, monkeypatch, chunks, *, model=None, subtitle=TRANSLA
         ws.send_json({"type": "auth", "client": "desktop", "enable_tts": True})
         assert ws.receive_json()["type"] == "session.ready"
         ws.send_json({"type": "chat.send", "content": "こんにちは"})
-        frames = list(_turn_frames(ws, "turn.completed"))
+        frames = read_with_subtitles(ws)
     conversation_id = next(f["conversation_id"] for f in frames if f["type"] == "turn.started")
     result = app_client.get(f"/api/conversations/{conversation_id}/messages", params={"session_id": session_id})
     assert result.status_code == 200
@@ -132,9 +133,8 @@ def _whole_turn(app_client, monkeypatch, chunks, *, model=None, subtitle=TRANSLA
 
 
 def _one_answer(frames, spoken, history, expected):
-    assert frames[-1]["type"] == "turn.completed"
-    segments = [f for f in frames if f["type"] == "segment.ready"]
-    assert [(f["ja"], f["zh"]) for f in segments] == [(expected, TRANSLATION)]
+    assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [expected]
+    assert subtitles(frames) == [TRANSLATION]
     assert spoken == [expected]
     assert history == [f"[EMO:neutral] {expected}"]
 

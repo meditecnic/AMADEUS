@@ -311,8 +311,17 @@ export interface ChatSegmentReady {
   generation: number;
   segment_id: number;
   ja: string;
-  zh: string;
   emotion: Emotion;
+}
+
+/** The subtitle of a sentence sent as segment.ready. Nothing waits for it: it can come after later sentences, after the sentence's audio and after turn.completed. One comes for every sentence, with an empty zh and translation_error when there is none, but none after the person stopped the reply. */
+export interface ChatSegmentTranslated {
+  type: 'segment.translated';
+  conversation_id: string;
+  turn_id: string;
+  generation: number;
+  segment_id: number;
+  zh: string;
   translation_error?: TranslationErrorCode;
 }
 
@@ -435,6 +444,7 @@ export type ChatServerMessage =
   | ChatConversationTurnState
   | ChatTurnStarted
   | ChatSegmentReady
+  | ChatSegmentTranslated
   | ChatSegmentAudio
   | ChatSegmentAudioError
   | ChatTurnHeartbeat

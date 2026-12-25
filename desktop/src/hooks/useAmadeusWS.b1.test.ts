@@ -126,7 +126,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 'earlier', generation: 1 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 'earlier', generation: 1,
-        segment_id: 0, ja: '前の返事。', zh: '之前的回复。', emotion: 'neutral',
+        segment_id: 0, ja: '前の返事。', emotion: 'neutral',
       });
       socket.emit({ type: 'turn.completed', conversation_id: 'c', turn_id: 'earlier', generation: 1 });
     });
@@ -160,7 +160,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 1,
-        segment_id: 0, ja: '一。', zh: '一。', emotion: 'neutral',
+        segment_id: 0, ja: '一。', emotion: 'neutral',
       });
       socket.emit({
         type: 'segment.audio_error', conversation_id: 'c', turn_id: 't', generation: 1,
@@ -168,7 +168,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
       });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 1,
-        segment_id: 1, ja: '二。', zh: '二。', emotion: 'neutral',
+        segment_id: 1, ja: '二。', emotion: 'neutral',
       });
       socket.emit({
         type: 'segment.audio_error', conversation_id: 'c', turn_id: 't', generation: 1,
@@ -195,7 +195,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 1,
-        segment_id: 0, ja: '一。', zh: '一。', emotion: 'neutral',
+        segment_id: 0, ja: '一。', emotion: 'neutral',
       });
     });
 
@@ -302,7 +302,7 @@ describe('useAmadeusWS B1 liveness + audio degradation', () => {
       socket.emit({ type: 'turn.heartbeat', conversation_id: 'c', turn_id: 't', generation: 1 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 1,
-        segment_id: 0, ja: '迟到', zh: '迟到', emotion: 'neutral',
+        segment_id: 0, ja: '迟到', emotion: 'neutral',
       });
       socket.emit({
         type: 'segment.audio', conversation_id: 'c', turn_id: 't', generation: 1,

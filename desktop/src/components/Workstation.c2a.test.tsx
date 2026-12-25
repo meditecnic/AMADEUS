@@ -1120,7 +1120,6 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
         generation: 1,
         segment_id: 0,
         ja: 'テスト',
-        zh: '测试',
       });
     });
     await flush(20);
@@ -1165,7 +1164,6 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
         generation: 2,
         segment_id: 0,
         ja: 'おはよう',
-        zh: '早上好',
       });
     });
     await flush(20);
@@ -2281,7 +2279,7 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const chat = latest();
     act(() => {
       chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
-      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる' });
     });
     await flush(20);
     expect(screen.getByRole('button', { name: '停止回复（Esc）' })).toBeInTheDocument();
@@ -2427,7 +2425,7 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const chat = latest();
     act(() => {
       chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
-      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる' });
     });
     await flush(20);
     await act(async () => { fireEvent.click(mic()); });
@@ -2454,7 +2452,7 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const chat = latest();
     act(() => {
       chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
-      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる' });
     });
     await flush(20);
     await act(async () => { fireEvent.click(mic()); });
@@ -2508,7 +2506,7 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const chat = latest();
     act(() => {
       chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
-      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる' });
     });
     await flush(20);
     await act(async () => { fireEvent.click(mic()); });

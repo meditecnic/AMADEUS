@@ -204,7 +204,8 @@ describe('dev mock protocol', () => {
     vi.runAllTimers();
     const frames = send.mock.calls.map(([frame]) => frame);
     expect(frames.filter(frame => frame.type === 'segment.ready')).toHaveLength(30);
-    expect(frames.at(-1).type).toBe('turn.completed');
+    expect(frames.filter(frame => frame.type === 'segment.translated')).toHaveLength(30);
+    expect(frames.filter(frame => frame.type === 'turn.completed')).toHaveLength(1);
     expect(frames.some(frame => frame.type.includes('audio'))).toBe(false);
     const list = mock.rest(url(`/api/conversations${scope}&scenario=workstation-long`), 'GET').body;
     expect(list).toEqual(expect.arrayContaining([expect.objectContaining({ id: frames[1].conversation_id, model_id: 'mock-research-03' })]));
@@ -230,7 +231,26 @@ describe('dev mock protocol', () => {
     send.mockClear();
     socket.receive({ type: 'chat.send', content: 'same conversation', conversation_id: current });
     vi.runAllTimers();
-    expect(frames().at(-1)).toEqual(expect.objectContaining({ type: 'turn.completed', conversation_id: current }));
+    expect(frames()).toContainEqual(expect.objectContaining({ type: 'turn.completed', conversation_id: current }));
+    socket.close();
+  });
+
+  it('sends no subtitle once a reply is stopped, and still keeps it with the stored one', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat?session_id=test-session'), frame => frames.push(frame));
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    socket.receive({ type: 'chat.send', content: 'stop me' });
+    const [first] = scenarios.streaming.dialogue.sentences;
+    vi.advanceTimersByTime(first.delayMs);
+    expect(frames.at(-1)?.type).toBe('segment.ready');
+    socket.receive({ type: 'turn.cancel' });
+    vi.runAllTimers();
+    expect(frames.some(frame => frame.type === 'segment.translated')).toBe(false);
+    const conversation = frames.find(frame => frame.type === 'turn.started')!.conversation_id;
+    expect((mock.rest(url(`/api/conversations/${conversation}/messages${scope}`), 'GET').body as unknown[]).at(-1))
+      .toMatchObject({ content: first.ja, translation: first.zh, ending: { reason: 'stopped' } });
     socket.close();
   });
 
@@ -290,10 +310,11 @@ describe('dev mock protocol', () => {
     vi.advanceTimersByTime(firstDelay - 1);
     expect(frames).toHaveLength(3);
     vi.advanceTimersByTime(1);
-    expect(frames[3]).toMatchObject({ type: 'segment.ready', segment_id: 0, ja: expect.any(String), zh: expect.any(String) });
+    expect(frames[3]).toMatchObject({ type: 'segment.ready', segment_id: 0, ja: expect.any(String) });
     vi.runAllTimers();
     expect(frames.map(frame => frame.type)).toEqual([
-      'session.ready', 'turn.accepted', 'turn.started', ...scenarios.streaming.dialogue.sentences.map(() => 'segment.ready'), 'turn.completed',
+      'session.ready', 'turn.accepted', 'turn.started', 'segment.ready', 'segment.translated', 'segment.ready', 'segment.translated',
+      'segment.ready', 'turn.completed', 'segment.translated',
     ]);
     const turn = frames[2];
     expect(frames.slice(3).every(frame => frame.turn_id === turn.turn_id && frame.generation === turn.generation)).toBe(true);
@@ -331,7 +352,7 @@ describe('dev mock protocol', () => {
       expect(frames.slice(-2).map(frame => frame.type)).toEqual(['memory.referenced', 'turn.completed']);
       expect(frames.at(-2)).toMatchObject({ conversation_id: turn.conversation_id, turn_id: turn.turn_id, generation: turn.generation });
       vi.advanceTimersByTime(1499);
-      expect(frames.at(-1)?.type).toBe('turn.completed');
+      expect(frames.at(-1)?.type).toBe('segment.translated');
       vi.advanceTimersByTime(1);
       expect(frames.at(-1)).toMatchObject({ type: 'memory.recorded', conversation_id: turn.conversation_id, turn_id: turn.turn_id });
       socket.close();

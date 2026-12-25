@@ -1,6 +1,7 @@
 import asyncio
 import base64
 from datetime import datetime, timezone
+from functools import partial
 from uuid import uuid4
 
 from app import models
@@ -40,6 +41,7 @@ from app.services.turn_pipeline.session_state import (
 )
 from app.services.turn_pipeline.translation import (
     _build_translation_context,
+    finish_subtitles,
     repair_turn_translation,
     supports_batch_translation,
     translate_batch_with_provider,
@@ -135,7 +137,6 @@ class TurnDelivery:
         self.segment_count = 0
         self.history_translation = ""
         self.completion_delivered = False
-        self.needs_translation_repair = False
         self.streaming_splitter = None
         self.streamed_segments = []
         self.referenced_items = []
@@ -329,15 +330,16 @@ class TurnDelivery:
         text = "".join(segment.text for segment in shown)
         return f"[EMO:{shown[-1].emotion}] {text}", self.segment_pipeline.translation_text
 
-    async def finish(self, final_emotion):
+    async def finish(self, final_emotion, *, with_subtitles=False):
         assert self.segment_pipeline is not None and self.streaming_splitter is not None
         self._submit(self.streaming_splitter.finish(), final_emotion)
         self._deliver_labels(final_emotion)
         self.segment_count = len(self.streamed_segments)
         await self.segment_pipeline.finish(segment_count=self.segment_count, emit_completed=False)
+        if with_subtitles:
+            await self.segment_pipeline.translated()
         self.full_ja_text = "".join(segment.text for segment in self.streamed_segments)
         self.history_translation = self.segment_pipeline.translation_text
-        self.needs_translation_repair = self.segment_pipeline.has_translation_errors
 
         self.history_content = f"[EMO:{final_emotion}] {self.full_ja_text}" if self.full_ja_text.strip() else self.full_ja_text
 
@@ -653,7 +655,7 @@ class TurnState:
                 await report_history_saved()
 
         if (
-            delivery.needs_translation_repair
+            delivery.segment_pipeline is not None
             and self.assistant_message_id is not None
             and self.conversation_id is not None
             and self.turn_id is not None
@@ -674,9 +676,15 @@ class TurnState:
                     ) or None,
                 )
 
-            _schedule_background_task(
+            _schedule_background_task(session, finish_subtitles(
                 session,
-                repair_turn_translation(
+                delivery.segment_pipeline,
+                message_id=self.assistant_message_id,
+                conversation_id=self.conversation_id,
+                worldline=self.turn_worldline,
+                stored=delivery.history_translation,
+                repair=partial(
+                    repair_turn_translation,
                     session,
                     text=delivery.full_ja_text,
                     message_id=self.assistant_message_id,
@@ -688,7 +696,7 @@ class TurnState:
                     translate=translate_whole_turn,
                     deadline=turn_deadline,
                 ),
-            )
+            ))
 
         session.turn_provider = self.turn_provider
         if session.turn is not None:
@@ -727,7 +735,9 @@ async def processor_loop(
         await requests.prepare()
         _, final_emotion, emo_tag_found = await requests.generate()
         ending = turn.delivery.ending = requests.ending
-        await turn.delivery.finish(final_emotion)
+        # With nobody looking, the reply is not held up by its subtitles: it is stored with them.
+        unwatched = session.turn is not None and (session.turn.replacement is not None or session.turn.hidden)
+        await turn.delivery.finish(final_emotion, with_subtitles=unwatched)
         if not turn.delivery.full_ja_text.strip() and not turn.drawn:
             raise ReplyCutOff(ending or ReplyEnding("empty"))
         replacement = session.turn.replacement if session.turn else None
