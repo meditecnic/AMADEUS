@@ -1439,6 +1439,28 @@ def test_regenerate_secure_erasure_preserves_user_voice_and_sources(chat):
         assert not _files_holding(voice_cache.voice_cache_root(), "OLD_VOICE")
 
 
+def test_what_is_asked_again_goes_along_though_its_memory_was_deleted(chat, monkeypatch):
+    client, owner, provider, *_ = chat
+    cid = conv(client, owner, identity_mode="self")
+    earlier, _ = seed_exchange(client, owner, cid, "我讨厌芹菜", "子供ね。")
+    asked, old = seed_exchange(client, owner, cid, "我想学吉他", "いいわね。")
+    with closing(sqlite3.connect(_db_file(SG, "memory"))) as conn, conn:
+        conn.executemany("INSERT INTO memory_deleted_sources VALUES(?,'self',?,?,?,'now')",
+                         [(owner, cid, earlier, "f1"), (owner, cid, asked, "f2")])
+    calls = []
+
+    async def answer(active_history, **kwargs):
+        calls.append(str(active_history))
+        yield {"content": REPLY, "tool_calls": None}
+
+    monkeypatch.setattr(provider, "get_chat_stream", answer)
+    with client.websocket_connect(f"/ws/chat?session_id={owner}") as socket:
+        ws = auth(socket, cid)
+        task = regenerate(client, owner, cid, old).json()["turn_id"]
+        receive(ws, "turn.history_saved", turn_id=task)
+    assert "我想学吉他" in calls[0] and "我讨厌芹菜" not in calls[0] and "子供ね" not in calls[0]
+
+
 def test_regenerate_attachment_stays_out_of_next_memory_request(chat, monkeypatch):
     client, owner, provider, *_ = chat
     client.portal.call(jobs.stop_background_worker)

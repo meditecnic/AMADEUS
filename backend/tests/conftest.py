@@ -594,6 +594,8 @@ def isolated_provider_credentials(monkeypatch):
     monkeypatch.setattr("app.services.model_discovery.credential_store", store)
     monkeypatch.setattr(system_api, "credential_store", store)
     monkeypatch.setattr(search, "credential_store", store)
+    search.search_service._calls.clear()
+    search.search_service._cache.clear()
     providers.provider_model_cache.clear()
     model_catalog._discovered.clear()
     model_catalog._discovered_metadata.clear()

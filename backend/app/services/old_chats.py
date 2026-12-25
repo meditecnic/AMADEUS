@@ -18,6 +18,7 @@ from typing import Any, Iterable, Sequence
 from app.db import get_db
 from app.domain.emotion_tags import strip_emotion_tags
 from app.services.conversation_slots import registry
+from app.services.memory_v11.deleted_sources import forgotten_sources, with_replies
 from app.services.memory_v11.jobs import redact_user_text
 from app.services.memory_v11.material import said_with_material
 from app.services.memory_v11.recall import MemoryScope
@@ -84,7 +85,7 @@ class _Limits:
     """What stays closed in one scope: conversations being erased, turns the person had her forget, borrowed words."""
 
     sealed: set[str] = field(default_factory=set)
-    forgotten: dict[str, set[int]] = field(default_factory=lambda: defaultdict(set))
+    forgotten: dict[str, set[int]] = field(default_factory=dict)
     material: dict[str, int] = field(default_factory=dict)
 
 
@@ -232,16 +233,7 @@ async def _limits(scope: MemoryScope) -> _Limits:
                 WHERE session_id=? AND identity_mode=? AND state='pending'""", owner,
         )).fetchall():
             limits.sealed.add(str(row["conversation_id"]))
-        # A deleted fact names its sources; a deleted fragment leaves them on its emptied observation.
-        for row in await (await memory.execute(
-            """SELECT conversation_id, source_message_id FROM memory_deleted_sources
-                WHERE session_id=? AND identity_mode=?
-               UNION
-               SELECT s.conversation_id, s.source_message_id
-                 FROM memory_observations o JOIN memory_observation_sources s USING(observation_id)
-                WHERE o.session_id=? AND o.identity_mode=? AND o.status='deleted'""", (*owner, *owner),
-        )).fetchall():
-            limits.forgotten[str(row["conversation_id"])].add(int(row["source_message_id"]))
+        limits.forgotten = await forgotten_sources(memory, session_id=scope.session_id, identity_mode=scope.identity_mode)
     finally:
         await memory.close()
     # An erasure waits for running replies before it is stored; the conversation is closed from the first moment.
@@ -271,16 +263,8 @@ async def _read_material(history: Any, scope: MemoryScope, limits: _Limits, conv
 
 
 async def _forget_replies(history: Any, limits: _Limits, conversations: set[str]) -> None:
-    """What she answered to a forgotten line goes with it."""
     for conversation in conversations & limits.forgotten.keys():
-        for source in tuple(limits.forgotten[conversation]):
-            rows = await (await history.execute(
-                """SELECT id FROM messages WHERE conversation_id=? AND id>? AND role='assistant'
-                      AND id < COALESCE((SELECT MIN(id) FROM messages
-                                          WHERE conversation_id=? AND id>? AND role='user'), 9223372036854775807)""",
-                (conversation, source, conversation, source),
-            )).fetchall()
-            limits.forgotten[conversation].update(int(row["id"]) for row in rows)
+        limits.forgotten[conversation] = await with_replies(history, conversation, limits.forgotten[conversation])
 
 
 async def _matching(

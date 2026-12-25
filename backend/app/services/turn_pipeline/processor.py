@@ -16,7 +16,6 @@ from app.domain.segments import (
     TurnIdentity,
     prepare_tts_text,
 )
-from app.services import sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.diagnostics import diagnostic_runtime
@@ -586,13 +585,9 @@ class TurnState:
                         session.session_id, "assistant", delivery.history_content, worldline=self.turn_worldline,
                         turn_id=self.turn_id, revision=session.revision, conversation_id=self.conversation_id,
                         translation=delivery.history_translation or None, ending=delivery.ending,
-                        delivered_image_ids=self.offered_image_ids,
+                        delivered_image_ids=self.offered_image_ids, sheets=handed_over,
                     )
-                    if self.assistant_message_id is not None:
-                        delivery.turn_sheets = await sheets.store(
-                            self.turn_worldline, session.session_id, self.conversation_id,
-                            int(self.assistant_message_id), handed_over,
-                        )
+                    delivery.turn_sheets = handed_over
             if self.assistant_message_id is None:
                 self.interrupted_history_settled = True
                 if delivery.segment_pipeline is not None:
