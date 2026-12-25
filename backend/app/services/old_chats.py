@@ -40,17 +40,20 @@ MATCHED_BUDGET = 3500
 DIRECTORY_ROWS = 12
 DIRECTORY_LINE = 40
 
-# Exchanges about the same thing that none of the words are in: how many, and how many of them from before the match.
-RELATED, RELATED_BEFORE = 6, 2
-AFTER_RELATED = 3
+# A talk with less than this share of what the best one has of the words does not get a passage for them.
+WEAK = 0.5
+# Exchanges that only seem to be about the same thing: how many are weighed, how many she gets, and how much of each
+# line. They are kept short: all that is beside the point makes it harder for her to see what is not.
+CANDIDATES = 24
+GLIMPSES, GLIMPSE_LINE = 8, 120
+# The least such an exchange has to have, of what is enough and of what the likeliest one has.
+FAINT, FAINT_SHARE = 0.25, 0.15
+# Things go on soon, if they do: an exchange from the same days counts twice, and less with each week.
+FADES_DAYS = 14
 # How many of the matching passages say what the thing is.
 SEEDS = 3
 # Shown when none of the words is anywhere.
-CLOSEST_SHOWN = 3
-# Later talks she gets a glimpse of: those that share a little, then the next ones. And how much of each.
-GLIMPSES = 60
-BEGINNING = 3
-GLIMPSE_LINE = 48
+CLOSEST_SHOWN, AFTER_CLOSEST = 3, 3
 MAX_TERMS = 48
 # A term in more than one exchange out of this many says little, and is not counted.
 COMMON = 100
@@ -81,7 +84,7 @@ NOTHING_FOUND = (
 )
 CLOSEST = "Nothing has these very words. The closest lines there are:"
 PERHAPS = "(perhaps)"
-GLIMPSES_HEAD = "(later talks, how each began; look again with its day to read one that may be about this)"
+GLIMPSES_HEAD = "(perhaps, one exchange a line; look again with its day to read on)"
 CUT = "…"
 
 _SPACE = re.compile(r"\s+")
@@ -112,7 +115,8 @@ _POINTS_BACK = re.compile(
     r"(?:上次|上回|昨天|前天|之前|刚才|那天|前几天)(?:你|我|咱|咱们|我们)?(?:说|聊|讲|提|问)|那件事|那个事|还是算了|改主意|"
     r"この前の|前の話|あの話|例の|さっきの話|やっぱり"
 )
-SOON_DAYS = 14
+_POINTS_TO_YESTERDAY = re.compile(r"昨天|前天|刚才|那天|さっき")
+SOON_DAYS, YESTERDAY_DAYS = 14, 2
 
 
 Kind = Literal["match", "perhaps", "glimpse"]
@@ -142,8 +146,8 @@ class Passage:
     conversation_id: str
     message_ids: tuple[int, ...]
     words: tuple[str, ...]
-    # "match" has the words that were looked for. "perhaps" seems to be about the same thing. "glimpse" is how a later
-    # talk began, or a line in it, to tell her that there is something to look at.
+    # "match" has the words that were looked for. "perhaps" is the closest when nothing has them. "glimpse" is one
+    # exchange in one line that seems to be about the same thing, to tell her that there is something to look at.
     kind: Kind = "match"
 
 
@@ -186,12 +190,13 @@ def parse(arguments: dict[str, Any]) -> Lookup:
 
 
 async def find(
-    scope: MemoryScope, lookup: Lookup, *, conversation_id: str, in_view_from: int | None, seen: Iterable[int] = (),
+    scope: MemoryScope, lookup: Lookup, *, conversation_id: str, in_view_from: int | None, earlier: Sequence[Passage] = (),
     needs: Sequence[str] = (),
 ) -> list[Passage]:
-    """The best few passages, then what else seems to be about the same thing, then how later talks began.
+    """The best few passages, then what else seems to be about the same thing.
 
-    ``seen`` lines were already shown this turn. ``needs`` say what is wanted, for when no line has the words.
+    What ``earlier`` looks of this turn showed is not shown again; of what they gave a glimpse there is more to read, but
+    no second glimpse. ``needs`` say what is wanted, for when no line has the words.
     """
     if lookup.empty:
         return []
@@ -200,7 +205,7 @@ async def find(
     try:
         await _read_material(history, scope, limits, ())
         talks = await _read_talks(history, scope, conversation_id, in_view_from)
-        look = _Look(scope, history, limits, talks, set(seen))
+        look = _Look(scope, history, limits, talks, earlier)
         if passages := await look.matching(lookup):
             return [*passages, *await look.how_it_went_on()]
         if not lookup.words or lookup.narrow:
@@ -214,9 +219,13 @@ async def find(
 class _Look:
     """One look through the old talks: what is open to her, what this look has found, and what follows from it."""
 
-    def __init__(self, scope: MemoryScope, history: Any, limits: _Limits, talks: _Talks, shown: set[int]):
-        self.scope, self.history, self.limits, self.talks, self.shown = scope, history, limits, talks, shown
+    def __init__(self, scope: MemoryScope, history: Any, limits: _Limits, talks: _Talks, earlier: Sequence[Passage]):
+        self.scope, self.history, self.limits, self.talks = scope, history, limits, talks
+        self.shown = {message for passage in earlier if passage.kind != "glimpse" for message in passage.message_ids}
+        self.glimpsed = {passage.message_ids[0] for passage in earlier if passage.kind == "glimpse"}
         self.found: list[int] = []
+        # The first lines of exchanges that have some of the words, but far less than the best, and how much.
+        self.weak: dict[int, float] = {}
 
     async def still_open(self, lines: Iterable[int]) -> list[int]:
         lines = list(lines)
@@ -236,29 +245,36 @@ class _Look:
         hits = await asyncio.to_thread(talks.matching, lookup, limits.handed)
         ranked = _ranked(talks, {line: hits[line] for line in await self.still_open(hits)})
         passages: list[Passage] = []
-        for line, words in ranked:
-            if len(passages) == MAX_PASSAGES:
+        for line, words, own, together in ranked:
+            if len(self.weak) == CANDIDATES:
                 break
-            if talks.id(line) not in self.shown and _shows(talks.rows[line], words, limits):
+            if talks.id(line) in self.shown or not _shows(talks.rows[line], words, limits):
+                continue
+            if len(passages) < MAX_PASSAGES and together >= WEAK:
                 passages.append(self.take(talks.around(line, BEFORE, AFTER), words, "match"))
                 self.found.append(line)
+            else:
+                self.weak[talks.turn[line]] = max(own, self.weak.get(talks.turn[line], 0))
         return passages
 
     async def about(self, terms: dict[str, float], after: int | None) -> list[tuple[float, int, tuple[str, ...]]]:
         """Other exchanges these terms point to, best first, as (share of what is enough, first line, terms)."""
         talks = self.talks
-        likely = await asyncio.to_thread(talks.about, terms, self.shown, after)
+        likely = [*dict.fromkeys([*await asyncio.to_thread(talks.about, terms, self.shown, after), *self.weak])]
         readable = set(await self.still_open(line for first in likely for line in talks.exchange(first)))
         weighed = []
         for first in likely:
             text = _plain(" ".join(_visible(talks.rows[line]) for line in talks.exchange(first) if line in readable))
             score, found = talks.weigh(text, first)
-            if score > 0:
+            score += 2 * self.weak.get(first, 0)
+            if after is not None:
+                score *= 1 + math.exp(-talks.days_between(after, first) / FADES_DAYS)
+            if score > 0 and first in readable and talks.id(first) not in self.shown:
                 weighed.append((score, first, found))
         return sorted(weighed, reverse=True)
 
     async def closest(self, wanted: Iterable[str]) -> list[Passage]:
-        return [self.take(self.talks.around(first, 0, AFTER_RELATED), words, "perhaps")
+        return [self.take(self.talks.around(first, 0, AFTER_CLOSEST), words, "perhaps")
                 for score, first, words in (await self.about(_terms(" ".join(wanted)), None))[:CLOSEST_SHOWN] if score >= 1]
 
     async def how_it_went_on(self) -> list[Passage]:
@@ -270,19 +286,10 @@ class _Look:
                 if _open(talks.rows[part], self.limits):
                     terms = _terms(_visible(talks.rows[part])) | terms
         others = await self.about(terms, first_found)
-        before = [item for item in others if item[0] >= 1 and item[1] < first_found][:RELATED_BEFORE]
-        later = [item for item in others if item[0] >= 1 and item[1] > first_found][:RELATED - len(before)]
-        related = [self.take(talks.around(first, 0, AFTER_RELATED), words, "perhaps")
-                   for _, first, words in sorted([*before, *later], reverse=True) if talks.id(first) not in self.shown]
-        weaker = [[first] for _, first, _ in others if first > first_found]
-        glimpses = [*weaker, *talks.beginnings_after(first_found, GLIMPSES - len(weaker))]
-        readable = {line for line in await self.still_open({line for lines in glimpses for line in lines})
-                    if talks.rows[line]["role"] == "user"}
-        for lines in glimpses:
-            if new := [line for line in lines if line in readable]:
-                readable.difference_update(new)
-                related.append(talks.passage(new, (), "glimpse"))
-        return related
+        best = others[0][0] if others else 0
+        return [self.take(talks.exchange(first)[:2], words, "glimpse")
+                for score, first, words in others[:GLIMPSES]
+                if score >= max(FAINT, FAINT_SHARE * best) and talks.id(first) not in self.glimpsed]
 
 
 async def render(scope: MemoryScope, passages: Sequence[Passage], budget: int = RESULT_BUDGET) -> Shown:
@@ -531,11 +538,11 @@ class _Talks:
     def passage(self, lines: list[int], words: tuple[str, ...], kind: Kind = "match") -> Passage:
         return Passage(self.conversation(lines[0]), tuple(self.id(line) for line in lines), words, kind)
 
-    def beginnings_after(self, line: int, most: int) -> list[list[int]]:
-        """What the person first said in each of the next talks."""
-        own = self.rows[line]["conversation_id"]
-        later = sorted(lines for talk, lines in self.talk.items() if talk != own and lines[0] > line)[:most]
-        return [[said for said in lines if self.rows[said]["role"] == "user"][:BEGINNING] for lines in later]
+    def days_between(self, one: int, other: int) -> int:
+        return abs((self.at(one) - self.at(other)).days)
+
+    def at(self, line: int) -> datetime:
+        return _local(str(self.rows[line]["created_at"]))
 
     def about(self, terms: dict[str, float], shown: set[int], after: int | None) -> list[int]:
         """The first lines of exchanges that share the rarer of these terms, best first."""
@@ -558,7 +565,7 @@ class _Talks:
         for turn in self.pointing:
             scores[turn] += self.enough
         ranked = sorted(((score, turn) for turn, score in scores.items() if self.id(turn) not in shown), reverse=True)
-        return [turn for _, turn in ranked[:4 * RELATED]]
+        return [turn for _, turn in ranked[:CANDIDATES]]
 
     def weigh(self, text: str, turn: int) -> tuple[float, tuple[str, ...]]:
         """How much of that there is in what can really be read of one exchange: 1 is enough to show it."""
@@ -568,12 +575,15 @@ class _Talks:
 
     def _pointing_back(self, line: int) -> set[int]:
         """Exchanges soon after this one, in which someone speaks of that thing without naming it."""
-        until = _local(str(self.rows[line]["created_at"])) + timedelta(days=SOON_DAYS)
+        until, yesterday = (self.at(line) + timedelta(days=days) for days in (SOON_DAYS, YESTERDAY_DAYS))
         found = set()
         for later in range(line + 1, len(self.rows)):
-            if _local(str(self.rows[later]["created_at"])) > until:
+            at, place = self.at(later), (self.text, self.starts[later], self.starts[later + 1])
+            if at > until:
                 break
-            if self.turn[later] != self.turn[line] and _POINTS_BACK.search(self.text, self.starts[later], self.starts[later + 1]):
+            if self.turn[later] != self.turn[line] and _POINTS_BACK.search(*place) and (
+                at <= yesterday or not _POINTS_TO_YESTERDAY.search(*place)
+            ):
                 found.add(self.turn[later])
         return found
 
@@ -595,8 +605,10 @@ def _terms(text: str) -> dict[str, float]:
     return {term: worth for term, worth in terms.items() if worth > 0.35}
 
 
-def _ranked(talks: _Talks, hits: dict[int, tuple[str, ...]]) -> list[tuple[int, tuple[str, ...]]]:
-    """Rare words count for more than common ones, and a conversation that keeps matching lifts its lines.
+def _ranked(talks: _Talks, hits: dict[int, tuple[str, ...]]) -> list[tuple[int, tuple[str, ...], float, float]]:
+    """Each line with its words, and what they and all of its talk's words are worth beside those of the best talk.
+
+    Rare words count for more than common ones, and a conversation that keeps matching lifts its lines.
 
     The newest line with the rarest word of the best one comes second: things may have changed since.
     """
@@ -616,7 +628,8 @@ def _ranked(talks: _Talks, hits: dict[int, tuple[str, ...]]) -> list[tuple[int, 
         rarest = min(ranked[0][1], key=spread.__getitem__)
         newest = max((item for item in ranked if rarest in item[1]), key=lambda item: item[0])
         ranked = list(dict.fromkeys([ranked[0], newest, *ranked]))
-    return ranked
+    best = max((weight(words) for words in together.values()), default=1.0)
+    return [(line, words, weight(words) / best, weight(together[talks.conversation(line)]) / best) for line, words in ranked]
 
 
 def _visible(row: Any) -> str:
@@ -668,21 +681,24 @@ def _line(row: Any, words: tuple[str, ...], limits: _Limits) -> str:
 def _dated(lines: list[tuple[Any, str]], limits: _Limits, passage: Passage) -> str:
     """Neighbours can be days apart: every exchange says when it was."""
     if passage.kind == "glimpse":
-        text = " / ".join(text for _, text in lines)
-        return f"[{_local(str(lines[0][0]['created_at'])):%Y-%m-%d}] them: {_shorten(text, (), GLIMPSE_LINE)}"
+        day = f"[{_local(str(lines[0][0]['created_at'])):%Y-%m-%d}]"
+        return " ".join([day, " / ".join(f"{_who(row, limits)}: {_shorten(text, passage.words, GLIMPSE_LINE)}"
+                                         for row, text in lines)])
     said, stamp = [PERHAPS] if passage.kind == "perhaps" else [], ""
     for row, text in lines:
         now = f"[{_local(str(row['created_at'])):%Y-%m-%d %a %H:%M}]"
         if now != stamp and (row["role"] == "user" or now[:11] != stamp[:11]):
             said.append(now)
             stamp = now
-        if row["role"] == "user":
-            handed = limits.handed.get(int(row["id"]))
-            who = f"them (with a {handed})" if handed else "them"
-        else:
-            who = "you (borrowed)" if _borrowed(row, limits) else "you"
-        said.append(f"{who}: {text}")
+        said.append(f"{_who(row, limits)}: {text}")
     return "\n".join(said)
+
+
+def _who(row: Any, limits: _Limits) -> str:
+    if row["role"] != "user":
+        return "you (borrowed)" if _borrowed(row, limits) else "you"
+    handed = limits.handed.get(int(row["id"]))
+    return f"them (with a {handed})" if handed else "them"
 
 
 def _shorten(text: str, words: tuple[str, ...], limit: int) -> str:

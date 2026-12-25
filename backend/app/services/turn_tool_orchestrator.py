@@ -282,15 +282,14 @@ async def execute_recall(
 async def _look_back(
     record: TurnExecutionRecord, scope: MemoryScope, lookup: old_chats.Lookup, needs: tuple[str, ...],
 ) -> dict[str, Any]:
-    seen = [message for earlier in record.recalls for passage in earlier.passages if passage.kind != "glimpse"
-            for message in passage.message_ids]
+    earlier = [passage for recall in record.recalls for passage in recall.passages]
 
     async def look() -> dict[str, Any]:
         passages = await old_chats.find(
             scope, lookup, conversation_id=record.snapshot.conversation_id,
-            in_view_from=record.in_view_from, seen=seen, needs=needs,
+            in_view_from=record.in_view_from, earlier=earlier, needs=needs,
         )
-        if seen and not passages:
+        if earlier and not passages:
             return {"conversations": _NOTHING_NEW}
         shown = await old_chats.render(scope, passages, record.look_back_budget)
         return {"passages": shown.passages, "conversations": shown.text, "borrowed": shown.borrowed}

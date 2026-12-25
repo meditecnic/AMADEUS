@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -269,12 +270,13 @@ async def test_a_later_talk_she_only_got_a_glimpse_of_can_be_read_with_its_day()
     for index in range(3):
         await _talk(owner, (f"第{index}天，天气不错", "そうね。", "是啊。"), at=(noon - timedelta(days=30 + index)).astimezone(timezone.utc))
     await _talk(owner, ("想去看灯塔", "遠いわよ。", "很远哦。"), at=(noon - timedelta(days=5)).astimezone(timezone.utc))
-    await _talk(owner, ("船票退了", "そう。残念ね。", "这样，可惜了。"), at=noon.astimezone(timezone.utc))
+    await _talk(owner, ("船票退了，塔没看成", "そう。残念ね。", "这样，可惜了。"), ("那天风好大", "海辺だもの。", "海边嘛。"),
+                at=noon.astimezone(timezone.utc))
     turn = _turn(owner)
     first = await _look(owner, "灯塔", turn=turn)
-    assert f"[{noon:%Y-%m-%d}] them: 船票退了" in first
+    assert f"[{noon:%Y-%m-%d}] them: 船票退了，塔没看成 / you: そう。残念ね。" in first and "那天风好大" not in first
     second = await _look(owner, turn=turn, **{"from": f"{noon:%Y-%m-%d}", "to": f"{noon:%Y-%m-%d}"})
-    assert "them: 船票退了" in second and "you: そう。残念ね。" in second
+    assert "them: 船票退了" in second and "you: そう。残念ね。" in second and "them: 那天风好大" in second
 
 
 async def test_what_became_of_a_thing_comes_along_although_nobody_names_it_again():
@@ -286,8 +288,31 @@ async def test_what_became_of_a_thing_comes_along_although_nobody_names_it_again
     await _talk(owner, ("那盆冒新芽了", "……ほらね。", "……看吧。"), at=start + timedelta(days=40))
     text = await _look(owner, "迷迭香")
     began, went_on = text.index("扔了吧"), text.index("冒新芽了")
-    assert began < text.index("(perhaps)") < went_on
+    assert began < text.index("(perhaps, ") < went_on
     assert "you: ……ほらね。" in text
+
+
+async def test_talk_that_has_nothing_to_do_with_it_stays_out_of_the_way():
+    """A real model was handed five other talks and sixty beginnings, and missed the line that mattered among them."""
+    owner = f"o-{uuid4()}"
+    start = datetime.now(timezone.utc) - timedelta(days=50)
+    await _talk(owner, ("阳台那盆迷迭香全黄了，扔了吧", "待って。根を見てから。", "等等，先看看根。"), at=start)
+    small = ["地铁上有人踩了我一脚", "打印机又卡纸了", "想换个手机", "学会了骑独轮车", "报税好麻烦", "公园里有人在放风筝", "晚饭想吃火锅",
+             "生日收到一条围巾", "在图书馆睡着了", "楼下新开了家理发店"] * 4
+    for index, line in enumerate(small):
+        await _talk(owner, (line, "そう。", "这样。"), at=start + timedelta(hours=20 * (1 + index)))
+    await _talk(owner, ("那盆冒新芽了", "……ほらね。", "……看吧。"), at=start + timedelta(days=40))
+    text = await _look(owner, "迷迭香")
+    assert "冒新芽了" in text and not [line for line in small if line in text]
+
+
+async def test_a_talk_with_the_common_word_only_does_not_push_in_front():
+    owner = f"o-{uuid4()}"
+    for index in range(20):
+        await _talk(owner, (f"第{index}次路过书店，买了书", "また？", "又买？"), ("没忍住", "知ってた。", "猜到了。"))
+    await _talk(owner, ("把蜘蛛画进书里当书签了", "正気？", "认真的？"), ("它挺好看", "……否定はしない。", "……不否认。"))
+    text = await _look(owner, "书", "蜘蛛")
+    assert "它挺好看" in text and "没忍住" not in text
 
 
 async def test_a_talk_that_took_a_turn_is_shown_to_its_turn():
@@ -314,9 +339,12 @@ async def test_a_second_look_brings_other_lines_and_a_fourth_is_turned_down():
         await _talk(owner, (f"第{index}次聊到咖啡", "また？", "又来？"))
     turn = _turn(owner)
     looks = [await _look(owner, "咖啡", turn=turn) for _ in range(4)]
-    said = [{index for index in range(12) if f"第{index}次" in text} for text in looks]
+    said = [{index for index in range(12) if f"第{index}次" in text.split("(perhaps, ")[0]} for text in looks]
     assert said[0] and said[1] and not said[0] & said[1]
     assert not said[3]
+    # What there was a glimpse of can come in full, but not as a glimpse again.
+    glimpsed = [set(re.findall(r"第\d+次", text.partition("(perhaps, ")[2])) for text in looks]
+    assert glimpsed[0] and not glimpsed[0] & glimpsed[1]
 
 
 @pytest.mark.parametrize("arguments", [
