@@ -1220,8 +1220,12 @@ async def _self_familiarity(
 ) -> str:
     """What the person asked for, the newest first; how long they have talked only when they asked for nothing."""
     from app.db import get_db
+    from app.services.memory_v11.deleted_sources import forgotten_lines
 
-    said = [row.get("content") for row in getattr(session, "history", None) or [] if row.get("role") == "user"]
+    forgotten = await forgotten_lines(
+        session.worldline, str(session.session_id), "self", str(getattr(session, "conversation_id", None) or ""))
+    said = [row.get("content") for row in getattr(session, "history", None) or []
+            if row.get("role") == "user" and row.get("id") not in forgotten]
     for line in (user_message, *reversed(said)):
         if asked := _asked_register(line if isinstance(line, str) else ""):
             return asked

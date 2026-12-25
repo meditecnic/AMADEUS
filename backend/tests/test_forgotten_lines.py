@@ -70,6 +70,18 @@ async def test_a_deleted_memory_is_not_sent_when_its_conversation_goes_on(kind, 
     assert "我讨厌芹菜" in [row["content"] for row in await models.get_session_messages(owner, SG, conversation)]
 
 
+async def test_how_she_was_asked_to_speak_can_be_forgotten_too(monkeypatch):
+    owner = f"o-{uuid4()}"
+    conversation, ids = await _talk(owner, *[(line, "ええ。", "嗯。") for line in ("请用敬语", *"一二三四五六")])
+    await _remember(owner, conversation, ids[0], _observation("用户希望红莉栖用敬语和自己说话"), monkeypatch)
+    plain = "自然な友人の口調で話す。"
+    [before] = await _reopened(owner, conversation, monkeypatch)
+    assert plain not in before["system_prompt"]
+    await _forget(owner, "fact")
+    [after] = await _reopened(owner, conversation, monkeypatch)
+    assert plain in after["system_prompt"]
+
+
 @KINDS
 async def test_what_she_was_kept_from_saying_about_it_goes_too(kind, monkeypatch):
     owner = f"o-{uuid4()}"

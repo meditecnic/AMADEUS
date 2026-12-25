@@ -1201,7 +1201,19 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           emit({ type: 'error', code: 'send_failed', message: scenario.chatError, recoverable: true });
           return;
         }
+        const sendId = typeof frame.send_id === 'string' ? frame.send_id : null;
+        if (frame.send_id !== undefined && (sendId === null || !/^[A-Za-z0-9-]{1,80}$/.test(sendId))) {
+          emit({ type: 'error', code: 'send_invalid', recoverable: true, message: 'send_id 不合规' });
+          return;
+        }
         let conversation = targetRows.find(row => row.id === targetId);
+        if (!conversation && sendId !== null) {
+          const activeTurn = [...lanes.values()].flat().find((item) => item.id === sendId && item.worldline === sendWorldline);
+          conversation = activeTurn?.conversation ?? targetRows.find((row) => row.messages.some((msg) => msg.turn_id === sendId));
+          if (conversation) {
+            conversationId = conversation.id;
+          }
+        }
         if (!conversation) {
           if (attachmentIds.length) {
             emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '附件无效或未绑定到当前会话。' });
@@ -1213,7 +1225,6 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           currentRows().unshift(conversation);
           conversationId = conversation.id;
         }
-        const sendId = wanted !== null && typeof frame.send_id === 'string' ? frame.send_id : null;
         if (sendId !== null && (conversation.messages.some((row) => row.turn_id === sendId)
           || [...lanes.values()].some((lane) => lane.some((item) => item.id === sendId)))) {
           emit({
