@@ -12,6 +12,7 @@ installed **next to** the real app. This branch is the common start for such exp
 | `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form |
 | `story.py` | Follows that story through the product and prints which parts of it she still has |
 | `probe.py` | Finds out in at most 15 requests what the ChatGPT plan accepts; `--fake` rehearses it for free |
+| `thirty.py` | Thirty rounds with her on the ChatGPT plan, with a restart and an hour in between; `--fake` rehearses it for free |
 | `plan.py` | Shows how many requests were made on the ChatGPT plan |
 | `talk.py` | Says something to her on any library without the app, with a played or the real model |
 
@@ -68,6 +69,12 @@ limit the caller gets a 429 with the code `trial_request_limit`. Scripts and the
 sign-in of the installed copy. It carries its own limit of 15, makes the person set the weekly cap to 10% and look at the
 credits before anything but one shortest request leaves, and writes what it found to
 `%LOCALAPPDATA%\amadeus-trial-probe.json`, without tokens, addresses or the account. Started again, it goes on where it stopped.
+
+`python trial/thirty.py` comes after that. It starts the backend of this checkout on a library of its own and talks thirty
+rounds: eight looks back at old talks, two interruptions, one killed and restarted backend, one hour that ends the first
+token. It counts to 180 with everything sent before. A subtitle is one request for each sentence or few, so how far 180
+go depends on how much she says: everything but the plain talk of the last rounds is over by round 25. What it found lies in
+`%LOCALAPPDATA%\amadeus-trial-thirty\result.json`, also when it stopped earlier; start it again to go on.
 
 ## Libraries
 
