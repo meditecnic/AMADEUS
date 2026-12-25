@@ -74,7 +74,7 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r packaging/windows/requirements-verify.lock
       - name: Packaging tests and lint
         run: |
-          python -m pytest -q packaging/windows/tests
+          python -m pytest -q -rs packaging/windows/tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ruff check --config backend/ruff.toml --extend-ignore B,TID251 packaging/windows
       - name: Build with existing installer builder
@@ -210,8 +210,9 @@ jobs:
 
   draft-release:
     needs: [windows, install-smoke]
+    # A trial copy is never released: without a tag this job has nothing to do.
     if: >-
-      always() && !cancelled() && needs.install-smoke.result == 'success' &&
+      always() && !cancelled() && github.ref_type == 'tag' && needs.install-smoke.result == 'success' &&
       (needs.windows.result == 'success' ||
        (needs.windows.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.smoke_run_id != ''))
     runs-on: ubuntu-latest
