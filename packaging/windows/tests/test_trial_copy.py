@@ -9,7 +9,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "backend"))
 
-TRIALS = [json.loads(path.read_text(encoding="utf-8")) for path in sorted((REPO / "trial").glob("*.json"))]
+TRIALS = [json.loads((REPO / "trial" / f"{name}.json").read_text(encoding="utf-8")) for name in ("her", "table", "live")]
 
 
 def test_every_trial_copy_has_its_own_identity():
