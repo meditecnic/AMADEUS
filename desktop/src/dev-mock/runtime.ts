@@ -56,8 +56,18 @@ type MockTurn = {
   script?: Script;
   /** When the sheets of the script are all drawn. */
   drawn?: boolean;
-  /** Her reply as far as it is said. */
+  /** Her reply as far as it is said, and the sentences of it. */
   reply?: HistoryMessage;
+  said?: Array<{ ja: string; zh: string }>;
+  /** The line that came next broke into it. */
+  cut?: Cut;
+};
+type Cut = { turn_id: string; said?: number; heard?: number };
+const readCut = (value: unknown): Cut | null | 'invalid' => {
+  if (value === undefined) return null;
+  const cut = value as Cut;
+  const count = (item: unknown) => item === undefined || (Number.isInteger(item) && Number(item) >= 0);
+  return cut && typeof cut.turn_id === 'string' && cut.turn_id && count(cut.said) && count(cut.heard) ? cut : 'invalid';
 };
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -103,6 +113,31 @@ function replayWavFor(durationSec?: number): string {
     SILENT_WAV_CACHE.set(durationSec, cached);
   }
   return cached;
+}
+
+/** Stands in for her voice: a soft tone that rises and falls as long as the sentence would take to say. */
+const TONES = new Map<string, string>();
+function toneFor(text: string): string {
+  const known = TONES.get(text);
+  if (known) return known;
+  const rate = 8000;
+  const samples = Math.round(rate * Math.max(0.6, Array.from(text).length * 0.14));
+  const view = new DataView(new ArrayBuffer(44 + samples * 2));
+  const header = atob(makeMockSilentWavBase64(0, rate));
+  for (let i = 0; i < 44; i += 1) view.setUint8(i, header.charCodeAt(i));
+  view.setUint32(4, 36 + samples * 2, true);
+  view.setUint32(40, samples * 2, true);
+  for (let i = 0; i < samples; i += 1) {
+    const t = i / rate;
+    const edge = Math.min(1, i / 400, (samples - i) / 400);
+    const level = 0.12 * edge * (0.55 + 0.45 * Math.sin(2 * Math.PI * 3.5 * t));
+    view.setInt16(44 + i * 2, Math.round(32767 * level * Math.sin(2 * Math.PI * 220 * t)), true);
+  }
+  let binary = '';
+  for (let i = 0; i < view.byteLength; i += 1) binary += String.fromCharCode(view.getUint8(i));
+  const tone = btoa(binary);
+  TONES.set(text, tone);
+  return tone;
 }
 
 export function createMockRuntime(options: { assetPackMovable?: boolean; voice?: VoiceInputOptions } = {}) {
@@ -561,6 +596,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     let worldline: MockTurn['worldline'] = 'steins_gate';
     let conversationId: string | null = null;
     let identityMode = 'okabe';
+    let enableTts = false;
     let authenticated = false;
     let authPending = false;
     let selectedProviderId = 'deepseek';
@@ -569,6 +605,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     let closed = false;
     let generation = 0;
     const lanes = new Map<string, MockTurn[]>();
+    const saidOf = new WeakMap<HistoryMessage, Array<{ ja: string; zh: string }>>();
     const boxOf = (turn: MockTurn) => `${turn.worldline}:${turn.conversation.identity_mode}`;
     let confirmed = true;
     const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -655,7 +692,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     const publish = (turn: MockTurn) => {
       const matching = (lanes.get(boxOf(turn)) ?? []).filter(item => item.conversation === turn.conversation);
       const running = matching.some(item => item.generation !== undefined);
-      const queued = matching.filter(item => item.generation === undefined).map(item => item.id);
+      const queued = matching.filter(item => item.generation === undefined && item.queued).map(item => item.id);
       const id = turn.conversation.id;
       const busy = state(name, client).busyConversations;
       if (running || queued.length) busy.add(id);
@@ -700,6 +737,22 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       return true;
     }
 
+    /** Only the sentences the client had let out were said. */
+    function trim(row: HistoryMessage, sentences: Array<{ ja: string; zh: string }>, cut: Cut | null) {
+      if (cut?.said === undefined || cut.said >= sentences.length) return false;
+      sentences.length = cut.said;
+      row.content = sentences.map((sentence) => sentence.ja).join('');
+      row.translation = sentences.map((sentence) => sentence.zh).join('');
+      return true;
+    }
+
+    /** A reply that is complete already ends in its stored row, without a frame. */
+    function cutStored(conversation: Conversation, cut: Cut, reason: 'stopped' | 'cut_in') {
+      const last = conversation.messages[conversation.messages.length - 1];
+      if (last?.role !== 'assistant' || last.turn_id !== cut.turn_id || last.ending) return;
+      if (trim(last, saidOf.get(last) ?? [], cut)) last.ending = { reason };
+    }
+
     /** The reply ends where it is, or was never begun, and is kept with the reason. */
     function leaveUnfinished(turn: MockTurn, ending: ReplyEnding, sheets: Sheet[] = []) {
       const { conversation } = turn;
@@ -707,10 +760,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         if (ending.reason !== 'stopped' && !turn.replacing.content) turn.replacing.ending = ending;
         emit({ type: 'turn.cancelled', ...scope(turn), ...(ending.reason === 'stopped' ? { reason: 'stopped' } : { reason: 'failed', ending }) });
       } else {
+        trim(turn.reply!, turn.said ?? [], turn.cut ?? null);
         const row = { ...turn.reply!, ...withSheets(sheets), id: ++state(name, client).nextMessageId, ending };
         conversation.messages.push(row);
         conversation.last_active_at = new Date().toISOString();
-        if (row.content && ending.reason !== 'stopped' && !turn.hidden) {
+        if (row.content && ending.reason !== 'stopped' && ending.reason !== 'cut_in' && !turn.hidden) {
           emit({ type: 'turn.completed', ...scope(turn), segment_count: 1, ending, ...withSheets(sheets) });
         } else {
           emit({ type: 'turn.history_saved', ...scope(turn), ending });
@@ -738,6 +792,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         ...(boundAttachments.length ? { attachments: boundAttachments } : {}),
       });
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
+      turn.said = [];
+      saidOf.set(assistant, turn.said);
+      if (turn.cut) { leaveUnfinished(turn, { reason: 'cut_in' }); return; }
       const running = () => lanes.get(boxOf(turn))?.[0] === turn;
       let elapsed = scenario.slowReplyTrigger && turn.content.includes(scenario.slowReplyTrigger) ? scenario.slowReplyMs ?? 0 : 0;
       const pause = scenario.pauseAfterFirstTrigger && turn.content.includes(scenario.pauseAfterFirstTrigger)
@@ -773,19 +830,27 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         });
       }
       const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
+      let voiced = 0;
       (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
         elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
           assistant.content += sentence.ja;
           assistant.translation += sentence.zh;
+          turn.said!.push(sentence);
           if (!turn.hidden && !original) {
             emit({ type: 'segment.ready', ...scope(turn), segment_id: segmentId, ja: sentence.ja, zh: sentence.zh, emotion: sentence.emotion });
           }
         });
+        if (!scenario.fakeVoiceMs || !enableTts || original) return;
+        voiced = Math.max(voiced, elapsed) + scenario.fakeVoiceMs;
+        schedule(voiced, () => {
+          if (!running() || turn.hidden) return;
+          emit({ type: 'segment.audio', ...scope(turn), segment_id: segmentId, ja: sentence.ja, emotion: sentence.emotion, data: toneFor(sentence.ja) });
+        });
       });
       const memory = mockMemoryForTurn(turn.content, turn.worldline);
-      schedule(elapsed + scenario.dialogue.completionDelayMs, () => {
+      schedule(Math.max(elapsed + scenario.dialogue.completionDelayMs, voiced), () => {
         if (!running()) return;
         if (broken) { leaveUnfinished(turn, broken.ending); return; }
         assistant.id = ++clientState.nextMessageId;
@@ -825,6 +890,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         if (authPending || authenticated) return;
         if (scenario.authError) { emit({ type: 'error', message: scenario.authError, recoverable: false }); return; }
         worldline = worldlineOf(frame.worldline);
+        enableTts = frame.enable_tts === true;
         identityMode = frame.default_identity_mode === 'self' ? 'self' : 'okabe';
         conversationId = typeof frame.conversation_id === 'string' ? frame.conversation_id : null;
         const existingConv = conversationId ? currentRows().find(row => row.id === conversationId) : undefined;
@@ -1067,7 +1133,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           }
         });
       } else if (frame.type === 'turn.cancel') {
+        const read = readCut(frame.cut);
+        const cut = read === 'invalid' ? null : read;
+        const open = conversationId ? currentRows().find((row) => row.id === conversationId) : undefined;
+        if (cut && open) cutStored(open, cut, 'stopped');
         const turn = active();
+        if (cut && (turn ?? pendingStart())?.id !== cut.turn_id) {
+          emit({ type: 'status', dsk: 'idle', state: 'cancelled', tts: 'idle' });
+          return;
+        }
+        if (turn && cut) turn.cut = cut;
         if (!turn) {
           const pending = pendingStart();
           if (!pending) return;
@@ -1155,6 +1230,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
             return;
           }
         }
+        const cut = readCut(frame.cut);
+        if (cut === 'invalid') {
+          emit({ type: 'error', code: 'send_invalid', recoverable: true, message: 'cut 不合规' });
+          return;
+        }
         const turn: MockTurn = {
           id: sendId ?? `mock-turn-${++counter}`,
           worldline: sendWorldline,
@@ -1165,7 +1245,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         };
         const lane = lanes.get(boxOf(turn)) ?? [];
         lanes.set(boxOf(turn), lane);
-        const queued = turn.queued = lane.length > 0;
+        const broken = cut && lane.find((item) => item.id === cut.turn_id && item.conversation === conversation && !item.replacing);
+        if (broken) broken.cut = cut;
+        else if (cut) cutStored(conversation, cut, 'cut_in');
+        const queued = turn.queued = lane.some((item) => !item.cut);
         if (scenario.drafting) {
           const { attachments, drafting, search } = state(name, client);
           turn.script = drafting.begin(conversation.id, turn.id, {
@@ -1175,7 +1258,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         }
         lane.push(turn);
         emit({ type: 'turn.accepted', task_id: turn.id, conversation_id: conversation.id, worldline: sendWorldline, queued });
-        if (queued) {
+        if (broken) {
+          if (queued) publish(turn);
+          if (broken.generation !== undefined) leaveUnfinished(broken, { reason: 'cut_in' });
+        } else if (queued) {
           publish(turn);
         } else if (scenario.startDelayTrigger && turn.content.includes(scenario.startDelayTrigger) && (scenario.startDelayMs ?? 0) > 0) {
           state(name, client).busyConversations.add(conversation.id);
@@ -1190,7 +1276,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       } else if (frame.type === 'chat.send') {
         emit({ type: 'error', code: 'send_invalid', recoverable: true, message: '发送的内容不能为空' });
       }
-      // voice.stop intentionally emits no audio in this silent mock.
+      // voice.stop answers nothing: the client has stopped playing by itself.
     }
     return { receive, close };
   }

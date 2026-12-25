@@ -273,7 +273,7 @@ export const KurisuLine = memo(function KurisuLine({
       ) : null))}
       <SourcesNote sheets={sheets.filter((sheet) => sheet.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
-      {message.ending && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
+      {message.ending && message.ending.reason !== 'cut_in' && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
       {!message.streaming && message.memoryRefs ? (
         <ReferencedMarks messageId={message.id} refs={message.memoryRefs} onOpen={onOpenMemory} />
       ) : null}

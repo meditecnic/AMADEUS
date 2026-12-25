@@ -17,11 +17,13 @@ from app.domain.segments import (
 )
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
+from app.services.conversation_slots import registry
 from app.services.diagnostics import diagnostic_runtime
 from app.services.model_catalog import ModelUnavailableError, model_catalog
 from app.services.prompt_compiler import compile_for_session
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.provider_runtime import deepseek_service, provider_registry
+from app.services.reply_cut import LastReply, ReplyCut, Started
 from app.services.reply_ending import ReplyCutOff, ReplyEnding
 from app.services.search import search_service
 from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surface
@@ -37,6 +39,7 @@ from app.services.turn_pipeline.session_state import (
     _TERMINAL_TYPES,
     get_session_allowed_emotions,
 )
+from app.services.web_outbound import Lookup
 from app.services.turn_pipeline.translation import (
     _build_translation_context,
     repair_turn_translation,
@@ -317,16 +320,9 @@ class TurnDelivery:
         return self.streamed_segments[-1] if self.streamed_segments else None
 
     @property
-    def all_on_screen(self) -> bool:
-        """The answer is over and every sentence of it is shown; at most its voice is still to come."""
-        return self.segment_pipeline is not None and 0 < self.segment_count <= self.segment_pipeline.shown
-
-    def on_screen(self) -> tuple[str, str]:
-        """What the client has been sent of her words, as history keeps it, and its translation."""
-        if self.segment_pipeline is None or not (shown := self.streamed_segments[:self.segment_pipeline.shown]):
-            return "", ""
-        text = "".join(segment.text for segment in shown)
-        return f"[EMO:{shown[-1].emotion}] {text}", self.segment_pipeline.translation_text
+    def rest(self) -> str:
+        """Words that came from the model and are not a whole sentence yet."""
+        return "".join(self.pending_neutral_tts) + (self.streaming_splitter.pending if self.streaming_splitter else "")
 
     async def finish(self, final_emotion):
         assert self.segment_pipeline is not None and self.streaming_splitter is not None
@@ -364,8 +360,32 @@ class TurnState:
         self.active_history = []
         self.drawn: list[dict] = []
         self.sources: list[dict] = []
+        self.started: list[Started] = []
+        self.lookups: list[Lookup] = []
         self.compiled_prompt = None
         self.pending_user = None
+
+    @property
+    def cut(self) -> ReplyCut | None:
+        return self.session.turn.cut if self.session.turn is not None else None
+
+    def reply_so_far(self) -> LastReply:
+        delivery, pipeline = self.delivery, self.delivery.segment_pipeline
+        return LastReply(
+            turn_id=str(self.turn_id),
+            sentences=list(delivery.streamed_segments),
+            translations=pipeline.translations if pipeline is not None else [],
+            whole=delivery.segment_count > 0,
+            shown=pipeline.shown if pipeline is not None else 0,
+            rest=delivery.rest,
+            started=self.started,
+            lookups=self.lookups,
+        )
+
+    def keep_reply(self, reply: LastReply, cut: ReplyCut | None = None) -> None:
+        """The person can still break into this reply, or has: the next turn hears of it."""
+        reply.message_id, reply.cut = self.assistant_message_id, cut
+        registry.slot(self.turn_worldline, self.session.session_id, str(self.conversation_id)).last_reply = reply
 
     async def receive(self, start_turn_deadline) -> bool:
         session, send_queue, epoch = self.session, self.send_queue, self.epoch
@@ -452,9 +472,10 @@ class TurnState:
         target = session.turn.replacement if session.turn else None
         session.turn_previous_user_at = await _previous_user_interaction(session, target.user_id if target else None)
         session.turn_compiled_prompt = None
-        session.system_prompt = await compile_for_session(
-            session, user_msg, provider=self.turn_provider, with_files=bool(self.attachment_ids),
-        )
+        if self.cut is None:
+            session.system_prompt = await compile_for_session(
+                session, user_msg, provider=self.turn_provider, with_files=bool(self.attachment_ids),
+            )
         self.compiled_prompt = session.turn_compiled_prompt
         if target:
             self.user_message_id = target.user_id
@@ -474,6 +495,8 @@ class TurnState:
             **save_kwargs,
         ))
         self.user_message_id = await asyncio.shield(self.user_row)
+        if session.turn is not None:
+            session.turn.question_stored = True
         if self.user_message_id is not None:
             # The running message knows its number everywhere, so that looking back stops before it.
             current = next((row for row in reversed(self.active_history) if row.get("role") == "user"), None)
@@ -487,7 +510,7 @@ class TurnState:
             search_service=search_service,
         )
 
-    async def enqueue_memory(self, turn_record):
+    async def enqueue_memory(self, identity_mode):
         session, user_msg = self.session, self.user_msg
         from app.services.memory_v11.jobs import enqueue_memory_job
         if (
@@ -517,7 +540,7 @@ class TurnState:
                     "[MemoryV11] enqueue failed (%s); chat continues",
                     type(exc).__name__,
                 )
-        await self.sync_diary_windows(turn_record.snapshot.identity_mode)
+        await self.sync_diary_windows(identity_mode)
 
     async def sync_diary_windows(self, identity_mode):
         if self.conversation_id is None:
@@ -586,6 +609,9 @@ class TurnState:
                         delivered_image_ids=self.offered_image_ids, sheets=handed_over,
                     )
                     delivery.turn_sheets = handed_over
+                    reply = self.reply_so_far()
+                    reply.emotion = final_emotion
+                    self.keep_reply(reply)
             if self.assistant_message_id is None:
                 self.interrupted_history_settled = True
                 if delivery.segment_pipeline is not None:
@@ -601,7 +627,7 @@ class TurnState:
                 }
             )
             if isinstance(self.user_message_id, int) and self.user_message_id > 0:
-                _schedule_background_task(session, self.enqueue_memory(turn_record))
+                _schedule_background_task(session, self.enqueue_memory(turn_record.snapshot.identity_mode))
 
             from app.services.conversations import conversation_service
 
@@ -718,6 +744,9 @@ async def processor_loop(
         if not await turn.receive(lifecycle.start_turn_deadline):
             return
         await turn.prepare_context()
+        if turn.cut is not None:
+            # The next line came before this one was stored. Now it is, and the next one is answered.
+            raise asyncio.CancelledError
         requests = turn.requests()
         await requests.prepare()
         _, final_emotion, emo_tag_found = await requests.generate()
@@ -736,6 +765,7 @@ async def processor_loop(
 
             await commit_replacement(turn, requests.handed_over(), lifecycle.report_history_saved)
             if turn.assistant_message_id:
+                turn.keep_reply(turn.reply_so_far())
                 await turn.archive_voice()
             return
         await turn.persist(

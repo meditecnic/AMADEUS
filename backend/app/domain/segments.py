@@ -951,6 +951,11 @@ class SegmentPipeline:
         return "".join(self._committed_translations)
 
     @property
+    def translations(self) -> list[str]:
+        """The translation of every sentence the client has been sent, in order."""
+        return list(self._committed_translations)
+
+    @property
     def has_translation_errors(self) -> bool:
         """Whether any committed segment exhausted its translation attempts."""
         return self._translation_error_count > 0

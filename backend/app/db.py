@@ -256,6 +256,7 @@ CREATE TABLE IF NOT EXISTS messages (
     turn_id TEXT,
     revision INTEGER NOT NULL DEFAULT 0,
     ending TEXT,
+    cut TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
@@ -974,7 +975,8 @@ def _is_current_schema_ready(
                 and _column_exists(connection, "memory_summaries", "through_message_id")
                 and _column_exists(connection, "staged_replies", "image_ids")
                 and _column_exists(connection, "staged_replies", "ending")
-                and _column_exists(connection, "messages", "ending"))
+                and _column_exists(connection, "messages", "ending")
+                and _column_exists(connection, "messages", "cut"))
     if kind == "control":
         return all(
             _column_exists(connection, "model_usage", column) for column in MODEL_USAGE_V18_COLUMNS
@@ -1215,6 +1217,8 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
         for table in ("messages", "staged_replies"):
             if kind == "history" and not _column_exists(connection, table, "ending"):
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN ending TEXT")
+        if kind == "history" and not _column_exists(connection, "messages", "cut"):
+            connection.execute("ALTER TABLE messages ADD COLUMN cut TEXT")
         if kind == "control":
             _ensure_provider_selector_admission(connection)
         if kind == "memory":
