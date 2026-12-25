@@ -109,6 +109,25 @@ async def find_turn_message(
         await db.close()
 
 
+async def find_turn_conversation(
+    session_id: str,
+    turn_id: str,
+    role: str,
+    worldline: str = "steins_gate",
+) -> str | None:
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        row = await (await db.execute(
+            """SELECT conversation_id FROM messages
+               WHERE session_id=? AND turn_id=? AND role=?
+               ORDER BY id LIMIT 1""",
+            (session_id, turn_id, role),
+        )).fetchone()
+        return str(row[0]) if row else None
+    finally:
+        await db.close()
+
+
 async def set_reply_ending(message_id: int, worldline: str, ending: ReplyEnding) -> None:
     db = await get_db(normalize_worldline(worldline), "history")
     try:
