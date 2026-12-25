@@ -76,6 +76,8 @@ class Sheet:
             self.offer = None
         elif act == "void":
             self.void = True
+        elif act == "bring":
+            pass
         elif move["name"] in self.lines:
             self._on_line(self.lines[move["name"]], by, act, move.get("value"))
 
@@ -149,7 +151,7 @@ def lay(moves: list[dict[str, Any]]) -> Sheet:
     return sheet
 
 
-_FINAL = {"open", "guess", "frame", "void"}
+_FINAL = {"open", "bring", "guess", "frame", "void"}
 
 
 def _last_undoable(moves: list[dict[str, Any]]) -> dict[str, Any] | None:
@@ -228,7 +230,7 @@ async def on_desk(worldline: str, conversation_id: str, *, without_reply: int | 
         found.setdefault(item["estimate_id"], {"id": item["estimate_id"], "no": item["no"], "moves": []})["moves"] += item["moves"]
     for row in yours:
         found.setdefault(row["estimate_id"], {"id": row["estimate_id"], "no": row["no"], "moves": []})["moves"].append(
-            {**json.loads(row["payload"]), "told": row["told_in"] is not None, "held": bool(row["held"])})
+            {**json.loads(row["payload"]), "told": row["told_in"] is not None or bool(json.loads(row["payload"]).get("told")), "held": bool(row["held"])})
     for estimate in found.values():
         estimate["moves"].sort(key=lambda move: move["at"])
     # A sheet whose opening went with an erased reply is gone.
@@ -255,6 +257,72 @@ async def store(worldline: str, session_id: str, conversation_id: str, estimate_
         await db.commit()
     finally:
         await db.close()
+
+
+async def showed(worldline: str, conversation_id: str) -> dict[int, list[dict[str, Any]]]:
+    """By message of the person: the sheets it took along, and which of their moves she learned of by it."""
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        rows = await (await db.execute(
+            "SELECT told_in, estimate_id, payload FROM estimate_moves WHERE conversation_id=? AND told_in IS NOT NULL ORDER BY id",
+            (conversation_id,),
+        )).fetchall()
+    finally:
+        await db.close()
+    found: dict[int, dict[str, list[int]]] = {}
+    for row in rows:
+        move = json.loads(row["payload"])
+        if move["by"] == YOURS and not move.get("told"):
+            found.setdefault(row["told_in"], {}).setdefault(row["estimate_id"], []).append(move["at"])
+    return {message: [{"estimate_id": one, "moves": moves} for one, moves in sheets.items()] for message, sheets in found.items()}
+
+
+async def desk_view(session_id: str, worldline: str, identity_mode: str, conversation_id: str) -> dict[str, Any]:
+    """What `estimate_desk` in the contract describes."""
+    worldline = normalize_worldline(worldline)
+    here = await on_desk(worldline, conversation_id)
+    db = await get_db(worldline, "history")
+    try:
+        others = [row["id"] for row in await (await db.execute(
+            """SELECT id FROM conversations WHERE session_id=? AND identity_mode=? AND id<>? AND id IN (
+                 SELECT conversation_id FROM estimate_moves UNION SELECT conversation_id FROM message_sheets WHERE kind=?)""",
+            (session_id, identity_mode, conversation_id, KIND),
+        )).fetchall()]
+    finally:
+        await db.close()
+    elsewhere = [(other, estimate) for other in others for estimate in await on_desk(worldline, other)]
+    # Of a sheet and the copies taken along, only the one touched last counts.
+    latest: dict[str, dict[str, Any]] = {}
+    for estimate in [*here, *(estimate for _, estimate in elsewhere)]:
+        first = _origin(estimate)
+        if first not in latest or estimate["moves"][-1]["at"] > latest[first]["moves"][-1]["at"]:
+            latest[first] = estimate
+    won = [settled(estimate) for estimate in latest.values()]
+    taken = {_origin(estimate) for estimate in here}
+    shelf = [
+        {"conversation_id": other, "estimate_id": estimate["id"], "question": lay(estimate["moves"]).question,
+         "at": estimate["moves"][-1]["at"]}
+        for other, estimate in elsewhere if _origin(estimate) not in taken and latest[_origin(estimate)] is estimate
+    ]
+    return {"estimates": [view(estimate) for estimate in here],
+            "shelf": sorted(shelf, key=lambda one: -one["at"]),
+            "score": {who: won.count(who) for who in (YOURS, HERS)}}
+
+
+def _origin(estimate: dict[str, Any]) -> str:
+    return next((move["root"] for move in estimate["moves"] if move["act"] == "bring"), estimate["id"])
+
+
+def settled(estimate: dict[str, Any]) -> str | None:
+    """Who has won, when it no longer hangs on whose figures are taken."""
+    near = lay(estimate["moves"]).result()["nearer"]
+    return near[YOURS] if near and near[YOURS] == near[HERS] else None
+
+
+def taken_along(estimate: dict[str, Any]) -> list[dict[str, Any]]:
+    """The moves of a copy for another conversation. She knows of what she was told before, and of being shown it again."""
+    kept = [{key: value for key, value in move.items() if key != "held"} for move in estimate["moves"] if move["act"] != "bring"]
+    return [*kept, {"by": YOURS, "act": "bring", "at": next_time(kept), "root": _origin(estimate)}]
 
 
 async def drop_orphans(db, conversation_id: str, *, everything: bool = False) -> None:
@@ -289,6 +357,8 @@ def your_move(estimate: dict[str, Any], asked: dict[str, Any]) -> dict[str, Any]
             raise MoveRefused("not_yet")
         return move
     if act == "guess":
+        if not sheet.unit:
+            raise MoveRefused("not_laid_out")
         if sheet.guess[YOURS] is not None:
             raise MoveRefused("locked")
         return {**move, "value": _number(asked.get("value"))}
@@ -488,7 +558,7 @@ def _said(move: dict[str, Any], sheet: Sheet, before: Sheet) -> str:
     if act == "set":
         return f"「{name}」に {_shown(move['value'])}{was.get('unit', '')} と書いた"
     return {"accept": "あなたの組み立てを採った", "decline": "あなたの組み立ては採らなかった", "void": "この勝負を無効にした",
-            "undo": "ひとつ前の手を戻した", "open": f"問いを書いた：{sheet.question}"}[act]
+            "undo": "ひとつ前の手を戻した", "bring": "前に二人でやったこの図面を、また机に出した", "open": f"問いを書いた：{sheet.question}"}[act]
 
 
 def describe(estimate: dict[str, Any], fresh: set[int] = frozenset()) -> str:
@@ -505,8 +575,7 @@ def describe(estimate: dict[str, Any], fresh: set[int] = frozenset()) -> str:
     if news:
         rows.append("相手がいま動かしたところ：" + "、".join(news))
     if not sheet.formula:
-        rows.append("まだ問いだけ。")
-        rows.append("相手の予想：" + ("伏せて出してある。" if sheet.guess[YOURS] is not None else "まだ。"))
+        rows.append("まだ問いだけ。open_estimate の sheet にこの番号を入れて組み立てると、二人で予想を伏せられる。")
         return "\n".join(rows)
     for name, line in sheet.lines.items():
         of = line["unit"]

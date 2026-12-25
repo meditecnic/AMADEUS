@@ -96,6 +96,24 @@ DRAW_SHEET_TOOL = {
     },
 }
 
+READ_SHEET_TOOL_NAME = "read_sheet"
+
+READ_SHEET_TOOL = {
+    "type": "function",
+    "function": {
+        "name": READ_SHEET_TOOL_NAME,
+        "description": (
+            "Read a sheet you drew earlier in this conversation again, when the user speaks of what is on it and you only "
+            "have its number and title. Call it before you answer, and before you draw a changed version of it."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"no": {"type": "integer", "description": "The number of the sheet."}},
+            "required": ["no"],
+        },
+    },
+}
+
 OPEN_ESTIMATE_TOOL_NAME = "open_estimate"
 CHANGE_ESTIMATE_TOOL_NAME = "change_estimate"
 ESTIMATE_TOOL_NAMES = (OPEN_ESTIMATE_TOOL_NAME, CHANGE_ESTIMATE_TOOL_NAME)
@@ -255,7 +273,7 @@ RECALL_MEMORY_TOOL = {
 
 
 _BROKEN_CALL = re.compile(
-    r"</?[^<>\s]{0,12}?(?:web_search|web_fetch|recall_memory|draw_sheet|open_estimate|change_estimate|(?:tool|function)[_▁]calls?|invoke)(?![A-Za-z0-9_])",
+    r"</?[^<>\s]{0,12}?(?:web_search|web_fetch|recall_memory|draw_sheet|read_sheet|open_estimate|change_estimate|(?:tool|function)[_▁]calls?|invoke)(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
 

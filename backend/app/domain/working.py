@@ -174,7 +174,8 @@ def work_out(formula: str, lines: dict[str, tuple[float | None, str]], wanted: s
     answer = found.size / asked.size
     if not math.isfinite(answer) or answer <= 0:
         raise Stopped("算出来不是一个正数")
-    return answer
+    # The last digits are only what floating point leaves over.
+    return float(f"{answer:.12g}")
 
 
 def nearer(yours: float, hers: float, answer: float) -> str:

@@ -187,18 +187,21 @@ def test_a_sheet_stopped_halfway_is_dropped(app_client, play):
 
 def test_the_model_reads_earlier_sheets_again_with_the_users_next_words(app_client, play):
     drawn = [answer for number in range(1, 6) for answer in (_table(f"第{number}张", f"内容{number}"), [{"content": SPOKEN}])]
-    model = play(*drawn)
+    model = play(*drawn, [{"tool_calls": [{"index": 0, "id": "again", "type": "function",
+                                           "function": {"name": "read_sheet", "arguments": '{"no": 2}'}}]}])
     talk = Talk(app_client)
 
-    frames = talk.say(*(f"画第{number}张" for number in range(1, 6)), "改一下上一张")
+    frames = talk.say(*(f"画第{number}张" for number in range(1, 6)), "改一下第2张")
 
     assert [frame["sheets"][0]["no"] for frame in _of(frames, "turn.completed") if "sheets" in frame] == [1, 2, 3, 4, 5]
     rows = model.asked[-1]["messages"]
     sent = "\n".join(row["content"] for row in rows if row["role"] == "user")
-    assert [f"内容{number}" in sent for number in range(1, 6)] == [False, True, True, True, True]
+    assert [f"内容{number}" in sent for number in range(1, 6)] == [False, False, False, True, True]
     assert "第1张" in sent
+    # One she no longer has open she takes up again.
+    assert "内容2" in next(row["content"] for row in rows if row["role"] == "tool")
     assert not any("内容5" in str(row["content"]) for row in rows if row["role"] != "user")
-    assert [row["content"] for row in rows if row["role"] == "user"][-1].endswith("改一下上一张")
+    assert [row["content"] for row in rows if row["role"] == "user"][-1].endswith("改一下第2张")
 
 
 def test_a_regenerated_reply_brings_its_own_sheet_in_place_of_the_old_one(app_client, play):

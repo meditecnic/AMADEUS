@@ -28,7 +28,7 @@ from app.services.conversations import (
 )
 from app.services.model_catalog import ModelUnavailableError
 from app.services.model_discovery import snapshot_with_model_discovery
-from app.services import sheets
+from app.services import estimates, sheets
 
 
 router = APIRouter(prefix="/api/conversations", tags=["conversations"])
@@ -258,17 +258,19 @@ async def get_conversation_messages(
         for row in rows:
             if row["role"] == "user" and row["id"] in failures:
                 row["memory_failure"] = failures[row["id"]]
-        return rows, await sheets.for_conversation(wl, conversation_id)
+        return rows, await sheets.for_conversation(wl, conversation_id), await estimates.showed(wl, conversation_id)
 
     slot = registry.slot(wl, session_id, conversation_id)
     before = slot.erasures
-    rows, handed_over = await read_history()
+    rows, handed_over, showed = await read_history()
     if slot.erasures != before or any(reason.startswith("erasure:regenerate:") for reason in slot.seals):
         async with conversation_admission(*slot.key):
             if slot.sealed:
                 raise _conflict("conversation_erasure_pending")
-            rows, handed_over = await read_history()
+            rows, handed_over, showed = await read_history()
     for row in rows:
+        if row["id"] in showed:
+            row["showed"] = showed[row["id"]]
         if row["id"] in handed_over:
             row["sheets"] = handed_over[row["id"]]
     return rows

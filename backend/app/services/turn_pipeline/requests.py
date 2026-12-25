@@ -1,7 +1,9 @@
 import asyncio
 import time
 
-from app.agent_tools import DRAW_SHEET_TOOL_NAME, ESTIMATE_TOOL_NAMES, OPEN_ESTIMATE_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
+from app.agent_tools import (
+    DRAW_SHEET_TOOL_NAME, ESTIMATE_TOOL_NAMES, OPEN_ESTIMATE_TOOL_NAME, READ_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME,
+)
 from app.models import user_message_times
 from app.services import attachments, estimates, sheets
 from app.services import turn_tool_orchestrator as orchestrator
@@ -246,6 +248,10 @@ class TurnRequests:
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
+        if name == READ_SHEET_TOOL_NAME:
+            return {"content": await sheets.read_again(
+                self.turn.turn_worldline, self.turn.conversation_id, (arguments or {}).get("no"),
+            )}
         if name in ESTIMATE_TOOL_NAMES:
             # One at a time: what one writes is there for the next.
             async with self.at_the_desk:

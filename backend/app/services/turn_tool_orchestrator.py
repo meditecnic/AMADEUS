@@ -11,7 +11,8 @@ from typing import Any, Awaitable, TypeVar
 
 from app import config
 from app.agent_tools import (
-    CHANGE_ESTIMATE_TOOL, DRAW_SHEET_TOOL, OPEN_ESTIMATE_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL,
+    CHANGE_ESTIMATE_TOOL, DRAW_SHEET_TOOL, OPEN_ESTIMATE_TOOL, READ_SHEET_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL,
+    WEB_SEARCH_TOOL,
 )
 from app.db import normalize_identity_mode, normalize_worldline
 from app.services import old_chats
@@ -180,7 +181,7 @@ def turn_tools(provider: Any, *, web: bool, recall: bool) -> list | None:
     if not provider_tool_capable(provider):
         return None
     return [*([RECALL_MEMORY_TOOL] if recall else []), *([WEB_SEARCH_TOOL, WEB_FETCH_TOOL] if web else []),
-            DRAW_SHEET_TOOL, OPEN_ESTIMATE_TOOL, CHANGE_ESTIMATE_TOOL]
+            DRAW_SHEET_TOOL, READ_SHEET_TOOL, OPEN_ESTIMATE_TOOL, CHANGE_ESTIMATE_TOOL]
 
 
 def tool_status_payload(name: str) -> dict[str, str]:

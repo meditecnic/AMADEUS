@@ -37,8 +37,11 @@ SHOWN_AGAIN_HEADER = "[桌上已有的图纸，是你之前画的，不是用户
 _CLOSING = re.compile(r"[。！？!?.」』）)】”’\"]+")
 
 
-# How many of the newest sheets the model reads again in full; of older ones it is told the title.
-SHOWN_AGAIN = 4
+# A sheet lies open before her for this many of the person's messages after she drew it. Later she knows its title and
+# takes it up with read_sheet: small talk no longer carries every page along.
+LIES_OPEN = 2
+_READ_AGAIN = "【図面{no}「{title}」：手に取った】\n{text}"
+_NO_SUCH_SHEET = "【図面：見つからない】その番号の図面はない。"
 
 
 class SheetRefused(ValueError):
@@ -160,17 +163,27 @@ async def with_drawn_sheets(history: list[dict[str, Any]], worldline: str, conve
     """
     rows = await for_conversation(worldline, conversation_id)
     drawn = {message_id: [sheet for sheet in sheets if sheet.get("kind") == "text"] for message_id, sheets in rows.items()}
-    full = {sheet["id"] for sheet in [sheet for sheets in drawn.values() for sheet in sheets][-SHOWN_AGAIN:]}
+    still_to_come = sum(row.get("role") == "user" for row in history)
     sent, waiting = [], []
     for row in history:
         if row.get("role") == "assistant":
             waiting += drawn.get(row.get("id") or 0, [])
-        elif row.get("role") == "user" and waiting:
-            blocks = [_shown_again(sheet, sheet["id"] in full) for sheet in waiting]
-            row = {**row, "content": "\n\n".join([SHOWN_AGAIN_HEADER, *blocks, str(row.get("content") or "")])}
-            waiting = []
+        elif row.get("role") == "user":
+            if waiting:
+                blocks = [_shown_again(sheet, still_to_come <= LIES_OPEN) for sheet in waiting]
+                row = {**row, "content": "\n\n".join([SHOWN_AGAIN_HEADER, *blocks, str(row.get("content") or "")])}
+                waiting = []
+            still_to_come -= 1
         sent.append(row)
     return sent
+
+
+async def read_again(worldline: str, conversation_id: str, number: Any) -> str:
+    for drawn in (await for_conversation(worldline, conversation_id)).values():
+        for sheet in drawn:
+            if sheet["kind"] == "text" and sheet["no"] == number:
+                return _READ_AGAIN.format(**sheet)
+    return _NO_SUCH_SHEET
 
 
 def _shown_again(sheet: dict[str, Any], full: bool) -> str:
