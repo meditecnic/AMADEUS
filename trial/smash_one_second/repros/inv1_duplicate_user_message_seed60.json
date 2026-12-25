@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "seed": 60,
+  "invariant": "INV1_DUPLICATE_USER_MESSAGE",
+  "violations": [
+    {
+      "invariant": "INV1_DUPLICATE_USER_MESSAGE",
+      "message": "User token TOK-S60-001 stored 2 times",
+      "details": {
+        "token": "TOK-S60-001",
+        "rows": [
+          [
+            "steins_gate",
+            "2e61de71-cafd-4ab1-9bd4-ac895361aa85",
+            1
+          ],
+          [
+            "steins_gate",
+            "2e61de71-cafd-4ab1-9bd4-ac895361aa85",
+            3
+          ]
+        ]
+      }
+    }
+  ],
+  "actions": [
+    {
+      "op": "resend_same_send_id",
+      "params": {
+        "timing": "after_reconnect",
+        "explicit_conv": false
+      },
+      "faults": {
+        "model": "ok",
+        "translation": "ok",
+        "tts": "ok",
+        "search": "ok",
+        "use_search": false,
+        "error_mid_stream": false
+      }
+    },
+    {
+      "op": "send_while_speaking",
+      "params": {
+        "wait_for": "turn.started"
+      },
+      "faults": {
+        "model": "ok",
+        "translation": "ok",
+        "tts": "ok",
+        "search": "ok",
+        "use_search": false,
+        "error_mid_stream": false
+      }
+    }
+  ]
+}

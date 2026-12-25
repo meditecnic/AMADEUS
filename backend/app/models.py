@@ -62,6 +62,8 @@ async def save_message(
             (session_id, cid, role, content, translation, turn_id, revision, ending.as_json() if ending else None),
         )
         message_id = cur.lastrowid
+        if message_id is None:
+            raise RuntimeError("INSERT INTO messages did not return a rowid")
         if attachment_ids:
             unique_ids = list(dict.fromkeys(attachment_ids))
             bound = await db.execute(

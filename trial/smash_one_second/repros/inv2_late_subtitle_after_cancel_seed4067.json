@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "seed": 4067,
+  "invariant": "INV2_LATE_SUBTITLE_AFTER_CANCEL",
+  "violations": [
+    {
+      "invariant": "INV2_LATE_SUBTITLE_AFTER_CANCEL",
+      "message": "Cut/cancelled turn sid-4067-001 emitted segment.translated after turn.cancel",
+      "details": {
+        "turn_id": "sid-4067-001",
+        "frame_type": "segment.translated",
+        "via": "turn.cancel"
+      }
+    },
+    {
+      "invariant": "INV2_LATE_SUBTITLE_AFTER_CANCEL",
+      "message": "Cut/cancelled turn sid-4067-001 emitted segment.translated after turn.cancel",
+      "details": {
+        "turn_id": "sid-4067-001",
+        "frame_type": "segment.translated",
+        "via": "turn.cancel"
+      }
+    },
+    {
+      "invariant": "INV2_LATE_SUBTITLE_AFTER_CANCEL",
+      "message": "Cut/cancelled turn sid-4067-001 emitted segment.translated after turn.cancel",
+      "details": {
+        "turn_id": "sid-4067-001",
+        "frame_type": "segment.translated",
+        "via": "turn.cancel"
+      }
+    }
+  ],
+  "actions": [
+    {
+      "op": "late_subtitle_race",
+      "params": {
+        "racer": "stop",
+        "wait_until": "turn.completed",
+        "said": 1,
+        "heard": 0,
+        "explicit_conv": true,
+        "with_send_id": true,
+        "target_worldline": "beta",
+        "target_identity": "self",
+        "reauth_mode": "draft"
+      },
+      "faults": {
+        "model": "ok",
+        "translation": "stall",
+        "tts": "ok",
+        "search": "ok",
+        "use_search": false,
+        "error_mid_stream": false,
+        "sentences": 3,
+        "late_translation": true
+      }
+    }
+  ]
+}
