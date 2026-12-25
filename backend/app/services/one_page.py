@@ -34,6 +34,8 @@ BEFORE, AFTER = 3, 4
 # became of it may not name it.
 FOLLOWED = 5
 MAX_EXCHANGES = 4
+# It says how sure it is, from 0 to 10. Below this it was mostly another thing of the same kind; what was right was never below.
+SURE = 7
 # A conversation taken up again after this long is another passage.
 PAUSE_SECONDS = 3 * 3600
 # What was said just before in this conversation, and how long she waits for the answer before she goes on without a page.
@@ -50,7 +52,7 @@ It does not come back when the line only shares a word, a kind of thing, a topic
 
 If it is there, give the numbers of the exchanges that tell it, at most four and all about that one thing: where it began or what was thought of it, and the latest word on it. A later talk may tell more about it without naming it.
 
-Answer in JSON, in this order: {"alone": "what the line says to someone who knows of no earlier talk, in a few words", "thing": "what comes back, in a few words, or empty", "same": "why it is that very thing, in a few words, or empty", "exchanges": [numbers, or none]}."""
+Answer in JSON, in this order: {"alone": "what the line says to someone who knows of no earlier talk, in a few words", "thing": "what comes back, in a few words, or empty", "same": "why it is that very thing, in a few words, or empty", "exchanges": [numbers, or none], "sure": 0 to 10, how sure you are that the person has that very thing in mind and would be glad to see it remembered}."""
 
 # The page stands in the person's turn, never in the system prompt: her words after a picture, a file or a web page may
 # repeat what was in there.
@@ -292,9 +294,16 @@ async def _choose(
             messages=[{"role": "system", "content": CHOOSE}, {"role": "user", "content": question}],
             api_key=api_key, model=provider.model_id, temperature=0,
         )
-    chosen = answer.get("exchanges") if isinstance(answer, dict) else None
+    if not isinstance(answer, dict) or not _sure(answer.get("sure")):
+        return None
+    chosen = answer.get("exchanges")
     picked = [numbers[number] for number in chosen if type(number) is int and number in numbers] if isinstance(chosen, list) else []
     return Page(tuple(sorted(dict.fromkeys(picked[:MAX_EXCHANGES]), key=lambda exchange: exchange.first))) if picked else None
+
+
+def _sure(said: Any) -> bool:
+    """A model that does not say is taken at its choice."""
+    return type(said) not in (int, float) or said >= SURE
 
 
 def _days_ago(at: str) -> int:

@@ -114,6 +114,16 @@ async def test_an_answer_that_makes_no_sense_is_no_page(answer, choose, monkeypa
     assert one_page.PAGE_HEAD not in said
 
 
+@pytest.mark.parametrize(("sure", "shown"), [(3, False), (9, True), (None, True)])
+async def test_a_page_the_model_doubts_is_left_out(sure, shown, choose, monkeypatch):
+    owner = f"o-{uuid4()}"
+    await _talk(owner, COMIC)
+    await _index()
+    choose(answer={"exchanges": [1], "sure": sure})
+    said, _ = _beside((await _requests(owner, monkeypatch, TODAY))[0])
+    assert (one_page.PAGE_HEAD in said) is shown
+
+
 async def test_she_does_not_wait_long_for_a_page(choose, monkeypatch):
     owner = f"o-{uuid4()}"
     await _talk(owner, COMIC)
