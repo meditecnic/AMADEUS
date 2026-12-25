@@ -48,8 +48,10 @@ branch into a third one that is only built, never merged.
 
 ## Perfect memory first
 
-`talk.py --beside page.txt` lays a page of your own beside every line of the person and stores it nowhere. Write by hand
-what she should have on her mind today, and hear what the best memory would be worth before building any of it.
+`talk.py --beside page.txt` lays a page of your own beside one line of the person: a message of its own before the line,
+gone with the next one, stored nowhere. Write by hand what she should have on her mind just then, and hear what the best
+memory would be worth before building any of it. `--script` gives every line its own page or none, so the same talk can
+be had with and without; `/page FILE` does it by hand.
 
 ## The ChatGPT plan
 
