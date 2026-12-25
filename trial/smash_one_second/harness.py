@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -173,6 +174,28 @@ class WSClient:
                 return None
 
 
+def _backend_supports_cut_in() -> bool:
+    return importlib.util.find_spec("app.services.reply_cut") is not None
+
+
+def _accepted_turn_id(frame: dict[str, Any]) -> str | None:
+    tid = frame.get("task_id") or frame.get("turn_id")
+    return str(tid) if isinstance(tid, str) and tid else None
+
+
+def _build_cut_payload(
+    turn_id: str,
+    said: int | None = None,
+    heard: int | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"turn_id": turn_id}
+    if said is not None:
+        payload["said"] = int(said)
+    if heard is not None:
+        payload["heard"] = int(heard)
+    return payload
+
+
 def _verify_trial_which_live() -> None:
     which_path = REPO_ROOT / "trial" / "which"
     mode = which_path.read_text(encoding="utf-8").strip()
@@ -214,6 +237,9 @@ class FuzzSession:
         self.regenerated_conversations: set[str] = set()
         self.sent_tokens: dict[str, dict[str, Any]] = {}
         self.accepted_send_ids: dict[str, str] = {}
+        self.cut_turns: dict[str, dict[str, Any]] = {}
+        self.cut_in_accepted_tokens: list[dict[str, Any]] = []
+        self.supports_cut_in: bool = _backend_supports_cut_in()
 
         self._client: Any = None
         self._client_cm: Any = None
@@ -353,6 +379,7 @@ class FuzzSession:
         worldline_override: str | None = None,
         cid_override: str | None = None,
         identity_override: str | None = None,
+        cut: dict[str, Any] | None = None,
     ) -> tuple[str, Any]:
         assert self.ws is not None
         tok = token or self._next_token()
@@ -392,6 +419,8 @@ class FuzzSession:
             frame["send_id"] = send_id
         if attachment_ids:
             frame["attachment_ids"] = attachment_ids
+        if cut is not None:
+            frame["cut"] = cut
         self.ws.send(frame)
         return tok, gate
 
@@ -520,6 +549,122 @@ class FuzzSession:
                             {"conversation_id": cid, "frame_type": ftype, "turn_id": frame.get("turn_id")},
                         )
                     )
+
+    def _check_no_emit_after_cut_cancel(self, target_tid: str, watermark: int) -> None:
+        assert self.ws is not None
+        if not self.supports_cut_in:
+            return
+        self.ws.drain_nowait()
+        for frame in self.ws.frames[watermark:]:
+            ftype = frame.get("type")
+            if (
+                ftype in ("segment.ready", "segment.text", "segment.translation", "segment.audio")
+                and frame.get("turn_id") == target_tid
+            ):
+                self.violations.append(
+                    InvariantViolation(
+                        "INV2_EMIT_AFTER_CUT_IN",
+                        f"Cut turn {target_tid} emitted {ftype} after turn.cancel with cut",
+                        {"turn_id": target_tid, "frame_type": ftype, "via": "turn.cancel"},
+                    )
+                )
+
+    def _start_cuttable_turn(
+        self,
+        faults: FaultProfile,
+        *,
+        wl: str,
+        cid: str,
+        wait_stage: str = "seg_1",
+    ) -> tuple[str, str | None, Any]:
+        assert self.ws is not None
+        sid = self._next_send_id()
+        tok, gate = self._send_message(
+            faults,
+            explicit_conv=True,
+            send_id=sid,
+            cid_override=cid,
+            worldline_override=wl,
+        )
+        accepted = self.ws.wait_for(
+            lambda f: (f.get("type") == "turn.accepted" and _accepted_turn_id(f) == sid)
+            or f.get("type") == "error",
+            timeout=WAIT_TIMEOUT,
+        )
+        if not accepted or accepted.get("type") != "turn.accepted":
+            gate.release.set()
+            return tok, None, gate
+
+        tid = _accepted_turn_id(accepted)
+        if tid is None:
+            gate.release.set()
+            return tok, None, gate
+        if wait_stage == "completed":
+            gate.release.set()
+            self.ws.wait_for(
+                lambda f: f.get("type") in TERMINAL_FRAME_TYPES and f.get("turn_id") == tid,
+                timeout=WAIT_TIMEOUT,
+            )
+            self._wait_backend_idle()
+        elif wait_stage == "pre_segment":
+            if (
+                faults.model in ("slow", "stall")
+                or faults.search in ("slow", "stall")
+                or faults.translation in ("slow", "stall")
+                or faults.tts in ("slow", "stall")
+            ):
+                gate.entered.wait(timeout=1.5)
+            else:
+                self.ws.wait_for(
+                    lambda f: f.get("type") in ("turn.started", "segment.text", *TERMINAL_FRAME_TYPES)
+                    and f.get("turn_id") == tid,
+                    timeout=1.5,
+                )
+        else:
+            needed = 2 if wait_stage == "seg_2" else 1
+            seen_ready = 0
+            deadline = time.monotonic() + 1.5
+            while seen_ready < needed and time.monotonic() < deadline:
+                if gate.entered.is_set() and seen_ready >= (1 if wait_stage == "seg_2" else 0):
+                    break
+                frame = self.ws.wait_for(
+                    lambda f: f.get("turn_id") == tid
+                    and f.get("type") in ("segment.ready", *TERMINAL_FRAME_TYPES),
+                    timeout=min(0.25, max(0.02, deadline - time.monotonic())),
+                )
+                if frame is None:
+                    if gate.entered.is_set():
+                        break
+                    continue
+                if frame.get("type") == "segment.ready":
+                    seen_ready += 1
+                else:
+                    break
+        return tok, tid, gate
+
+    def _record_cut(
+        self,
+        *,
+        target_tid: str,
+        cid: str,
+        wl: str,
+        said: int | None,
+        heard: int | None,
+        cut_by_turn_id: str | None = None,
+        via_cancel: bool = False,
+        disconnected_before_cut: bool = False,
+    ) -> None:
+        if target_tid in self.cut_turns:
+            return
+        self.cut_turns[target_tid] = {
+            "cid": cid,
+            "wl": wl,
+            "said": said,
+            "heard": heard,
+            "cut_by_turn_id": cut_by_turn_id,
+            "via_cancel": via_cancel,
+            "disconnected_before_cut": disconnected_before_cut,
+        }
 
     def _execute_action(self, step: int, action: ActionSpec) -> None:
         assert self.ws is not None
@@ -1478,6 +1623,374 @@ class FuzzSession:
                 gate_f.release.set()
                 self._wait_backend_idle()
 
+        elif op == "cut_in_reply":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+
+            wait_stage = str(p.get("wait_stage", "seg_1"))
+            _, target_tid, gate1 = self._start_cuttable_turn(
+                faults, wl=wl, cid=cid, wait_stage=wait_stage
+            )
+            if target_tid is not None:
+                if p.get("probe_bad_cut") and self.supports_cut_in:
+                    bad_frame = {
+                        "type": "chat.send",
+                        "content": f"invalid cut probe {self._next_token()}",
+                        "conversation_id": cid,
+                        "worldline": wl,
+                        "cut": {"turn_id": target_tid, "said": -1},
+                    }
+                    self.ws.send(bad_frame)
+                    err = self.ws.wait_for(
+                        lambda f: f.get("type") in ("error", "turn.accepted"),
+                        timeout=WAIT_TIMEOUT,
+                    )
+                    if not err or err.get("type") != "error" or err.get("code") != "send_invalid":
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV3_CUT_IN_BAD_PAYLOAD_ACCEPTED",
+                                f"Invalid cut payload (said=-1) was not rejected with send_invalid: {err}",
+                                {"target_turn_id": target_tid, "response": err},
+                            )
+                        )
+
+                said = p.get("said")
+                heard = p.get("heard")
+                cut_payload = _build_cut_payload(target_tid, said=said, heard=heard)
+                if p.get("via_cancel"):
+                    self.ws.send({"type": "turn.cancel", "cut": cut_payload})
+                    self.ws.wait_for(
+                        lambda f: (f.get("type") == "status" and f.get("state") == "cancelled")
+                        or (f.get("type") in TERMINAL_FRAME_TYPES and f.get("turn_id") == target_tid),
+                        timeout=WAIT_TIMEOUT,
+                    )
+                    self.ws.drain_nowait()
+                    watermark = len(self.ws.frames)
+                    self._record_cut(
+                        target_tid=target_tid,
+                        cid=cid,
+                        wl=wl,
+                        said=said,
+                        heard=heard,
+                        via_cancel=True,
+                    )
+                    gate1.release.set()
+                    self._wait_backend_idle()
+                    self._check_no_emit_after_cut_cancel(target_tid, watermark)
+                else:
+                    explicit_conv = bool(p.get("explicit_conv", True))
+                    cut_sid = self._next_send_id() if p.get("with_send_id", True) else None
+                    tok2, gate2 = self._send_message(
+                        FaultProfile(),
+                        explicit_conv=explicit_conv,
+                        send_id=cut_sid,
+                        cid_override=cid,
+                        worldline_override=wl,
+                        cut=cut_payload,
+                    )
+                    acc2 = self.ws.wait_for(
+                        lambda f: f.get("type") in ("turn.accepted", "error"),
+                        timeout=WAIT_TIMEOUT,
+                    )
+                    if acc2 and acc2.get("type") == "turn.accepted":
+                        cut_by_tid = _accepted_turn_id(acc2)
+                        if cut_by_tid:
+                            self._record_cut(
+                                target_tid=target_tid,
+                                cid=cid,
+                                wl=wl,
+                                said=said,
+                                heard=heard,
+                                cut_by_turn_id=cut_by_tid,
+                            )
+                            self.cut_in_accepted_tokens.append(
+                                {"token": tok2, "turn_id": cut_by_tid, "cid": cid}
+                            )
+                    gate1.release.set()
+                    gate2.release.set()
+                    if acc2 and acc2.get("type") == "turn.accepted":
+                        cut_by_tid = _accepted_turn_id(acc2)
+                        if cut_by_tid:
+                            self.ws.wait_for(
+                                lambda f: f.get("type") in TERMINAL_FRAME_TYPES and f.get("turn_id") == cut_by_tid,
+                                timeout=WAIT_TIMEOUT,
+                            )
+
+                if p.get("follow_up_send"):
+                    _, gate_f = self._send_message(
+                        FaultProfile(), explicit_conv=True, cid_override=cid, worldline_override=wl
+                    )
+                    gate_f.release.set()
+                    self._wait_backend_idle()
+            else:
+                gate1.release.set()
+
+        elif op == "cut_in_rapid_chain":
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+
+            explicit_conv = bool(p.get("explicit_conv", True))
+            with_send_id = bool(p.get("with_send_id", True))
+            chain_len = max(2, int(p.get("chain_len", 2)))
+            gates: list[Any] = []
+
+            _, cur_tid, gate0 = self._start_cuttable_turn(faults, wl=wl, cid=cid, wait_stage="seg_1")
+            gates.append(gate0)
+            said_seq = (p.get("said_first"), p.get("said_second"), 0)
+
+            for idx in range(chain_len):
+                if cur_tid is None:
+                    break
+                said = said_seq[idx % len(said_seq)]
+                cut_payload = _build_cut_payload(cur_tid, said=said)
+                next_sid = self._next_send_id() if with_send_id else None
+                step_faults = faults if idx < chain_len - 1 else FaultProfile()
+                tok_n, gate_n = self._send_message(
+                    step_faults,
+                    explicit_conv=explicit_conv,
+                    send_id=next_sid,
+                    cid_override=cid,
+                    worldline_override=wl,
+                    cut=cut_payload,
+                )
+                gates.append(gate_n)
+                acc = self.ws.wait_for(
+                    lambda f: f.get("type") in ("turn.accepted", "error"),
+                    timeout=WAIT_TIMEOUT,
+                )
+                if acc and acc.get("type") == "turn.accepted":
+                    next_tid = _accepted_turn_id(acc)
+                    if not next_tid:
+                        break
+                    self._record_cut(
+                        target_tid=cur_tid,
+                        cid=cid,
+                        wl=wl,
+                        said=said,
+                        heard=None,
+                        cut_by_turn_id=next_tid,
+                    )
+                    self.cut_in_accepted_tokens.append(
+                        {"token": tok_n, "turn_id": next_tid, "cid": cid}
+                    )
+                    # Release previous gate so the cut turn settles promptly while next turn starts
+                    gates[-2].release.set()
+                    if idx < chain_len - 1:
+                        gate_n.entered.wait(timeout=0.5)
+                    cur_tid = next_tid
+                else:
+                    break
+
+            for g in gates:
+                g.release.set()
+            if cur_tid is not None:
+                self.ws.wait_for(
+                    lambda f: f.get("type") in TERMINAL_FRAME_TYPES and f.get("turn_id") == cur_tid,
+                    timeout=WAIT_TIMEOUT,
+                )
+            if p.get("follow_up_send"):
+                _, gate_f = self._send_message(
+                    FaultProfile(), explicit_conv=True, cid_override=cid, worldline_override=wl
+                )
+                gate_f.release.set()
+                self._wait_backend_idle()
+
+        elif op == "cut_in_race":
+            assert self._client is not None
+            wl, ident, cid = self._current_scope()
+            if cid is None or cid in self.erased_conversations:
+                cid = self._ensure_conversation(wl, ident)
+                self._switch_to_conv(cid)
+
+            _, target_tid, gate1 = self._start_cuttable_turn(faults, wl=wl, cid=cid, wait_stage="seg_1")
+            if target_tid is None:
+                gate1.release.set()
+            else:
+                said = p.get("said")
+                heard = p.get("heard")
+                cut_payload = _build_cut_payload(target_tid, said=said, heard=heard)
+                racer = str(p.get("racer", "stop"))
+                explicit_conv = bool(p.get("explicit_conv", True))
+                cut_sid = self._next_send_id() if p.get("with_send_id", True) else None
+                gate2: Any = None
+                cut_by_tid: str | None = None
+
+                if p.get("via_cancel"):
+                    self.ws.send({"type": "turn.cancel", "cut": cut_payload})
+                    self._record_cut(
+                        target_tid=target_tid,
+                        cid=cid,
+                        wl=wl,
+                        said=said,
+                        heard=heard,
+                        via_cancel=True,
+                        disconnected_before_cut=(racer in ("disconnect_reconnect", "close_and_reopen", "takeover_ws")),
+                    )
+                else:
+                    tok2, gate2 = self._send_message(
+                        FaultProfile(model="slow", translation=faults.translation, tts=faults.tts),
+                        explicit_conv=explicit_conv,
+                        send_id=cut_sid,
+                        cid_override=cid,
+                        worldline_override=wl,
+                        cut=cut_payload,
+                    )
+                    acc2 = self.ws.wait_for(
+                        lambda f: f.get("type") in ("turn.accepted", "error"),
+                        timeout=WAIT_TIMEOUT,
+                    )
+                    if acc2 and acc2.get("type") == "turn.accepted":
+                        cut_by_tid = _accepted_turn_id(acc2)
+                        if cut_by_tid:
+                            self._record_cut(
+                                target_tid=target_tid,
+                                cid=cid,
+                                wl=wl,
+                                said=said,
+                                heard=heard,
+                                cut_by_turn_id=cut_by_tid,
+                                disconnected_before_cut=(
+                                    racer in ("disconnect_reconnect", "close_and_reopen", "takeover_ws")
+                                ),
+                            )
+                            self.cut_in_accepted_tokens.append(
+                                {"token": tok2, "turn_id": cut_by_tid, "cid": cid}
+                            )
+
+                gate1.release.set()
+
+                if racer == "stop":
+                    if gate2 is not None:
+                        gate2.entered.wait(timeout=1.0)
+                    self.ws.send({"type": "turn.cancel"})
+                    if gate2 is not None:
+                        gate2.release.set()
+                elif racer == "delete_speaking_turn":
+                    if gate2 is not None:
+                        gate2.entered.wait(timeout=1.0)
+                    del_resp = self._client.delete(
+                        f"/api/conversations/{cid}",
+                        params={"session_id": self.owner, "worldline": wl, "forget_long_term": "true"},
+                    )
+                    if del_resp.status_code in (204, 409):
+                        self.erased_conversations.add(cid)
+                    if gate2 is not None:
+                        gate2.release.set()
+                    fresh = self._ensure_conversation(wl, ident)
+                    self._switch_to_conv(fresh)
+                elif racer == "mid_turn_truncate":
+                    if gate2 is not None:
+                        gate2.entered.wait(timeout=1.0)
+                    cur_msgs = self._client.get(
+                        f"/api/conversations/{cid}/messages",
+                        params={"session_id": self.owner, "worldline": wl},
+                    ).json()
+                    if cur_msgs:
+                        tr_resp = self._client.post(
+                            f"/api/conversations/{cid}/truncate",
+                            params={"session_id": self.owner, "worldline": wl},
+                            json={
+                                "from_message_id": int(cur_msgs[0]["id"]),
+                                "expected_last_message_id": int(cur_msgs[-1]["id"]),
+                            },
+                        )
+                        if tr_resp.status_code >= 500:
+                            self.violations.append(
+                                InvariantViolation(
+                                    "INV5_TRUNCATE_SERVER_ERROR",
+                                    f"Truncate after cut-in returned HTTP {tr_resp.status_code}: {tr_resp.text[:200]}",
+                                    {"conversation_id": cid, "status_code": tr_resp.status_code},
+                                )
+                            )
+                        elif tr_resp.status_code == 200:
+                            self.erased_conversations.add(cid)
+                    if gate2 is not None:
+                        gate2.release.set()
+                    if cid in self.erased_conversations:
+                        fresh = self._ensure_conversation(wl, ident)
+                        self._switch_to_conv(fresh)
+                elif racer == "regenerate":
+                    if gate2 is not None:
+                        gate2.release.set()
+                    self._wait_backend_idle()
+                    cur_msgs = self._client.get(
+                        f"/api/conversations/{cid}/messages",
+                        params={"session_id": self.owner, "worldline": wl},
+                    ).json()
+                    if len(cur_msgs) >= 2 and cur_msgs[-1].get("role") == "assistant":
+                        reg_resp = self._client.post(
+                            f"/api/conversations/{cid}/regenerate",
+                            params={"session_id": self.owner, "worldline": wl},
+                            json={"message_id": int(cur_msgs[-1]["id"])},
+                        )
+                        if reg_resp.status_code == 202:
+                            self.regenerated_conversations.add(cid)
+                        elif reg_resp.status_code >= 500:
+                            self.violations.append(
+                                InvariantViolation(
+                                    "INV5_REGENERATE_SERVER_ERROR",
+                                    f"Regenerate after cut-in returned HTTP {reg_resp.status_code}: {reg_resp.text[:200]}",
+                                    {"conversation_id": cid, "status_code": reg_resp.status_code},
+                                )
+                            )
+                elif racer == "switch_conversation":
+                    target = self._create_conversation(wl, ident)
+                    self._switch_to_conv(target)
+                    if gate2 is not None:
+                        gate2.release.set()
+                elif racer == "switch_worldline":
+                    target_wl = str(p.get("target_worldline", "beta"))
+                    target_cid = self._ensure_conversation(target_wl, "okabe")
+                    req = self._next_req("wl")
+                    self.ws.send(
+                        {
+                            "type": "worldline.switch",
+                            "target_worldline": target_wl,
+                            "conversation_mode": "history",
+                            "conversation_id": target_cid,
+                            "request_id": req,
+                        }
+                    )
+                    self.ws.wait_for(
+                        lambda f: f.get("type") in ("worldline.switched", "worldline.switch_error")
+                        and f.get("request_id") == req,
+                        timeout=WAIT_TIMEOUT,
+                    )
+                    if gate2 is not None:
+                        gate2.release.set()
+                elif racer == "switch_identity":
+                    target_ident = str(p.get("target_identity", "self"))
+                    target_cid = self._ensure_conversation(wl, target_ident)
+                    self._switch_to_conv(target_cid)
+                    if gate2 is not None:
+                        gate2.release.set()
+                elif racer == "takeover_ws":
+                    if gate2 is not None:
+                        gate2.entered.wait(timeout=1.0)
+                    self._perform_takeover_ws(
+                        wl=wl,
+                        cid=cid,
+                        gate=gate2 if gate2 is not None else gate1,
+                        reauth_mode=str(p.get("reauth_mode", "history")),
+                        send_after=True,
+                    )
+                elif racer == "disconnect_reconnect":
+                    self._close_ws()
+                    if gate2 is not None:
+                        gate2.release.set()
+                    self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
+                else:
+                    self._stop_server()
+                    if gate2 is not None:
+                        gate2.release.set()
+                    self._start_server()
+                    self._connect_and_auth(worldline=wl, conversation_id=cid, mode="history")
+
         elif op == "attachments":
             assert self._client is not None
             wl, ident, cid = self._current_scope()
@@ -1550,19 +2063,37 @@ class FuzzSession:
 
     def _check_inv2_silence_and_inv4_stream(self) -> None:
         cancelled_turns: set[str] = set()
+        cut_by_to_target: dict[str, str] = {
+            str(info["cut_by_turn_id"]): target_tid
+            for target_tid, info in self.cut_turns.items()
+            if info.get("cut_by_turn_id")
+        }
+        cut_active_turns: set[str] = set()
         for frame in self.all_ws_frames:
             ftype = frame.get("type")
             tid = frame.get("turn_id")
+            if ftype == "turn.accepted":
+                acc_tid = _accepted_turn_id(frame)
+                if acc_tid and acc_tid in cut_by_to_target:
+                    cut_active_turns.add(cut_by_to_target[acc_tid])
             if ftype == "turn.cancelled" and isinstance(tid, str):
                 cancelled_turns.add(tid)
                 continue
-            if ftype in ("segment.text", "segment.translation", "segment.audio"):
+            if ftype in ("segment.ready", "segment.text", "segment.translation", "segment.audio"):
                 if isinstance(tid, str) and tid in cancelled_turns:
                     self.violations.append(
                         InvariantViolation(
                             "INV2_SILENT_AFTER_CANCEL",
                             f"Turn {tid} emitted {ftype} after turn.cancelled",
                             {"turn_id": tid, "frame_type": ftype},
+                        )
+                    )
+                if self.supports_cut_in and isinstance(tid, str) and tid in cut_active_turns:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV2_EMIT_AFTER_CUT_IN",
+                            f"Cut turn {tid} emitted {ftype} after cut-in was accepted",
+                            {"turn_id": tid, "frame_type": ftype, "via": "chat.send"},
                         )
                     )
             if ftype in ("turn.started", "segment.text", "segment.translation", "turn.completed", "turn.sheets"):
@@ -1605,7 +2136,15 @@ class FuzzSession:
             tid = frame.get("turn_id")
             if not isinstance(tid, str):
                 continue
-            if ftype == "segment.text":
+            if ftype == "segment.ready":
+                seg_id = int(frame["segment_id"])
+                emitted_text.setdefault(tid, {})[seg_id] = str(frame.get("ja") or "")
+                zh = str(frame.get("zh") or "")
+                if zh:
+                    emitted_trans.setdefault(tid, {})[seg_id] = zh
+                else:
+                    trans_errors.add(tid)
+            elif ftype == "segment.text":
                 emitted_text.setdefault(tid, {})[int(frame["segment_id"])] = str(frame.get("text") or "")
             elif ftype == "segment.translation":
                 emitted_trans.setdefault(tid, {})[int(frame["segment_id"])] = str(frame.get("text") or "")
@@ -1629,9 +2168,18 @@ class FuzzSession:
             conn = sqlite3.connect(str(db_path))
             conn.row_factory = sqlite3.Row
             try:
+                msg_cols = {
+                    str(r[1]) for r in conn.execute("PRAGMA table_info(messages)").fetchall()
+                }
+                extra_cols = []
+                if "ending" in msg_cols:
+                    extra_cols.append("m.ending")
+                if "cut" in msg_cols:
+                    extra_cols.append("m.cut")
+                extra_sql = (", " + ", ".join(extra_cols)) if extra_cols else ""
                 rows = conn.execute(
-                    """SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.turn_id,
-                              c.identity_mode
+                    f"""SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.turn_id,
+                              c.identity_mode{extra_sql}
                        FROM messages m
                        JOIN conversations c ON c.id = m.conversation_id
                        ORDER BY m.id ASC"""
@@ -1723,6 +2271,8 @@ class FuzzSession:
             cid = str(comp.get("conversation_id") or "")
             if cid in self.erased_conversations or cid in self.regenerated_conversations:
                 continue
+            if self.supports_cut_in and tid in self.cut_turns:
+                continue
             asst_rows = assistant_by_turn.get(tid, [])
             if not asst_rows:
                 if cid in self.partially_truncated_conversations:
@@ -1790,6 +2340,155 @@ class FuzzSession:
                         {"turn_id": tid, "conversation_id": cid, "token": tok},
                     )
                 )
+
+        if self.supports_cut_in:
+            self._check_cut_in_storage_and_history(
+                emitted_text=emitted_text,
+                emitted_trans=emitted_trans,
+                assistant_by_turn=assistant_by_turn,
+                user_token_rows=user_token_rows,
+            )
+
+    def _check_cut_in_storage_and_history(
+        self,
+        *,
+        emitted_text: dict[str, dict[int, str]],
+        emitted_trans: dict[str, dict[int, str]],
+        assistant_by_turn: dict[str, list[dict[str, Any]]],
+        user_token_rows: dict[str, list[dict[str, Any]]],
+    ) -> None:
+        # Cut-in note must never leak into system prompts
+        for call in self.suite.model_calls:
+            if call.get("cut_note_in_system"):
+                self.violations.append(
+                    InvariantViolation(
+                        "INV4_CUT_NOTE_IN_SYSTEM",
+                        f"Cut-in note leaked into system prompt for token {call.get('token')}",
+                        {"token": call.get("token")},
+                    )
+                )
+
+        cancelled_turns = {
+            str(f["turn_id"])
+            for f in self.all_ws_frames
+            if f.get("type") == "turn.cancelled" and isinstance(f.get("turn_id"), str)
+        }
+        for entry in self.cut_in_accepted_tokens:
+            cid = str(entry["cid"])
+            tid = str(entry["turn_id"])
+            tok = str(entry["token"])
+            if (
+                cid in self.erased_conversations
+                or cid in self.regenerated_conversations
+                or cid in self.partially_truncated_conversations
+                or tid in cancelled_turns
+            ):
+                continue
+            if tok not in user_token_rows:
+                # Only flag if the cutting turn actually settled with turn.completed / turn.history_saved
+                settled_stored = any(
+                    f.get("type") in ("turn.completed", "turn.history_saved") and f.get("turn_id") == tid
+                    for f in self.all_ws_frames
+                )
+                if settled_stored:
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV1_CUT_IN_LOST_USER_MESSAGE",
+                            f"Accepted cut-in user token {tok} (turn {tid}) missing from persisted history",
+                            {"token": tok, "turn_id": tid, "conversation_id": cid},
+                        )
+                    )
+
+        for tid, info in self.cut_turns.items():
+            cid = str(info["cid"])
+            if (
+                cid in self.erased_conversations
+                or cid in self.regenerated_conversations
+                or cid in self.partially_truncated_conversations
+            ):
+                continue
+            asst_rows = assistant_by_turn.get(tid, [])
+            if not asst_rows:
+                continue
+            stored = asst_rows[0]
+            stored_text = EMO_PREFIX_RE.sub("", str(stored["content"] or ""))
+            stored_trans = str(stored.get("translation") or "")
+
+            for col in ("ending", "cut"):
+                raw_val = stored.get(col)
+                if raw_val is not None:
+                    try:
+                        parsed = json.loads(str(raw_val))
+                        if not isinstance(parsed, dict):
+                            raise ValueError("not an object")
+                    except Exception as exc:
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV3_CUT_IN_METADATA_CORRUPT",
+                                f"Cut turn {tid} has corrupted {col} metadata: {exc}",
+                                {"turn_id": tid, "column": col, "raw": raw_val},
+                            )
+                        )
+
+            said = info.get("said")
+            segs = emitted_text.get(tid, {})
+            ordered_segs = [segs[k] for k in sorted(segs)]
+            trans_segs = emitted_trans.get(tid, {})
+
+            if said == 0:
+                if stored_text != "":
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV3_CUT_IN_UNSPOKEN_TAIL",
+                            f"Cut turn {tid} with said=0 persisted non-empty text: {stored_text!r}",
+                            {"turn_id": tid, "said": 0, "stored": stored_text},
+                        )
+                    )
+                if stored_trans != "":
+                    self.violations.append(
+                        InvariantViolation(
+                            "INV3_CUT_IN_UNSPOKEN_TAIL",
+                            f"Cut turn {tid} with said=0 persisted non-empty translation: {stored_trans!r}",
+                            {"turn_id": tid, "said": 0, "stored_translation": stored_trans},
+                        )
+                    )
+            elif isinstance(said, int) and said > 0:
+                for tail_seg in ordered_segs[said:]:
+                    if tail_seg and tail_seg in stored_text:
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV3_CUT_IN_UNSPOKEN_TAIL",
+                                f"Cut turn {tid} (said={said}) persisted unspoken tail segment {tail_seg!r}",
+                                {"turn_id": tid, "said": said, "stored": stored_text, "tail": tail_seg},
+                            )
+                        )
+                if ordered_segs and not info.get("disconnected_before_cut"):
+                    valid_prefixes = {
+                        "".join(ordered_segs[:k])
+                        for k in range(min(said, len(ordered_segs)) + 1)
+                    }
+                    if stored_text not in valid_prefixes:
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV3_CUT_IN_STORED_MISMATCH",
+                                f"Cut turn {tid} (said={said}) stored text does not match spoken prefix",
+                                {
+                                    "turn_id": tid,
+                                    "said": said,
+                                    "stored": stored_text,
+                                    "emitted": ordered_segs,
+                                },
+                            )
+                        )
+                for seg_idx, tr_text in sorted(trans_segs.items()):
+                    if seg_idx >= said and tr_text and tr_text in stored_trans:
+                        self.violations.append(
+                            InvariantViolation(
+                                "INV3_CUT_IN_UNSPOKEN_TAIL",
+                                f"Cut turn {tid} (said={said}) persisted unspoken tail translation {tr_text!r}",
+                                {"turn_id": tid, "said": said, "stored_translation": stored_trans, "tail": tr_text},
+                            )
+                        )
 
     def _check_inv4_memory_isolation(self, data_dir: Path) -> None:
         """Verify memory.sqlite3 and conversation tables do not leak tokens across identities or worldlines."""

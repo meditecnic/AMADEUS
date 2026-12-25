@@ -27,7 +27,23 @@ ALL_ACTIONS: tuple[str, ...] = (
     "draft_switch_race",
     "takeover_chain",
     "search_attach_regen_reopen",
+    "cut_in_reply",
+    "cut_in_rapid_chain",
+    "cut_in_race",
     "attachments",
+    "close_and_reopen",
+)
+
+CUT_IN_RACERS: tuple[str, ...] = (
+    "stop",
+    "delete_speaking_turn",
+    "mid_turn_truncate",
+    "regenerate",
+    "switch_conversation",
+    "switch_worldline",
+    "switch_identity",
+    "takeover_ws",
+    "disconnect_reconnect",
     "close_and_reopen",
 )
 
@@ -334,6 +350,91 @@ def generate_sequence(seed: int, steps: int = 12, *, fault_rate: float = 0.45) -
                 tts=rng.choice(("error", "reorder", "ok")),  # type: ignore[arg-type]
                 search="ok",
                 use_search=True,
+            )
+        elif op == "cut_in_reply":
+            mid_phase = rng.choice(MID_PHASES)
+            sentences = rng.choice((2, 3))
+            wait_stage = rng.choice(("pre_segment", "seg_1", "seg_2", "completed"))
+            said_choices: tuple[int | None, ...] = (0, 1, 2, None) if sentences == 3 else (0, 1, None)
+            said = rng.choice(said_choices)
+            heard_choices: tuple[int | None, ...] = (None, 0, 1)
+            heard = rng.choice(heard_choices)
+            if isinstance(said, int) and isinstance(heard, int) and heard > said:
+                heard = said
+            params = {
+                "wait_stage": wait_stage,
+                "said": said,
+                "heard": heard,
+                "explicit_conv": rng.random() < 0.65,
+                "with_send_id": rng.random() < 0.75,
+                "via_cancel": rng.random() < 0.25,
+                "probe_bad_cut": rng.random() < 0.15,
+                "mid_phase": mid_phase,
+                "follow_up_send": rng.random() < 0.55,
+            }
+            if wait_stage == "completed":
+                faults = FaultProfile(
+                    model=rng.choice(("ok", "reorder")),  # type: ignore[arg-type]
+                    translation=rng.choice(("ok", "reorder", "error")),  # type: ignore[arg-type]
+                    tts=rng.choice(("ok", "reorder", "error")),  # type: ignore[arg-type]
+                    search=rng.choice(("ok", "error")),  # type: ignore[arg-type]
+                    use_search=rng.random() < 0.35,
+                    sentences=sentences,
+                )
+            else:
+                base_faults = _pick_mid_phase_faults(rng, mid_phase)
+                faults = FaultProfile(
+                    model=base_faults.model,
+                    translation=base_faults.translation,
+                    tts=base_faults.tts,
+                    search=base_faults.search,
+                    use_search=base_faults.use_search,
+                    error_mid_stream=base_faults.error_mid_stream,
+                    sentences=sentences,
+                )
+        elif op == "cut_in_rapid_chain":
+            mid_phase = rng.choice(MID_PHASES)
+            base_faults = _pick_mid_phase_faults(rng, mid_phase)
+            params = {
+                "chain_len": rng.choice((2, 3)),
+                "explicit_conv": rng.random() < 0.7,
+                "with_send_id": rng.random() < 0.8,
+                "said_first": rng.choice((0, 1, None)),
+                "said_second": rng.choice((0, 1, None)),
+                "mid_phase": mid_phase,
+                "follow_up_send": rng.random() < 0.65,
+            }
+            faults = FaultProfile(
+                model=base_faults.model,
+                translation=base_faults.translation,
+                tts=base_faults.tts,
+                search=base_faults.search,
+                use_search=base_faults.use_search,
+                sentences=rng.choice((2, 3)),
+            )
+        elif op == "cut_in_race":
+            mid_phase = rng.choice(MID_PHASES)
+            racer = rng.choice(CUT_IN_RACERS)
+            base_faults = _pick_mid_phase_faults(rng, mid_phase)
+            params = {
+                "racer": racer,
+                "said": rng.choice((0, 1, None)),
+                "heard": rng.choice((None, 0)),
+                "explicit_conv": rng.random() < 0.7,
+                "with_send_id": rng.random() < 0.8,
+                "via_cancel": rng.random() < 0.25,
+                "target_worldline": rng.choice(WORLDLINES),
+                "target_identity": rng.choice(IDENTITIES),
+                "reauth_mode": rng.choice(("history", "draft")),
+                "mid_phase": mid_phase,
+            }
+            faults = FaultProfile(
+                model=base_faults.model,
+                translation=base_faults.translation,
+                tts=base_faults.tts,
+                search=base_faults.search,
+                use_search=base_faults.use_search,
+                sentences=rng.choice((2, 3)),
             )
         elif op == "attachments":
             params = {

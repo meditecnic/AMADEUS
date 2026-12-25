@@ -35,6 +35,9 @@ def test_seeded_generator_is_deterministic_and_covers_alphabet():
         "draft_switch_race",
         "takeover_chain",
         "search_attach_regen_reopen",
+        "cut_in_reply",
+        "cut_in_rapid_chain",
+        "cut_in_race",
     ):
         assert expected_op in ALL_ACTIONS
     assert set(ALL_ACTIONS).issubset(seen_ops)
@@ -199,6 +202,97 @@ def test_harness_smoke_round4_draft_race_takeover_chain_and_search_attach_regen(
         ),
     )
     result = run_sequence(SequenceSpec(seed=9004, actions=actions))
+    assert result.passed, f"Unexpected violations: {result.violations}"
+    assert result.frames_seen > 0
+
+
+def test_harness_smoke_round5_cut_in_actions_and_races():
+    actions = (
+        ActionSpec(
+            "cut_in_reply",
+            {
+                "wait_stage": "seg_1",
+                "said": 1,
+                "heard": 0,
+                "explicit_conv": True,
+                "with_send_id": True,
+                "via_cancel": False,
+                "probe_bad_cut": True,
+                "follow_up_send": True,
+            },
+            FaultProfile(model="slow", translation="reorder", tts="error", sentences=3),
+        ),
+        ActionSpec(
+            "cut_in_reply",
+            {
+                "wait_stage": "completed",
+                "said": 1,
+                "heard": 0,
+                "explicit_conv": False,
+                "with_send_id": True,
+                "via_cancel": False,
+                "follow_up_send": True,
+            },
+            FaultProfile(model="ok", translation="ok", tts="ok", sentences=2),
+        ),
+        ActionSpec(
+            "cut_in_reply",
+            {
+                "wait_stage": "pre_segment",
+                "said": 0,
+                "heard": None,
+                "explicit_conv": True,
+                "with_send_id": True,
+                "via_cancel": True,
+                "follow_up_send": True,
+            },
+            FaultProfile(model="stall", translation="error", tts="stall", sentences=2),
+        ),
+        ActionSpec(
+            "cut_in_rapid_chain",
+            {
+                "chain_len": 3,
+                "explicit_conv": True,
+                "with_send_id": True,
+                "said_first": 1,
+                "said_second": 0,
+                "follow_up_send": True,
+            },
+            FaultProfile(model="slow", translation="reorder", tts="stall", sentences=3),
+        ),
+        ActionSpec(
+            "cut_in_race",
+            {
+                "racer": "stop",
+                "said": 1,
+                "explicit_conv": True,
+                "with_send_id": True,
+            },
+            FaultProfile(model="slow", translation="error", tts="reorder", sentences=2),
+        ),
+        ActionSpec(
+            "cut_in_race",
+            {
+                "racer": "takeover_ws",
+                "said": 1,
+                "explicit_conv": True,
+                "with_send_id": True,
+                "reauth_mode": "history",
+            },
+            FaultProfile(model="slow", translation="reorder", tts="stall", sentences=2),
+        ),
+        ActionSpec(
+            "cut_in_race",
+            {
+                "racer": "close_and_reopen",
+                "said": 0,
+                "explicit_conv": True,
+                "with_send_id": True,
+            },
+            FaultProfile(model="slow", translation="ok", tts="ok", sentences=2),
+        ),
+    )
+    result = run_sequence(SequenceSpec(seed=9005, actions=actions))
     assert result.passed, f"Unexpected violations: {result.violations}"
     assert result.frames_seen > 0
 

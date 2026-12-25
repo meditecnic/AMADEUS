@@ -77,8 +77,8 @@ def _extract_user_text(active_history: list[dict[str, Any]]) -> str:
 
 
 def _extract_token(text: str) -> str:
-    match = _TOKEN_RE.search(text)
-    return match.group(0) if match else "TOK-0"
+    matches = _TOKEN_RE.findall(text)
+    return matches[-1] if matches else "TOK-0"
 
 
 def _has_tool_result(active_history: list[dict[str, Any]]) -> bool:
@@ -99,9 +99,10 @@ class FaultProfile:
     search: FaultMode = "ok"
     use_search: bool = False
     error_mid_stream: bool = False
+    sentences: int = 2
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "model": self.model,
             "translation": self.translation,
             "tts": self.tts,
@@ -109,6 +110,9 @@ class FaultProfile:
             "use_search": self.use_search,
             "error_mid_stream": self.error_mid_stream,
         }
+        if self.sentences != 2:
+            data["sentences"] = self.sentences
+        return data
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> FaultProfile:
@@ -121,6 +125,7 @@ class FaultProfile:
             search=data.get("search", "ok"),
             use_search=bool(data.get("use_search", False)),
             error_mid_stream=bool(data.get("error_mid_stream", False)),
+            sentences=max(1, int(data.get("sentences", 2))),
         )
 
 
@@ -348,6 +353,12 @@ class FakeModelAdapter:
         user_text = _extract_user_text(active_history)
         token = _extract_token(user_text)
         profile = self.suite.get_profile(token)
+        cut_note_in_system = any(
+            isinstance(msg, dict)
+            and msg.get("role") == "system"
+            and "[Note from the app, not the person's words]" in str(msg.get("content") or "")
+            for msg in active_history
+        )
         with self.suite._lock:
             self.suite._active_token_profile = profile
             self.suite.model_calls.append(
@@ -357,6 +368,7 @@ class FakeModelAdapter:
                     "model": model,
                     "has_tools": bool(tools),
                     "profile": profile.to_dict(),
+                    "cut_note_in_system": cut_note_in_system,
                 }
             )
 
@@ -403,8 +415,13 @@ class FakeModelAdapter:
                 }
             return
 
-        sent1 = f"応答{token}の一文目よ。"
-        sent2 = f"二文目{token}も確認したわ。"
+        sents = [
+            f"応答{token}の一文目よ。",
+            f"二文目{token}も確認したわ。",
+        ]
+        if profile.sentences >= 3:
+            sents.append(f"三文目{token}まで続けるわ。")
+        sents = sents[: max(1, profile.sentences)]
 
         if profile.model == "error" and not profile.error_mid_stream:
             raise ProviderRequestError("deepseek", 503, "fake provider error")
@@ -415,25 +432,27 @@ class FakeModelAdapter:
 
         if profile.model == "slow":
             gate = self.suite.get_gate(token)
-            yield {"content": f"[EMO:neutral] {sent1}", "tool_calls": None}
+            yield {"content": f"[EMO:neutral] {sents[0]}", "tool_calls": None}
             await gate.wait_for_release()
-            yield {"content": sent2, "tool_calls": None}
+            for sent in sents[1:]:
+                yield {"content": sent, "tool_calls": None}
             return
 
         if profile.model == "error" and profile.error_mid_stream:
-            yield {"content": f"[EMO:neutral] {sent1}", "tool_calls": None}
+            yield {"content": f"[EMO:neutral] {sents[0]}", "tool_calls": None}
             raise ProviderRequestError("deepseek", 502, "fake mid-stream error")
 
         if profile.model == "reorder":
-            full = f"[EMO:intellectual] {sent1}{sent2}"
+            full = f"[EMO:intellectual] {''.join(sents)}"
             # Emit micro-chunks across emotion tag and sentence boundaries.
             for idx in range(0, len(full), 3):
                 yield {"content": full[idx : idx + 3], "tool_calls": None}
                 await asyncio.sleep(0)
             return
 
-        yield {"content": f"[EMO:neutral] {sent1}", "tool_calls": None}
-        yield {"content": sent2, "tool_calls": None}
+        yield {"content": f"[EMO:neutral] {sents[0]}", "tool_calls": None}
+        for sent in sents[1:]:
+            yield {"content": sent, "tool_calls": None}
 
     async def translate_to_zh(
         self,
