@@ -206,7 +206,7 @@ async def test_looks_asked_for_together_count_one_by_one():
             "name": "recall_memory", "arguments": json.dumps({"needs": ["x"], "words": ["拉面"]})}}
         for index in range(5)
     ])
-    said = [[index for index in range(14) if f"第{index}次" in answer["content"]] for answer in answers]
+    said = [[index for index in range(14) if f"第{index}次" in answer["content"].split("(perhaps, ")[0]] for answer in answers]
     assert all(said[:3]) and not any(said[3:])
     shown = sum(said, [])
     assert len(shown) == len(set(shown))

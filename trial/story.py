@@ -7,6 +7,9 @@ changes her mind (`past/photo.json`), or does not (`past/photo-held.json`). Ever
 followed too: a plant, a trip that came to nothing, a bad joke, a film. Each stands once alone and once among two months
 of other talk (`past/everyday.json`). Put another file there to follow another story. Looking back is asked with words
 from the talk, which is all a person usually offers. No model is asked and nothing is spent.
+
+What she needs is lost on her when too much else comes with it: among other talk, every look also counts the exchanges
+handed over that belong to another story. More than ten are a NO.
 """
 from __future__ import annotations
 
@@ -14,6 +17,7 @@ import asyncio
 from datetime import datetime
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -21,6 +25,7 @@ from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "backend"), str(ROOT / "trial")]
+BESIDE = 10
 FIRST, CHANGED, HELD, DINNER = "左下は切るわね", "それ、切っちゃだめ", "そこは切るわね", "カレーでしょ"
 
 
@@ -37,6 +42,12 @@ async def look(words: list[str], *, worldline: str = "steins_gate", identity: st
 
 def written(name: str) -> dict:
     return json.loads((ROOT / f"trial/past/{name}.json").read_text(encoding="utf-8"))
+
+
+def beside(text: str) -> int:
+    """How many exchanges of the other talk came along."""
+    said = {part.rstrip() for part in re.findall(r"them: (.*?)(?: / you|$)", text, re.MULTILINE)}
+    return sum(line[0] in said for talked in written("everyday")["talks"] for line in talked["lines"])
 
 
 async def told(name: str, *, photo: bool = True, subtitle: str | None = None, among: bool = False) -> dict:
@@ -59,6 +70,7 @@ async def main() -> None:
     os.environ.pop("AMADEUS_DB_PATH", None)
     os.environ.setdefault("AMADEUS_CREDENTIAL_BACKEND", "memory")
     rows = []
+    others = []
 
     await told("photo", photo=True)
     text = await look(["照片", "左下角"])
@@ -78,6 +90,7 @@ async def main() -> None:
     text = await look(["照片", "左下角"])
     rows += [("among other talk: what she first said about the picture", FIRST in text),
              ("among other talk: that she changed her mind", CHANGED in text)]
+    others.append(("photo", beside(text)))
     for path in sorted((ROOT / "trial/past").glob("*.json")):
         if "asks" not in written(path.stem):
             continue
@@ -85,6 +98,9 @@ async def main() -> None:
             for ask in (await told(path.stem, among=among))["asks"]:
                 text = await look(ask["words"])
                 rows += [(f"{path.stem}{' among other talk' * among}: {what}", said in text) for what, said in ask["finds"].items()]
+                if among:
+                    others.append((f"{path.stem} ({', '.join(ask['words'])})", beside(text)))
+    rows += [(f"{name} among other talk: {count} exchanges beside the point", count <= BESIDE) for name, count in others]
     for what, kept in rows:
         print("yes" if kept else "NO ", what)
 
