@@ -1,0 +1,12 @@
+{
+ "about": "A plant that was to be thrown out. She is against it, they agree on a month, and it lives. The last talk does not name it.",
+ "talks": [
+  {"day": 1, "at": "21:00", "title": "叶子黄了", "lines": [["阳台那盆迷迭香叶子全黄了，扔了吧。", "待って。水のやりすぎよ。根を見てから決めなさい。", "等等。是水浇多了。先看看根再决定。"]]},
+  {"day": 7, "at": "21:00", "title": "换土", "lines": [["根烂了一半。", "腐ったところは切って、砂を混ぜた土に植え替え。", "烂的部分剪掉，换成掺沙子的土。"], ["那就再给它一个月，不行就扔。", "一ヶ月ね。妥当なところでしょ。", "一个月。还算合理。"]]},
+  {"day": 45, "at": "21:00", "title": "阳台", "lines": [["那盆冒新芽了，就在断口旁边。", "……ほらね。日向に出してあげて。", "……看吧。搬到太阳底下去。"]]}
+ ],
+ "asks": [
+  {"words": ["迷迭香", "ローズマリー"], "finds": {"that the person wanted to throw it out": "扔了吧", "what she said against it": "根を見てから", "what they agreed on": "再给它一个月", "how it ended": "冒新芽"}},
+  {"words": ["新芽"], "finds": {"from its end, how it began": "根を見てから"}}
+ ]
+}

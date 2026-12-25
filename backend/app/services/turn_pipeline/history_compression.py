@@ -8,6 +8,7 @@ from app import config, models
 from app.db import get_db
 from app.services.history_window import is_long, newest, oldest
 from app.services.llm_interface import SEARCH_EXECUTED_HEADER, content_text
+from app.services.memory_v11.deleted_sources import forgotten_lines
 from app.services.memory_v11.material import material_start, said_with_material
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
 from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_MARKER
@@ -154,6 +155,9 @@ async def compress_and_update_history(
         return slot.cache is cache and cache.content_epoch == request_epoch and not slot.sealed
 
     async def replace_with(summary: str) -> bool:
+        # A line was deleted meanwhile: this summary may tell of it.
+        if not current():
+            return False
         kept = await models.save_memory_summary(
             session_id,
             summary,
@@ -178,7 +182,9 @@ async def compress_and_update_history(
             if isinstance(material_from, _UnsetType)
             else material_from
         )
-        prompt_history = _external_material_safe_history(to_compress, resolved_material_from)
+        forgotten = await forgotten_lines(worldline, session_id, identity_mode, conversation_id)
+        prompt_history = _external_material_safe_history(
+            [row for row in to_compress if row.get("id") not in forgotten], resolved_material_from)
         if not prompt_history:
             await replace_with(cache.memory_summary)
             return

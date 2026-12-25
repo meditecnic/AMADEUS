@@ -3,8 +3,9 @@ import time
 
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.models import user_message_times
-from app.services import attachments, sheets
+from app.services import attachments, old_chats, sheets
 from app.services import turn_tool_orchestrator as orchestrator
+from app.services.memory_v11.deleted_sources import forgotten_lines
 from app.services.prompt_compiler import drop_deleted_memories, recompile_without_tools
 from app.services.provider_adapters import ProviderRequestError
 from app.services.reply_ending import ReplyEnding, ending_of
@@ -17,6 +18,8 @@ from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
 CLOSING_RETRIES = 2
+# One look back takes at most this part of what a request may hold.
+LOOK_BACK_SHARE = 12
 # Seconds between two looks at a sheet that is still being written.
 DRAWING_INTERVAL = 0.1
 # What endpoints answer when a model or its host does not take tools, and when a request is too long.
@@ -43,6 +46,7 @@ class TurnRequests:
         self.get_clean_text_stream = get_clean_text_stream
         self.search_service = search_service
         self.model_history = []
+        self.left_out: set[int] = set()
         self.called = []
         self.drawing: dict[str, dict] = {}
         self.shown: list = []
@@ -61,11 +65,20 @@ class TurnRequests:
             "type": "status", "dsk": "thinking", "state": "thinking", "tts": "idle", **fields,
         }))
 
-    async def prepare(self):
+    async def forgotten(self) -> set[int]:
+        """The lines a deleted memory came from. What is being asked now always goes along."""
+        turn = self.turn
+        lines = await forgotten_lines(
+            turn.turn_worldline, turn.session.session_id, turn.session.identity_mode, turn.conversation_id)
+        return lines - {turn.user_message_id}
+
+    async def load_history(self):
         message_id = self.turn.user_message_id
+        self.left_out = await self.forgotten()
         prepared_attachments = await build_attachment_history(
             await sheets.with_drawn_sheets(
-                self.turn.active_history, self.turn.turn_worldline, self.turn.conversation_id,
+                [row for row in self.turn.active_history if row.get("id") not in self.left_out],
+                self.turn.turn_worldline, self.turn.conversation_id,
             ),
             worldline=self.turn.turn_worldline,
             conversation_id=self.turn.conversation_id,
@@ -75,9 +88,13 @@ class TurnRequests:
             current_user_message_id=int(message_id) if isinstance(message_id, int) and message_id > 0 else None,
             current_attachment_ids=self.turn.attachment_ids,
         )
+        self.model_history = prepared_attachments.history
+        return prepared_attachments
+
+    async def prepare(self):
+        prepared_attachments = await self.load_history()
         if prepared_attachments.vision_degraded:
             await self.send_status(notice=VISION_DEGRADED_NOTICE, reason="vision_degraded")
-        self.model_history = prepared_attachments.history
         self.turn.session.turn_message_times = await user_message_times(
             self.turn.session.session_id, self.turn.turn_worldline, self.turn.conversation_id,
         )
@@ -87,6 +104,8 @@ class TurnRequests:
             snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
             injected_fact_ids=self.turn.session.turn_injected_fact_ids,
             facts_complete=self.turn.compiled_prompt is not None and self.turn.compiled_prompt.resident_complete,
+            look_back_budget=min(
+                old_chats.RESULT_BUDGET, orchestrator.effective_request_budget(self.provider)[0] // LOOK_BACK_SHARE),
             in_view_from=min((row["id"] for row in self.turn.active_history if row.get("id")), default=None),
         )
         self.turn.session.turn_execution = self.turn_record
@@ -233,6 +252,8 @@ class TurnRequests:
                     self.turn_record, self.turn.session, self.provider, arguments,
                 )
                 self.turn_record.recalls.append(result)
+                if result.borrowed:
+                    self.turn.borrowed = True
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
@@ -291,12 +312,14 @@ class TurnRequests:
         }))
 
     def handed_over(self) -> list[dict]:
-        """What the reply leaves beside its words: the sheets she drew, then the sources she read."""
-        return [*self.turn.drawn, *self.turn.sources]
+        """What the reply leaves beside its words: the sheets she drew, then where the words may come from."""
+        return [*self.turn.drawn, *self.turn.origins()]
 
     async def recheck_memories(self, _attempt: int):
         """Send only memories that are still there; the reply credits the ones it was sent."""
         await drop_deleted_memories(self.turn.session)
+        if not await self.forgotten() <= self.left_out:
+            await self.load_history()
         record = self.turn_record
         sent = list(record.sent_recall_fact_ids)
         for index, result in enumerate(record.recalls):
