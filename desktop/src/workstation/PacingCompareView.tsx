@@ -26,11 +26,10 @@ interface PaneProps {
 
 function formatRuleSummary(schedule: PacingSchedule): string {
   const r = schedule.rules;
-  const gap = r.shortSentenceGapMs === r.longSentenceGapMs
-    ? `${r.shortSentenceGapMs}ms flat`
-    : `${r.shortSentenceGapMs}/${r.mediumSentenceGapMs}/${r.longSentenceGapMs}ms`;
-  const cut = r.cutInBehavior === 'abrupt' ? 'abrupt' : `finish + ${r.cutInFadeMs}ms fade`;
-  return `pre ${r.preSpeechPauseMs}ms · gap ${gap} · …… +${r.ellipsisPauseMs}ms · cut-in ${cut} · post ${r.postSpeechSilenceMs}ms`;
+  const gap = r.flatSentenceGapMs !== null ? `${r.flatSentenceGapMs}ms flat` : 'pace.beat()';
+  const zh = r.subtitleLagMs > 0 ? `+${r.subtitleLagMs}ms` : 'coupled';
+  const cut = r.cutInBehavior === 'abrupt' ? 'abrupt' : `breath (${r.cutInFadeMs}ms)`;
+  return `pre ${r.preSpeechPauseMs}ms · gap ${gap} · …… +${r.ellipsisPauseMs}ms · zh ${zh} · cut-in ${cut} · post ${r.postSpeechSilenceMs}ms`;
 }
 
 function ComparisonPane({ profile, schedule, snapshot, scope, cutIn }: PaneProps) {
@@ -136,7 +135,9 @@ function ComparisonPane({ profile, schedule, snapshot, scope, cutIn }: PaneProps
                         <span className="ws2-ending-text">
                           {cutIn?.abrupt
                             ? `已打断：立即中止（${Math.round(cutIn.settleAtMs)} ms）`
-                            : `已打断：收束当前句后停止（${Math.round(cutIn?.settleAtMs ?? 0)} ms）`}
+                            : cutIn?.trailedOff
+                              ? `已打断：气口收声停止（${Math.round(cutIn.settleAtMs)} ms）`
+                              : `已打断：收束当前句后停止（${Math.round(cutIn?.settleAtMs ?? 0)} ms）`}
                         </span>
                       </div>
                     )}
@@ -337,6 +338,11 @@ export function PacingCompareView() {
       tonePlayerRef.current.stop('current', 0);
       if (tunedCut.finishingSentenceId === null) {
         tonePlayerRef.current.stop('tuned', tunedCut.fadeOutMs);
+      } else {
+        const remaining = Math.max(0, tunedCut.settleAtMs - at);
+        if (remaining <= tunedCut.fadeOutMs) {
+          tonePlayerRef.current.stop('tuned', remaining);
+        }
       }
     }
 

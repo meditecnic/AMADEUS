@@ -37,7 +37,7 @@ describe('PacingCompareView', () => {
     expect(screen.getByTestId('pane-tuned-elapsed')).toHaveTextContent('0 ms');
   });
 
-  it('progresses playback and shows Current and Tuned diverging during pre-speech', () => {
+  it('progresses playback, shows pre-speech divergence, and backfills late Chinese subtitles in Tuned', () => {
     vi.useFakeTimers();
     render(<PacingCompareView />);
 
@@ -51,10 +51,29 @@ describe('PacingCompareView', () => {
     expect(screen.getByTestId('pane-tuned-phase')).toHaveTextContent('pre-speech');
 
     const currentPane = screen.getByTestId('pane-current');
+    const tunedPane = screen.getByTestId('pane-tuned');
     expect(within(currentPane).getByText('记录很顺利。')).toBeInTheDocument();
+
+    // At 600ms: Tuned has started Japanese #1 (at 480ms), Chinese is still pending (arrives at 900ms).
+    act(() => {
+      vi.advanceTimersByTime(360);
+    });
+
+    expect(screen.getByTestId('pane-tuned-phase')).toHaveTextContent('speaking #1');
+    expect(within(tunedPane).getByText('記録は順調よ。')).toBeInTheDocument();
+    expect(within(tunedPane).getByText('翻译中')).toBeInTheDocument();
+    expect(within(tunedPane).queryByText('记录很顺利。')).not.toBeInTheDocument();
+
+    // At 1000ms: Late Chinese subtitle has backfilled in Tuned.
+    act(() => {
+      vi.advanceTimersByTime(400);
+    });
+
+    expect(within(tunedPane).getByText('记录很顺利。')).toBeInTheDocument();
+    expect(within(tunedPane).queryByText('翻译中')).not.toBeInTheDocument();
   });
 
-  it('interrupts both panes on Cut-in Now without leaking subsequent sentences', () => {
+  it('interrupts both panes on Cut-in Now without leaking subsequent sentences or pending subtitles', () => {
     vi.useFakeTimers();
     render(<PacingCompareView />);
 
@@ -63,13 +82,13 @@ describe('PacingCompareView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Play Both' }));
 
     act(() => {
-      vi.advanceTimersByTime(2200);
+      vi.advanceTimersByTime(2800);
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Cut-in Now' }));
 
     expect(screen.getByTestId('pane-current-phase')).toHaveTextContent('stopped (abrupt cut-in)');
-    expect(screen.getByTestId('pane-tuned-phase')).toHaveTextContent(/cut-in settling|stopped/);
+    expect(screen.getByTestId('pane-tuned-phase')).toHaveTextContent(/cut-in (trailing off|finishing|settling)|stopped/);
 
     act(() => {
       vi.advanceTimersByTime(10000);
@@ -83,6 +102,7 @@ describe('PacingCompareView', () => {
 
     expect(within(currentPane).queryByText('等下一次结果吧。')).not.toBeInTheDocument();
     expect(within(tunedPane).queryByText('等下一次结果吧。')).not.toBeInTheDocument();
+    expect(within(tunedPane).queryByText('翻译中')).not.toBeInTheDocument();
     expect(within(tunedPane).getByTestId('pane-tuned-cutoff')).toBeInTheDocument();
   });
 });

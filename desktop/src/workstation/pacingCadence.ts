@@ -1,25 +1,32 @@
 import type { BilingualSegment } from '../components/BilingualMessage';
+import { beat, silenceBetween } from '../hooks/amadeusWS/pace';
+import { fallsSilentAt } from '../hooks/breath';
 
 export type PacingProfile = 'current' | 'tuned';
 
-export type CutInBehavior = 'abrupt' | 'finish-sentence';
+export type CutInBehavior = 'abrupt' | 'breath-trail-off';
+
+export interface PacingSegment extends BilingualSegment {
+  late?: boolean;
+}
 
 export interface PacingRuleSet {
   profile: PacingProfile;
   label: string;
   subtitle: string;
   preSpeechPauseMs: number;
-  shortSentenceMaxChars: number;
-  longSentenceMinChars: number;
-  shortSentenceGapMs: number;
-  mediumSentenceGapMs: number;
-  longSentenceGapMs: number;
+  flatSentenceGapMs: number | null;
   ellipsisPauseMs: number;
+  subtitleLagMs: number;
   cutInBehavior: CutInBehavior;
   cutInFadeMs: number;
   postSpeechSilenceMs: number;
   turnReplyGapMs: number;
 }
+
+const PRODUCTION_ELLIPSIS_MS = silenceBetween('……', '');
+const PRODUCTION_POST_SPEECH_MS = 600;
+const PRODUCTION_TRAIL_OFF_FADE_MS = 250;
 
 export const PACING_RULES: Record<PacingProfile, PacingRuleSet> = {
   current: {
@@ -27,12 +34,9 @@ export const PACING_RULES: Record<PacingProfile, PacingRuleSet> = {
     label: 'Current',
     subtitle: 'Flat network-driven cadence',
     preSpeechPauseMs: 0,
-    shortSentenceMaxChars: 14,
-    longSentenceMinChars: 22,
-    shortSentenceGapMs: 220,
-    mediumSentenceGapMs: 220,
-    longSentenceGapMs: 220,
+    flatSentenceGapMs: 220,
     ellipsisPauseMs: 0,
+    subtitleLagMs: 0,
     cutInBehavior: 'abrupt',
     cutInFadeMs: 0,
     postSpeechSilenceMs: 0,
@@ -41,17 +45,14 @@ export const PACING_RULES: Record<PacingProfile, PacingRuleSet> = {
   tuned: {
     profile: 'tuned',
     label: 'Tuned',
-    subtitle: 'Human-paced conversational cadence',
+    subtitle: 'Production pace.ts + breath.ts + late zh',
     preSpeechPauseMs: 480,
-    shortSentenceMaxChars: 14,
-    longSentenceMinChars: 22,
-    shortSentenceGapMs: 240,
-    mediumSentenceGapMs: 420,
-    longSentenceGapMs: 640,
-    ellipsisPauseMs: 520,
-    cutInBehavior: 'finish-sentence',
-    cutInFadeMs: 180,
-    postSpeechSilenceMs: 720,
+    flatSentenceGapMs: null,
+    ellipsisPauseMs: PRODUCTION_ELLIPSIS_MS,
+    subtitleLagMs: 420,
+    cutInBehavior: 'breath-trail-off',
+    cutInFadeMs: PRODUCTION_TRAIL_OFF_FADE_MS,
+    postSpeechSilenceMs: PRODUCTION_POST_SPEECH_MS,
     turnReplyGapMs: 420,
   },
 };
@@ -221,6 +222,7 @@ export interface ScheduledSentence {
   ellipsisEndMs: number;
   ellipsisMs: number;
   startMs: number;
+  zhReadyAtMs: number;
   endMs: number;
   durationMs: number;
   gapEndMs: number;
@@ -253,6 +255,7 @@ export interface CutInResolution {
   settleAtMs: number;
   fadeOutMs: number;
   abrupt: boolean;
+  trailedOff: boolean;
   /** Inclusive turn index and sentence ID of the last sentence permitted to appear. */
   lastTurnIndex: number;
   lastSentenceId: number | null;
@@ -274,7 +277,7 @@ export interface VisibleTurnState {
   id: string;
   turnIndex: number;
   userText: string;
-  segments: BilingualSegment[];
+  segments: PacingSegment[];
   streaming: boolean;
   speakingId: number | null;
   cutOff: boolean;
@@ -293,12 +296,9 @@ export interface PlaybackSnapshot {
   done: boolean;
 }
 
-const ELLIPSIS_PATTERN = /……|\.\.\.|…/;
-const MULTI_CLAUSE_PATTERN = /[、，；;]/;
-
-export function hasEllipsis(text: string): boolean {
-  return ELLIPSIS_PATTERN.test(text);
-}
+const CLAUSE_BREATH_PATTERN = /[、，；;…]/;
+const ENVELOPE_RATE_HZ = 100;
+const CLAUSE_BREATH_HALF_SAMPLES = 6;
 
 /** Matches the procedural soft-tone scaling in dev-mock/runtime.ts (`toneFor`). */
 export function estimateSpeechDurationMs(ja: string): number {
@@ -306,23 +306,35 @@ export function estimateSpeechDurationMs(ja: string): number {
   return Math.max(600, Math.min(3600, Math.round(chars * 115)));
 }
 
-export function computeEllipsisPauseMs(ja: string, profile: PacingProfile): number {
-  const rules = PACING_RULES[profile];
-  return hasEllipsis(ja) ? rules.ellipsisPauseMs : 0;
+export function computeEllipsisPauseMs(beforeJa: string, nextJa: string, profile: PacingProfile): number {
+  if (profile === 'current') return 0;
+  return silenceBetween(beforeJa, nextJa);
 }
 
-export function computeSentenceGapMs(ja: string, profile: PacingProfile): number {
-  const rules = PACING_RULES[profile];
-  if (profile === 'current') return rules.shortSentenceGapMs;
-  const chars = Array.from(ja.trim()).length;
-  const multiClause = MULTI_CLAUSE_PATTERN.test(ja);
-  if (chars >= rules.longSentenceMinChars || (multiClause && chars > rules.shortSentenceMaxChars)) {
-    return rules.longSentenceGapMs;
+export function computeSentenceGapMs(beforeJa: string, nextJa: string, profile: PacingProfile): number {
+  if (profile === 'current') return PACING_RULES.current.flatSentenceGapMs ?? 220;
+  return beat(beforeJa, nextJa) - silenceBetween(beforeJa, nextJa);
+}
+
+/** Deterministic amplitude envelope so `breath.ts`'s `fallsSilentAt` resolves cut-in trail-off without audio buffers. */
+function buildSpeechEnvelope(ja: string, durationMs: number): Float32Array {
+  const totalSamples = Math.max(1, Math.round((durationMs / 1000) * ENVELOPE_RATE_HZ));
+  const samples = new Float32Array(totalSamples);
+  for (let i = 0; i < totalSamples; i += 1) {
+    const t = i / ENVELOPE_RATE_HZ;
+    samples[i] = 0.55 + 0.45 * Math.abs(Math.sin(t * Math.PI * 3.5));
   }
-  if (chars <= rules.shortSentenceMaxChars) {
-    return rules.shortSentenceGapMs;
+  const chars = Array.from(ja.trim());
+  if (chars.length > 0) {
+    for (let idx = 0; idx < chars.length; idx += 1) {
+      if (!CLAUSE_BREATH_PATTERN.test(chars[idx])) continue;
+      const center = Math.round(((idx + 0.5) / chars.length) * totalSamples);
+      const from = Math.max(0, center - CLAUSE_BREATH_HALF_SAMPLES);
+      const to = Math.min(totalSamples, center + CLAUSE_BREATH_HALF_SAMPLES);
+      for (let s = from; s < to; s += 1) samples[s] = 0;
+    }
   }
-  return rules.mediumSentenceGapMs;
+  return samples;
 }
 
 export function computeSchedule(preset: DialoguePreset, profile: PacingProfile): PacingSchedule {
@@ -344,18 +356,22 @@ export function computeSchedule(preset: DialoguePreset, profile: PacingProfile):
     const scheduledSentences: ScheduledSentence[] = [];
     for (let sentenceIndex = 0; sentenceIndex < turn.sentences.length; sentenceIndex += 1) {
       const sentence = turn.sentences[sentenceIndex];
-      const ellipsisMs = computeEllipsisPauseMs(sentence.ja, profile);
+      const prevJa = sentenceIndex > 0 ? turn.sentences[sentenceIndex - 1].ja : '';
+      const nextJa = sentenceIndex < turn.sentences.length - 1 ? turn.sentences[sentenceIndex + 1].ja : '';
+
+      const ellipsisMs = computeEllipsisPauseMs(prevJa, sentence.ja, profile);
       const ellipsisStartMs = cursor;
       const ellipsisEndMs = ellipsisStartMs + ellipsisMs;
       cursor = ellipsisEndMs;
 
       const durationMs = estimateSpeechDurationMs(sentence.ja);
       const startMs = cursor;
+      const zhReadyAtMs = startMs + rules.subtitleLagMs;
       const endMs = startMs + durationMs;
       cursor = endMs;
 
       const isLastInTurn = sentenceIndex === turn.sentences.length - 1;
-      const gapMs = isLastInTurn ? 0 : computeSentenceGapMs(sentence.ja, profile);
+      const gapMs = isLastInTurn ? 0 : computeSentenceGapMs(sentence.ja, nextJa, profile);
       const gapEndMs = endMs + gapMs;
       cursor = gapEndMs;
 
@@ -370,6 +386,7 @@ export function computeSchedule(preset: DialoguePreset, profile: PacingProfile):
         ellipsisEndMs,
         ellipsisMs,
         startMs,
+        zhReadyAtMs,
         endMs,
         durationMs,
         gapEndMs,
@@ -378,7 +395,10 @@ export function computeSchedule(preset: DialoguePreset, profile: PacingProfile):
     }
 
     const postSpeechStartMs = cursor;
-    const postSpeechEndMs = postSpeechStartMs + rules.postSpeechSilenceMs;
+    const lastZhReadyAtMs = scheduledSentences.length > 0
+      ? scheduledSentences[scheduledSentences.length - 1].zhReadyAtMs
+      : postSpeechStartMs;
+    const postSpeechEndMs = Math.max(postSpeechStartMs + rules.postSpeechSilenceMs, lastZhReadyAtMs);
     cursor = postSpeechEndMs;
 
     turns.push({
@@ -433,6 +453,7 @@ export function computeCutIn(schedule: PacingSchedule, cutInAtMs: number): CutIn
       settleAtMs: clampedAt,
       fadeOutMs: 0,
       abrupt: true,
+      trailedOff: false,
       lastTurnIndex: Math.max(0, lastTurnIndex),
       lastSentenceId,
       finishingTurnIndex: null,
@@ -441,12 +462,18 @@ export function computeCutIn(schedule: PacingSchedule, cutInAtMs: number): CutIn
   }
 
   if (speakingNow) {
+    const playedSec = Math.max(0, (clampedAt - speakingNow.startMs) / 1000);
+    const silentSec = fallsSilentAt(buildSpeechEnvelope(speakingNow.ja, speakingNow.durationMs), ENVELOPE_RATE_HZ, playedSec);
+    const settleAtMs = silentSec === null
+      ? speakingNow.endMs
+      : Math.min(speakingNow.endMs, Math.max(clampedAt, speakingNow.startMs + Math.round(silentSec * 1000)));
     return {
       profile: schedule.profile,
       requestedAtMs: clampedAt,
-      settleAtMs: speakingNow.endMs,
+      settleAtMs,
       fadeOutMs: rules.cutInFadeMs,
       abrupt: false,
+      trailedOff: silentSec !== null && settleAtMs < speakingNow.endMs,
       lastTurnIndex: speakingNow.turnIndex,
       lastSentenceId: speakingNow.id,
       finishingTurnIndex: speakingNow.turnIndex,
@@ -460,6 +487,7 @@ export function computeCutIn(schedule: PacingSchedule, cutInAtMs: number): CutIn
     settleAtMs: Math.min(schedule.totalDurationMs, clampedAt + rules.cutInFadeMs),
     fadeOutMs: rules.cutInFadeMs,
     abrupt: false,
+    trailedOff: false,
     lastTurnIndex: Math.max(0, lastTurnIndex),
     lastSentenceId,
     finishingTurnIndex: null,
@@ -504,13 +532,30 @@ export function evaluatePlayback(
     if (cutIn && turn.turnIndex > cutIn.lastTurnIndex) break;
 
     activeTurnIndex = turn.turnIndex;
-    const segments: BilingualSegment[] = [];
+    const segments: PacingSegment[] = [];
     let turnSpeakingId: number | null = null;
+    const decoupled = schedule.rules.subtitleLagMs > 0;
 
     for (const sentence of turn.sentences) {
       if (!isSentenceAllowedAfterCutIn(turn.turnIndex, sentence.id, cutIn)) break;
       if (elapsedMs >= sentence.startMs) {
-        segments.push({ id: sentence.id, ja: sentence.ja, zh: sentence.zh });
+        const subtitleBlockedByCutIn = cutIn !== null && sentence.zhReadyAtMs > cutIn.settleAtMs;
+        const zhArrived = !decoupled || (!subtitleBlockedByCutIn && elapsedMs >= sentence.zhReadyAtMs);
+        if (zhArrived) {
+          segments.push({
+            id: sentence.id,
+            ja: sentence.ja,
+            zh: sentence.zh,
+            ...(decoupled ? { late: true } : {}),
+          });
+        } else {
+          segments.push({
+            id: sentence.id,
+            ja: sentence.ja,
+            zh: '',
+            subtitle: isCutInSettled ? 'never' : 'coming',
+          });
+        }
         const speakingThis =
           !isCutInSettled
           && elapsedMs < sentence.endMs
@@ -548,7 +593,9 @@ export function evaluatePlayback(
   } else if (isCutInActive) {
     phase = 'cut-in-settling';
     phaseLabel = cutIn.finishingSentenceId !== null
-      ? `cut-in settling (#${cutIn.finishingSentenceId})`
+      ? (cutIn.trailedOff
+        ? `cut-in trailing off (#${cutIn.finishingSentenceId})`
+        : `cut-in finishing (#${cutIn.finishingSentenceId})`)
       : 'cut-in settling';
   } else if (done) {
     phase = 'idle';
