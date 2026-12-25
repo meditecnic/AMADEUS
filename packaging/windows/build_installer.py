@@ -170,6 +170,8 @@ def main() -> int:
                        "beforeBuildCommand": subprocess.list2cmdline(["npm", "run", "build", "--", "--outDir", str(frontend)])}}
     merge_path = run / "tauri-build.conf.json"
     write_json(merge_path, merge)
+    if selected["identifier"].startswith("com.amadeus.trial."):
+        env["VITE_AMADEUS_SESSION_ID"] = "trial"  # The person of a library made by trial/world.py.
     manifest_path = REPO / "desktop/src-tauri/Cargo.toml"
     manifest_before = manifest_path.read_bytes()
     execute("tauri-build", [npm, "run", "tauri", "--", "build", "--target", TARGET, "--config", str(merge_path), "--verbose", "--", "--locked"],

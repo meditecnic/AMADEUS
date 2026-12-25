@@ -21,7 +21,8 @@ from urllib.parse import urlsplit
 from smoke_frozen import fake_service, process_snapshot, update_children, verify_listeners, write_json
 from bundle_support import digest, sanitized_build_environment
 
-IDENTIFIER = "com.amadeus.desktop"
+IDENTIFIER = os.environ.get("SMOKE_IDENTIFIER", "com.amadeus.desktop")
+PRODUCT_NAME = os.environ.get("SMOKE_PRODUCT_NAME", "Amadeus")
 AUDIT_GUID = "{0CCE9226-69AE-11D9-BED3-505054503030}"  # Filtering Platform Connection
 WEBVIEW2_POLICY = r"SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
 
@@ -115,7 +116,7 @@ def registration() -> dict | None:
                 continue
             with key:
                 try:
-                    if winreg.QueryValueEx(key, "DisplayName")[0] == "Amadeus":
+                    if winreg.QueryValueEx(key, "DisplayName")[0] == PRODUCT_NAME:
                         # Tauri's NSIS template stores this value with enclosing quotes.
                         return {"location": winreg.QueryValueEx(key, "InstallLocation")[0].strip('"')}
                 except FileNotFoundError:
@@ -472,6 +473,11 @@ def exercise(
     env = sanitized_build_environment()  # Removes inherited AMADEUS_*, signing keys and provider credentials.
     env.update({"AMADEUS_CUSTOM_PROVIDER_BASE_URL": f"http://127.0.0.1:{provider_port}/v1",
                 "AMADEUS_CUSTOM_PROVIDER_MODEL": "frozen-smoke", "AMADEUS_CREDENTIAL_BACKEND": "memory"})
+    # A trial copy must not open the data directory that this variable gives the real app.
+    real = root / "data-of-the-real-app" if IDENTIFIER.startswith("com.amadeus.trial.") else None
+    if real is not None:
+        real.mkdir()
+        env["AMADEUS_DATA_DIR"] = str(real)
     result["install"] = command_step(installer_command(installer, custom_data), "install", root, env)
     if custom_data is not None:
         location_json = identity_root / "data-location.json"
@@ -743,6 +749,9 @@ def exercise(
     result["data_retained"] = True
     result["data_files_retained"] = len(retained)
     print("INSTALL_STEP uninstall removed application and retained default data", flush=True)
+    if real is not None:
+        require(not any(real.iterdir()), "The trial copy wrote into the data directory of the real app")
+        print("INSTALL_STEP the data directory of the real app was left alone", flush=True)
 
 
 def arguments(argv=None):
