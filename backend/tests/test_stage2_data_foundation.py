@@ -104,6 +104,48 @@ def test_unsent_drafts_and_cut_short_writes_go_after_a_day_and_named_files_stay(
         assert asyncio.run(attachments.for_messages("steins_gate", conversation)) == {message: [sent]}
 
 
+def test_sweep_orphans_tolerates_concurrent_part_disappearance(tmp_path, monkeypatch):
+    owner, marker = "attach-race", _marker()
+    with _running_app(tmp_path, monkeypatch) as client:
+        conversation = _create_conversation(client, owner, "title")
+        message, _ = _send_picture(owner, conversation, marker, "see the picture")
+        with monkeypatch.context() as held:
+            held.setattr(attachments, "_unlink", lambda relative: False)
+            response = _erase(client, "delete", owner, conversation, message)
+        assert response.status_code in (200, 204), response.text
+        assert len(_files_holding(tmp_path, marker)) == 2
+        assert len(_tombstones(tmp_path)) == 2
+
+        old = time.time() - 2 * 86400
+        vanishing = tmp_path / "attachments/sg/00-vanishing.png.part"
+        stale = tmp_path / "attachments/sg/zz-stale.png.part"
+        for path in (vanishing, stale):
+            path.write_bytes(b"half written")
+            os.utime(path, (old, old))
+
+        real_stat = Path.stat
+        vanished = False
+
+        def vanish_before_stat(path: Path, *args, **kwargs):
+            nonlocal vanished
+            if path.name == vanishing.name and not vanished:
+                vanished = True
+                path.unlink(missing_ok=True)
+            return real_stat(path, *args, **kwargs)
+
+        later = datetime.now(timezone.utc) + timedelta(days=2)
+        with monkeypatch.context() as race:
+            race.setattr(Path, "stat", vanish_before_stat)
+            removed = asyncio.run(attachments.sweep_orphans("steins_gate", now=later))
+
+        assert vanished
+        assert removed == 3
+        assert not vanishing.exists()
+        assert not stale.exists()
+        assert _files_holding(tmp_path, marker) == []
+        assert _tombstones(tmp_path) == []
+
+
 def test_a_rename_cut_short_after_the_row_was_saved_is_finished_at_the_next_start(tmp_path, monkeypatch):
     owner = "attach-rename"
     with _running_app(tmp_path, monkeypatch) as client:
