@@ -24,6 +24,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -49,11 +50,12 @@ def beside(request: dict, page: str) -> dict:
 
 
 NUDGE = "相手の言葉を受けて、今の私が自分から言いたくなったことがあればそこから話すし、ひと言で済んだらそこまで。"
+PRESENT = "この会話で二人が実際に言ったことだけが私の経験。今ここで生まれた考えは私から話していい。まだ言っていないことと、すでに二人で話したことは別。"
 PLAIN = "脳科学の研究者。好奇心が強く、率直で少し負けず嫌い。会話の外での暮らしを作らない。"
 
 
 def voice_request(request: dict, voice: str) -> dict:
-    """Keep the trial's safety, tools, current context and output format in both voices."""
+    """Compare voices on the trial's self prompt, keeping its safety, tools and output format."""
     messages = list(request["messages"])
     if voice == "plain":
         system = messages[0]["content"]
@@ -62,6 +64,22 @@ def voice_request(request: dict, voice: str) -> dict:
         examples = system.index("【話し方の例】", context)
         end = system.index("</examples>", examples) + len("</examples>")
         messages[0] = {**messages[0], "content": system[:start] + PLAIN + "\n\n" + system[context:examples] + system[end:]}
+    elif voice == "visit":
+        system = messages[0]["content"]
+        start = system.index("表示された季節・曜日")
+        keep = system.index("気遣う時や見送る時", start)
+        examples = system.index("【話し方の例】", keep)
+        end = system.index("</examples>", examples) + len("</examples>")
+        messages[0] = {**messages[0], "content": system[:start] + system[keep:examples] + system[end:]}
+        for i, message in enumerate(messages[1:], 1):
+            content = message.get("content")
+            if not isinstance(content, str):
+                continue
+            if message["role"] == "system" and content.startswith("【今の時刻と前回から】"):
+                messages[i] = {**message, "content": content.partition("\n")[2]}
+            elif message["role"] == "user":
+                messages[i] = {**message, "content": re.sub(r"^\[\d{4}-\d\d-\d\d \(.\) \d\d:\d\d\] ", "", content)}
+        return beside({**request, "messages": messages}, PRESENT)
     elif voice == "nudge":
         return beside(request, NUDGE)
     return {**request, "messages": messages}
@@ -192,9 +210,11 @@ if __name__ == "__main__":
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")
-    parser.add_argument("--voice", choices=("current", "nudge", "plain"), default="current")
+    parser.add_argument("--voice", choices=("current", "nudge", "visit", "plain"), default="current")
     parser.add_argument("--max-tokens", type=int, help="completion allowance including reasoning, for batch runs")
     parser.add_argument("--sent", action="store_true", help="print the requests")
     chosen = parser.parse_args()
+    if chosen.max_tokens is not None and chosen.max_tokens < 1:
+        parser.error("--max-tokens must be positive")
     connect(chosen.real, chosen.voice, chosen.max_tokens)
     asyncio.run(main(chosen))
