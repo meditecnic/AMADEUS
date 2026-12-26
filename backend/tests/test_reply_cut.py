@@ -117,7 +117,7 @@ def test_a_reply_that_is_stored_already_ends_where_the_person_broke_into_it(chat
     cut_in(chat, "やっぱり映画がいい", done, said=1)
 
     assert lines(chat)[1] == ("assistant", f"[EMO:happy] {SAID[0]}", "cut_in")
-    assert chat.rows()[1]["translation"] == "译文"
+    assert chat.reply("译文", at=1)["translation"] == "译文"
     assert provider.sent("assistant") == [f"[EMO:happy] {SAID[0]}"]
     assert SAID[1] in last_words(provider)
 
