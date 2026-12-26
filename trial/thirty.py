@@ -224,10 +224,11 @@ class Talk:
         return json.loads(await asyncio.wait_for(self.socket.recv(), seconds))
 
     async def say(self, text: str, *, cut: bool) -> dict:
-        began, segments, tools, first, stopped = time.monotonic(), {}, [], None, False
+        began, segments, subtitles, tools, first, stopped, over = time.monotonic(), {}, {}, [], None, False, None
         await self.socket.send(json.dumps({"type": "chat.send", "content": text}))
-        while True:
-            frame = await self.next()
+        while over is None or (not stopped and len(subtitles) < len(segments)):
+            # A subtitle can come after the reply is over, and none has to come after it was stopped.
+            frame = await self.next(300 if over is None else 30)
             kind = frame["type"]
             if kind == "turn.accepted":
                 self.conversation = frame["conversation_id"]
@@ -239,13 +240,17 @@ class Talk:
                 if cut and not stopped:
                     stopped = True
                     await self.socket.send(json.dumps({"type": "turn.cancel"}))
+            elif kind == "segment.translated":
+                subtitles[frame["segment_id"]] = frame
             elif kind == "error" or kind in ("turn.completed", "turn.cancelled") or (kind == "turn.history_saved" and frame.get("ending")):
-                ending = frame.get("ending") or ({"reason": "error", "detail": frame["message"]} if kind == "error" else None)
-                return {
-                    "ja": "".join(part["ja"] for part in segments.values()), "zh": "".join(part["zh"] for part in segments.values()),
-                    "subtitle_errors": sum("translation_error" in part for part in segments.values()), "tools": tools,
-                    "ending": ending, "cancelled": kind == "turn.cancelled", "first": first and round(first, 1),
-                    "seconds": round(time.monotonic() - began, 1)}
+                over, took = frame, round(time.monotonic() - began, 1)
+                if kind == "error":
+                    break
+        ending = over.get("ending") or ({"reason": "error", "detail": over["message"]} if over["type"] == "error" else None)
+        return {
+            "ja": "".join(part["ja"] for part in segments.values()), "zh": "".join(part["zh"] for part in subtitles.values()),
+            "subtitle_errors": sum("translation_error" in part for part in subtitles.values()), "tools": tools,
+            "ending": ending, "cancelled": over["type"] == "turn.cancelled", "first": first and round(first, 1), "seconds": took}
 
 
 # The way through

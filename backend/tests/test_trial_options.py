@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 
 from tests.test_memory_v11_jobs import isolated_store  # noqa: F401  (fixture)
-from tests.test_old_chats import _requests, _talk
+from tests.test_old_chats import SG, _requests, _talk
 from tests.test_one_page import COMIC, TODAY, _beside, _index, choose, encoded  # noqa: F401  (fixtures)
 
 SWITCHES = "/api/trial/options"
@@ -47,6 +47,13 @@ def test_each_switch_is_on_its_own_and_stays_as_it_was_put(trial_copy, app_clien
     assert app_client.patch(SWITCHES, json={"persona": "someone"}).status_code == 422
     (trial_copy / "trial-options.json").write_text("{", encoding="utf-8")
     assert app_client.get(SWITCHES).json() == RECOMMENDED
+
+
+@pytest.mark.parametrize(("copy", "whose"), [(True, "self"), (False, "okabe")])
+def test_the_first_conversation_of_a_trial_copy_is_with_someone_who_is_themselves(copy, whose, app_client, monkeypatch):
+    monkeypatch.setenv("AMADEUS_TRIAL", "whole") if copy else monkeypatch.delenv("AMADEUS_TRIAL", raising=False)
+    listed = app_client.get("/api/conversations", params={"session_id": f"o-{uuid4()}", "worldline": SG}).json()
+    assert [row["identity_mode"] for row in listed] == [whose]
 
 
 def test_outside_a_trial_copy_there_is_nothing_to_switch(app_client, monkeypatch):

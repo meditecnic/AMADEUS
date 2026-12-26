@@ -143,8 +143,9 @@ OPEN_ESTIMATE_TOOL = {
         "name": OPEN_ESTIMATE_TOOL_NAME,
         "description": (
             "A game for two: lay out a sheet on which you and the user each guess a number face down, then take the question "
-            "apart together and see who is nearer. Only when the user bets or dares you, wants to guess with you, tells you of "
-            "a dispute over an amount, or opened a sheet with only a question on it. A user who asks you how much or how many "
+            "apart together and see who is nearer. Only when the user bets or dares you, asks you to guess with them, or "
+            "opened a sheet with only a question on it. A bet or a quarrel over an amount that they had with someone else "
+            "(a parent, a friend, a shopkeeper) is a story they are telling you: listen, and lay out nothing. A user who asks you how much or how many "
             "wants to be told, however rough the answer (boxes for a move, meat for twelve, power a computer uses): answer in "
             "words and lay out nothing. If they are bored, name one question out of their day, and lay it out once they take "
             "it up. my_guess comes first, from the gut, and is locked. Leave at least one line that only the user can know "

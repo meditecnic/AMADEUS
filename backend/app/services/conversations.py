@@ -22,6 +22,7 @@ from app.db import (
     normalize_identity_mode,
     normalize_worldline,
 )
+from app.services import trial_options
 from app.services.conversation_admission import conversation_admission
 from app.domain.emotion_tags import EMO_TAG
 from app.services.conversation_erasure import ErasureProgress, history_erasure_cursor
@@ -250,7 +251,7 @@ class ConversationService:
                         conversation_id,
                         session_id,
                         DEFAULT_CONVERSATION_TITLE,
-                        DEFAULT_IDENTITY_MODE,
+                        "self" if trial_options.available() else DEFAULT_IDENTITY_MODE,
                     ),
                 )
                 await db.commit()
