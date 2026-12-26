@@ -716,7 +716,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
     setDefaultIdentityMode(mode);
     persistIdentityMode(mode);
     updateConfig({ identityMode: mode });
-    if (!activeConversationId) return;
+    if (!activeConversationId) {
+      conv.cancelBackgroundEntry();
+      return;
+    }
     void conv.createConversation(mode, {
       reuseEmpty: true,
       onCreated: (id) => composerHandleRef.current?.markMaterializing(`${worldline}:${activeConversationId}`, `${worldline}:${id}`),
@@ -1270,6 +1273,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onSubmitEdit={(edit) => { void truncate.submitEdit(edit); }}
           onCancelEdit={truncate.cancelEdit}
           createConversation={conv.createConversation}
+          onBlankPageActivity={conv.cancelBackgroundEntry}
+          needsMaterializeOnDraftSend={conv.needsMaterializeOnDraftSend}
           pushMessageNotice={pushMessageNotice}
           onCancelTurn={handleCancelTurn}
           onStopVoice={handleStopVoice}
