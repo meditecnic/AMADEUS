@@ -1884,6 +1884,58 @@ it('recovers from conversation switch timeout without busy deadlock', async () =
   await verifyActionableAfterSwitchFailure(onWorldlineChange);
 });
 
+/** She is on the first of two sentences in the conversation on screen. `said(n)` plays the nth clip handed to the player to its end. */
+async function listening() {
+  localStorage.setItem('amadeus_pc_enable_tts', 'true');
+  rows = [oldRow, newRow];
+  await startOld(false);
+  sendText('说两句');
+  const turn = { conversation_id: 'old', turn_id: 'reply', generation: 2 };
+  const ready = (id: number, ja: string) => ({ type: 'segment.ready', ...turn, segment_id: id, ja, emotion: 'neutral' });
+  const audio = (id: number, ja: string) => ({ type: 'segment.audio', ...turn, segment_id: id, ja, data: 'YWJj' });
+  vi.mocked(audioPlayer.playBase64).mockClear();
+  act(() => {
+    latest().emit({ type: 'turn.accepted', conversation_id: 'old', task_id: 'reply', queued: false, worldline: 'steins_gate' });
+    latest().emit({ type: 'turn.started', ...turn });
+    latest().emit(ready(0, '一つ目。')); latest().emit(audio(0, '一つ目。'));
+    latest().emit(ready(1, '二つ目。')); latest().emit(audio(1, '二つ目。'));
+    vi.mocked(audioPlayer.playBase64).mock.calls[0][3]?.();
+  });
+  playback.playing = true;
+  vi.mocked(audioPlayer.stopAll).mockClear();
+  const says = (ja: string) => (document.querySelector('.ws2-talk')?.textContent ?? '').includes(ja);
+  expect([says('一つ目。'), says('二つ目。')]).toEqual([true, false]);
+  const clips = () => vi.mocked(audioPlayer.playBase64).mock.calls.length;
+  return { turn, ready, audio, says, clips };
+}
+
+it('her voice turned down to nothing: the rest is read at once, and what waited to be heard is let go', async () => {
+  const { audio, ready, says, clips } = await listening();
+  fireEvent.click(screen.getByRole('slider', { name: '角色语音音量' }));
+  expect(says('二つ目。')).toBe(true);
+  expect(audioPlayer.stopAll).toHaveBeenCalled();
+  act(() => { latest().emit(ready(2, '三つ目。')); latest().emit(audio(2, '三つ目。')); });
+  expect(says('三つ目。')).toBe(true);
+  expect(clips()).toBe(2);
+});
+
+it('a connection lost while she speaks lets go of the sentences still waiting', async () => {
+  const { says } = await listening();
+  act(() => latest().drop());
+  expect(audioPlayer.stopAll).toHaveBeenCalled();
+  expect(says('二つ目。')).toBe(false);
+});
+
+it('an identity that changes under the conversation on screen ends the voice of the one before', async () => {
+  const { audio, clips } = await listening();
+  rows = rows.map((row) => row.id === 'old' ? { ...row, identity_mode: 'self' } : row);
+  act(() => latest().emit({ type: 'turn.completed', conversation_id: 'new', turn_id: 'elsewhere', generation: 2 }));
+  await flush(400);
+  expect(audioPlayer.stopAll).toHaveBeenCalled();
+  act(() => latest().emit(audio(2, '三つ目。')));
+  expect(clips()).toBe(2);
+});
+
 it('stops the voice of A from B even between two sentences', async () => {
   localStorage.setItem('amadeus_pc_enable_tts', 'true');
   rows = [oldRow, newRow];
