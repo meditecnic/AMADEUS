@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { f1, gearOutline, polar } from './drafting';
 
 export const PRESENCE_LABELS = {
-  thinking: '思考中', speaking: '说话中', voicing: '准备语音',
+  thinking: '思考中', speaking: '说话中', voicing: '准备语音', idle: '',
   listening: '聆听中', connecting: '连接中', offline: '未连接',
 };
 export type PresenceState = keyof typeof PRESENCE_LABELS;
@@ -11,7 +11,8 @@ export type PresenceState = keyof typeof PRESENCE_LABELS;
 export interface Elsewhere { title?: string; onGo: () => void }
 
 /** How she is, in a word. The label is business truth: it switches in the same render, never stale, and only its short
- *  entrance is presentation. What moves with it is the line under her name (VoiceScope). */
+ *  entrance is presentation. She listens only while the microphone is open; otherwise nothing is said of a quiet one.
+ *  What moves with it is the line under her name (VoiceScope). */
 export function PresenceIndicator({ state, elsewhere }: { state: PresenceState; elsewhere?: Elsewhere | null }) {
   if (elsewhere) {
     return (
@@ -24,7 +25,7 @@ export function PresenceIndicator({ state, elsewhere }: { state: PresenceState; 
   }
   return (
     <div className="ws2-presence" role="status" data-presence={state}>
-      <span key={state} className="ws2-presence-label">{PRESENCE_LABELS[state]}</span>
+      {PRESENCE_LABELS[state] && <span key={state} className="ws2-presence-label">{PRESENCE_LABELS[state]}</span>}
     </div>
   );
 }

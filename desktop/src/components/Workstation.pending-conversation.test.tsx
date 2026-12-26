@@ -454,6 +454,180 @@ it('[613] P2-3: a withdrawn queued message that ends as failed is handed back on
   expect(screen.getByLabelText('输入消息')).toHaveValue('撤回这句\n\n已有草稿');
 });
 
+it('opens the conversation that was left last time, once', async () => {
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(300);
+  if (latest().readyState === 0) await act(async () => latest().open());
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+
+  // Going on from there is the person's business: a refreshed list does not turn the page back.
+  await clickHistory('new');
+  expect(active()).toBe('new');
+  await flush(600);
+  expect(active()).toBe('new');
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+});
+
+it('starts on a fresh page when nothing was left open', async () => {
+  rows = [{ ...oldRow, is_selected: false }, newRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(300);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByRole('radio', { name: 'OKABE' })).toBeChecked();
+});
+
+it('keeps composer and model menu enabled while auto-reopening the last conversation, but busy on explicit switch', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  FakeWebSocket.autoSwitch = false;
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  // While auto-reopen is fetching history, composer and model menu stay enabled and usable.
+  const modelButton = screen.getByRole('button', { name: '模型' });
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  fireEvent.click(modelButton);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(modelButton);
+
+  // While auto-reopen is awaiting the switch ACK, composer and model menu still stay enabled.
+  releaseHistory();
+  await flush(20);
+  expect(latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(true);
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  fireEvent.click(modelButton);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(modelButton);
+
+  act(() => switchAck());
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+
+  // Explicit user-initiated switching still marks the model menu busy and blocks sending until ACK.
+  await clickHistory('new');
+  expect(latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')).toBe(true);
+  expect(modelButton).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '切换中' } });
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+  act(() => switchAck());
+  await flush();
+  expect(active()).toBe('new');
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+});
+
+it('abandons in-flight auto-reopen history fetch when user sends on the blank page', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  const input = screen.getByLabelText('输入消息');
+  fireEvent.change(input, { target: { value: '先聊新的' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await flush(20);
+
+  expect(latest().chats).toContainEqual({ content: '先聊新的', conversationId: null });
+  expect(screen.getByText('先聊新的')).toBeInTheDocument();
+
+  releaseHistory();
+  await flush(50);
+
+  expect(latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(false);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByText('先聊新的')).toBeInTheDocument();
+  expect(active()).not.toBe('old');
+
+  act(() => {
+    latest().emit({ type: 'turn.started', conversation_id: 'created-1', turn_id: 't1', generation: 1 });
+  });
+  await flush(20);
+  expect(active()).not.toBe('old');
+  expect(screen.getByText('先聊新的')).toBeInTheDocument();
+});
+
+it('creates a new conversation instead of sending into the old one when user sends while auto-reopen switch ACK is in flight', async () => {
+  FakeWebSocket.autoSwitch = false;
+  rows = [oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  const firstSocket = latest();
+  expect(firstSocket.sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(true);
+
+  const input = screen.getByLabelText('输入消息');
+  fireEvent.change(input, { target: { value: '不等旧对话直接发' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await flush(20);
+
+  // Late ACK for the abandoned background auto-reopen arrives.
+  act(() => switchAck(firstSocket));
+  if (latest().readyState === 0) await act(async () => latest().open());
+  await flush(50);
+  if (latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')) {
+    act(() => switchAck(latest()));
+    await flush(20);
+  }
+
+  const allChats = FakeWebSocket.instances.flatMap((ws) => ws.chats);
+  expect(allChats.some((c) => c.conversationId === 'old')).toBe(false);
+  expect(postCount).toBe(1);
+  expect(allChats).toContainEqual({ content: '不等旧对话直接发', conversationId: 'new' });
+  expect(active()).toBe('new');
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByText('不等旧对话直接发')).toBeInTheDocument();
+});
+
+it('preserves blank-page draft if late auto-reopen ACK arrives while user is typing, then sends to a new conversation', async () => {
+  FakeWebSocket.autoSwitch = false;
+  rows = [oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  const firstSocket = latest();
+  expect(firstSocket.sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(true);
+
+  const input = screen.getByLabelText('输入消息');
+  fireEvent.change(input, { target: { value: '写到一半的草稿' } });
+  act(() => switchAck(firstSocket));
+  await flush(20);
+
+  expect(active()).not.toBe('old');
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(input).toHaveValue('写到一半的草稿');
+
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await flush(20);
+  if (latest().readyState === 0) await act(async () => latest().open());
+  await flush(50);
+  if (latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')) {
+    act(() => switchAck(latest()));
+    await flush(20);
+  }
+
+  const allChats = FakeWebSocket.instances.flatMap((ws) => ws.chats);
+  expect(allChats.some((c) => c.conversationId === 'old')).toBe(false);
+  expect(postCount).toBe(1);
+  expect(allChats).toContainEqual({ content: '写到一半的草稿', conversationId: 'new' });
+  expect(active()).toBe('new');
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByText('写到一半的草稿')).toBeInTheDocument();
+});
+
 it('restores the saved user line when the queued reply runs in the foreground', async () => {
   rows = [oldRow, newRow];
   await startOld(false);
@@ -668,6 +842,7 @@ it('does not remember a history target when its HTTP history request returns 404
 });
 
 it.each([false, true])('self mode waits for confirmation before its first line (socket drops after POST=%s)', async dropAfterPost => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
   await act(async () => latest().open());
@@ -1013,6 +1188,7 @@ it('PR16 followup 2: a send that goes out lets her end the sentence she is on', 
 });
 
 it('PR16 followup 2: self mode decides after the conversation is created, then lets her end her sentence before sending', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1214,6 +1390,7 @@ it('dispatch67 item 1: a failed DELETE does not cancel the pending HTTP entry', 
 });
 
 it('a self first line whose transport closes after confirmation waits on screen and keeps playback', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1266,6 +1443,7 @@ it('history entry keeps playback when its HTTP response stages the target', asyn
 });
 
 it('the self new-conversation button keeps playback before confirmation', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);

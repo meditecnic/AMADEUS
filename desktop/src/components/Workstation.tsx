@@ -11,6 +11,7 @@ import {
   loadStoredIdentityMode,
   loadStoredSelfName,
   normalizeIdentityMode,
+  persistIdentityMode,
   type IdentityMode,
 } from './SettingsModal';
 import { HistorySidebar } from './HistorySidebar';
@@ -168,11 +169,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     (cb) => assetPackMod.subscribeAssetPack?.(cb) ?? (() => {}),
     () => assetPackMod.getAssetPackRevision?.() ?? 0,
   );
-  const packInstalled = (
-    assetPackMod.hasAssetPack
-      ? assetPackMod.hasAssetPack()
-      : Boolean(assetPackMod.packAsset?.('assets/images/kurisu_normal1.png'))
-  ) && assetPackRevision >= 0;
   const [assetPackError, setAssetPackError] = useState<string | null>(null);
   const [assetPackInfo, setAssetPackInfo] = useState<{ text: string } | null>(null);
   const [sessionId] = useState(getOrCreateAmadeusSessionId);
@@ -288,6 +284,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [shiftConfirm, setShiftConfirm] = useState<'steins_gate' | 'beta' | null>(null);
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
+  /** The microphone is open. */
+  const [hearing, setHearing] = useState(false);
   const [leftOut, setLeftOut] = useState<LeftOut | null>(null);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
@@ -704,6 +702,22 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }, duration);
   }, []);
 
+  /** Before the first line: a conversation keeps its identity, so another one means another blank page. */
+  const speakAs = (mode: IdentityMode) => {
+    if (mode === activeIdentityMode || relocating) return;
+    setDefaultIdentityMode(mode);
+    persistIdentityMode(mode);
+    updateConfig({ identityMode: mode });
+    if (!activeConversationId) {
+      conv.cancelBackgroundEntry();
+      return;
+    }
+    void conv.createConversation(mode, {
+      reuseEmpty: true,
+      onCreated: (id) => composerHandleRef.current?.markMaterializing(`${worldline}:${activeConversationId}`, `${worldline}:${id}`),
+    });
+  };
+
   const speakingConversationId = playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId;
   convBridgeRef.current = {
     status,
@@ -840,7 +854,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const elsewhere = speakingId
     ? { title: speakingRow?.title, onGo: () => { if (speakingRow && !relocating) void conv.selectConversation(speakingRow); } }
     : null;
-  const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
+  const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : hearing ? 'listening' : online ? 'idle' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
   const linkState = online ? 'up'
     : sessionConnecting || reconnecting ? 'connecting'
@@ -1228,6 +1242,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
           latestWorldlineRef={latestWorldlineRef}
           conversationBusy={conv.conversationBusy}
           defaultIdentityMode={defaultIdentityMode}
+          speaker={sessionUsable && !replyRunning && visibleMessages.length === 0 && queuedTurns.length === 0
+            ? { mode: conv.conversationBusy ? defaultIdentityMode : activeIdentityMode, selfName, onChange: speakAs } : null}
+          onHearing={setHearing}
           providerRuntime={providerRuntime}
           searchReady={Boolean(searchSettings.pool && routeLookup(searchSettings.pool).kind !== 'none')}
           typingBlocked={typingBlocked}
@@ -1248,6 +1265,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onSubmitEdit={(edit) => { void truncate.submitEdit(edit); }}
           onCancelEdit={truncate.cancelEdit}
           createConversation={conv.createConversation}
+          onBlankPageActivity={conv.cancelBackgroundEntry}
+          needsMaterializeOnDraftSend={conv.needsMaterializeOnDraftSend}
           pushMessageNotice={pushMessageNotice}
           onCancelTurn={handleCancelTurn}
           onStopVoice={handleStopVoice}
@@ -1273,8 +1292,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onVoiceVolume={playback.setVoiceVolume}
         onToggleMute={playback.toggleVoiceMute}
         onScopeStop={() => { playback.playSfx('ui'); handleStopVoice(); }}
-        packInstalled={packInstalled}
-        onInstallPack={() => openMenu('character')}
         saying={isSettingsOpen ? saying() : ''}
       />
 
