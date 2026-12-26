@@ -99,6 +99,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
     }
   };
 
+  const away = useWindowAway();
   const tray = preview?.tray;
   const unseen = preview?.seesImages ? [] : tray?.items.filter(needsEyes) ?? [];
   const onlyScans = unseen.every((item) => item.kind === 'file');
@@ -108,6 +109,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       ref={formRef}
       className={`ws2-composer ws2-c2${compact ? ' is-compact' : ''}${dropping ? ' is-dropping' : ''}${voice.phase !== 'idle' ? ' is-listening' : ''}${voice.handed ? ' is-handed' : ''}${editing ? ' is-editing' : ''}`}
       data-wl={worldline}
+      data-away={away || undefined}
       onSubmit={onSubmit}
       onPaste={onPaste}
     >
@@ -280,6 +282,22 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
       </DropdownMenu.Root>
     </>
   );
+}
+
+/** The window has given the keyboard to another: the frame stops saying the keys land here until it is back. */
+function useWindowAway() {
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const leave = () => setAway(true);
+    const back = () => setAway(false);
+    window.addEventListener('blur', leave);
+    window.addEventListener('focus', back);
+    return () => {
+      window.removeEventListener('blur', leave);
+      window.removeEventListener('focus', back);
+    };
+  }, []);
+  return away;
 }
 
 /** Whole-window file drops while the composer can take them: the console draws its drop frame. */
