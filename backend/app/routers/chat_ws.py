@@ -25,6 +25,7 @@ from app.services.foreground_flows import (
     switch_worldline,
     update_runtime,
 )
+from app.services.reply_cut import ReplyCut
 from app.services.session_manager import session_coordinator
 from app.services.chat_sessions import chat_session
 from app.services.chat_turn_queue import SEND_FAILED, SEND_NOT_FOUND
@@ -62,6 +63,7 @@ SEND_OBSOLETE_FIELD = _send_error("send_invalid", "禁止使用已废弃的 'mes
 SEND_MISSING_CONTENT = _send_error("send_invalid", "聊天消息中缺失 'content' 字段")
 SEND_EMPTY = _send_error("send_invalid", "发送的内容不能为空")
 SEND_BAD_ID = _send_error("send_invalid", "send_id 不合规")
+SEND_BAD_CUT = _send_error("send_invalid", "cut 不合规")
 _SEND_ID = re.compile(r"[A-Za-z0-9-]{1,80}")
 
 
@@ -475,6 +477,41 @@ class ChatConnection:
             "tts": "idle",
         })
 
+    async def cancel_turn(self, data: dict) -> None:
+        session = self.session
+        if self.stale_target():
+            return
+        try:
+            cut = ReplyCut.read(data.get("cut"), stopped=True)
+        except ValueError:
+            cut = None  # A stop always stops.
+        turn_queue = session.turn_queue
+        active = turn_queue.active()
+        if active is not None and cut is not None and active.id != cut.turn_id:
+            active = None
+        elif active is not None:
+            if active.cut is None:
+                active.cut = cut or ReplyCut(active.id, stopped=True)
+            if active.state is not None and active.state.active_segment_pipeline is not None:
+                await active.state.active_segment_pipeline.cancel(reason="user_turn_cancel")
+            await turn_queue.cancel(active)
+        else:
+            pending = turn_queue.pending_start()
+            if pending is not None and (cut is None or pending.id == cut.turn_id):
+                turn_queue.cancel_pending_start()
+                pending.end()
+        if cut is None and active is not None:
+            # A line that broke into that reply and has not started goes with it.
+            for line in turn_queue.turns(session.worldline):
+                if line.task is None and line.into is not None and line.into.turn_id == active.id:
+                    line.cancelled = True
+                    line.end()
+        if cut is not None and session.conversation_id is not None:
+            worldline, conversation_id = session.worldline, session.conversation_id
+            async with conversation_admission(worldline, session.session_id, conversation_id):
+                await turn_queue.cut_last_reply(worldline, conversation_id, cut)
+        self.reply({"type": "status", "dsk": "idle", "state": "cancelled", "tts": "idle"})
+
     async def chat_send(self, data: dict) -> None:
         session = self.session
         if "message" in data:
@@ -494,6 +531,11 @@ class ChatConnection:
         send_id = data.get("send_id")
         if send_id is not None and not (isinstance(send_id, str) and _SEND_ID.fullmatch(send_id)):
             self.reply(SEND_BAD_ID)
+            return
+        try:
+            cut = ReplyCut.read(data.get("cut"))
+        except ValueError:
+            self.reply(SEND_BAD_CUT)
             return
         raw_attachments = data.get("attachment_ids")
         attachment_ids: tuple[str, ...] = ()
@@ -520,7 +562,7 @@ class ChatConnection:
                 self.reply(SEND_NOT_FOUND)
                 return
             await self.enqueue(content, worldline, str(wanted), explicit=True,
-                               attachment_ids=attachment_ids, voice_preview_id=preview_id, send_id=send_id)
+                               attachment_ids=attachment_ids, voice_preview_id=preview_id, send_id=send_id, cut=cut)
             return
         binding = manager.implicit(self.connection_id)
         if binding is None:
@@ -528,12 +570,12 @@ class ChatConnection:
             return
         if binding.mode == "history" and binding.conversation_id is not None:
             await self.enqueue(content, binding.worldline, binding.conversation_id, explicit=False,
-                               attachment_ids=attachment_ids, voice_preview_id=preview_id)
+                               attachment_ids=attachment_ids, voice_preview_id=preview_id, send_id=send_id, cut=cut)
             return
         if attachment_ids:
             self.reply(SEND_INVALID_ATTACHMENTS)
             return
-        await self.send_from_draft(content, binding, voice_preview_id=preview_id)
+        await self.send_from_draft(content, binding, voice_preview_id=preview_id, send_id=send_id)
 
     def still_valid(self, conversation_id: str, explicit: bool):
         def check():
@@ -556,6 +598,7 @@ class ChatConnection:
         attachment_ids: tuple[str, ...] = (),
         voice_preview_id: str | None = None,
         send_id: str | None = None,
+        cut: ReplyCut | None = None,
     ):
         session = self.session
         if send_id and not await session.turn_queue.settled_elsewhere(send_id, self.connection_id):
@@ -570,15 +613,32 @@ class ChatConnection:
                 attachment_ids=attachment_ids,
                 voice_preview_id=voice_preview_id,
                 send_id=send_id,
+                cut=cut,
             )
 
-    async def send_from_draft(self, content: str, binding, *, voice_preview_id: str | None = None) -> None:
+    async def send_from_draft(
+        self,
+        content: str,
+        binding,
+        *,
+        voice_preview_id: str | None = None,
+        send_id: str | None = None,
+    ) -> None:
         session = self.session
-        try:
-            conversation_id = await create_draft_conversation(session)
-        except MaterializeFailed:
+        if send_id and not await session.turn_queue.settled_elsewhere(send_id, self.connection_id):
             self.reply(SEND_FAILED)
             return
+        conversation_id = (
+            await session.turn_queue.find_send_conversation(send_id, binding.worldline)
+            if send_id
+            else None
+        )
+        if conversation_id is None:
+            try:
+                conversation_id = await create_draft_conversation(session)
+            except MaterializeFailed:
+                self.reply(SEND_FAILED)
+                return
         async with conversation_admission(binding.worldline, session.session_id, conversation_id):
             try:
                 await materialize(session, self.connection_id, binding, conversation_id)
@@ -586,15 +646,15 @@ class ChatConnection:
                 moved = self.manager.implicit(self.connection_id) is not binding
                 self.reply(SEND_MISMATCH if moved else SEND_FAILED)
                 return
-            turn = await session.turn_queue.enqueue(
+            await session.turn_queue.enqueue(
                 self.connection_id, content, self.send_queue,
                 worldline=binding.worldline, conversation_id=conversation_id,
                 reasoning_effort=session.reasoning_effort,
                 still_valid=self.still_valid(conversation_id, False),
                 voice_preview_id=voice_preview_id,
+                send_id=send_id,
+                on_reject=lambda: self.manager.forget(self.connection_id),
             )
-            if turn is None:
-                self.manager.forget(self.connection_id)
 
     async def disconnect(self) -> None:
         session = self.session
@@ -710,19 +770,7 @@ async def websocket_chat_endpoint(websocket: WebSocket):
                 continue
 
             if frame_type == "turn.cancel":
-                if conn.stale_target():
-                    continue
-                active = turn_queue.active()
-                pending = turn_queue.cancel_pending_start() if active is None else None
-                if active is not None:
-                    active.stopped_by_user = True
-                if active is not None and active.state is not None and active.state.active_segment_pipeline is not None:
-                    await active.state.active_segment_pipeline.cancel(reason="user_turn_cancel")
-                if pending is not None:
-                    pending.end()
-                if active is not None:
-                    await turn_queue.cancel(active)
-                conn.reply({"type": "status", "dsk": "idle", "state": "cancelled", "tts": "idle"})
+                await conn.cancel_turn(data)
                 continue
 
             if frame_type == "turn.withdraw":

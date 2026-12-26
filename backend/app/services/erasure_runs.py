@@ -150,6 +150,7 @@ async def _store_and_erase(slot, checking: str, record: Mapping[str, object], wo
         phase.erased = True
         slot.cache = None
         slot.erasures += 1
+        slot.last_reply = None
 
     def finish_later(request: dict) -> None:
         if replacement:

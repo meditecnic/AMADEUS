@@ -5,9 +5,11 @@ from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.models import user_message_times
 from app.services import attachments, sheets
 from app.services import turn_tool_orchestrator as orchestrator
+from app.services.conversation_slots import registry
 from app.services.memory_v11.deleted_sources import forgotten_lines
 from app.services.prompt_compiler import drop_deleted_memories, recompile_without_tools
 from app.services.provider_adapters import ProviderRequestError
+from app.services.reply_cut import LastReply, Started, with_cuts
 from app.services.reply_ending import ReplyEnding, ending_of
 from app.services.turn_pipeline.attachments_context import (
     VISION_DEGRADED_NOTICE,
@@ -57,6 +59,9 @@ class TurnRequests:
         self.outbound = TurnOutbound(execute_tool_call, person=[
             str(row.get("content") or "") for row in turn.active_history if row.get("role") == "user"
         ])
+        self.last_reply: LastReply | None = None
+        self.started: list[Started] = []
+        turn.started, turn.lookups = self.started, self.outbound.lookups
 
     async def send_status(self, **fields) -> None:
         await self.turn.send_queue.put((self.turn.epoch, {
@@ -70,14 +75,29 @@ class TurnRequests:
             turn.turn_worldline, turn.session.session_id, turn.session.identity_mode, turn.conversation_id)
         return lines - {turn.user_message_id}
 
+    def in_view(self) -> list:
+        return [row for row in self.turn.active_history if row.get("id") not in self.left_out]
+
+    def take_up_last_reply(self) -> None:
+        """The reply the person broke into. Its lookups go on in this turn, and so do their sources."""
+        slot = registry.get(
+            self.turn.turn_worldline, self.turn.session.session_id, self.turn.conversation_id,
+        )
+        self.last_reply = reply = slot.last_reply if slot is not None else None
+        if reply is not None and reply.unused_lookups and any(
+            row.get("id") == reply.message_id for row in self.in_view()
+        ):
+            self.outbound.take_up(reply.lookups)
+            self.started.extend(reply.unused_lookups)
+            self.turn.sources = self.outbound.sources()
+
     async def load_history(self):
         message_id = self.turn.user_message_id
-        self.left_out = await self.forgotten()
+        drawn = await sheets.with_drawn_sheets(
+            self.in_view(), self.turn.turn_worldline, self.turn.conversation_id,
+        )
         prepared_attachments = await build_attachment_history(
-            await sheets.with_drawn_sheets(
-                [row for row in self.turn.active_history if row.get("id") not in self.left_out],
-                self.turn.turn_worldline, self.turn.conversation_id,
-            ),
+            with_cuts(drawn, self.last_reply),
             worldline=self.turn.turn_worldline,
             conversation_id=self.turn.conversation_id,
             provider_id=self.provider.provider_id,
@@ -90,6 +110,8 @@ class TurnRequests:
         return prepared_attachments
 
     async def prepare(self):
+        self.left_out = await self.forgotten()
+        self.take_up_last_reply()
         prepared_attachments = await self.load_history()
         if prepared_attachments.vision_degraded:
             await self.send_status(notice=VISION_DEGRADED_NOTICE, reason="vision_degraded")
@@ -242,26 +264,36 @@ class TurnRequests:
         arguments = orchestrator.call_arguments(call)
         if name == RECALL_MEMORY_TOOL_NAME:
             await self.send_status(**orchestrator.tool_status_payload(name))
+            # Only that she looked is remembered: what she found may be deleted before it is said again.
+            looking = Started("looking back at your old talks")
+            self.started.append(looking)
             # One at a time: each look counts towards the limit and skips what the ones before it showed.
             async with self.looking_back:
                 result = await orchestrator.execute_recall(
                     self.turn_record, self.turn.session, self.provider, arguments,
                 )
                 self.turn_record.recalls.append(result)
+                looking.result = ""
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
         if name not in WEB_TOOL_NAMES:
             return {"content": f"Error: Tool {name} not found."}
+        started = None
         try:
             if arguments is None:
                 raise LookupFailed("bad_arguments")
             target = self.outbound.reserve(name, arguments)
+            started = Started(f"looking up 「{target}」" if name == "web_search" else f"opening {target}")
+            self.started.append(started)
             await self.send_status(**orchestrator.tool_status_payload(name), query=target)
             found = await self.outbound.run(name, target)
             self.turn.sources = self.outbound.sources()
-            return {"content": orchestrator.web_result_text(target, found)}
+            started.result = orchestrator.web_result_text(target, found)
+            return {"content": started.result}
         except LookupFailed as exc:
+            if started is not None:
+                started.result = orchestrator.lookup_failed_text(exc.code)
             if exc.service:
                 await self.send_status(tool=name, reason=exc.hint or "lookup_failed")
             return {"content": orchestrator.lookup_failed_text(exc.code)}
@@ -312,7 +344,9 @@ class TurnRequests:
     async def recheck_memories(self, _attempt: int):
         """Send only memories that are still there; the reply credits the ones it was sent."""
         await drop_deleted_memories(self.turn.session)
-        if not await self.forgotten() <= self.left_out:
+        forgotten = await self.forgotten()
+        if not forgotten <= self.left_out:
+            self.left_out = forgotten
             await self.load_history()
         record = self.turn_record
         sent = list(record.sent_recall_fact_ids)

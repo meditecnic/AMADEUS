@@ -21,6 +21,14 @@ export interface PendingConversationTarget {
   model: string;
 }
 
+export interface VoiceProgress {
+  /** Sentences she has got through, and the same with the one she is just saying. */
+  through: number;
+  finishing: number;
+  /** Something of it is still to be heard. */
+  left: boolean;
+}
+
 export type LeftOut = 'vision_degraded' | 'history_trimmed';
 
 export interface UseAmadeusWSParams {
@@ -42,6 +50,10 @@ export interface UseAmadeusWSParams {
   selfName?: string;
   onAudioChunk?: (sentenceId: number, base64Data: string, source?: { conversationId: string; turnId: string; ja?: string }) => void;
   onAudioDegraded?: (reason: string) => void;
+  /** How far her voice has got with this reply; null when nothing of it is spoken aloud. */
+  voiceOf?: (turnId: string) => VoiceProgress | null;
+  /** The line on screen was taken or refused. */
+  onSendSettled?: (accepted: boolean) => void;
   onSessionReady?: (details: {
     conversationMode?: 'draft' | 'history';
     conversationId?: string | null;

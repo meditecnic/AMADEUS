@@ -212,3 +212,40 @@ def test_deleting_the_conversation_ends_the_translation_under_way(chat, world, a
     world.free.update([FIRST, SECOND])
     chat.ws.send_json({"type": "config_update", "reasoning_effort": "high"})
     assert subtitles(chat.until("config_applied")) == []
+
+
+def test_a_reply_that_was_broken_into_gets_the_chinese_of_what_she_had_said_and_no_more(chat, world):
+    world.after = "hang"
+    chat.send()
+    running = chat.until("segment.ready", 2)[-1]["turn_id"]
+    world.after = "end"
+    chat.ws.send_json({"type": "chat.send", "content": "それより", "conversation_id": chat.conversation_id,
+                       "cut": {"turn_id": running, "said": 1}})
+    chat.until("turn.completed")
+    world.free.update([FIRST, SECOND])
+    while (running, 0) not in [(f.get("turn_id"), f["segment_id"]) for f in chat.frames if f["type"] == "segment.translated"]:
+        chat.until("segment.translated")
+
+    def first_reply():
+        rows = chat.client.get(
+            f"/api/conversations/{chat.conversation_id}/messages", params={"session_id": chat.session_id},
+        ).json()
+        return rows[1]["content"], rows[1]["translation"]
+
+    assert (running, 1) not in [(f.get("turn_id"), f["segment_id"]) for f in chat.frames if f["type"] == "segment.translated"]
+    for _ in range(100):
+        if first_reply()[1]:
+            break
+        time.sleep(0.01)
+    assert first_reply() == (f"[EMO:happy] {FIRST}", ZH[FIRST])
+
+
+def test_stopping_her_voice_after_the_end_also_stops_the_subtitles(chat, world):
+    chat.send()
+    done = chat.until("turn.completed")[-1]["turn_id"]
+    chat.ws.send_json({"type": "turn.cancel", "cut": {"turn_id": done, "said": 2, "heard": 1}})
+    chat.until("status")
+    world.free.update([FIRST, SECOND])
+    assert chat.translation(ZH[FIRST] + ZH[SECOND]) == ZH[FIRST] + ZH[SECOND]
+    chat.ws.send_json({"type": "config_update", "reasoning_effort": "high"})
+    assert subtitles(chat.until("config_applied")) == []

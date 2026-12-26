@@ -932,8 +932,8 @@ class SegmentPipeline:
         # What came back for each sentence, by its id: the subtitle and why there is none.
         self._translations: dict[int, tuple[str, str | None]] = {}
         self._translation_tasks: set[asyncio.Task] = set()
-        # The person stopped her: not another frame of this turn but its end.
-        self._silent = False
+        # How many sentences may still get a subtitle on the screen: all of them, until the person ends the reply.
+        self._subtitled: int | None = None
         self._next_text_id = 0
         self._next_audio_id = 0
         self._text_lock = asyncio.Lock()
@@ -950,10 +950,12 @@ class SegmentPipeline:
     @property
     def translation_text(self) -> str:
         """The subtitles that are there so far, in the order of the sentences on the screen."""
-        return "".join(
-            self._translations[segment_id][0] for segment_id in sorted(self._translations)
-            if segment_id < self._next_text_id
-        )
+        return self.translation_of(self._next_text_id)
+
+    def translation_of(self, count: int) -> str:
+        """The subtitles that are there so far for the first sentences."""
+        return "".join(self._translations[segment_id][0] for segment_id in sorted(self._translations)
+                       if segment_id < count)
 
     @property
     def has_translation_errors(self) -> bool:
@@ -1142,6 +1144,11 @@ class SegmentPipeline:
         """Nothing more is shown from here on; cancel() still has to end the work under way."""
         self._sealed = True
 
+    def silence(self, said: int = 0) -> None:
+        """The person ended the reply, which may be stored already. Only what she had said is still subtitled,
+        and after a stop not even that: no more words appear."""
+        self._subtitled = said
+
     def drop_subtitles(self) -> None:
         """Nobody needs the subtitles that are still on their way."""
         for task in self._translation_tasks:
@@ -1153,7 +1160,8 @@ class SegmentPipeline:
         if self._cancelled:
             return
         self._cancelled = self._sealed = True
-        self._silent = reason is not None
+        if reason is not None:
+            self.silence()
         self._flush_pending_batch()
         tasks = [*self._segment_tasks, *self._voice_tasks]
         for task in tasks:
@@ -1292,7 +1300,7 @@ class SegmentPipeline:
                 await self._emit_subtitle(segment.id)
 
     async def _emit_subtitle(self, segment_id: int) -> None:
-        if self._silent:
+        if self._subtitled is not None and segment_id >= self._subtitled:
             return
         zh, error = self._translations[segment_id]
         frame = self._event("segment.translated", segment_id=segment_id, zh=zh)

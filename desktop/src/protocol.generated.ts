@@ -74,10 +74,20 @@ export interface MemoryFailure {
 
 /** Why a reply is not whole, or why there is none. A reply that finished has no ending. The client says it in words and offers what to do next; she never does. */
 export interface ReplyEnding {
-  /** stopped: turn.cancel. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app. */
-  reason: 'stopped' | 'interrupted' | 'length' | 'cut' | 'timeout' | 'unreachable' | 'no_key' | 'key_rejected' | 'balance' | 'rate_limited' | 'too_long' | 'refused' | 'no_images' | 'model_missing' | 'provider_down' | 'provider_error' | 'attachment' | 'empty' | 'failed';
+  /** stopped: turn.cancel. cut_in: the person sent their next line before she was through; the client says nothing about it. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app. */
+  reason: 'stopped' | 'cut_in' | 'interrupted' | 'length' | 'cut' | 'timeout' | 'unreachable' | 'no_key' | 'key_rejected' | 'balance' | 'rate_limited' | 'too_long' | 'refused' | 'no_images' | 'model_missing' | 'provider_down' | 'provider_error' | 'attachment' | 'empty' | 'failed';
   /** The provider's own words, shortened, without keys or URL parameters. */
   detail?: string;
+}
+
+/** How far a reply had got for the person when they broke into it. Only the client knows what it had let out, so it says; the rest was never said and does not come back. */
+export interface ReplyCut {
+  /** The reply they broke into, still running or already completed. */
+  turn_id: string;
+  /** Sentences on the screen, from the first on. Absent: every sentence sent as segment.ready. */
+  said?: number;
+  /** Sentences her voice had got through, the one she is just finishing included. Absent: she had no voice. */
+  heard?: number;
 }
 
 export interface SourceItem {
@@ -143,12 +153,14 @@ export interface ChatSend {
   worldline?: Worldline;
   attachment_ids?: string[];
   voice_preview_id?: string;
+  cut?: ReplyCut;
   /** The client's own id for this line, up to 80 letters, digits and hyphens; it becomes the turn's id. Sent again with the same id after a lost connection, a line that is already in the conversation is accepted with `repeated` and not said twice. */
   send_id?: string;
 }
 
 export interface ChatTurnCancel {
   type: 'turn.cancel';
+  cut?: ReplyCut;
 }
 
 export interface ChatTurnWithdraw {

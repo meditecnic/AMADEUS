@@ -106,6 +106,8 @@ export function turnErrorText(message: string): { text: string; detail?: string 
 /** Why a reply stopped, and what to do about it when there is something to do. */
 const ENDINGS: Record<ReplyEnding['reason'], string> = {
   stopped: '你按了停止',
+  // Never shown: the person's next line says it.
+  cut_in: '你接着说了下一句',
   interrupted: '中途断开了连接',
   length: '到了单次回复的长度上限',
   cut: '服务商那边中途断了',

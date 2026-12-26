@@ -199,14 +199,75 @@ test.describe('chat', () => {
     await expect(page.getByRole('heading', { name: '连接' })).toBeVisible();
   });
 
-  test('streaming: Enter while she replies keeps the line and says what it waits for', async ({ page, app }) => {
+  test('streaming: a line sent into her reply ends it where she was, and she answers the line', async ({ page, app }) => {
     await app.enter('streaming');
-    await app.send('第一句');
+    await app.send('第一句 [MOCK_PAUSE]');
+    const first = page.getByRole('article').filter({ hasText: 'KURISU' }).first();
+    await expect(first).toContainText('连接很稳定。');
+    await app.cutIn('第二句');
+    await expect(app.composer()).toHaveValue('');
+    await expect(app.line('第二句')).toHaveCount(1);
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText(REPLY_ZH, { timeout: 5_000 });
+    // Nothing of the first reply comes after all, and nothing calls it unfinished: the person's line says why.
+    await expect(first).not.toContainText(SECOND_ZH);
+    await expect(page.getByRole('note')).toHaveCount(0);
+
+    // It is the same after a restart.
+    await app.enter('streaming');
+    await app.session('新会话').click();
+    await expect(first).toContainText('连接很稳定。');
+    await expect(first).not.toContainText(SECOND_ZH);
+    await expect(app.line('第二句')).toHaveCount(1);
+    await expect(page.getByRole('note')).toHaveCount(0);
+  });
+
+  test('streaming: a line sent before she has said a word leaves no empty reply behind', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.send('第一句 [MOCK_SLOW]');
     await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toBeVisible();
-    await app.composer().fill('第二句');
-    await app.composer().press('Enter');
-    await expect(page.getByText('她还在回复。等她说完再发，或按 Esc 停下。')).toBeVisible();
-    await expect(app.composer()).toHaveValue('第二句');
+    await app.cutIn('第二句');
+    await expect(page.getByRole('article').filter({ hasText: REPLY_ZH })).toHaveCount(1);
+    await expect(app.line('第一句')).toHaveCount(1);
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' })).toHaveCount(1);
+  });
+
+  test('spoken-aloud: she ends the sentence she is saying, and the rest of it is never heard', async ({ page, app }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('amadeus_pc_enable_tts', 'true');
+      // Every segment of her voice, by how long it is and when it was left off.
+      const heard: Array<{ seconds: number; from: number; to?: number }> = [];
+      Object.assign(window, { heard });
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function play(...args) {
+        const seconds = this.buffer?.duration ?? 0;
+        if (seconds > 0.5) {
+          const part = { seconds, from: performance.now(), to: undefined as number | undefined };
+          heard.push(part);
+          this.addEventListener('ended', () => { part.to = performance.now(); });
+        }
+        return start.apply(this, args);
+      };
+    });
+    const heard = () => page.evaluate(() => (window as unknown as { heard: Array<{ seconds: number; from: number; to?: number }> }).heard);
+    await app.enter('spoken-aloud');
+    const until = (count: number) => page.waitForFunction((n) => (window as unknown as { heard: unknown[] }).heard.length >= n, count);
+    await app.send('第一句');
+    await until(1);
+    await app.cutIn('第二句');
+    await until(2);
+    const [first, second] = await heard();
+    // Played to its end, and what follows it is the first sentence of the new reply, not the second of the old one.
+    expect(first.to! - first.from).toBeGreaterThan(first.seconds * 1000 - 150);
+    expect(second.seconds).toBeCloseTo(first.seconds, 1);
+
+    // Esc is at once, also when only her voice is left.
+    await until(4);
+    await expect(page.getByRole('article').filter({ hasText: REPLY_ZH })).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toHaveCount(0);
+    await expect.poll(async () => (await heard())[3].to).toBeTruthy();
+    const last = (await heard())[3];
+    expect(last.to! - last.from).toBeLessThan(last.seconds * 1000 - 300);
   });
 
   test('error: a failed session list offers a retry, and a failed send shows a recoverable error', async ({ page, app, console }) => {

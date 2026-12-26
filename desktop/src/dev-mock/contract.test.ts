@@ -1102,9 +1102,9 @@ describe('an explicit lookup in dev-mock, as the backend answers it', () => {
   });
 });
 
-describe('dev-mock 30-scenario contract validation against contracts/protocol.v1.json', () => {
-  it('covers exactly 30 dev-mock scenarios', () => {
-    expect(ALL_SCENARIO_NAMES).toHaveLength(30);
+describe('dev-mock 31-scenario contract validation against contracts/protocol.v1.json', () => {
+  it('covers exactly 31 dev-mock scenarios', () => {
+    expect(ALL_SCENARIO_NAMES).toHaveLength(31);
   });
 
   it.each(ALL_SCENARIO_NAMES)('scenario %s produces contract-valid /ws/chat frames and /api/* responses', (scenarioName) => {

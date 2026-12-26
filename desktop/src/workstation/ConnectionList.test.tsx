@@ -106,6 +106,20 @@ describe('ConnectionsPanel custom service onboarding', () => {
     });
   });
 
+  it.each([
+    ['Command Code', /最多在它那里保留 30 天/],
+    ['OpenAI', /至少保留 30 天，能在它的后台看到/],
+  ])('says before connecting to %s what it does with the talk, and leaves the choice to the person', (name, note) => {
+    render(<ConnectionsPanel {...makePanelProps()} />);
+    fireEvent.click(screen.getByRole('button', { name: /全部服务商/ }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '全部服务商' })).getByRole('button', { name: new RegExp(`^${name}`) }));
+    const dialog = screen.getByRole('dialog', { name: `接入 ${name}` });
+    expect(within(dialog).getByText(note)).toBeInTheDocument();
+    expect(within(dialog).getByRole('button', { name: '隐私政策 ↗' })).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText(/^API 密钥/), { target: { value: 'k' } });
+    expect(within(dialog).getByRole('button', { name: '下一步' })).toBeEnabled();
+  });
+
   it('uses the checked model when a built-in key cannot access the default', async () => {
     const onUse = vi.fn();
     const onCheck = vi.fn(async () => ({ status: 'ok' as const, at: 1 }));

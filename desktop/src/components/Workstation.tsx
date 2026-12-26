@@ -499,8 +499,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
     getAuthRuntime: providerRuntime.getAuthRuntime,
     onAudioChunk: playback.enqueueAudioChunk,
     onAudioDegraded: playback.handleAudioDegraded,
+    voiceOf: playback.voiceOf,
+    onSendSettled: playback.settleSentence,
     onTurnStarted: (conversationId) => {
-      playback.stopAllPlayback();
+      playback.stopReplay();
+      playback.settleSentence(true);
       if (conversationId) {
         if (!activeConversationIdRef.current) {
           const draftScope = `${latestWorldlineRef.current}:draft`;
@@ -779,8 +782,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const handleCancelTurn = () => {
     transcriptRef.current?.clearLocalSend();
     transcriptRef.current?.cancelPendingScroll();
-    playback.stopAllPlayback();
     cancelTurn();
+    playback.stopAllPlayback();
   };
 
   const startShift = (to: 'steins_gate' | 'beta') => {
@@ -861,8 +864,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const replyRunning = turnActive || isSynthesizing || Boolean(activeConversationTurns?.running);
   const typingBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
     || conv.conversationBusy || conv.conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
-  const submitBlocked = Boolean(regenerating) || typingBlocked || replyRunning || queuedTurns.length > 0;
-  const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
+  const submitBlocked = Boolean(regenerating) || typingBlocked || queuedTurns.length > 0
+    // The first line of a blank page has no conversation yet that a second one could go to.
+    || (replyRunning && !activeConversationId);
+  const speakingHere = playback.speakingSource !== null && playback.speakingSource.conversationId === activeConversationId;
+  const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice || speakingHere);
   const desk = useSheetDesk({
     sheets: conversationSheets,
     regions: () => [
@@ -1230,8 +1236,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           stopMode={stopMode}
           isPlaying={playback.isPlaying}
           hasActiveOrPendingPlayback={playback.hasActiveOrPendingPlayback}
-          stopPlayerOnly={playback.stopAllPlayback}
-          stopVoice={stopVoice}
+          finishSentence={playback.finishSentence}
           playSendSfx={() => playback.playSfx('send')}
           canSendChat={canSendChat}
           sendChat={sendChat}

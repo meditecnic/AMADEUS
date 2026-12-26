@@ -16,6 +16,10 @@ class AttachmentBindError(RuntimeError):
     """Raised when one or more queued attachments disappeared before binding."""
 
 
+def _cut_json(cut: dict | None) -> str | None:
+    return json.dumps(cut, ensure_ascii=False) if cut else None
+
+
 async def _resolve_conversation_id(
     session_id: str,
     worldline: str,
@@ -44,6 +48,7 @@ async def save_message(
     attachment_ids: Sequence[str] = (),
     delivered_image_ids: Sequence[str] = (),
     ending: ReplyEnding | None = None,
+    cut: dict | None = None,
     sheets: list[dict] | None = None,
 ):
     """Store one message. ``sheets`` go in with it or neither does, and come back in the list as they were stored."""
@@ -57,9 +62,10 @@ async def save_message(
             await db.execute("BEGIN IMMEDIATE")
         cur = await db.execute(
             """INSERT INTO messages(
-                   session_id,conversation_id,role,content,translation,turn_id,revision,ending
-                 ) VALUES(?,?,?,?,?,?,?,?)""",
-            (session_id, cid, role, content, translation, turn_id, revision, ending.as_json() if ending else None),
+                   session_id,conversation_id,role,content,translation,turn_id,revision,ending,cut
+                 ) VALUES(?,?,?,?,?,?,?,?,?)""",
+            (session_id, cid, role, content, translation, turn_id, revision,
+             ending.as_json() if ending else None, _cut_json(cut)),
         )
         message_id = cur.lastrowid
         if attachment_ids:
@@ -109,11 +115,46 @@ async def find_turn_message(
         await db.close()
 
 
+async def find_turn_conversation(
+    session_id: str,
+    turn_id: str,
+    role: str,
+    worldline: str = "steins_gate",
+) -> str | None:
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        row = await (await db.execute(
+            """SELECT conversation_id FROM messages
+               WHERE session_id=? AND turn_id=? AND role=?
+               ORDER BY id LIMIT 1""",
+            (session_id, turn_id, role),
+        )).fetchone()
+        return str(row[0]) if row else None
+    finally:
+        await db.close()
+
+
 async def set_reply_ending(message_id: int, worldline: str, ending: ReplyEnding) -> None:
     db = await get_db(normalize_worldline(worldline), "history")
     try:
         await db.execute("UPDATE messages SET ending=? WHERE id=? AND role='assistant'", (ending.as_json(), message_id))
         await db.commit()
+    finally:
+        await db.close()
+
+
+async def cut_reply(
+    message_id: int, worldline: str, *, content: str, translation: str | None, ending: ReplyEnding | None, cut: dict | None,
+) -> bool:
+    """A stored reply ends where the person broke into it: the words after that were never said."""
+    db = await get_db(normalize_worldline(worldline), "history")
+    try:
+        updated = await db.execute(
+            "UPDATE messages SET content=?,translation=?,ending=COALESCE(?,ending),cut=? WHERE id=? AND role='assistant'",
+            (content, translation, ending.as_json() if ending else None, _cut_json(cut), message_id),
+        )
+        await db.commit()
+        return updated.rowcount == 1
     finally:
         await db.close()
 
@@ -124,15 +165,21 @@ async def update_message_translation(
     conversation_id: str,
     translation: str,
     worldline: str = "steins_gate",
+    *,
+    cut_short: bool = False,
 ) -> bool:
-    """Repair one assistant translation without crossing owner or conversation scope."""
+    """Repair one assistant translation without crossing owner or conversation scope.
+
+    A reply that was cut short takes one only from a caller that knows which words it still has.
+    """
     wl = normalize_worldline(worldline)
     db = await get_db(wl, "history")
     try:
         cur = await db.execute(
             """UPDATE messages SET translation=?
-               WHERE id=? AND session_id=? AND conversation_id=? AND role='assistant'""",
-            (translation, message_id, session_id, conversation_id),
+               WHERE id=? AND session_id=? AND conversation_id=? AND role='assistant'
+                     AND (? OR cut IS NULL OR ending IS NULL)""",
+            (translation, message_id, session_id, conversation_id, cut_short),
         )
         await db.commit()
         return cur.rowcount == 1
@@ -175,12 +222,13 @@ async def get_messages_after(
     db = await get_db(wl, "history")
     try:
         cur = await db.execute(
-            """SELECT id,role,content FROM messages
+            """SELECT id,role,content,cut FROM messages
                WHERE session_id=? AND conversation_id=? AND id>? ORDER BY id""",
             (session_id, conversation_id, after_id),
         )
         return [
-            {"id": int(row["id"]), "role": row["role"], "content": row["content"]}
+            {"id": int(row["id"]), "role": row["role"], "content": row["content"],
+             **({"cut": json.loads(row["cut"])} if row["cut"] else {})}
             for row in await cur.fetchall()
         ]
     finally:

@@ -6,6 +6,7 @@ import type {
   ChatClientMessage,
   ChatConfigUpdate,
   ChatServerMessage,
+  ReplyCut,
   ChatSessionSetRuntime,
   Worldline,
 } from '../protocol.generated';
@@ -28,6 +29,7 @@ import {
   settleMessage,
   settleStreaming,
   truncatedFrom,
+  withCutIn,
   withAbortNotice,
   withDrawnSheets,
   withEnding,
@@ -195,6 +197,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     return true;
   };
   const watchedTaskRef = useRef('');
+  /** A line that breaks into her reply is out and not settled: what arrives meanwhile waits, because whether it was
+   *  still said depends on the answer. */
+  const breakingInRef = useRef<{ lineId: string; turnId: string; frames: ChatServerMessage[] } | null>(null);
+  const cutTurnsRef = useRef(new Set<string>());
   const activeGenerationRef = useRef<number>(-1);
   const activeConversationIdRef = useRef<string | null>(params.conversationId || null);
   const [conversationTurns, setConversationTurns] = useState<Record<string, ConversationTurnState>>({});
@@ -394,6 +400,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     keepUnsettled();
     pendingSendRef.current = null;
     tasksRef.current.clear();
+    breakingInRef.current = null;
+    cutTurnsRef.current.clear();
     watchedTaskRef.current = '';
     activeTurnIdRef.current = '';
     activeGenerationRef.current = -1;
@@ -562,11 +570,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         setMessages((prev) => settleMessage(prev, `assist_${turnId}`));
       };
 
-      ws.onmessage = (event) => {
-        if (wsRef.current !== ws) return;
-        try {
-          const msg = JSON.parse(event.data) as ChatServerMessage;
-
+      const receive = (msg: ChatServerMessage) => {
           switch (msg.type) {
             case 'session.ready': {
               const pending = paramsRef.current.pendingConversation;
@@ -828,6 +832,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           case 'turn.accepted': {
             if (!msg.repeated) clearSpeech();
             const settled = unsettledRef.current.shift();
+            if (settled?.onScreen) paramsRef.current.onSendSettled?.(true);
             const elsewhere = settled?.onScreen === false ? settled.line : null;
             if (elsewhere) hideLine(elsewhere.id);
             const onScreen = msg.conversation_id === activeConversationIdRef.current && msg.worldline === paramsRef.current.worldline
@@ -930,7 +935,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'turn.started': {
-            if (pendingWorldlineSwitchRef.current) break;
+            if (pendingWorldlineSwitchRef.current || cutTurnsRef.current.has(msg.turn_id)) break;
             if (paramsRef.current.pendingConversation
               && confirmedConversationEpochRef.current !== paramsRef.current.pendingConversation.requestEpoch) break;
             speechRef.current = msg;
@@ -1262,6 +1267,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               }
               const rejectedSend = pendingSendRef.current;
               pendingSendRef.current = null;
+              paramsRef.current.onSendSettled?.(false);
               clearWatchdog();
               setIsThinking(false);
               rejectedSend?.onRejected?.();
@@ -1356,6 +1362,33 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           default:
             break;
         }
+      };
+
+      ws.onmessage = (event) => {
+        if (wsRef.current !== ws) return;
+        try {
+          const msg = JSON.parse(event.data) as ChatServerMessage;
+          const breaking = breakingInRef.current;
+          if (!breaking) {
+            receive(msg);
+            return;
+          }
+          const settles = msg.type === 'turn.accepted'
+            || (msg.type === 'error' && SEND_REJECTION_CODES.has(msg.code ?? ''));
+          if (!settles) {
+            breaking.frames.push(msg);
+            return;
+          }
+          const taken = msg.type === 'turn.accepted' && msg.task_id === breaking.lineId;
+          if (taken) {
+            cutTurnsRef.current.add(breaking.turnId);
+            setMessages((prev) => withCutIn(prev, breaking.turnId));
+          }
+          receive(msg);
+          if (pendingSendRef.current?.id === breaking.lineId) return;
+          breakingInRef.current = null;
+          // The state of her last turn is not the state of this one.
+          breaking.frames.filter((frame) => !taken || frame.type !== 'status').forEach(receive);
       } catch (err) {
         console.error('Failed to parse WebSocket message payload:', err);
       }
@@ -1372,7 +1405,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       const droppedSend = pendingSendRef.current;
       pendingSendRef.current = null;
       droppedSend?.onRejected?.();
+      if (droppedSend) paramsRef.current.onSendSettled?.(false);
       tasksRef.current.clear();
+      breakingInRef.current = null;
+      cutTurnsRef.current.clear();
       watchedTaskRef.current = '';
       const turnWasActive = Boolean(activeTurnIdRef.current);
       stopHeartbeat();
@@ -1492,6 +1528,31 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     connect();
   }, [connect]);
 
+  /** The reply of hers that is running here, if the server would know it by name. */
+  const runningTurnId = useCallback(() => {
+    if (tasksRef.current.has(activeTurnIdRef.current)) return activeTurnIdRef.current;
+    // One that went on while another conversation was open is known by the line that asked for it.
+    const here = activeConversationIdRef.current;
+    const waiting = conversationTurnsRef.current[here ?? '']?.queued ?? [];
+    return [...tasksRef.current].find(([id, task]) => (
+      task.conversationId === here && task.worldline === paramsRef.current.worldline && !waiting.includes(id)
+    ))?.[0] ?? '';
+  }, []);
+
+  /** Where the person breaks into her: the running reply, or one whose voice is not through. */
+  const cutHere = useCallback((finishing: boolean): ReplyCut | undefined => {
+    const running = runningTurnId();
+    const turnId = running || activeTurnIdRef.current;
+    const voice = turnId ? paramsRef.current.voiceOf?.(turnId) ?? null : null;
+    if (!running && !voice?.left) return undefined;
+    const said = messagesRef.current.find((message) => message.role === 'assistant' && message.turnId === turnId)?.segments?.length;
+    return {
+      turn_id: turnId,
+      ...(said === undefined ? {} : { said }),
+      ...(voice ? { heard: finishing ? voice.finishing : voice.through } : {}),
+    };
+  }, [runningTurnId]);
+
   /** Side-effect-free send gate shared with sendChat, so callers can decide before stopping voice. */
   const canSendChat = useCallback((content: string, attachmentIds?: readonly string[]) => {
     const pending = paramsRef.current.pendingConversation;
@@ -1500,12 +1561,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       || sessionStateRef.current !== 'ready') return false;
     const turn = conversationTurnsRef.current[activeConversationIdRef.current ?? ''];
     const hasAttachments = Boolean(attachmentIds && attachmentIds.length > 0);
-    if (turn?.running || turn?.queued.length || pendingSendRef.current
+    if ((turn?.running && !runningTurnId()) || turn?.queued.length || pendingSendRef.current
+      || replacements.current.has(activeConversationIdRef.current ?? '')
       || pendingRuntimeRequestsRef.current.size > 0
       || (!content.trim() && !hasAttachments)
       || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return false;
     return true;
-  }, []);
+  }, [runningTurnId]);
 
   const sendChat = useCallback((
     content: string,
@@ -1522,6 +1584,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     const text = content.trim();
     const conversationId = activeConversationIdRef.current;
     const id = options?.lineId ?? createRequestId('user');
+    const cut = conversationId ? cutHere(true) : undefined;
     sendFrame(ws, {
       type: 'chat.send',
       content: text,
@@ -1529,7 +1592,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       attachment_ids: attachmentIds.length ? attachmentIds : undefined,
       voice_preview_id: options?.voicePreviewId || undefined,
       send_id: conversationId ? id : undefined,
+      cut,
     });
+    if (cut) breakingInRef.current = { lineId: id, turnId: cut.turn_id, frames: [] };
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
     unsettledRef.current.push({
       onScreen: true,
@@ -1547,7 +1612,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     startWatchdog();
     if (!options?.lineId) paramsRef.current.onLocalSend?.(id);
     return true;
-  }, [canSendChat, hideLine]);
+  }, [canSendChat, cutHere, hideLine]);
 
   const showLine = useCallback((line: Omit<LeavingLine, 'id'>) => {
     const id = createRequestId('user');
@@ -1571,6 +1636,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   }, [clearSpeech]);
 
   const cancelTurn = useCallback(() => {
+    // A line still on its way is taken back with everything else.
+    const cut = pendingSendRef.current ? undefined : cutHere(false);
     if (pendingSendRef.current) pendingSendRef.current.cancelled = true;
     // Clear the watchdog before dropping identity: the server turn.cancelled
     // ACK can no longer match (and therefore clear) it afterwards.
@@ -1589,16 +1656,17 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     voiceStoppedRef.current = true;
     // Keep partial content, but end streaming immediately so the bubble
     // never stays live when the ACK is ignored.
-    if (cancelledTurnId) {
+    const silenced = cancelledTurnId || cut?.turn_id;
+    if (silenced) {
       setMessages((prev) => prev.map((message) =>
-        message.role === 'assistant' && message.turnId === cancelledTurnId
+        message.role === 'assistant' && message.turnId === silenced
           ? { ...withoutSubtitles(message, 'never'), streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
           : message
       ));
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    sendFrame(wsRef.current, { type: 'turn.cancel' });
-  }, [clearSpeech]);
+    sendFrame(wsRef.current, { type: 'turn.cancel', cut });
+  }, [clearSpeech, cutHere]);
 
   const updateConfig = useCallback((patch: Partial<Omit<UseAmadeusWSParams, 'onAudioChunk'>>) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;

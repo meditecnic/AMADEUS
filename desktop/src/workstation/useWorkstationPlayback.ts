@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { apiFetch } from '../apiBase';
 import type { Message } from '../hooks/useAmadeusWS';
+import type { VoiceProgress } from '../hooks/amadeusWS/types';
 import { audioPlayer, useAudioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
 import { keptVoicePath, type KeptVoice } from './keptVoices';
@@ -46,6 +47,11 @@ export interface WorkstationPlaybackController {
   handleAudioDegraded: (reason: string) => void;
   stopReplay: (stopPlayer?: boolean) => void;
   stopPlayerOnly: () => void;
+  /** A line is on its way out: she ends the sentence she is on and waits. A replay just stops. */
+  finishSentence: () => void;
+  /** The line was taken, and what she had left to say is gone; or it was refused, and she goes on. */
+  settleSentence: (taken: boolean) => void;
+  voiceOf: (turnId: string) => VoiceProgress | null;
   stopAllPlayback: () => void;
   fadeOutAndStop: (ms?: number) => void;
   hasActiveOrPendingPlayback: () => boolean;
@@ -111,6 +117,7 @@ export function useWorkstationPlayback({
   const replayAbortRef = useRef<AbortController | null>(null);
   const replayRunIdRef = useRef(0);
   const replayPlayingRef = useRef(false);
+  const throughRef = useRef({ turnId: '', count: 0 });
 
   const { isPlaying } = useAudioPlayer();
 
@@ -187,6 +194,31 @@ export function useWorkstationPlayback({
     else stopAllPlayback();
   }, [isPlaying, stopAllPlayback]);
 
+  const finishSentence = useCallback(() => {
+    if (replayAbortRef.current || replayPlayingRef.current) stopAllPlayback();
+    else audioPlayer.holdAfterCurrent?.();
+  }, [stopAllPlayback]);
+
+  const settleSentence = useCallback((taken: boolean) => {
+    if (!taken) {
+      audioPlayer.resume?.();
+      return;
+    }
+    audioPlayer.dropRest?.();
+    // In place: the sentence being played still takes itself off this list when it ends.
+    const queue = speakingQueueRef.current;
+    queue.length = Math.min(queue.length, audioPlayer.isSpeaking?.() ? 1 : 0);
+    setSpeaking(queue[0] ?? null);
+  }, []);
+
+  const voiceOf = useCallback((turnId: string): VoiceProgress | null => {
+    const waiting = speakingQueueRef.current.filter(({ source }) => source?.turnId === turnId);
+    const through = throughRef.current.turnId === turnId ? throughRef.current.count : 0;
+    if (!enableTts || voiceMuted || voiceVolume === 0 || (!waiting.length && !through)) return null;
+    const playing = audioPlayer.isSpeaking?.() && speakingQueueRef.current[0] === waiting[0] ? waiting[0] : undefined;
+    return { through, finishing: playing ? playing.sentenceId + 1 : through, left: waiting.length > 0 };
+  }, [enableTts, voiceMuted, voiceVolume]);
+
   const setVoiceVolume = useCallback((value: number) => {
     const next = Math.max(0, Math.min(1, value));
     setVoiceVolumeState(next);
@@ -212,6 +244,7 @@ export function useWorkstationPlayback({
     void audioPlayer.playBase64(base64Data, undefined, () => {
       if (queue !== speakingQueueRef.current) return;
       queue.shift();
+      if (source) throughRef.current = { turnId: source.turnId, count: sentenceId + 1 };
       setSpeaking(queue[0] ?? null);
     });
   }, []);
@@ -358,6 +391,9 @@ export function useWorkstationPlayback({
     handleAudioDegraded,
     stopReplay,
     stopPlayerOnly,
+    finishSentence,
+    settleSentence,
+    voiceOf,
     stopAllPlayback,
     fadeOutAndStop,
     hasActiveOrPendingPlayback,

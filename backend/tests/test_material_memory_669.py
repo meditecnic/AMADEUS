@@ -101,7 +101,8 @@ def fake_network(monkeypatch):
             request_json = json.loads(request.content.decode("utf-8"))
             raw = json.dumps(request_json, ensure_ascii=False)
             if request_json.get("stream"):
-                asked = [row for row in request_json["messages"] if row["role"] == "user"][-1]["content"]
+                # The person's own line comes last, after what the app puts in front of it.
+                asked = [row for row in request_json["messages"] if row["role"] == "user"][-1]["content"].split("\n\n")[-1]
                 if request_json["messages"][-2]["role"] != "tool" and (PAGE_URL in asked or "联网搜" in asked):
                     name, arguments = (("web_fetch", {"url": PAGE_URL}) if PAGE_URL in asked
                                        else ("web_search", {"query": "会员卡 积分 清零"}))

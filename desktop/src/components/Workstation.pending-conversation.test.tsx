@@ -9,7 +9,7 @@ import { chooseConnection } from '../test/modelDeck';
 const playback = vi.hoisted(() => ({ playing: false }));
 vi.mock('../hooks/useAudioPlayer', () => ({
   useAudioPlayer: () => ({ currentVolume: 0, isPlaying: playback.playing }),
-  audioPlayer: { init: vi.fn(), playBase64: vi.fn(), stopAll: vi.fn() },
+  audioPlayer: { init: vi.fn(), playBase64: vi.fn(), stopAll: vi.fn(), holdAfterCurrent: vi.fn(), dropRest: vi.fn(), resume: vi.fn() },
 }));
 vi.mock('../services/AudioService', () => ({
   audioService: {
@@ -995,24 +995,24 @@ it('PR16 followup 2: a send that cannot go out neither stops voice nor plays the
   expect(sentTypes(socket)).not.toContain('voice.stop');
   expect(sentTypes(socket)).not.toContain('chat.send');
   expect(audioPlayer.stopAll).not.toHaveBeenCalled();
+  expect(audioPlayer.holdAfterCurrent).not.toHaveBeenCalled();
   expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
   expect(screen.getByLabelText('输入消息')).toHaveValue('发不出去');
 });
 
-it('PR16 followup 2: a send that goes out still sends voice.stop before chat.send', async () => {
+it('PR16 followup 2: a send that goes out lets her end the sentence she is on', async () => {
   playback.playing = true;
   await startOld(false); const socket = latest();
   vi.mocked(audioPlayer.stopAll).mockClear(); vi.mocked(audioService.playSFX).mockClear();
   sendLine('能发出去');
-  const types = sentTypes(socket);
-  expect(types).toContain('voice.stop');
-  expect(types.indexOf('voice.stop')).toBeLessThan(types.indexOf('chat.send'));
-  expect(audioPlayer.stopAll).toHaveBeenCalled();
+  expect(sentTypes(socket)).not.toContain('voice.stop');
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
+  expect(audioPlayer.holdAfterCurrent).toHaveBeenCalledTimes(1);
   expect(audioService.playSFX).toHaveBeenCalledWith(SEND_CUE, expect.anything());
   expect(socket.chats).toEqual([{ content: '能发出去', conversationId: 'old' }]);
 });
 
-it('PR16 followup 2: self mode decides after the conversation is created, then stops voice before sending', async () => {
+it('PR16 followup 2: self mode decides after the conversation is created, then lets her end her sentence before sending', async () => {
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1022,28 +1022,24 @@ it('PR16 followup 2: self mode decides after the conversation is created, then s
   FakeWebSocket.autoReady = false; FakeWebSocket.autoSwitch = false;
   const socket = latest();
   const writes = vi.spyOn(socket, 'send');
-  vi.mocked(audioPlayer.stopAll).mockClear();
+  vi.mocked(audioPlayer.holdAfterCurrent).mockClear();
   vi.mocked(audioService.playSFX).mockClear();
   sendLine('self 第一行');
   await flush(300);
-  // The new conversation is not confirmed yet: nothing may have stopped voice or played the cue.
-  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
+  // The new conversation is not confirmed yet: nothing may have held her voice or played the cue.
+  expect(audioPlayer.holdAfterCurrent).not.toHaveBeenCalled();
   expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('voice.stop');
   expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
   await act(async () => { switchAck(); });
-  const types = sentTypes(latest());
-  expect(audioPlayer.stopAll).toHaveBeenCalledTimes(1);
-  expect(types).toContain('voice.stop');
-  expect(types.indexOf('voice.stop')).toBeLessThan(types.indexOf('chat.send'));
+  expect(audioPlayer.holdAfterCurrent).toHaveBeenCalledTimes(1);
   expect(latest().chats).toEqual([{ content: 'self 第一行', conversationId: 'new' }]);
   expect(audioService.playSFX).toHaveBeenCalledWith(SEND_CUE, expect.anything());
   expect(writes.mock.calls.map(([frame]) => JSON.parse(frame).type))
-    .toEqual(['conversation.switch', 'voice.stop', 'chat.send']);
-  const stopOrder = vi.mocked(audioPlayer.stopAll).mock.invocationCallOrder[0];
+    .toEqual(['conversation.switch', 'chat.send']);
+  const holdOrder = vi.mocked(audioPlayer.holdAfterCurrent).mock.invocationCallOrder[0];
   const cueOrder = vi.mocked(audioService.playSFX).mock.invocationCallOrder[0];
-  expect(stopOrder).toBeLessThan(writes.mock.invocationCallOrder[1]);
-  expect(writes.mock.invocationCallOrder[1]).toBeLessThan(cueOrder);
-  expect(cueOrder).toBeLessThan(writes.mock.invocationCallOrder[2]);
+  expect(holdOrder).toBeLessThan(cueOrder);
+  expect(cueOrder).toBeLessThan(writes.mock.invocationCallOrder[1]);
 });
 
 const openErrorToast = () => screen.queryByTestId('conversation-open-error-toast');
