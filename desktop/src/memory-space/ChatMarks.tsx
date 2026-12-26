@@ -89,9 +89,13 @@ export function ReferencedMarks({ messageId, refs, onOpen }: { messageId: string
             <ul>
               {refs.items.map((item) => (
                 <li key={`${item.kind}:${item.id}`}>
-                  <span className="kind">{KIND_NAME[item.kind]}</span>
-                  <span className="label">{item.label}</span>
-                  <span className="date">{md(parseMs(item.createdAt))}</span>
+                  <button type="button" tabIndex={leaving ? -1 : 0} onClick={() => {
+                    if (!leaving) onOpen({ origin: markKey(messageId, 'refs'), select: [item.id], mark: [], hintAt: refs.at });
+                  }}>
+                    <span className="kind">{KIND_NAME[item.kind]}</span>
+                    <span className="label">{item.label}</span>
+                    <span className="date">{md(parseMs(item.createdAt))}</span>
+                  </button>
                 </li>
               ))}
             </ul>

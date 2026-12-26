@@ -41,7 +41,15 @@ function Wave({ shape, trace, heard }: { shape: VoiceShape | null | undefined; t
 
 type Shelf = { key: string; voices: KeptVoice[] | null };
 
-export function VoicesView({ scope, scopeKey, shown, player }: { scope: ChartScope; scopeKey: string; shown: boolean; player: VoicePlayer }) {
+export function VoicesView({ scope, scopeKey, shown, player, canGo, onGoToLine }: {
+  scope: ChartScope;
+  scopeKey: string;
+  shown: boolean;
+  player: VoicePlayer;
+  /** The conversation it was said in is still there. */
+  canGo?: (voice: KeptVoice) => boolean;
+  onGoToLine?: (voice: KeptVoice) => void;
+}) {
   const { sessionId, worldline, identityMode } = scope;
   const [shelf, setShelf] = useState<Shelf | null>(null);
   const [tick, setTick] = useState(0);
@@ -149,7 +157,9 @@ export function VoicesView({ scope, scopeKey, shown, player }: { scope: ChartSco
               ) : (
                 <div className="v-from">
                   <span>{voice.source === 'synthesized' ? '补合成 · ' : ''}{Number.isNaN(spoken) ? '' : `${ymd(spoken)} ${hm(spoken)}`}</span>
-                  <span title={voice.conversation_title}>{voice.conversation_title}</span>
+                  {onGoToLine && canGo?.(voice)
+                    ? <button type="button" className="v-go" title={voice.conversation_title} onClick={() => onGoToLine(voice)}>{voice.conversation_title}<span aria-hidden="true"> ↗</span></button>
+                    : <span title={voice.conversation_title}>{voice.conversation_title}</span>}
                 </div>
               )}
             </div>

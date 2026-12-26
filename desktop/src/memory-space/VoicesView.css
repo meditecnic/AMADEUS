@@ -1,13 +1,17 @@
-/* The lines of hers the user kept: one ruled column in the middle of the sheet. */
-.v-list, .v-note { position: absolute; z-index: 3; top: 96px; bottom: 34px; left: 50%; width: min(1000px, 100% - 88px); transform: translateX(-50%); }
-/* The way out of the list hangs in the margin, so the rules end where the dates do. */
-.v-list { margin: 0; padding: 0 40px; list-style: none; overflow-y: auto; }
-.v-list li { position: relative; display: grid; grid-template-rows: 1fr; border-bottom: 1px solid var(--m-line);
-  transition: grid-template-rows .2s var(--m-ease), opacity .16s ease, border-color .2s ease; }
-.v-list li[data-leaving] { grid-template-rows: 0fr; opacity: 0; border-color: transparent; }
-.v-row { display: grid; grid-template-columns: 34px minmax(0, 1fr) 210px 176px; align-items: center; gap: 0 20px;
-  min-height: 0; overflow: hidden; padding: 0 2px; }
-.v-row > * { margin-block: 17px; }
+/* The lines of hers that were kept, hung from the rule they were said on. */
+.m-pane.is-voices::before { content: ''; position: absolute; top: 0; bottom: 0; left: calc(var(--m-side) + clamp(20px, 2.6vw, 40px) + 96px); width: 3px; border: solid var(--m-rule); border-width: 0 1px;
+  -webkit-mask-image: linear-gradient(transparent, #000 24px calc(100% - 60px), transparent); mask-image: linear-gradient(transparent, #000 24px calc(100% - 60px), transparent); }
+.v-list, .v-note { position: absolute; inset: 0 0 0 var(--m-side); }
+.v-list { margin: 0; padding: 18px 76px 40px clamp(20px, 2.6vw, 40px); list-style: none; overflow-y: auto; scrollbar-width: thin; }
+.v-list li { position: relative; display: grid; grid-template-rows: 1fr; max-width: 1080px; transition: grid-template-rows .2s var(--m-ease), opacity .16s ease; }
+.v-list li::before { content: ''; position: absolute; left: 95px; top: calc(50% - 2.5px); width: 5px; height: 5px; rotate: 45deg; background: var(--m-ink3); transition: background .15s ease, scale .3s cubic-bezier(.3, 1.4, .5, 1); }
+.v-list li[data-playing]::before { background: var(--m-pencil); scale: 1.5; }
+.v-list li[data-leaving] { grid-template-rows: 0fr; opacity: 0; }
+.v-row { display: grid; grid-template-columns: 96px 34px minmax(0, 1fr) 210px 150px; align-items: center; gap: 0 18px; min-height: 0; overflow: hidden; }
+.v-row > .v-play { grid-column: 2; grid-row: 1; }
+.v-row > .v-words { grid-column: 3; grid-row: 1; }
+.v-row > .v-wave { grid-column: 4; grid-row: 1; }
+.v-row > * { margin-block: 14px; }
 .v-list li[data-leaving] .v-row > * { margin-block: 0; }
 
 .memory-space .v-play { display: grid; place-items: center; width: 32px; height: 32px; border: 1px solid var(--m-line2); border-radius: 50%; color: var(--m-ink2);
@@ -19,7 +23,7 @@
 
 .v-words { min-width: 0; }
 .v-words p { margin: 0; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; color: var(--m-ink3); }
-.memory-space .v-words p[lang="ja"] { font: 400 17px/1.7 var(--ws-serif-jp, var(--m-f-disp)); letter-spacing: .03em; color: var(--m-ink); }
+.memory-space .v-words p[lang="ja"] { font: 400 17px/1.7 var(--ws-serif-jp); letter-spacing: .03em; color: var(--m-ink); }
 .v-words .v-fault { color: var(--m-err); }
 
 /* Its real shape: as long as it lasts, as high as it is loud. Heard, it fills behind a moving pencil mark. */
@@ -27,19 +31,23 @@
 .v-wave[data-read] { opacity: 1; }
 .v-wave svg { display: block; overflow: visible; }
 .v-wave path { fill: none; stroke: currentColor; stroke-width: 1; stroke-linejoin: round; opacity: .42; }
-.v-lit { position: absolute; inset: 0; overflow: hidden; border-right: 1px solid var(--log-pencil); animation: v-run var(--v-run) linear both; }
+.v-lit { position: absolute; inset: 0; overflow: hidden; border-right: 1px solid var(--m-pencil); animation: v-run var(--v-run) linear both; }
 .v-lit path { opacity: 1; }
 @keyframes v-run { from { width: 0; } to { width: 100%; } }
 
-.v-from { display: grid; gap: 5px; min-width: 0; text-align: right; font-size: 12px; line-height: 1.4; color: var(--m-ink3); font-variant-numeric: tabular-nums; }
-.v-from span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-from { display: contents; }
+.v-from > * { min-width: 0; font-size: 12px; line-height: 1.4; color: var(--m-ink3); }
+.v-from > :first-child { grid-column: 1; grid-row: 1; padding-right: 16px; text-align: right; font: italic 12px/1.45 var(--ws-serif); font-variant-numeric: lining-nums tabular-nums; }
+.v-from > :last-child { grid-column: 5; grid-row: 1; justify-self: end; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-serif-cjk); font-size: 13px; }
+.memory-space .v-go { color: var(--m-ink3); transition: color .15s ease; }
+.memory-space .v-go:is(:hover, :focus-visible) { color: var(--m-ink); }
 .memory-space .v-drop { position: absolute; top: calc(50% - 14px); right: -36px; display: grid; place-items: center; width: 28px; height: 28px; color: var(--m-ink3); opacity: 0; transition: opacity .14s ease, color .14s ease; }
 .v-drop path { fill: none; stroke: currentColor; stroke-width: 1.2; }
 .v-list li:is(:hover, :focus-within) .v-drop { opacity: 1; }
 .memory-space .v-drop:is(:hover, :focus-visible) { color: var(--m-ink); }
 @media (hover: none) { .v-drop { opacity: .7; } }
 
-.v-ask { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 16px; font-size: 13px; color: var(--m-ink2); }
+.v-ask { grid-column: 5; grid-row: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 16px; font-size: 13px; color: var(--m-ink2); }
 .v-ask span { flex-basis: 100%; text-align: right; }
 .v-ask button { padding-bottom: 2px; border-bottom: 1px solid var(--m-line2); color: var(--m-ink); }
 .v-ask button:hover { border-color: currentColor; }
@@ -51,18 +59,18 @@
 .v-note svg path { fill: none; stroke: var(--m-ink3); stroke-width: .8; stroke-linejoin: round; }
 .v-note .m-btn { margin-top: 6px; }
 
-/* The page's own scope switch, where the chart keeps its title block. */
-.v-scope { position: absolute; top: 34px; right: 44px; z-index: 4; display: flex; align-items: center; height: 32px;
-  font: 11px/1 var(--font-mono); letter-spacing: .18em; color: var(--m-ink2);
-  text-decoration: underline dotted var(--m-line2); text-underline-offset: 7px; }
-.v-scope:is(:hover, [aria-expanded="true"]) { color: var(--m-ink); }
-.v-scope + .m-scope-menu { top: 72px; }
-
-@media (max-width: 1000px) {
-  .v-row { grid-template-columns: 34px minmax(0, 1fr) 150px; }
-  .v-wave { grid-column: 2; grid-row: 2; margin-top: -8px; }
-  .v-from { grid-row: span 2; }
-  .v-ask { grid-row: span 2; }
+@media (max-width: 1240px) {
+  .v-row { grid-template-columns: 96px 34px minmax(0, 1fr) 150px; }
+  .v-row > .v-wave { grid-column: 3; grid-row: 2; margin-top: -8px; }
+  .v-from > :last-child, .v-ask { grid-column: 4; }
 }
-@media (max-width: 900px) { .v-list, .v-note { top: 80px; bottom: 20px; width: calc(100% - 40px); } .v-scope { right: 28px; top: 24px; } }
+@media (max-width: 760px) {
+  .m-pane.is-voices::before, .v-list li::before { display: none; }
+  .v-list, .v-note { left: 0; }
+  .v-row { grid-template-columns: 34px minmax(0, 1fr); }
+  .v-row > .v-play { grid-column: 1; }
+  .v-row > :is(.v-words, .v-wave) { grid-column: 2; }
+  .v-from > :first-child { grid-column: 2; grid-row: 3; margin: -6px 0 0; text-align: left; }
+  .v-from > :last-child, .v-ask { grid-column: 2; grid-row: 4; margin-top: 0; justify-self: start; }
+}
 @media (prefers-reduced-motion: reduce) { .v-lit { width: 100% !important; border-right-color: transparent; } }

@@ -221,7 +221,7 @@ function scopeKey(scope: ArchiveScope): string {
 }
 
 export function scopeLabel(scope: ArchiveScope): string {
-  const identity = scope.identityMode === 'self' ? 'USER' : 'OKABE';
+  const identity = scope.identityMode === 'self' ? 'SELF' : 'OKABE';
   const line = scope.worldline === 'steins_gate' ? 'SG' : 'β';
   return `${identity} · ${line}`;
 }
