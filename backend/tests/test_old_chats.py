@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -114,7 +115,7 @@ async def _attach(owner, conversation, message, kind="file"):
            VALUES(?,?,?,?,?,'a.txt','text/plain',1,?)""", (str(uuid4()), owner, conversation, message, kind, str(uuid4())))
 
 
-async def test_words_she_took_from_a_file_or_page_are_neither_found_nor_shown():
+async def test_what_she_said_past_a_file_is_found_and_marked():
     owner = f"o-{uuid4()}"
     conversation, ids = await _talk(
         owner, ("我想换个会员", "いいんじゃない。", "挺好。"),
@@ -122,11 +123,23 @@ async def test_words_she_took_from_a_file_or_page_are_neither_found_nor_shown():
         ("那我周五去办会员", "忘れないでよ。", "别忘了。"),
     )
     await _attach(owner, conversation, ids[1])
-    assert "QH-7720" not in await _look(owner, "QH-7720", "林さん")
-    text = await _look(owner, "会员")
-    assert "你" not in text.split("them:")[0]
-    assert "我想换个会员" in text and "那我周五去办会员" in text and "いいんじゃない。" in text
-    assert "QH-7720" not in text and "姓林" not in text and "忘れないでよ" not in text
+    text = await _look(owner, "QH-7720", "林さん")
+    # Her own words before the file are hers. Those after it may be the file's, and say so.
+    assert "you: いいんじゃない。" in text
+    assert "them (with a file): 看看这份说明" in text
+    assert "you (borrowed): 番号はQH-7720、名義は林さんね。" in text
+    assert "you (borrowed): 忘れないでよ。" in text
+    assert "them: 那我周五去办会员" in text
+    assert "borrowed" not in await _look(owner, "不相干的事")
+
+
+async def test_a_picture_is_found_by_being_a_picture():
+    owner = f"o-{uuid4()}"
+    conversation, ids = await _talk(owner, ("给我挑一张洗出来", "左下は切るわね。", "左下角我会裁掉。"))
+    assert "左下は切るわね" not in await _look(owner, "照片", "写真")
+    await _attach(owner, conversation, ids[0], kind="image")
+    text = await _look(owner, "照片", "写真")
+    assert "them (with a picture): 给我挑一张洗出来" in text and "左下は切るわね。" in text
 
 
 async def test_page_text_kept_behind_an_old_line_is_cut_off():
@@ -251,15 +264,87 @@ async def test_a_day_alone_shows_what_was_talked_about_that_day():
     assert "钟表展" not in await _look(owner, "职业", **{"from": f"{day - timedelta(days=60):%Y-%m-%d}", "to": wanted})
 
 
+async def test_a_later_talk_she_only_got_a_glimpse_of_can_be_read_with_its_day():
+    owner = f"o-{uuid4()}"
+    noon = datetime.now().astimezone().replace(hour=12, minute=0) - timedelta(days=9)
+    for index in range(3):
+        await _talk(owner, (f"第{index}天，天气不错", "そうね。", "是啊。"), at=(noon - timedelta(days=30 + index)).astimezone(timezone.utc))
+    await _talk(owner, ("想去看灯塔", "遠いわよ。", "很远哦。"), at=(noon - timedelta(days=5)).astimezone(timezone.utc))
+    await _talk(owner, ("船票退了，塔没看成", "そう。残念ね。", "这样，可惜了。"), ("那天风好大", "海辺だもの。", "海边嘛。"),
+                at=noon.astimezone(timezone.utc))
+    turn = _turn(owner)
+    first = await _look(owner, "灯塔", turn=turn)
+    assert f"[{noon:%Y-%m-%d}] them: 船票退了，塔没看成 / you: そう。残念ね。" in first and "那天风好大" not in first
+    second = await _look(owner, turn=turn, **{"from": f"{noon:%Y-%m-%d}", "to": f"{noon:%Y-%m-%d}"})
+    assert "them: 船票退了" in second and "you: そう。残念ね。" in second and "them: 那天风好大" in second
+
+
+async def test_what_became_of_a_thing_comes_along_although_nobody_names_it_again():
+    owner = f"o-{uuid4()}"
+    start = datetime.now(timezone.utc) - timedelta(days=50)
+    await _talk(owner, ("阳台那盆迷迭香全黄了，扔了吧", "待って。根を見てから。", "等等，先看看根。"), at=start)
+    for index in range(30):
+        await _talk(owner, (f"今天第{index}次路过书店", "寄ればいいのに。", "进去看看嘛。"), at=start + timedelta(days=1 + index))
+    await _talk(owner, ("那盆冒新芽了", "……ほらね。", "……看吧。"), at=start + timedelta(days=40))
+    text = await _look(owner, "迷迭香")
+    began, went_on = text.index("扔了吧"), text.index("冒新芽了")
+    assert began < text.index("(perhaps, ") < went_on
+    assert "you: ……ほらね。" in text
+
+
+async def test_talk_that_has_nothing_to_do_with_it_stays_out_of_the_way():
+    """A real model was handed five other talks and sixty beginnings, and missed the line that mattered among them."""
+    owner = f"o-{uuid4()}"
+    start = datetime.now(timezone.utc) - timedelta(days=50)
+    await _talk(owner, ("阳台那盆迷迭香全黄了，扔了吧", "待って。根を見てから。", "等等，先看看根。"), at=start)
+    small = ["地铁上有人踩了我一脚", "打印机又卡纸了", "想换个手机", "学会了骑独轮车", "报税好麻烦", "公园里有人在放风筝", "晚饭想吃火锅",
+             "生日收到一条围巾", "在图书馆睡着了", "楼下新开了家理发店"] * 4
+    for index, line in enumerate(small):
+        await _talk(owner, (line, "そう。", "这样。"), at=start + timedelta(hours=20 * (1 + index)))
+    await _talk(owner, ("那盆冒新芽了", "……ほらね。", "……看吧。"), at=start + timedelta(days=40))
+    text = await _look(owner, "迷迭香")
+    assert "冒新芽了" in text and not [line for line in small if line in text]
+
+
+async def test_a_talk_with_the_common_word_only_does_not_push_in_front():
+    owner = f"o-{uuid4()}"
+    for index in range(20):
+        await _talk(owner, (f"第{index}次路过书店，买了书", "また？", "又买？"), ("没忍住", "知ってた。", "猜到了。"))
+    await _talk(owner, ("把蜘蛛画进书里当书签了", "正気？", "认真的？"), ("它挺好看", "……否定はしない。", "……不否认。"))
+    text = await _look(owner, "书", "蜘蛛")
+    assert "它挺好看" in text and "没忍住" not in text
+
+
+async def test_a_talk_that_took_a_turn_is_shown_to_its_turn():
+    owner = f"o-{uuid4()}"
+    await _talk(owner, ("那部老片子闷死我了", "名作よ。三回見なさい。", "是名作，看三遍。"), ("你看过几遍", "……一回。", "……一遍。"),
+                ("一遍还是半遍", "……途中で寝たわ。", "……中途睡着了。"), ("那咱俩谁也别装", "分かったわよ。退屈だった。", "知道了，是很闷。"))
+    text = await _look(owner, "老片子")
+    assert text.index("三回見なさい") < text.index("退屈だった")
+
+
+async def test_words_nobody_used_bring_the_closest_lines_and_say_so():
+    owner = f"o-{uuid4()}"
+    for index in range(30):
+        await _talk(owner, (f"今天第{index}次路过书店", "寄ればいいのに。", "进去看看嘛。"))
+    await _talk(owner, ("企鹅手短，洗澡只洗得到肚子", "……くだらない。", "……无聊。"))
+    text = await _look(owner, "企鹅的笑话")
+    assert "Nothing has these very words" in text and "只洗得到肚子" in text
+    assert "them:" not in await _look(owner, "鲸鱼")
+
+
 async def test_a_second_look_brings_other_lines_and_a_fourth_is_turned_down():
     owner = f"o-{uuid4()}"
     for index in range(12):
         await _talk(owner, (f"第{index}次聊到咖啡", "また？", "又来？"))
     turn = _turn(owner)
     looks = [await _look(owner, "咖啡", turn=turn) for _ in range(4)]
-    said = [{index for index in range(12) if f"第{index}次" in text} for text in looks]
+    said = [{index for index in range(12) if f"第{index}次" in text.split("(perhaps, ")[0]} for text in looks]
     assert said[0] and said[1] and not said[0] & said[1]
     assert not said[3]
+    # What there was a glimpse of can come in full, but not as a glimpse again.
+    glimpsed = [set(re.findall(r"第\d+次", text.partition("(perhaps, ")[2])) for text in looks]
+    assert glimpsed[0] and not glimpsed[0] & glimpsed[1]
 
 
 @pytest.mark.parametrize("arguments", [

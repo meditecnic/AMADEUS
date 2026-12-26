@@ -105,6 +105,7 @@ class TurnExecutionRecord:
     facts_complete: bool = False
     # The oldest line of this conversation the model still gets word for word.
     in_view_from: int | None = None
+    look_back_budget: int = old_chats.RESULT_BUDGET
 
     def __post_init__(self) -> None:
         self.injected_fact_ids = tuple(
@@ -272,24 +273,26 @@ async def execute_recall(
         cancelled=False,
         exclude_fact_ids=record.injected_fact_ids,
     )
-    result = replace(result, **await _look_back(record, scope, lookup))
+    result = replace(result, **await _look_back(record, scope, lookup, request.needs))
     if closed := _recall_closed(record, session, provider):
         result = unavailable_result(closed)
     return bind_facts_injected(result, record.facts_injected)
 
 
-async def _look_back(record: TurnExecutionRecord, scope: MemoryScope, lookup: old_chats.Lookup) -> dict[str, Any]:
-    seen = [message for earlier in record.recalls for passage in earlier.passages for message in passage.message_ids]
+async def _look_back(
+    record: TurnExecutionRecord, scope: MemoryScope, lookup: old_chats.Lookup, needs: tuple[str, ...],
+) -> dict[str, Any]:
+    earlier = [passage for recall in record.recalls for passage in recall.passages]
 
     async def look() -> dict[str, Any]:
         passages = await old_chats.find(
             scope, lookup, conversation_id=record.snapshot.conversation_id,
-            in_view_from=record.in_view_from, seen=seen,
+            in_view_from=record.in_view_from, earlier=earlier, needs=needs,
         )
-        if seen and not passages:
+        if earlier and not passages:
             return {"conversations": _NOTHING_NEW}
-        text, shown = await old_chats.render(scope, passages)
-        return {"passages": shown, "conversations": text}
+        shown = await old_chats.render(scope, passages, record.look_back_budget)
+        return {"passages": shown.passages, "conversations": shown.text, "borrowed": shown.borrowed}
 
     return await _in_time(look()) or {"conversations": _LOOK_BACK_FAILED}
 
@@ -321,7 +324,8 @@ async def recheck_recall(
     checked = serialize_ranked_result(previous=result, kept_items=kept) if result.records else result
     lines = result.conversations
     if result.passages:
-        lines, _ = await _in_time(old_chats.render(recall_scope(record), result.passages)) or (_LOOK_BACK_FAILED, ())
+        shown = await _in_time(old_chats.render(recall_scope(record), result.passages, record.look_back_budget))
+        lines = shown.text if shown else _LOOK_BACK_FAILED
     return bind_facts_injected(
         replace(checked, passages=result.passages, conversations=lines), record.facts_injected,
     )

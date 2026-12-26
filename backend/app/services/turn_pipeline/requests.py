@@ -3,7 +3,7 @@ import time
 
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.models import user_message_times
-from app.services import attachments, one_page, sheets
+from app.services import attachments, old_chats, one_page, sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.conversation_slots import registry
 from app.services.memory_v11.deleted_sources import forgotten_lines
@@ -20,6 +20,8 @@ from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
 CLOSING_RETRIES = 2
+# One look back takes at most this part of what a request may hold.
+LOOK_BACK_SHARE = 12
 # Seconds between two looks at a sheet that is still being written.
 DRAWING_INTERVAL = 0.1
 # What endpoints answer when a model or its host does not take tools, and when a request is too long.
@@ -125,6 +127,8 @@ class TurnRequests:
             snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
             injected_fact_ids=self.turn.session.turn_injected_fact_ids,
             facts_complete=self.turn.compiled_prompt is not None and self.turn.compiled_prompt.resident_complete,
+            look_back_budget=min(
+                old_chats.RESULT_BUDGET, orchestrator.effective_request_budget(self.provider)[0] // LOOK_BACK_SHARE),
             in_view_from=min((row["id"] for row in self.turn.active_history if row.get("id")), default=None),
         )
         self.turn.session.turn_execution = self.turn_record
@@ -276,6 +280,8 @@ class TurnRequests:
                 )
                 self.turn_record.recalls.append(result)
                 looking.result = ""
+                if result.borrowed:
+                    self.turn.borrowed = True
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
