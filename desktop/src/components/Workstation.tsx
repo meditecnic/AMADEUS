@@ -151,7 +151,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [dataRelocation, setDataRelocation] = useState<DataRelocationState | null>(null);
   const restoreFailure = useRestoreFailure(!locked && !dataRelocation);
   const relocating = Boolean(dataRelocation);
-  const memory = useMemoryDoor({ sessionId, relocating, reducedMotion, onOpen: () => setIsSettingsOpen(false) });
+  const composerHandleRef = useRef<WorkstationComposerHandle>(null);
+  const writingLine = useCallback(() => {
+    const field = composerHandleRef.current?.fieldElement();
+    return field?.value ? field : null;
+  }, []);
+  const memory = useMemoryDoor({ sessionId, relocating, reducedMotion, writingLine, onOpen: () => setIsSettingsOpen(false) });
   const markDataRelocating = useCallback((path?: string) => {
     setDataRelocation((cur) => {
       if (cur) return path && !cur.path ? { ...cur, path } : cur;
@@ -208,7 +213,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return () => { presentationScopeRef.current = null; };
   }, [presentationScope]);
   const transcriptRef = useRef<TranscriptPaneHandle>(null);
-  const composerHandleRef = useRef<WorkstationComposerHandle>(null);
   const previousWorldlineRef = useRef(worldline);
   const committedWorldlineRef = useRef(worldline);
   const pendingWorldlineRollbackRef = useRef<'steins_gate' | 'beta' | null>(null);

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Workstation } from './Workstation';
@@ -101,6 +101,19 @@ describe('Workstation chat memory marks', () => {
     await waitFor(() => expect(screen.queryByTestId('memory-stub')).toBeNull());
     expect(screen.queryByTestId('memory-mark-created')).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'MEMORY' })));
+  });
+
+  it('puts the cursor back where it was in a line half written', async () => {
+    mount();
+    const field = screen.getByRole<HTMLTextAreaElement>('textbox', { name: '输入消息' });
+    fireEvent.change(field, { target: { value: '写到一半的一句话' } });
+    act(() => { field.focus(); field.setSelectionRange(3, 5); });
+    const key = screen.getByRole('button', { name: 'MEMORY' });
+    act(() => key.focus());
+    fireEvent.click(key);
+    fireEvent.click(screen.getByText('stub-close'));
+    await waitFor(() => expect(document.activeElement).toBe(field));
+    expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(['写到一半的一句话', 3, 5]);
   });
 
   it('the header memory key opens without a link and still gets focus back', async () => {
