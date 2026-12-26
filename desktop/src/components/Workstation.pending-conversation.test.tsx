@@ -91,9 +91,13 @@ class FakeWebSocket {
         conversation_id: this.conversationId, worldline: 'steins_gate', generation: 2,
       }));
     }
-    if (frame.type === 'worldline.switch') queueMicrotask(() => this.emit({
-      type: 'worldline.switched', request_id: frame.request_id, worldline: frame.target_worldline, generation: 3,
-    }));
+    if (frame.type === 'worldline.switch') {
+      this.conversationId = null;
+      queueMicrotask(() => this.emit({
+        type: 'worldline.switched', request_id: frame.request_id, worldline: frame.target_worldline, generation: 3,
+        conversation_mode: 'draft', conversation_id: null, provider_id: 'deepseek', model, reasoning_effort: null,
+      }));
+    }
     if (frame.type === 'session.set_runtime') {
       if (!FakeWebSocket.autoRuntime) return;
       const nextProvider = frame.provider_id ?? (this.conversationId ? rows.find(r => r.id === this.conversationId)?.provider_id : null) ?? 'deepseek';
@@ -127,7 +131,6 @@ const json = (body: unknown, status = 200) => ({ ok: status < 400, status,
 let rows: typeof oldRow[];
 let httpDown: boolean;
 let postCount: number;
-let emptyAvailable: boolean;
 let historyCount: number;
 let patchCount: number;
 let deleteCount: number;
@@ -153,7 +156,6 @@ beforeEach(() => {
   localStorage.setItem('amadeus_pc_enable_tts', 'false');
   localStorage.setItem('amadeus_pc_history_collapsed', 'false');
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
-  emptyAvailable = false;
   FakeWebSocket.instances = []; rows = [oldRow]; httpDown = false; postCount = 0; historyCount = 0; patchCount = 0; deleteCount = 0;
   FakeWebSocket.autoReady = true; FakeWebSocket.autoSwitch = true; FakeWebSocket.autoRuntime = true; afterPost = null; missingHistory.clear();
   failedHistory.clear(); heldHistory.clear(); statusHistory.clear(); playback.playing = false;
@@ -169,7 +171,6 @@ beforeEach(() => {
     if (url === '/api/conversations' && init?.method === 'POST') {
       postCount++;
       if (httpDown) throw new TypeError('Failed to fetch');
-      if (emptyAvailable && JSON.parse(String(init.body)).reuse_empty && rows.some(row => row.id === 'new')) return json(newRow, 201);
       const created = { ...newRow, id: postCount === 1 ? 'new' : `new-${postCount}`, ...JSON.parse(String(init.body)) };
       rows = [created, ...rows]; afterPost?.(); return json(created, 201);
     }
@@ -314,15 +315,131 @@ it('keeps prior search results visible while refreshing the same query after a c
   expect(screen.queryByText('旧匹配结果。')).toBeNull();
 });
 
-it('opens the same empty conversation on repeated New clicks', async () => {
+it('a blank page is no conversation: New and twenty changes of identity create, list, mark and move nothing', async () => {
+  rows = [oldRow, { ...newRow, id: 'b', title: '第二段' }, { ...newRow, id: 'c', title: '第三段', is_pinned: true }];
   await startOld(false);
-  emptyAvailable = true;
+  const list = () => [...document.querySelectorAll('.conversation-item')].map((row) => row.textContent);
+  const before = list();
   for (let i = 0; i < 2; i++) {
     fireEvent.click(newButton());
     await flush(400);
+    expect(active()).toBeUndefined();
+    expect(newButton()).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByText('旧对话内容')).toBeNull();
   }
-  expect(rows.map(row => row.id)).toEqual(['new', 'old']);
-  expect(active()).toBe('new');
+  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '还没想好' } });
+  for (let i = 0; i < 20; i++) {
+    fireEvent.click(screen.getByRole('radio', { name: i % 2 ? 'OKABE' : '自己' }));
+    await flush(300);
+    expect(list()).toEqual(before);
+  }
+  expect(screen.getByLabelText('输入消息')).toHaveValue('还没想好');
+  expect(document.querySelector('.conversation-new')).toBeNull();
+  expect(postCount).toBe(0);
+  expect(FakeWebSocket.instances).toHaveLength(1);
+
+  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  fireEvent.submit(document.querySelector('form.ws2-composer')!);
+  await flush(20);
+  expect(latest().chats).toEqual([{ content: '还没想好', conversationId: null }]);
+  expect(latest().sent.filter((frame) => frame.type === 'config_update').at(-1)).toMatchObject({ default_identity_mode: 'self' });
+  expect(postCount).toBe(0);
+});
+
+it('a blank page opened over her running reply leaves it running, and only its end marks it NEW', async () => {
+  await startOld(false);
+  sendText('先回答这句');
+  act(() => {
+    latest().emit({ type: 'turn.accepted', conversation_id: 'old', task_id: 't1', queued: false, worldline: 'steins_gate' });
+    latest().emit({ type: 'turn.started', conversation_id: 'old', turn_id: 't1', generation: 2 });
+    latest().emit({ type: 'segment.ready', conversation_id: 'old', turn_id: 't1', generation: 2, segment_id: 0, ja: '途中。', emotion: 'neutral' });
+  });
+  const row = () => document.querySelector('[data-conversation-id="old"]');
+  fireEvent.click(newButton());
+  await flush(50);
+  act(() => latest().emit({ type: 'conversation.turn_state', conversation_id: 'old', running: true, queued: [] }));
+  expect(latest().sent.map((frame) => frame.type)).not.toContain('turn.cancel');
+  expect(screen.queryByText('途中。')).toBeNull();
+  expect(row()).toHaveTextContent('回复中');
+  expect(row()).not.toHaveTextContent('NEW');
+  expect(screen.getByRole('radio', { name: 'OKABE' })).toBeChecked();
+  act(() => {
+    latest().emit({ type: 'turn.history_saved', conversation_id: 'old', turn_id: 't1', generation: 2 });
+    latest().emit({ type: 'conversation.turn_state', conversation_id: 'old', running: false, queued: [] });
+  });
+  await flush(300);
+  expect(row()).toHaveTextContent('NEW');
+  expect(active()).toBeUndefined();
+  await clickHistory('old');
+  expect(row()).not.toHaveTextContent('NEW');
+});
+
+it('another identity on an opened empty conversation means the blank page, with what is half written', async () => {
+  wireHistory.set('new', []);
+  rows = [oldRow, newRow];
+  await startOld(false);
+  await clickHistory('new');
+  const list = () => [...document.querySelectorAll('.conversation-item')].map((row) => row.textContent);
+  const before = list();
+  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '写到一半' } });
+  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  await flush(50);
+  expect(active()).toBeUndefined();
+  expect(screen.getByRole('radio', { name: '自己' })).toBeChecked();
+  expect(screen.getByLabelText('输入消息')).toHaveValue('写到一半');
+  expect(list()).toEqual(before);
+  expect(postCount).toBe(0);
+
+  // A line waiting on the blank page is not written over: each page keeps its own.
+  await clickHistory('new');
+  expect(screen.getByLabelText('输入消息')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '另一句' } });
+  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  await flush(50);
+  expect(screen.getByLabelText('输入消息')).toHaveValue('写到一半');
+  await clickHistory('new');
+  expect(screen.getByLabelText('输入消息')).toHaveValue('另一句');
+});
+
+it('a line sent and left for a blank page at once is taken up where it was said', async () => {
+  await startOld(false);
+  sendText('发完就走');
+  fireEvent.click(newButton());
+  act(() => latest().emit({ type: 'turn.accepted', conversation_id: 'old', task_id: 't1', queued: false, worldline: 'steins_gate' }));
+  await flush(50);
+  expect(active()).toBeUndefined();
+  expect(screen.queryByText('发完就走')).toBeNull();
+  expect(screen.getByRole('radio', { name: 'OKABE' })).toBeInTheDocument();
+});
+
+it.each([
+  ['a reply that broke off', { type: 'turn.history_saved', conversation_id: 'old', turn_id: 't1', generation: 2, ending: { reason: 'unreachable' } }],
+  ['a conversation moved up by its own line', null],
+] as const)('NEW is not shown for %s', async (_what, frame) => {
+  rows = [oldRow, newRow];
+  await startOld(false);
+  await clickHistory('new');
+  rows = rows.map(row => row.id === 'old' ? { ...row, last_active_at: '2026-10-23T09:00:00Z' } : row);
+  act(() => latest().emit(frame ?? { type: 'turn.completed', conversation_id: 'new', turn_id: 'x', generation: 2 }));
+  await flush(400);
+  expect(document.querySelector('[data-conversation-id="old"]')).not.toHaveTextContent('NEW');
+});
+
+it('a reply seen to its end is not NEW however soon the person leaves', async () => {
+  rows = [oldRow, newRow];
+  await startOld(false);
+  sendText('看完就走');
+  act(() => {
+    latest().emit({ type: 'turn.accepted', conversation_id: 'old', task_id: 't1', queued: false, worldline: 'steins_gate' });
+    latest().emit({ type: 'turn.started', conversation_id: 'old', turn_id: 't1', generation: 2 });
+    latest().emit({ type: 'segment.ready', conversation_id: 'old', turn_id: 't1', generation: 2, segment_id: 0, ja: '終わり。', emotion: 'neutral' });
+    latest().emit({ type: 'turn.completed', conversation_id: 'old', turn_id: 't1', generation: 2 });
+    latest().emit({ type: 'turn.history_saved', conversation_id: 'old', turn_id: 't1', generation: 2 });
+  });
+  rows = rows.map(row => row.id === 'old' ? { ...row, last_active_at: '2026-10-23T09:00:00Z' } : row);
+  await clickHistory('new');
+  await flush(400);
+  expect(document.querySelector('[data-conversation-id="old"]')).not.toHaveTextContent('NEW');
 });
 
 it('localizes both automatic titles and keeps a matching manual title', async () => {
@@ -340,24 +457,18 @@ it('localizes both automatic titles and keeps a matching manual title', async ()
   expect(title('named')).toHaveTextContent('New Conversation');
 });
 
-it('A regression: a successful offline create must become the target after reconnect', async () => {
+it('a blank page opened offline is where the next connection starts, and its first line begins the conversation', async () => {
   await startOld();
-  expect(screen.getByRole('button', { name: /新建会话/ })).toBeEnabled();
-  fireEvent.click(screen.getByRole('button', { name: /新建会话/ }));
+  fireEvent.click(newButton());
   await flush(300);
-  expect(postCount).toBe(1);
-  expect(rows.map(r => r.id)).toEqual(['new', 'old']);
-  expect(document.querySelector('[data-conversation-id="new"]')).toBeInTheDocument();
-  expect(active()).toBe('new');
+  expect(postCount).toBe(0);
+  expect(active()).toBeUndefined();
   const socket = await recover();
-  const auth = socket.sent.find(f => f.type === 'auth');
-  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '恢复后下一句' } });
-  fireEvent.submit(document.querySelector('form.ws2-composer')!);
-  expect.soft(auth?.conversation_id, 'reconnect must remember the newly created target').toBe('new');
-  expect.soft(active(), 'sidebar must select the created conversation after reconnect').toBe('new');
-  expect.soft(socket.chats, 'next chat must use the created conversation').toEqual([
-    { content: '恢复后下一句', conversationId: 'new' },
-  ]);
+  expect(socket.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_mode: 'draft' });
+  expect(socket.sent.find(f => f.type === 'auth')).not.toHaveProperty('conversation_id');
+  sendText('恢复后下一句');
+  expect(socket.chats).toEqual([{ content: '恢复后下一句', conversationId: null }]);
+  expect(active()).toBeUndefined();
 });
 
 const latest = () => FakeWebSocket.instances.at(-1)!;
@@ -602,6 +713,7 @@ it('creates a new conversation instead of sending into the old one when user sen
 
   const input = screen.getByLabelText('输入消息');
   fireEvent.change(input, { target: { value: '不等旧对话直接发' } });
+  await flush(20);
   fireEvent.keyDown(input, { key: 'Enter' });
   await flush(20);
 
@@ -609,16 +721,12 @@ it('creates a new conversation instead of sending into the old one when user sen
   act(() => switchAck(firstSocket));
   if (latest().readyState === 0) await act(async () => latest().open());
   await flush(50);
-  if (latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')) {
-    act(() => switchAck(latest()));
-    await flush(20);
-  }
 
   const allChats = FakeWebSocket.instances.flatMap((ws) => ws.chats);
   expect(allChats.some((c) => c.conversationId === 'old')).toBe(false);
-  expect(postCount).toBe(1);
-  expect(allChats).toContainEqual({ content: '不等旧对话直接发', conversationId: 'new' });
-  expect(active()).toBe('new');
+  expect(postCount).toBe(0);
+  expect(allChats).toContainEqual({ content: '不等旧对话直接发', conversationId: null });
+  expect(active()).toBeUndefined();
   expect(screen.queryByText('旧对话内容')).toBeNull();
   expect(screen.getByText('不等旧对话直接发')).toBeInTheDocument();
 });
@@ -646,16 +754,12 @@ it('preserves blank-page draft if late auto-reopen ACK arrives while user is typ
   await flush(20);
   if (latest().readyState === 0) await act(async () => latest().open());
   await flush(50);
-  if (latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')) {
-    act(() => switchAck(latest()));
-    await flush(20);
-  }
 
   const allChats = FakeWebSocket.instances.flatMap((ws) => ws.chats);
   expect(allChats.some((c) => c.conversationId === 'old')).toBe(false);
-  expect(postCount).toBe(1);
-  expect(allChats).toContainEqual({ content: '写到一半的草稿', conversationId: 'new' });
-  expect(active()).toBe('new');
+  expect(postCount).toBe(0);
+  expect(allChats).toContainEqual({ content: '写到一半的草稿', conversationId: null });
+  expect(active()).toBeUndefined();
   expect(screen.queryByText('旧对话内容')).toBeNull();
   expect(screen.getByText('写到一半的草稿')).toBeInTheDocument();
 });
@@ -741,17 +845,6 @@ it.each([false, true])('reconciles a full reply after returning, completion befo
   expect(screen.queryByText('她还在回复。')).not.toBeInTheDocument();
 });
 
-it('retains a target when the socket closes after POST succeeds', async () => {
-  await startOld(false);
-  afterPost = () => latest().drop();
-  fireEvent.click(newButton()); await flush(300);
-  sourceStillShown();
-  const socket = await recover();
-  expect(socket.sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'new', conversation_mode: 'history' });
-  expect(active()).toBe('new');
-  expect(screen.queryByText('旧对话内容')).toBeNull();
-});
-
 it('retains an already dispatched switch through a close before ACK and repeated reconnects', async () => {
   rows = [newRow, oldRow];
   await startOld(false);
@@ -807,23 +900,9 @@ it('lets a newer history selection supersede a pending target and rejects a reti
   expect(screen.getByText('历史 other')).toBeInTheDocument();
 });
 
-it('lets a second create replace the first pending request without creating a send window', async () => {
-  await startOld(); FakeWebSocket.autoReady = false;
-  fireEvent.click(newButton()); await flush(300); await recover();
-  const retired = latest().onmessage!;
-  fireEvent.click(newButton()); await flush(300);
-  sourceStillShown('new-2');
-  act(() => retired({ data: JSON.stringify({ type: 'session.ready', conversation_mode: 'history', conversation_id: 'new', worldline: 'steins_gate' }) }));
-  sourceStillShown('new-2');
-  act(() => latest().open());
-  expect(latest().sent[0]).toMatchObject({ conversation_id: 'new-2' });
-  await act(async () => latest().ready());
-  expect(active()).toBe('new-2');
-});
-
 it('clicking the source explicitly cancels pending entry and restores selection, transcript and auth together', async () => {
-  await startOld(); FakeWebSocket.autoReady = false;
-  fireEvent.click(newButton()); await flush(300); await recover();
+  rows = [newRow, oldRow]; await startOld(); FakeWebSocket.autoReady = false;
+  await clickHistory('new'); await recover();
   const retired = latest().onmessage!;
   fireEvent.click(document.querySelector('[data-conversation-id="old"] .conversation-select')!);
   await flush(100);
@@ -837,8 +916,8 @@ it('clicking the source explicitly cancels pending entry and restores selection,
 });
 
 it('abandons a 404 auth target and reauthenticates the source without replacing its transcript', async () => {
-  await startOld(); FakeWebSocket.autoReady = false;
-  fireEvent.click(newButton()); await flush(300); await recover();
+  rows = [newRow, oldRow]; await startOld(); FakeWebSocket.autoReady = false;
+  await clickHistory('new'); await recover();
   rows = [oldRow];
   act(() => latest().emit({ type: 'error', message: '请求的会话不存在或不属于当前世界线。' }));
   await flush(100);
@@ -851,8 +930,8 @@ it('abandons a 404 auth target and reauthenticates the source without replacing 
 });
 
 it('deleting the pending target restores the still-open source', async () => {
-  await startOld(); FakeWebSocket.autoReady = false;
-  fireEvent.click(newButton()); await flush(300); await recover();
+  rows = [newRow, oldRow]; await startOld(); FakeWebSocket.autoReady = false;
+  await clickHistory('new'); await recover();
   fireEvent.keyDown(screen.getByRole('button', { name: '会话操作 新会话' }), { key: 'Enter' });
   fireEvent.click(screen.getByRole('menuitem', { name: '删除 新会话' }));
   fireEvent.click(screen.getByRole('button', { name: '删除会话' })); await flush(100);
@@ -873,30 +952,11 @@ it('does not remember a history target when its HTTP history request returns 404
   expect(socket.sent[0]).toMatchObject({ conversation_id: 'old' });
 });
 
-it.each([false, true])('self mode waits for confirmation before its first line (socket drops after POST=%s)', async dropAfterPost => {
-  rows = [{ ...oldRow, is_selected: false }];
-  localStorage.setItem('amadeus_pc_identity_mode', 'self');
-  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-  await act(async () => latest().open());
-  await flush();
-  expect(screen.getByLabelText('输入消息')).toBeEnabled();
-  FakeWebSocket.autoReady = false;
-  if (dropAfterPost) afterPost = () => latest().drop();
-  else FakeWebSocket.autoSwitch = false;
-  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: 'self 第一行' } });
-  fireEvent.submit(document.querySelector('form.ws2-composer')!);
-  await flush(300);
-  if (dropAfterPost) await recover();
-  expect(FakeWebSocket.instances.flatMap(s => s.chats)).toEqual([]);
-  expect(screen.getByLabelText('输入消息')).toBeDisabled();
-  await act(async () => { if (dropAfterPost) latest().ready(); else switchAck(); });
-  expect(latest().chats).toEqual([{ content: 'self 第一行', conversationId: 'new' }]);
-});
-
 it('a committed worldline shift discards an unconfirmed conversation target', async () => {
+  rows = [newRow, oldRow];
   const { view, onWorldlineChange } = await startOld();
   FakeWebSocket.autoReady = false;
-  fireEvent.click(newButton()); await flush(300); await recover();
+  await clickHistory('new'); await recover();
   const retired = latest().onmessage!;
   fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
   fireEvent.click(screen.getByRole('button', { name: '跃迁至 β' }));
@@ -912,8 +972,9 @@ it('a committed worldline shift discards an unconfirmed conversation target', as
 });
 
 it('a failed worldline shift after pending entry reauthenticates the full source context', async () => {
+  rows = [newRow, oldRow];
   const { onWorldlineChange } = await startOld(); FakeWebSocket.autoReady = false;
-  fireEvent.click(newButton()); await flush(300);
+  await clickHistory('new');
   // The target socket has not opened; the worldline transaction must fail in place.
   fireEvent.click(screen.getByRole('button', { name: '系统设置' }));
   fireEvent.click(screen.getByRole('button', { name: '跃迁至 β' })); await flush(600);
@@ -1018,33 +1079,25 @@ it.each([
   expect.soft(latest().chats).toEqual([{ content: '认证失败后仍在原对话', conversationId: 'old' }]);
 });
 
-it.each(['history', 'create'])(
-  'REWORK S1: online %s keeps ONLINE and presence, commits on ACK with one auth', async action => {
-    if (action === 'history') rows = [newRow, oldRow];
-    await startOld(false); FakeWebSocket.autoSwitch = false;
-    const socket = latest(); const sockets = FakeWebSocket.instances.length;
-    const presence = document.querySelector('.ws2-presence')?.getAttribute('data-presence');
-    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '确认前的草稿' } });
-    if (action === 'history') await clickHistory('new');
-    else { fireEvent.click(newButton()); await flush(300); }
-    expect.soft(document.querySelector('.ws2-online')).toHaveTextContent('ONLINE');
-    expect.soft(document.querySelector('.ws2-presence')).toHaveAttribute('data-presence', presence);
-    if (action === 'history') onlyWrites();
-    else {
-      expect(screen.getByLabelText('输入消息')).toBeDisabled();
-      fireEvent.submit(document.querySelector('form.ws2-composer')!);
-      expect(screen.getByLabelText('输入消息')).toHaveValue('确认前的草稿');
-    }
-    expect(socket.chats).toEqual([]);
-    act(() => switchAck(socket)); await flush();
-    expect.soft(FakeWebSocket.instances).toHaveLength(sockets);
-    expect.soft(authCount()).toBe(1);
-    expect.soft(active()).toBe('new');
-    expect.soft(screen.getByLabelText('输入消息')).toBeEnabled();
-    expect.soft(document.querySelector('.ws2-online')).toHaveTextContent('ONLINE');
-    expect.soft(document.querySelector('.ws2-presence')).toHaveAttribute('data-presence', presence);
-  },
-);
+it('REWORK S1: opening a conversation online keeps ONLINE and presence, commits on ACK with one auth', async () => {
+  rows = [newRow, oldRow];
+  await startOld(false); FakeWebSocket.autoSwitch = false;
+  const socket = latest(); const sockets = FakeWebSocket.instances.length;
+  const presence = document.querySelector('.ws2-presence')?.getAttribute('data-presence');
+  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '确认前的草稿' } });
+  await clickHistory('new');
+  expect.soft(document.querySelector('.ws2-online')).toHaveTextContent('ONLINE');
+  expect.soft(document.querySelector('.ws2-presence')).toHaveAttribute('data-presence', presence);
+  onlyWrites();
+  expect(socket.chats).toEqual([]);
+  act(() => switchAck(socket)); await flush();
+  expect.soft(FakeWebSocket.instances).toHaveLength(sockets);
+  expect.soft(authCount()).toBe(1);
+  expect.soft(active()).toBe('new');
+  expect.soft(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect.soft(document.querySelector('.ws2-online')).toHaveTextContent('ONLINE');
+  expect.soft(document.querySelector('.ws2-presence')).toHaveAttribute('data-presence', presence);
+});
 
 it('REWORK S2: pending highlight stays on target, permits replacement and returns to source on cancel', async () => {
   rows = [newRow, { ...newRow, id: 'other', title: '另一段' }, oldRow];
@@ -1059,22 +1112,6 @@ it('REWORK S2: pending highlight stays on target, permits replacement and return
   expect(screen.getByText('旧对话内容')).toBeInTheDocument();
   expect(latest().sent.find(f => f.type === 'auth')).toMatchObject({ conversation_id: 'old' });
   expect(screen.getByLabelText('输入消息')).toBeEnabled();
-});
-
-it('REWORK S3: repeated create while CONNECTING reuses the attempt and authenticates its latest target', async () => {
-  await startOld(false); act(() => latest().drop()); await flush(1000);
-  const connecting = latest(); const sockets = FakeWebSocket.instances.length;
-  FakeWebSocket.autoReady = false;
-  fireEvent.click(newButton()); await flush(300);
-  expect.soft(FakeWebSocket.instances).toHaveLength(sockets);
-  fireEvent.click(newButton()); await flush(300);
-  expect.soft(FakeWebSocket.instances).toHaveLength(sockets);
-  expect.soft(latest()).toBe(connecting);
-  await act(async () => latest().open());
-  expect(latest().sent[0]).toMatchObject({ conversation_id: 'new-2' });
-  expect(screen.getByLabelText('输入消息')).toBeDisabled();
-  await act(async () => latest().ready());
-  expect(active()).toBe('new-2'); expect(screen.getByLabelText('输入消息')).toBeEnabled();
 });
 
 it('REWORK exact text: missing auth conversation refreshes once and never appends SYSTEM ERROR', async () => {
@@ -1219,7 +1256,7 @@ it('PR16 followup 2: a send that goes out lets her end the sentence she is on', 
   expect(socket.chats).toEqual([{ content: '能发出去', conversationId: 'old' }]);
 });
 
-it('PR16 followup 2: self mode decides after the conversation is created, then lets her end her sentence before sending', async () => {
+it('PR16 followup 2: the first line of a SELF page lets her end her sentence, then goes out at once', async () => {
   rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
@@ -1227,27 +1264,21 @@ it('PR16 followup 2: self mode decides after the conversation is created, then l
   await act(async () => latest().open());
   await flush();
   expect(screen.getByLabelText('输入消息')).toBeEnabled();
-  FakeWebSocket.autoReady = false; FakeWebSocket.autoSwitch = false;
   const socket = latest();
   const writes = vi.spyOn(socket, 'send');
   vi.mocked(audioPlayer.holdAfterCurrent).mockClear();
   vi.mocked(audioService.playSFX).mockClear();
   sendLine('self 第一行');
-  await flush(300);
-  // The new conversation is not confirmed yet: nothing may have held her voice or played the cue.
-  expect(audioPlayer.holdAfterCurrent).not.toHaveBeenCalled();
-  expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('voice.stop');
-  expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
-  await act(async () => { switchAck(); });
+  expect(postCount).toBe(0);
   expect(audioPlayer.holdAfterCurrent).toHaveBeenCalledTimes(1);
-  expect(latest().chats).toEqual([{ content: 'self 第一行', conversationId: 'new' }]);
+  expect(latest().chats).toEqual([{ content: 'self 第一行', conversationId: null }]);
   expect(audioService.playSFX).toHaveBeenCalledWith(SEND_CUE, expect.anything());
   expect(writes.mock.calls.map(([frame]) => JSON.parse(frame).type))
-    .toEqual(['conversation.switch', 'chat.send']);
+    .toEqual(['chat.send']);
   const holdOrder = vi.mocked(audioPlayer.holdAfterCurrent).mock.invocationCallOrder[0];
   const cueOrder = vi.mocked(audioService.playSFX).mock.invocationCallOrder[0];
   expect(holdOrder).toBeLessThan(cueOrder);
-  expect(cueOrder).toBeLessThan(writes.mock.invocationCallOrder[1]);
+  expect(cueOrder).toBeLessThan(writes.mock.invocationCallOrder[0]);
 });
 
 const openErrorToast = () => screen.queryByTestId('conversation-open-error-toast');
@@ -1421,39 +1452,6 @@ it('dispatch67 item 1: a failed DELETE does not cancel the pending HTTP entry', 
   expect(openErrorToast()).toBeNull();
 });
 
-it('a self first line whose transport closes after confirmation waits on screen and keeps playback', async () => {
-  rows = [{ ...oldRow, is_selected: false }];
-  localStorage.setItem('amadeus_pc_identity_mode', 'self');
-  playback.playing = true;
-  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-  await act(async () => latest().open());
-  await flush();
-  FakeWebSocket.autoReady = false; FakeWebSocket.autoSwitch = false;
-  vi.mocked(audioPlayer.stopAll).mockClear();
-  vi.mocked(audioService.playSFX).mockClear();
-  sendLine('self 保留输入');
-  await flush(300);
-  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
-  expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('voice.stop');
-  expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
-
-  await act(async () => {
-    const socket = latest();
-    switchAck(socket);
-    // ACK resolves the entry promise; close before the awaiting send resumes its gate check.
-    socket.readyState = 3;
-  });
-  expect(active()).toBe('new');
-  expect(rows.find(row => row.id === 'new')?.identity_mode).toBe('self');
-  expect(screen.getByLabelText('输入消息')).toHaveValue('');
-  expect(screen.getByText('self 保留输入')).toBeInTheDocument();
-  expect(screen.getByText('正在发送…')).toBeInTheDocument();
-  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
-  expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('voice.stop');
-  expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('chat.send');
-  expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
-});
-
 it('history entry keeps playback when its HTTP response stages the target', async () => {
   rows = [newRow, oldRow];
   playback.playing = true;
@@ -1474,21 +1472,16 @@ it('history entry keeps playback when its HTTP response stages the target', asyn
   expect(screen.getByText('旧对话内容')).toBeInTheDocument(); // No ACK yet.
 });
 
-it('the self new-conversation button keeps playback before confirmation', async () => {
-  rows = [{ ...oldRow, is_selected: false }];
-  localStorage.setItem('amadeus_pc_identity_mode', 'self');
+it('opening a blank page keeps her speaking', async () => {
   playback.playing = true;
-  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-  await act(async () => latest().open());
-  await flush();
-  FakeWebSocket.autoSwitch = false;
+  await startOld(false);
   vi.mocked(audioPlayer.stopAll).mockClear();
   fireEvent.click(newButton());
   await flush(300);
   expect(audioPlayer.stopAll).not.toHaveBeenCalled();
-  expect(active()).toBe('new');
-  expect(targetSwitches()).toHaveLength(1);
-  expect(screen.getByLabelText('输入消息')).toBeDisabled();
+  expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('voice.stop');
+  expect(active()).toBeUndefined();
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
 });
 
 
@@ -1504,7 +1497,7 @@ it.each([
   expect(screen.getByText(expected)).toBeInTheDocument();
 });
 
-it('updates portrait emotion when switching between conversations and creating an empty one', async () => {
+it('updates portrait emotion when switching between conversations and going to a blank page', async () => {
   rows = [oldRow, { ...oldRow, id: 'conv-b', title: '对话 B', is_selected: false }];
   historyByConversation.set('old', '[EMO:sad] かなしいわ。');
   historyByConversation.set('conv-b', '[EMO:happy] うれしいわ！');
@@ -1523,7 +1516,7 @@ it('updates portrait emotion when switching between conversations and creating a
 
   fireEvent.click(newButton());
   await flush(100);
-  expect(active()).toBe('new');
+  expect(active()).toBeUndefined();
   expect(screen.getByTestId('avatar-stage')).toHaveAttribute('data-emotion', 'neutral');
 });
 

@@ -13,6 +13,7 @@ import { parseLeadingEmotion, stripHistoryEmotionTags } from './emotion';
 import { createErrorText } from './errorCopy';
 import { conversationNo, conversationNumbers, inListOrder } from './numbering';
 import { readStoredThinking } from './thinkingStorage';
+import { useUnreadReplies } from './unreadReplies';
 
 type Worldline = 'steins_gate' | 'beta';
 
@@ -81,7 +82,7 @@ export type ConversationCreateResult =
       entered: Promise<boolean>;
     };
 
-export type ConversationEntryOptions = { reuseEmpty?: boolean; onCreated?: (conversationId: string) => void };
+export type ConversationEntryOptions = { onCreated?: (conversationId: string) => void };
 
 export interface ConversationManagerBridge {
   status: WSStatus;
@@ -102,6 +103,7 @@ export interface ConversationManagerBridge {
   ) => boolean;
   cancelTurn: () => void;
   resetToDraft?: () => void;
+  openBlankPage?: () => boolean;
   hydrateMessageIds?: (rows: ReadonlyArray<HistoryMessageRow>, reconcile?: boolean) => void;
   invalidatePendingRuntime: () => void;
   speakingConversationId?: string;
@@ -155,8 +157,12 @@ export interface ConversationManagerController {
   loadConversations: () => Promise<ConversationSummary[]>;
   scheduleConversationRefresh: () => void;
   abandonConversationEntry: (reconnectToSource?: boolean) => number;
-  cancelBackgroundEntry: () => void;
-  needsMaterializeOnDraftSend: () => boolean;
+  /** The blank page of this worldline, without a conversation until its first line. True when it was open already. */
+  openBlankPage: () => boolean;
+  /** Something was begun on the blank page: the conversation left last time is not opened over it any more. */
+  stayOnBlankPage: () => void;
+  unread: ReadonlySet<string>;
+  markUnread: (conversationId: string) => void;
   acceptConversationEntry: (details: {
     conversationId?: string | null;
     worldline?: Worldline;
@@ -230,7 +236,6 @@ export function useConversationManager({
   const returnedRef = useRef(false);
   const openRef = useRef<((conversation: ConversationSummary) => Promise<boolean>) | null>(null);
   const backgroundEntryEpochRef = useRef<number | null>(null);
-  const abandonedBackgroundSwitchRef = useRef(false);
   const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
   const pendingConversationRef = useRef<ConversationEntry | null>(null);
   const conversationEpochRef = useRef(0);
@@ -256,20 +261,26 @@ export function useConversationManager({
     return epoch;
   }, []);
 
-  const cancelBackgroundEntry = useCallback(() => {
-    returnedRef.current = true;
-    if (backgroundEntryEpochRef.current !== null && backgroundEntryEpochRef.current === conversationEpochRef.current) {
-      if (pendingConversationRef.current?.switchDispatched) abandonedBackgroundSwitchRef.current = true;
-      abandonConversationEntry(false);
-    }
-  }, [abandonConversationEntry]);
+  /** The server follows onto the blank page; where it cannot be told, a new connection starts there. */
+  const settleOnBlankPage = useCallback(() => {
+    if (bridgeRef.current.openBlankPage?.() === false) setDraftReconnectScope(`${sessionId}:${worldline}:draft`);
+  }, [bridgeRef, sessionId, worldline]);
 
-  const needsMaterializeOnDraftSend = useCallback(() => (
-    abandonedBackgroundSwitchRef.current
-    || (backgroundEntryEpochRef.current !== null
-      && backgroundEntryEpochRef.current === conversationEpochRef.current
-      && Boolean(pendingConversationRef.current?.switchDispatched))
-  ), []);
+  const returning = () => backgroundEntryEpochRef.current !== null && backgroundEntryEpochRef.current === conversationEpochRef.current;
+
+  const stayOnBlankPage = useCallback(() => {
+    returnedRef.current = true;
+    if (!returning()) return;
+    const dispatched = pendingConversationRef.current?.switchDispatched;
+    abandonConversationEntry(false);
+    if (dispatched) settleOnBlankPage();
+  }, [abandonConversationEntry, settleOnBlankPage]);
+
+  // What is open has been seen. While another one is being opened the page still shows this one.
+  const { unread, mark: markUnread, clear: clearUnread } = useUnreadReplies();
+  useEffect(() => {
+    if (activeConversationId && !pendingConversation && unread.has(activeConversationId)) clearUnread(activeConversationId);
+  }, [activeConversationId, clearUnread, pendingConversation, unread]);
 
   useEffect(() => () => {
     conversationEpochRef.current += 1;
@@ -328,7 +339,6 @@ export function useConversationManager({
     let cancelled = false;
     if (pendingConversationRef.current?.worldline !== worldline
       && pendingConversationRef.current !== null) abandonConversationEntry(false);
-    abandonedBackgroundSwitchRef.current = false;
     setActiveConversationId(null);
     setConversationOpenError(null);
     void loadConversations()
@@ -378,13 +388,26 @@ export function useConversationManager({
 
   const clearConversationsForShift = useCallback(() => {
     backgroundEntryEpochRef.current = null;
-    abandonedBackgroundSwitchRef.current = false;
     activeConversationIdRef.current = null;
     setActiveConversationId(null);
     setConversations([]);
     setConversationListWorldline(null);
     setConversationBusy(false);
   }, []);
+
+  const openBlankPage = () => {
+    returnedRef.current = true;
+    if (relocating || (conversationBusy && !pendingConversationRef.current)) return false;
+    if (activeConversationIdRef.current === null && !pendingConversationRef.current && !returning()) return true;
+    abandonConversationEntry(false);
+    setConversationOpenError(null);
+    setConversationCreateError(null);
+    clearSelectedConversations();
+    bridgeRef.current.invalidatePendingRuntime();
+    bridgeRef.current.cancelPendingScroll();
+    settleOnBlankPage();
+    return false;
+  };
 
   const updateConversationRuntime = useCallback((conversationId: string, providerId: string, model: string) => {
     conversationRequestRef.current += 1;
@@ -422,7 +445,6 @@ export function useConversationManager({
     });
     pendingConversationRef.current = null;
     backgroundEntryEpochRef.current = null;
-    abandonedBackgroundSwitchRef.current = false;
     setPendingConversation(null);
     setConversationReconnectEpoch(null);
     setConversationBusy(false);
@@ -433,15 +455,10 @@ export function useConversationManager({
 
   const beginConversationEntry = (busy = true) => {
     const target = pendingConversationRef.current;
-    const hadAbandonedBackgroundSwitch = abandonedBackgroundSwitchRef.current;
-    abandonedBackgroundSwitchRef.current = false;
     const epoch = abandonConversationEntry(false);
     if (!busy) backgroundEntryEpochRef.current = epoch;
     const { status, sessionState } = bridgeRef.current;
-    if (
-      hadAbandonedBackgroundSwitch
-      || (target && (target.switchDispatched || status !== 'READY' || sessionState === 'unknown' || sessionState === 'rejected'))
-    ) {
+    if (target && (target.switchDispatched || status !== 'READY' || sessionState === 'unknown' || sessionState === 'rejected')) {
       setConversationReconnectEpoch(epoch);
     }
     setConversationOpenError(null);
@@ -599,7 +616,6 @@ export function useConversationManager({
           provider_id: active?.provider_id || bridge.draftProviderId,
           model_id: active?.model_id || bridge.model,
           identity_mode: mode,
-          ...(options.reuseEmpty && { reuse_empty: true }),
         }),
       });
       if (!response.ok) {
@@ -738,6 +754,7 @@ export function useConversationManager({
       if (bridge.presentationScopeRef.current !== startScope) return;
       if (erasurePending) pushMessageNotice({ text: '正在删除，稍后完成。', kind: 'info' });
       const deletedScope = `${worldline}:${conversation.id}`;
+      clearUnread(conversation.id);
       bridge.onDraftConversationDeleted(deletedScope, wasActive);
       conversationRequestRef.current += 1;
       setConversations((current) => current.filter((row) => row.id !== conversation.id));
@@ -788,6 +805,7 @@ export function useConversationManager({
         await flagIfRelocating(response);
         throw new Error(`conversation forget failed: ${response.status}`);
       }
+      clearUnread(forgetTarget.id);
       if (bridgeRef.current.speakingConversationId === forgetTarget.id) bridgeRef.current.stopAllPlayback();
       if (forgetTarget.id === activeConversationId) {
         const bridge = bridgeRef.current;
@@ -852,8 +870,10 @@ export function useConversationManager({
     loadConversations,
     scheduleConversationRefresh,
     abandonConversationEntry,
-    cancelBackgroundEntry,
-    needsMaterializeOnDraftSend,
+    openBlankPage,
+    stayOnBlankPage,
+    unread,
+    markUnread,
     acceptConversationEntry,
     markActiveConversation,
     selectConversationRow,

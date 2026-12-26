@@ -69,8 +69,8 @@ def test_summary_matches_six_frontend_reads(app_client):
             "last_active_at": max(row["last_active_at"] for row in conversations)}
         assert count == 3
     empty = app_client.get("/api/worldlines/summary", params={"session_id": "empty"}).json()["beta"]
-    # Existing conversation listing creates a default conversation on first read.
-    assert empty["conversations"] == 1 and empty["memories"] == 0
+    # Looking begins nothing: a conversation exists from its first line on.
+    assert empty == {"conversations": 0, "memories": 0, "last_active_at": None}
 
 
 def test_summary_propagates_unavailable_chart(app_client, monkeypatch):

@@ -250,48 +250,6 @@ describe('Workstation provider runtime changes', () => {
     expect(listRequests).toBe(2);
   });
 
-  it('shows a visible error when the selected model cannot create a conversation', async () => {
-    const initialFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/conversations' && init?.method === 'POST') {
-        return Promise.resolve({
-          ok: false,
-          status: 422,
-          json: async () => ({ detail: { code: 'model_unavailable' } }),
-        } as Response);
-      }
-      return initialFetch(input, init);
-    }));
-
-    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('没能新建对话：当前模型用不了，请先在下方换一个模型。');
-    // B05: the status stays in the log, not on the screen.
-    expect(alert).not.toHaveTextContent(/HTTP|422/);
-  });
-
-  it('says a failed new conversation in words when the server gives no reason ([427] B05)', async () => {
-    const initialFetch = globalThis.fetch;
-    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input) === '/api/conversations' && init?.method === 'POST') {
-        return Promise.resolve({ ok: false, status: 502, json: async () => null } as unknown as Response);
-      }
-      return initialFetch(input, init);
-    }));
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-
-    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
-    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
-
-    const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('没能新建对话，请稍后再试。');
-    expect(alert).not.toHaveTextContent(/HTTP|502/);
-    expect(warn).toHaveBeenCalledWith('Conversation creation failed: HTTP 502');
-    warn.mockRestore();
-  });
-
   it('keeps a real provider/model selection while the workstation is still a draft', async () => {
     wsSpies.useAmadeusWS.mockReturnValue({
       ...providerRuntimeSocket,

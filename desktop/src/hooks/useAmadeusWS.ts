@@ -229,6 +229,18 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     emotionSnapshot: AmadeusEmotion;
     conversationSnapshot: string | null;
   } | null>(null);
+  /** A blank page is asked for and not confirmed yet: what still arrives belongs to the conversation just left. */
+  const pendingBlankRef = useRef<{ requestId: string; worldline: Worldline } | null>(null);
+  const [blankPending, setBlankPending] = useState(false);
+  const blankTimerRef = useRef<number | null>(null);
+  const settleBlank = useCallback(() => {
+    if (blankTimerRef.current) window.clearTimeout(blankTimerRef.current);
+    blankTimerRef.current = null;
+    pendingBlankRef.current = null;
+    setBlankPending(false);
+  }, []);
+  /** The page is on its way somewhere: the frames of a reply no longer say anything about what is on screen. */
+  const leaving = () => Boolean(pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current || pendingBlankRef.current);
   const pendingRuntimeRequestsRef = useRef(new Map<string, (result: SetRuntimeResult) => void>());
   const queuedRuntimeRequestsRef = useRef<Array<{
     patch: SetRuntimeRequest;
@@ -424,6 +436,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       });
     }
     pendingConversationSwitchRef.current = null;
+    settleBlank();
     const pendingWorldline = pendingWorldlineSwitchRef.current;
     pendingWorldlineSwitchRef.current = null;
     if (pendingWorldline) {
@@ -449,7 +462,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setActiveTool(null);
     setActiveNotice(null);
     if (!pendingWorldline) setMessages(settleStreaming);
-  }, [clearSpeech, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests]);
+  }, [clearSpeech, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, settleBlank]);
 
   const connect = useCallback(() => {
     if (!canConnectRef.current) return;
@@ -767,6 +780,18 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'worldline.switched': {
+            const blank = pendingBlankRef.current;
+            if (blank && msg.request_id === blank.requestId) {
+              settleBlank();
+              pendingSendRef.current = null;
+              if (typeof msg.provider_id === 'string' && typeof msg.model === 'string') {
+                paramsRef.current.onBlankPageOpened?.({
+                  worldline: blank.worldline,
+                  runtime: { providerId: msg.provider_id, model: msg.model, reasoningEffort: msg.reasoning_effort ?? null },
+                });
+              }
+              break;
+            }
             const pending = pendingWorldlineSwitchRef.current;
             if (!pending || msg.request_id !== pending.requestId) break;
             if (msg.worldline !== pending.worldline) break;
@@ -830,6 +855,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'worldline.switch_error': {
+            if (pendingBlankRef.current && msg.request_id === pendingBlankRef.current.requestId) {
+              // The page is blank already and the server is not on it: a new connection starts there.
+              settleBlank();
+              realignAfterThisFrame();
+              break;
+            }
             const pending = pendingWorldlineSwitchRef.current;
             if (!pending || msg.request_id !== pending.requestId) break;
             pendingWorldlineSwitchRef.current = null;
@@ -853,7 +884,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             const elsewhere = settled?.onScreen === false ? settled.line : null;
             if (elsewhere) hideLine(elsewhere.id);
             const onScreen = msg.conversation_id === activeConversationIdRef.current && msg.worldline === paramsRef.current.worldline
-              && !pendingConversationSwitchRef.current && !pendingWorldlineSwitchRef.current;
+              && !leaving();
             if (msg.repeated) {
               if (elsewhere && onScreen) {
                 setMessages((prev) => (prev.some((message) => message.role === 'user' && message.turnId === msg.task_id)
@@ -883,8 +914,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               ...('cancelled' in pending && pending.cancelled ? { locallyCancelled: true as const } : {}),
             });
             clearWatchdog();
-            const draftFirstSend = !activeConversationIdRef.current && !pendingConversationSwitchRef.current
-              && !pendingWorldlineSwitchRef.current;
+            const draftFirstSend = !activeConversationIdRef.current && !leaving();
             if (draftFirstSend) {
               activeConversationIdRef.current = msg.conversation_id;
               paramsRef.current.onTurnStarted?.(msg.conversation_id);
@@ -907,7 +937,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               setMessages((prev) => prev.filter((message) => message.id !== pending.id && message.id !== `assist_${msg.task_id}`));
               break;
             }
-            if (pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current) {
+            if (leaving()) {
               // Sent and left at once: the reply goes on where it was asked for, and the next screen does not wait for it.
               if ('onAccepted' in pending) pending.onAccepted?.();
               break;
@@ -944,15 +974,14 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             }
             conversationTurnsRef.current = current;
             setConversationTurns(current);
-            if (msg.conversation_id === activeConversationIdRef.current
-              && !pendingConversationSwitchRef.current && !pendingWorldlineSwitchRef.current) {
+            if (msg.conversation_id === activeConversationIdRef.current && !leaving()) {
               setIsTurnActive(msg.running === true);
             }
             break;
           }
 
           case 'turn.started': {
-            if (pendingWorldlineSwitchRef.current || cutTurnsRef.current.has(msg.turn_id)) break;
+            if (pendingWorldlineSwitchRef.current || pendingBlankRef.current || cutTurnsRef.current.has(msg.turn_id)) break;
             if (paramsRef.current.pendingConversation
               && confirmedConversationEpochRef.current !== paramsRef.current.pendingConversation.requestEpoch) break;
             speechRef.current = msg;
@@ -1144,6 +1173,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
                 setMessages((prev) => withEnding(prev, msg.turn_id, msg.ending));
                 if (replaced) paramsRef.current.onTurnHistorySaved?.(msg.conversation_id, true);
                 else paramsRef.current.onTurnHistorySaved?.(msg.conversation_id);
+              }
+              if (!msg.ending && (msg.conversation_id !== activeConversationIdRef.current || pendingConversationSwitchRef.current)) {
+                paramsRef.current.onReplyUnseen?.(msg.conversation_id);
               }
               if (msg.turn_id !== activeTurnIdRef.current || msg.conversation_id !== activeConversationIdRef.current
                 || pendingConversationSwitchRef.current) {
@@ -1468,6 +1500,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         }
       }
       rejectPendingRuntimeRequests('connection_closed');
+      settleBlank();
       if (pendingWorldlineSwitchRef.current) {
         const pending = pendingWorldlineSwitchRef.current;
         pendingWorldlineSwitchRef.current = null;
@@ -1537,7 +1570,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     };
     };
     openSocket();
-  }, [clearSpeech, disconnect, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, sendRuntimeFrame]);
+  }, [clearSpeech, disconnect, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, sendRuntimeFrame, settleBlank]);
 
   /** A deliberate reconnect (user action or a conversation change) starts a fresh set of attempts. */
   const reconnect = useCallback(() => {
@@ -1575,7 +1608,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const canSendChat = useCallback((content: string, attachmentIds?: readonly string[]) => {
     const pending = paramsRef.current.pendingConversation;
     if ((pending && confirmedConversationEpochRef.current !== pending.requestEpoch)
-      || pendingConversationSwitchRef.current || pendingWorldlineSwitchRef.current
+      || leaving()
       || sessionStateRef.current !== 'ready') return false;
     const turn = conversationTurnsRef.current[activeConversationIdRef.current ?? ''];
     const hasAttachments = Boolean(attachmentIds && attachmentIds.length > 0);
@@ -1757,6 +1790,47 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setEmotion('neutral');
   }, []);
 
+  /** Goes to a blank page in this worldline. Nothing is created for it: a conversation begins with its first line. The
+   *  replies running elsewhere, and her voice, go on. False when only a new connection can put the server there too. */
+  const openBlankPage = useCallback((reasoningEffort?: string | null) => {
+    clearWatchdog();
+    clearConversationSwitchTimeout();
+    pendingConversationSwitchRef.current = null;
+    settleBlank();
+    if (pendingWorldlineSwitchRef.current) return true;
+    // A line sent just before is still answered, and taken up where it was said.
+    const sent = pendingSendRef.current;
+    resetToDraft();
+    activeGenerationRef.current = -1;
+    setIsThinking(false);
+    setIsSynthesizing(false);
+    setActiveTool(null);
+    setActiveNotice(null);
+    voiceStoppedRef.current = false;
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return true;
+    if (sessionStateRef.current !== 'ready') return false;
+    const worldline = paramsRef.current.worldline ?? 'steins_gate';
+    const requestId = createRequestId('blank-page');
+    try {
+      sendFrame(ws, {
+        type: 'worldline.switch', request_id: requestId, target_worldline: worldline, conversation_mode: 'draft',
+        reasoning_effort: reasoningEffort ?? null,
+      });
+    } catch {
+      return false;
+    }
+    pendingSendRef.current = sent;
+    pendingBlankRef.current = { requestId, worldline };
+    setBlankPending(true);
+    blankTimerRef.current = window.setTimeout(() => {
+      if (wsRef.current !== ws || pendingBlankRef.current?.requestId !== requestId || !canConnectRef.current) return;
+      reconnectCountRef.current = 0;
+      connect();
+    }, CONVERSATION_SWITCH_TIMEOUT_MS);
+    return true;
+  }, [connect, resetToDraft, setActiveTool, settleBlank]);
+
   /** Drop only the local failed-entry notices; other systemError messages stay. */
   const clearConversationEntryErrors = useCallback(() => {
     const kept = messagesRef.current.filter((message) => !message.conversationEntryError);
@@ -1829,6 +1903,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     activeGenerationRef.current = -1;
     voiceStoppedRef.current = false;
     pendingWorldlineSwitchRef.current = null;
+    settleBlank();
     const pending = {
       requestId,
       conversationId,
@@ -1875,7 +1950,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       }, 0);
     });
     return true;
-  }, [connect]);
+  }, [connect, settleBlank]);
 
   const switchWorldline = useCallback((
     worldline: Worldline,
@@ -1918,6 +1993,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     voiceStoppedRef.current = true;
     clearConversationSwitchTimeout();
     pendingConversationSwitchRef.current = null;
+    settleBlank();
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
@@ -1949,7 +2025,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       reasoning_effort: reasoningEffort ?? null,
     });
     return true;
-  }, [clearSpeech]);
+  }, [clearSpeech, settleBlank]);
 
   // Connect on mount (or once enabled), disconnect on unmount. A workstation drawn ahead under the login terminal
   // stays disconnected until the login unlocks it.
@@ -1996,6 +2072,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     retry,
     reconnectStopReason,
     resetToDraft,
+    openBlankPage,
+    blankPending,
     clearConversationEntryErrors,
     hydrateMessageIds,
     applyTruncate,

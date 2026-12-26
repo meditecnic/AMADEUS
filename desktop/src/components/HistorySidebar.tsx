@@ -7,7 +7,6 @@ import { Tip, useOverlayRoot } from '../workstation/Tip';
 import { SessionMenuItems, TextFieldMenu, keepImeEscape } from '../workstation/menus';
 import { Lens, NewNode, PencilRing } from '../workstation/TitleStrip';
 import { conversationNo, conversationNumbers } from '../workstation/numbering';
-import { useSeenConversations } from '../workstation/seenConversations';
 import { VoiceNode } from '../workstation/VoiceNode';
 import type { ConversationTurnState } from '../hooks/useAmadeusWS';
 import {
@@ -37,7 +36,7 @@ type RowProps = {
   index: number;
   /** its number on the worldline (numbering.ts) */
   no: number;
-  /** a reply landed after you last had it open (seenConversations.ts) */
+  /** a whole reply is waiting here unseen (unreadReplies.ts) */
   isNew: boolean;
   activity: string;
   /** she is speaking here while another conversation is open */
@@ -67,6 +66,10 @@ interface HistorySidebarProps {
   /** The conversation she is speaking in, when it is not the open one. */
   speakingId?: string;
   activeId: string | null;
+  /** The page is blank: no conversation is open or being opened, and the button that leads there says so. */
+  blankPage?: boolean;
+  /** The conversations with a reply that has not been seen. */
+  unread?: ReadonlySet<string>;
   searchQuery: string;
   searchResults?: { rows: ConversationSummary[]; status?: string };
   onSearchChange: (query: string) => void;
@@ -102,6 +105,8 @@ function modeBadgeLabel(mode: IdentityMode | undefined): string {
 
 /** Seconds a row takes to move to another place in the list. */
 const PIN_TRAVEL = 0.32;
+
+const NOTHING_UNREAD: ReadonlySet<string> = new Set();
 
 /** The rail shows this many conversations as nodes; the rest are counted under them. */
 const RAIL_NODES = 8;
@@ -363,6 +368,8 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   conversationTurns,
   speakingId,
   activeId,
+  blankPage = false,
+  unread = NOTHING_UNREAD,
   searchQuery,
   searchResults,
   onSearchChange,
@@ -382,10 +389,6 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
     conversation.title.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase())
   ), [conversations, searchQuery, searchResults]);
   const numbers = useMemo(() => conversationNumbers(conversations), [conversations]);
-  const hasUnreadReply = useSeenConversations(conversations, activeId);
-  const isNew = (conversation: ConversationSummary) => (
-    !conversationTurns?.[conversation.id]?.running && hasUnreadReply(conversation)
-  );
   const searchRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -395,6 +398,8 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   // The row a click asked for. The plate goes there at once; the transcript follows when the switch lands.
   const [pendingId, setPendingId] = useState<string | null>(null);
   const shownActiveId = pendingId ?? activeId;
+  const isNew = ({ id }: ConversationSummary) => unread.has(id) && id !== shownActiveId && !conversationTurns?.[id]?.running;
+  const onBlankPage = blankPage && !pendingId;
   const latest = useRef({ onSelect, onPick, onRename, onTogglePin, onDelete, onForget, busy, activeId });
   latest.current = { onSelect, onPick, onRename, onTogglePin, onDelete, onForget, busy, activeId };
   // Stable across renders, so memoised rows stay put while the workstation works through a switch.
@@ -510,7 +515,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
       {isCollapsed ? (
         <div className="history-sidebar-icons">
           <Tip label="新建会话" side="right">
-            <button type="button" className="history-sidebar-icon add" onClick={onNew} aria-label="新建会话" disabled={busy}>
+            <button type="button" className="history-sidebar-icon add" onClick={onNew} aria-label="新建会话" aria-current={onBlankPage ? 'page' : undefined} disabled={busy}>
               <NewNode />
             </button>
           </Tip>
@@ -576,7 +581,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
             )}
           </div>
           {/* a new conversation is a new node at the head of the spine */}
-          <button type="button" className="history-new-btn" onClick={onNew} disabled={busy}>
+          <button type="button" className="history-new-btn" onClick={onNew} aria-current={onBlankPage ? 'page' : undefined} disabled={busy}>
             <NewNode />
             <span className="history-new-btn-text">新建会话</span>
             {nextNo && <span className="history-new-no" aria-hidden="true"><i className="conversation-leader" />{conversationNo(nextNo)}</span>}

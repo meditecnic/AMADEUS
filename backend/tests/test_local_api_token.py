@@ -173,13 +173,13 @@ def test_http_rejection_prevents_database_network_and_process_effects(token_clie
     spawn.assert_not_called()
     headers = {'authorization': f'Bearer {local_token}'}
     assert token_client.get('/api/conversations', params=params, headers=headers).status_code == 200
-    assert token_client.portal.call(count_conversations) == 1
     assert token_client.get('/api/providers/deepseek/models', params={'refresh': 'true'}, headers=headers).status_code == 200
     outbound.assert_awaited_once()
     assert token_client.post('/api/conversations', json={
         **params, 'model_id': 'deepseek-v4-flash',
     }, headers=headers).status_code == 201
     create.assert_awaited()
+    assert token_client.portal.call(count_conversations) == 1
 
 
 def test_ws_requires_token_before_session_or_database(token_client, local_token, monkeypatch):

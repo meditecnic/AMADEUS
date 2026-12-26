@@ -703,6 +703,26 @@ describe('[657] attachment tray belongs to its own conversation', () => {
     }
   });
 
+  it.each([
+    [422, { detail: { code: 'model_unavailable' } }, '没能新建对话：当前模型用不了，请先在下方换一个模型。'],
+    [502, null, '没能新建对话，请稍后再试。'],
+  ])('a first line with a file whose conversation cannot be made (HTTP %s) says why and comes back whole', async (status, body, words) => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await mountReady();
+    const fetching = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((req: RequestInfo | URL, init?: RequestInit) => (
+      String(req) === '/api/conversations' && init?.method === 'POST' ? Promise.resolve(json(body, status)) : fetching(req, init)
+    )));
+    fireEvent.change(input(), { target: { value: '看看这个' } });
+    await attachFile('notes.txt');
+    await pressSend();
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(`HTTP|${status}`))).toBeNull();
+    expect(input()).toHaveValue('看看这个');
+    expect(trayNames().join('')).toContain('notes.txt');
+    expect(allSends()).toEqual([]);
+  });
+
   it('[674] blank draft spoken line with attachment keeps its voice preview after upload failure and retry', async () => {
     setTranscriber(socketTranscriber);
     installMicrophone();
@@ -726,16 +746,15 @@ describe('[657] attachment tray belongs to its own conversation', () => {
       fireEvent.change(input(), { target: { value: '空白页手打消息' } });
       await pressSend();
       expect(allSends()).toEqual([
-        { type: 'chat.send', send_id: expect.any(String), content: '空白页手打消息', conversation_id: 'created-2' },
+        { type: 'chat.send', content: '空白页手打消息' },
       ]);
-      expect(allSends()[0]).not.toHaveProperty('voice_preview_id');
 
       await openHistory('created-1');
       await pressSend();
       expect(uploads).toHaveLength(2);
       await finishUpload(1, json(attachmentRecord('att-retry'), 201));
       expect(allSends()).toEqual([
-        { type: 'chat.send', send_id: expect.any(String), content: '空白页手打消息', conversation_id: 'created-2' },
+        { type: 'chat.send', content: '空白页手打消息' },
         {
           type: 'chat.send',
           send_id: expect.any(String),

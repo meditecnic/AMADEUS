@@ -359,7 +359,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     openConnectionsAt,
     openConnectionRow,
     onConversationRuntimeCommitted: conv.updateConversationRuntime,
-    onPicked: conv.cancelBackgroundEntry,
+    onPicked: conv.stayOnBlankPage,
   });
   const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
   const initialSynced = conv.initialSynced && providerRuntime.initialSynced && searchSettings.initialSynced;
@@ -402,6 +402,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     retry,
     reconnectStopReason,
     resetToDraft,
+    openBlankPage,
+    blankPending,
     clearConversationEntryErrors,
     hydrateMessageIds,
     applyTruncate,
@@ -561,6 +563,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
       conv.refreshMessageIds(conversationId, true);
       void conv.loadConversations().catch(() => undefined);
     },
+    onReplyUnseen: conv.markUnread,
+    onBlankPageOpened: ({ worldline: line, runtime }) => {
+      if (line === latestWorldlineRef.current && !activeConversationIdRef.current) providerRuntime.commitRuntime(runtime, line, null);
+    },
     onUnsent: ({ worldline: line, conversationId, content }) => {
       composerHandleRef.current?.stashUnsent(`${line}:${conversationId}`, content);
     },
@@ -629,26 +635,25 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }, duration);
   }, []);
 
-  const { cancelBackgroundEntry } = conv;
+  const { stayOnBlankPage } = conv;
   const hear = useCallback((on: boolean) => {
     setHearing(on);
-    if (on) cancelBackgroundEntry();
-  }, [cancelBackgroundEntry]);
+    if (on) stayOnBlankPage();
+  }, [stayOnBlankPage]);
 
-  /** Before the first line: a conversation keeps its identity, so another one means another blank page. */
+  /** Who the first line will be from. It belongs to the blank page: nothing is created, listed or moved for it. */
   const speakAs = (mode: IdentityMode) => {
     if (mode === activeIdentityMode || relocating) return;
     setDefaultIdentityMode(mode);
     persistIdentityMode(mode);
     updateConfig({ identityMode: mode });
     if (!activeConversationId) {
-      conv.cancelBackgroundEntry();
+      conv.stayOnBlankPage();
       return;
     }
-    void conv.createConversation(mode, {
-      reuseEmpty: true,
-      onCreated: (id) => composerHandleRef.current?.markMaterializing(`${worldline}:${activeConversationId}`, `${worldline}:${id}`),
-    });
+    // An opened conversation keeps the identity it was begun with, empty or not.
+    composerHandleRef.current?.takeToBlankPage();
+    conv.openBlankPage();
   };
 
   const speakingConversationId = playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId;
@@ -666,6 +671,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     switchConversation,
     cancelTurn,
     resetToDraft,
+    openBlankPage: () => openBlankPage?.(providerRuntime.reasoningEffort) ?? false,
     hydrateMessageIds,
     invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
     speakingConversationId,
@@ -813,7 +819,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     || conv.conversationBusy || conv.conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
   const submitBlocked = Boolean(regenerating) || typingBlocked || queuedTurns.length > 0
     // The first line of a blank page has no conversation yet that a second one could go to.
-    || (replyRunning && !activeConversationId);
+    || (!activeConversationId && (replyRunning || Boolean(blankPending)));
   const speakingHere = playback.speakingSource !== null && playback.speakingSource.conversationId === activeConversationId;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice || speakingHere);
   const desk = useSheetDesk({
@@ -1007,7 +1013,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         worldline={worldline}
         turns={listedTurns}
         speakingId={speakingId}
-        defaultIdentityMode={defaultIdentityMode}
         relocating={relocating}
         reducedMotion={reducedMotion}
         inert={isSettingsOpen || memory.isOpen}
@@ -1154,8 +1159,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onSubmitEdit={(edit) => { void truncate.submitEdit(edit); }}
           onCancelEdit={truncate.cancelEdit}
           createConversation={conv.createConversation}
-          onBlankPageActivity={conv.cancelBackgroundEntry}
-          needsMaterializeOnDraftSend={conv.needsMaterializeOnDraftSend}
+          onBlankPageActivity={conv.stayOnBlankPage}
           pushMessageNotice={pushMessageNotice}
           onCancelTurn={handleCancelTurn}
           onStopVoice={handleStopVoice}
