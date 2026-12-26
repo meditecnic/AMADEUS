@@ -481,6 +481,51 @@ it('starts on a fresh page when nothing was left open', async () => {
   expect(screen.getByRole('radio', { name: 'OKABE' })).toBeChecked();
 });
 
+it('keeps composer and model menu enabled while auto-reopening the last conversation, but busy on explicit switch', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  FakeWebSocket.autoSwitch = false;
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  // While auto-reopen is fetching history, composer and model menu stay enabled and usable.
+  const modelButton = screen.getByRole('button', { name: '模型' });
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  fireEvent.click(modelButton);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(modelButton);
+
+  // While auto-reopen is awaiting the switch ACK, composer and model menu still stay enabled.
+  releaseHistory();
+  await flush(20);
+  expect(latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(true);
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  fireEvent.click(modelButton);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(modelButton);
+
+  act(() => switchAck());
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+
+  // Explicit user-initiated switching still marks the model menu busy and blocks sending until ACK.
+  await clickHistory('new');
+  expect(latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')).toBe(true);
+  expect(modelButton).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '切换中' } });
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+  act(() => switchAck());
+  await flush();
+  expect(active()).toBe('new');
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+});
+
 it('restores the saved user line when the queued reply runs in the foreground', async () => {
   rows = [oldRow, newRow];
   await startOld(false);
