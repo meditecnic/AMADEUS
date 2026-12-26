@@ -1,4 +1,3 @@
-import { publishSpeech } from './amadeusWS/speechEvents';
 import { SpeechCoordinator } from './amadeusWS/speechCoordinator';
 import { followSpeech, spokenPrefix, type SpeechWindow } from './amadeusWS/speechGate';
 import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
@@ -979,7 +978,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               if (event.kind === 'turn.stopped') {
                 setPendingSpeech((pending) => pending?.turnId === event.turnId ? null : pending);
               }
-              publishSpeech(event);
+              paramsRef.current.onSpeechEvent?.(event);
             }, () => paramsRef.current.onStopSpeech?.());
             speechRef.current = msg;
             setPendingSpeech(null);

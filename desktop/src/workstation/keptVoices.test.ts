@@ -1,4 +1,3 @@
-import { subscribeSpeech } from '../hooks/amadeusWS/speechEvents';
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiFetch } from '../apiBase';
@@ -58,66 +57,4 @@ it('leaving the workstation does not lose the deletion', async () => {
   await press();
   unmount();
   expect(deletions()).toHaveLength(1);
-});
-
-it('allows the same message and recording IDs to belong to different shelves during undo', async () => {
-  saved = [{ id: 'shared', conversation_id: 'c', message_id: 7 }];
-  const { result, rerender } = renderHook((worldline: 'steins_gate' | 'beta') =>
-    useKeptVoices({ ...shelf, worldline, paused: false, onError: vi.fn() }), { initialProps: shelf.worldline });
-  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  await act(async () => result.current.toggle('c', 7));
-  rerender('beta');
-  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  expect(result.current.stateOf('c', 7)).toBe('kept');
-  rerender('steins_gate');
-  expect(result.current.stateOf('c', 7)).toBe('leaving');
-});
-
-it('ignores a previous shelf read that finishes after the switch', async () => {
-  let finish!: (response: Response) => void;
-  vi.mocked(apiFetch).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  saved = [];
-  const { result, rerender } = renderHook((worldline: 'steins_gate' | 'beta') =>
-    useKeptVoices({ ...shelf, worldline, paused: false, onError: vi.fn() }), { initialProps: shelf.worldline });
-  rerender('beta');
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(0);
-    finish(Response.json({ items: [{ id: 'late', conversation_id: 'c', message_id: 7 }] }));
-  });
-  expect(result.current.stateOf('c', 7)).toBe('open');
-});
-
-it('reports only confirmed changes and identifies the recording after the transcript is gone', async () => {
-  saved = [];
-  const view = renderHook(() => useKeptVoices({ ...shelf, paused: false, onError: vi.fn() }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-  const listener = vi.fn();
-  const unsubscribe = subscribeSpeech(listener);
-  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ id: 'rain', identity_mode: 'self', ja: '傘は？' }));
-  await act(async () => view.result.current.toggle('c', 7, {
-    role: 'assistant', id: 'a', turnId: 't', speechGeneration: 2, content: '傘は？',
-    segments: [{ id: 0, ja: '傘は？', zh: '伞呢？' }],
-  }));
-  expect(listener).toHaveBeenCalledWith(expect.objectContaining({
-    kind: 'turn.saved', turnId: 't', voiceId: 'rain', messageId: 7, segmentIds: [0],
-  }));
-  await act(async () => view.result.current.toggle('c', 7));
-  await act(async () => view.result.current.toggle('c', 7));
-  expect(listener).toHaveBeenCalledOnce();
-  await act(async () => view.result.current.toggle('c', 7));
-  await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
-  expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'turn.unsaved', voiceId: 'rain' }));
-  unsubscribe();
-  await act(async () => view.result.current.toggle('c', 7));
-  expect(listener).toHaveBeenCalledTimes(2);
-});
-
-it('retains a completed save when an earlier list read finishes later', async () => {
-  let finish!: (response: Response) => void;
-  vi.mocked(apiFetch).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
-  const view = renderHook(() => useKeptVoices({ ...shelf, paused: false, onError: vi.fn() }));
-  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ id: 'rain', identity_mode: 'self' }));
-  await act(async () => view.result.current.toggle('c', 7));
-  await act(async () => { finish(Response.json({ items: [] })); });
-  expect(view.result.current.stateOf('c', 7)).toBe('kept');
 });

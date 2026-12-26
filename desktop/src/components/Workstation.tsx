@@ -497,10 +497,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     model: providerRuntime.activeModelId,
     reasoningEffort: providerRuntime.reasoningEffort,
     getAuthRuntime: providerRuntime.getAuthRuntime,
-    speechIdentity: activeIdentityMode,
-    voiceAudible: !playback.voiceMuted && playback.voiceVolume > 0,
     onAudioChunk: playback.enqueueAudioChunk,
-    onStopSpeech: playback.stopPlayerOnly,
     onAudioDegraded: playback.handleAudioDegraded,
     voiceOf: playback.voiceOf,
     onSendSettled: playback.settleSentence,
@@ -1159,7 +1156,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           } : undefined}
           keepOf={(message) => (activeConversationId && message.dbId ? keptVoices.stateOf(activeConversationId, message.dbId) : 'open')}
           voiceOn={playback.enableTts}
-          onKeep={(message) => { if (activeConversationId && message.dbId) void keptVoices.toggle(activeConversationId, message.dbId, message); }}
+          onKeep={(message) => { if (activeConversationId && message.dbId) void keptVoices.toggle(activeConversationId, message.dbId); }}
           onReplay={(targetMsg) => { stopVoice(); void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}

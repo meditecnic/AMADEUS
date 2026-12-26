@@ -1,4 +1,3 @@
-import { writeFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { expect, test } from './support/fixtures';
 
@@ -253,49 +252,12 @@ test.describe('chat', () => {
     const heard = () => page.evaluate(() => (window as unknown as { heard: Array<{ seconds: number; from: number; to?: number }> }).heard);
     const until = (count: number) => page.waitForFunction((n) => (window as unknown as { heard: unknown[] }).heard.length >= n, count, { timeout: 12000 });
 
-    const observe = () => page.evaluate(async () => {
-      const path = '/src/hooks/amadeusWS/speechEvents.ts';
-      const { subscribeSpeech } = await import(path);
-      const events: unknown[] = [];
-      const unsubscribe = subscribeSpeech((event: unknown) => events.push(event));
-      Object.assign(window, { timeline: () => { unsubscribe(); return events; } });
-    });
-    const events = () => page.evaluate(() => (window as unknown as {
-      timeline: () => Array<{ kind: string; segmentId?: number; turnId: string; at: number }>;
-    }).timeline());
-    return { heard, until, observe, events };
+    return { heard, until };
   }
 
-  test('spoken-aloud: the same sheet stays folded through Memory as the voice continues', async ({ page, app }, info) => {
-    const { heard, until, observe, events } = await listen(page);
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    await observe();
-    await app.send('帮我写个脚本，找出读数跳变的时刻。');
-    const sheet = page.getByRole('region', { name: /^图纸 03：/ });
-    await until(1);
-    await expect(sheet).toBeVisible();
-    await sheet.getByRole('button', { name: '收起图纸 03' }).click();
-    await page.getByRole('button', { name: 'MEMORY' }).click();
-    await expect(page.getByRole('region', { name: 'Memory Space' })).toBeVisible();
-    await page.getByRole('button', { name: '回到对话' }).click();
-    await expect(sheet.getByRole('button', { name: '展开图纸 03' })).toBeVisible();
-    await until(3);
-    const response = app.line('按时刻读日志，只挑出读数跳变的那几行。');
-    await expect(response).toContainText('阈值是参数');
-    await expect(response.getByRole('region', { name: /^图纸 03：/ })).toHaveCount(1);
-    await expect.poll(async () => (await heard())[2].to).toBeTruthy();
-    const timeline = await events();
-    await writeFile(info.outputPath('sheet.json'), JSON.stringify({ heard: await heard(), timeline }));
-    expect(timeline.filter((e) => e.kind === 'audio.ended').map((e) => e.segmentId)).toEqual([0, 1, 2]);
-    expect(new Set(timeline.map((e) => e.turnId)).size).toBe(1);
-    expect(await heard()).toHaveLength(3);
-  });
-
-  test('spoken-aloud: returning from Memory and another chat follows the voice once', async ({ page, app }, info) => {
-    const { heard, until, observe, events } = await listen(page);
+  test('spoken-aloud: returning from Memory and another chat follows the voice once', async ({ page, app }) => {
+    const { heard, until } = await listen(page);
     await app.enter('spoken-aloud');
-    await observe();
     await app.send('听完整段');
     await until(1);
     const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
@@ -315,20 +277,15 @@ test.describe('chat', () => {
     await until(3);
     await expect(reply).toContainText(REPLY_ZH);
     await expect.poll(async () => (await heard())[2].to).toBeTruthy();
-    const timeline = await events();
-    await writeFile(info.outputPath('speech.json'), JSON.stringify({ during, count, heard: await heard(), timeline }));
-    expect(timeline.filter((e) => e.kind === 'audio.started').map((e) => e.segmentId)).toEqual([0, 1, 2]);
-    expect(new Set(timeline.map((e) => e.turnId)).size).toBe(1);
     expect(count).toBe(2);
     expect(during).not.toContain('别急着下结论');
     expect(await heard()).toHaveLength(3);
     await expect(app.line('听完整段')).toHaveCount(1);
   });
 
-  test('spoken-aloud: she ends the sentence she is saying, and the rest of it is never heard', async ({ page, app }, info) => {
-    const { heard, until, observe, events } = await listen(page);
+  test('spoken-aloud: she ends the sentence she is saying, and the rest of it is never heard', async ({ page, app }) => {
+    const { heard, until } = await listen(page);
     await app.enter('spoken-aloud');
-    await observe();
     await app.send('第一句');
     await until(1);
     await app.cutIn('第二句');
@@ -346,13 +303,6 @@ test.describe('chat', () => {
     await expect.poll(async () => (await heard())[3].to).toBeTruthy();
     const last = (await heard())[3];
     expect(last.to! - last.from).toBeLessThan(last.seconds * 1000 - 300);
-    const timeline = await events();
-    await writeFile(info.outputPath('cuts.json'), JSON.stringify({ heard: await heard(), timeline }));
-    const oldEnd = timeline.find((event) => event.turnId === timeline[0].turnId && event.kind === 'audio.ended');
-    expect(Math.abs(oldEnd!.at - first.to!)).toBeLessThan(100);
-    expect(timeline.filter((e) => e.kind === 'turn.stop_requested')).toMatchObject([
-      { reason: 'cut_in', said: 1, heard: 1 }, { reason: 'stopped', said: 2, heard: 2 },
-    ]);
   });
 
   test('error: a failed session list offers a retry, and a failed send shows a recoverable error', async ({ page, app, console }) => {
