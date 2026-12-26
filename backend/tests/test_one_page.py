@@ -308,7 +308,9 @@ async def test_what_she_says_with_borrowed_lines_at_hand_is_not_hers_either(choo
         assert await material_start(history, reply["conversation_id"]) == reply["id"]
     finally:
         await history.close()
-    assert "QH-7720" not in await _look(owner, "QH-7720", "弄丢")
+    found = await _look(owner, "QH-7720", "弄丢")
+    assert "QH-7720だったわ" in found
+    assert found.count("QH-7720") == found.count("you (borrowed): QH-7720") + found.count("you (borrowed): 番号はQH-7720")
 
 
 async def test_words_she_was_kept_from_saying_are_in_no_page_and_bring_none(choose, encoded, monkeypatch):
