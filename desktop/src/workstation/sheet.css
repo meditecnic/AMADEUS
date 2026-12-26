@@ -196,26 +196,90 @@
 }
 @keyframes ws2-chalk-draw { from { stroke-dashoffset: 1; stroke-opacity: 0; } 1% { stroke-opacity: 1; } }
 
-/* β: one line left on the terminal, set where the composer's text starts so the eye drops from it past the butterfly to
-   the caret. Warm grey in the plate's serif; its full stop is the ember the stage's attractor is traced by, at rest. */
+/* β: one line in her margin, set upright the old way and hanging straight above where your own line will start, so
+   reading it carries the eye down to the caret. It hangs high enough for the butterfly to pass beneath it, coming in
+   and coming back, never across the words. The point that runs the stage's attractor writes it: it falls through
+   the column, each word coming up white-hot behind it and cooling to the sheet's warm grey, and stays on as the full
+   stop, set where an upright full stop goes, an ember breathing light onto the paper and the nearest words.
+   --ember-t carries the writing (0 → 1), --ember-glow the breathing; under reduced motion both rest at 1. */
+@property --ember-t { syntax: '<number>'; inherits: true; initial-value: 1; }
+@property --ember-glow { syntax: '<number>'; inherits: true; initial-value: 1; }
 .ws2-empty > .ws2-ember-line {
-  align-self: end; justify-self: start; margin: 0 0 clamp(96px, 19vh, 176px) calc(var(--log-gutter) - var(--log-names) + 14px);
-  font: 400 28px/1.3 var(--ws-serif-cjk); letter-spacing: .16em; white-space: nowrap;
-  font-feature-settings: 'halt'; /* a CJK comma takes half its em, or it opens a hole in so short a line */
-  color: rgba(237, 230, 221, .62); text-shadow: 0 0 18px rgba(var(--ws-accent-rgb), .14);
-  animation: ds-appear .5s ease .1s backwards;
+  --ember-x: calc(50% + .24em * var(--ember-t));
+  --ember-at: calc(100% + .18em);
+  --ember-y: calc(var(--ember-at) * var(--ember-t));
+  position: relative; align-self: end; justify-self: start;
+  /* its words' left edges stand on the composer's text edge; its foot clears the butterfly's way in */
+  margin: 0 0 214px calc(var(--log-gutter) - var(--log-names) + 14px - .15em);
+  writing-mode: vertical-rl; font: 400 30px/1.3 var(--ws-serif-cjk); letter-spacing: .26em; white-space: nowrap;
+  font-feature-settings: 'vhal'; /* the comma takes half its cell, or it opens a hole in so short a line */
 }
-.ws2-ember-line .stop { position: relative; color: transparent; text-shadow: none; }
-.ws2-ember-line .stop::after {
-  content: ''; position: absolute; left: .02em; bottom: .3em; width: .2em; height: .2em; border-radius: 50%;
-  background: #ffb47e;
-  box-shadow: 0 0 .12em .03em rgba(255, 146, 86, .95), 0 0 .5em .14em rgba(var(--ws-accent-rgb), .42), 0 0 1.5em .5em rgba(var(--ws-accent-rgb), .12);
+/* the words in the sheet's warm grey, warmed by the ember the nearer they stand to it */
+.ws2-ember-line .ink {
+  display: block; color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: radial-gradient(2.6em 5.6em at 50% var(--ember-at),
+    color-mix(in oklab, #ffc999 calc(var(--ember-glow) * 92%), rgba(237, 230, 221, .66)) 0,
+    color-mix(in oklab, #f2cfae calc(var(--ember-glow) * 66%), rgba(237, 230, 221, .66)) 1.6em,
+    rgba(237, 230, 221, .66) 4.6em);
+  -webkit-mask-image: linear-gradient(180deg, #000 var(--ember-y), transparent calc(var(--ember-y) + .5em));
+  mask-image: linear-gradient(180deg, #000 var(--ember-y), transparent calc(var(--ember-y) + .5em));
+}
+/* the same words white-hot, only in a band just behind the point, cooling once it has come to rest */
+.ws2-ember-line .heat {
+  position: absolute; inset: 0; opacity: 0; pointer-events: none;
+  color: #fff0dc; text-shadow: 0 0 .18em rgba(255, 178, 110, .9), 0 0 .6em rgba(var(--ws-accent-rgb), .55);
+  -webkit-mask-image: linear-gradient(180deg, transparent calc(var(--ember-y) - 3.6em), rgba(0, 0, 0, .45) calc(var(--ember-y) - 1.8em), #000 calc(var(--ember-y) - .2em), transparent calc(var(--ember-y) + .4em));
+  mask-image: linear-gradient(180deg, transparent calc(var(--ember-y) - 3.6em), rgba(0, 0, 0, .45) calc(var(--ember-y) - 1.8em), #000 calc(var(--ember-y) - .2em), transparent calc(var(--ember-y) + .4em));
+}
+/* the point: a hot core, its halo, and a faint light that rises behind the words */
+.ws2-ember-line .point { position: absolute; left: var(--ember-x); top: var(--ember-y); width: 0; height: 0; pointer-events: none; }
+.ws2-ember-line .point i {
+  position: absolute; left: -.17em; top: -.17em; width: .34em; height: .34em; border-radius: 50%;
+  background: radial-gradient(closest-side, #fffbf5 0, #ffe7c9 22%, rgba(255, 170, 104, .9) 44%, rgba(240, 112, 64, .35) 70%, rgba(224, 99, 63, 0) 100%);
+}
+.ws2-ember-line .point::before {
+  content: ''; position: absolute; left: -1.7em; top: -1.7em; width: 3.4em; height: 3.4em; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(255, 160, 96, .3), rgba(var(--ws-accent-rgb), .1) 45%, transparent);
+  opacity: var(--ember-glow);
+}
+.ws2-ember-line .point::after {
+  content: ''; position: absolute; left: -5.5em; top: -5.5em; width: 11em; height: 11em; z-index: -1; border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(var(--ws-accent-rgb), .11), rgba(var(--ws-accent-rgb), .04) 45%, transparent);
+  mix-blend-mode: screen; opacity: calc(.5 + .5 * var(--ember-glow));
+}
+/* and the faint warmth it throws up the column, behind the words */
+.ws2-empty > .ws2-ember-line::before {
+  content: ''; position: absolute; left: -1.8em; right: -1.8em; top: -1.4em; bottom: -.6em; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side at 50% 72%, rgba(var(--ws-accent-rgb), .06), transparent);
+  mix-blend-mode: screen; opacity: calc(var(--ember-glow) * var(--ember-t));
+}
+/* falling, the point drags a short tail of light, gone as it slows to rest */
+.ws2-ember-line .point i::after {
+  content: ''; position: absolute; bottom: 50%; left: 50%; width: .12em; margin-left: -.06em;
+  height: calc(3.2em * (1 - var(--ember-t))); clip-path: polygon(46% 0, 54% 0, 100% 100%, 0 100%);
+  background: linear-gradient(180deg, rgba(255, 150, 90, 0), rgba(255, 196, 140, .5) 55%, rgba(255, 244, 228, .95));
 }
 @media (prefers-reduced-motion: no-preference) {
-  /* the ember kindles once the words are there */
-  .ws2-ember-line .stop::after { animation: ws2-ember-kindle 1.1s cubic-bezier(.3, 0, .2, 1) .45s backwards; }
+  .ws2-empty > .ws2-ember-line {
+    animation: ws2-ember-write 1.05s cubic-bezier(.4, .2, .16, 1) .15s backwards, ws2-ember-breathe 5.6s ease-in-out 2.6s infinite alternate;
+  }
+  .ws2-ember-line .heat { animation: ws2-ember-cool 2.4s ease-in .15s backwards; }
+  /* now and then a spark leaves the ember and goes out a little above it */
+  .ws2-ember-line .point i::before {
+    content: ''; position: absolute; left: .07em; top: .03em; width: .07em; height: .07em; border-radius: 50%;
+    background: #ffd9b0; box-shadow: 0 0 .12em rgba(255, 170, 100, .9); opacity: 0;
+    animation: ws2-ember-spark 11s ease-out 4.5s infinite;
+  }
+  .ws2-talk:has(.ws2-composer textarea:not(:placeholder-shown)) .ws2-ember-line .point i::before { animation: none; }
 }
-@keyframes ws2-ember-kindle { from { opacity: 0; scale: .4; } 40% { opacity: 1; } }
+/* a short window: smaller, so it still hangs clear of the butterfly's way */
+@media (max-height: 680px) { .ws2-empty > .ws2-ember-line { font-size: 24px; margin-bottom: 200px; } }
+@keyframes ws2-ember-write { from { --ember-t: 0; } }
+@keyframes ws2-ember-breathe { from { --ember-glow: 1; } to { --ember-glow: .72; } }
+@keyframes ws2-ember-cool { 0%, 42% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ws2-ember-spark {
+  0% { opacity: 0; translate: 0 0; } 1.5% { opacity: 1; } 9% { opacity: .8; translate: .2em -.9em; } 14% { opacity: 0; translate: .16em -1.4em; } 100% { opacity: 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .ws2 .ds-plate * { animation: none !important; stroke-dashoffset: 0 !important; }

@@ -95,13 +95,16 @@ export function EmptyNote({
   );
 }
 
-/** β's opening: the line, and its last mark lit as an ember. The mark stays a real full stop for reading and copying. */
+/** β's opening, set upright in her margin. The point that runs the stage's attractor writes the line: each word comes
+ *  up hot behind it and cools, and the point stays on as its full stop, an ember breathing light onto the sheet. The
+ *  heading is named by the whole line; the hot copy and the point are only drawn. */
 function EmberLine({ line }: { line: string }) {
-  const stop = line.endsWith('。') ? '。' : '';
+  const words = line.replace(/。$/, '');
   return (
-    <h2 className="ws2-ember-line">
-      {stop ? line.slice(0, -1) : line}
-      {stop && <span className="stop">{stop}</span>}
+    <h2 className="ws2-ember-line" aria-label={line}>
+      <span className="ink" aria-hidden="true">{words}</span>
+      <span className="heat" aria-hidden="true">{words}</span>
+      <span className="point" aria-hidden="true"><i /></span>
     </h2>
   );
 }
