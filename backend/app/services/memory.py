@@ -102,7 +102,13 @@ class EmbeddingAdapter:
                     )
                     self._model_file("onnx/model.onnx_data", local_files_only=local_files_only)
                     self._tokenizer = tokenizer
-                    self._model = onnxruntime.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+                    # Without rearranged copies of the weights they stay pages of the file, which the system
+                    # can take back when memory is short. Vectors stay the same to six decimals; a line takes some 20 ms more.
+                    options = onnxruntime.SessionOptions()
+                    options.add_session_config_entry("session.disable_prepacking", "1")
+                    self._model = onnxruntime.InferenceSession(
+                        model_path, sess_options=options, providers=["CPUExecutionProvider"],
+                    )
         return self._model
 
     async def encode_passage(self, text: str) -> list[float]:
