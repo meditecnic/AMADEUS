@@ -19,8 +19,6 @@ export function StageColumn({
   onVoiceVolume,
   onToggleMute,
   onScopeStop,
-  packInstalled,
-  onInstallPack,
   saying,
 }: {
   presence: PresenceState;
@@ -35,13 +33,11 @@ export function StageColumn({
   onVoiceVolume: (value: number) => void;
   onToggleMute: () => void;
   onScopeStop: () => void;
-  packInstalled: boolean;
-  onInstallPack: () => void;
   /** What she is saying in the open conversation, while a page covers it. */
   saying: string;
 }) {
   return (
-      <section className={`ws2-stage presence-${presence}`} inert={inert || undefined}>
+      <section className={`ws2-stage presence-${presence}`} data-surface="stage" inert={inert || undefined}>
         <div className="ws2-seam" aria-hidden="true" />
         {/* The link is down: the sheet's clock has stopped, and the sheet says so in red. */}
         {offline && (
@@ -138,15 +134,6 @@ export function StageColumn({
             onToggleMute={onToggleMute}
             onStop={onScopeStop}
           />
-          {!packInstalled && (
-            <button
-              type="button"
-              className="ws2-plate-pack"
-              onClick={onInstallPack}
-            >
-              装素材包
-            </button>
-          )}
         </div>
       </section>
   );

@@ -82,6 +82,22 @@ async def test_how_she_was_asked_to_speak_can_be_forgotten_too(monkeypatch):
     assert plain in after["system_prompt"]
 
 
+async def test_how_she_was_asked_to_speak_leaves_the_running_turn_too(monkeypatch):
+    owner = f"o-{uuid4()}"
+    conversation, ids = await _talk(owner, *[(line, "ええ。", "嗯。") for line in ("请用敬语", *"一二三四五六")])
+    await _remember(owner, conversation, ids[0], _observation("用户希望红莉栖用敬语和自己说话"), monkeypatch)
+    plain = "自然な友人の口調で話す。"
+    polite = "対等な「です・ます」で話す。"
+
+    async def forget_then_look():
+        await _forget(owner, "fact")
+        return _call("一")
+
+    first, second = await _reopened(owner, conversation, monkeypatch, answers=[forget_then_look])
+    assert polite in first["system_prompt"] and plain not in first["system_prompt"]
+    assert plain in second["system_prompt"] and polite not in second["system_prompt"]
+
+
 @KINDS
 async def test_what_she_was_kept_from_saying_about_it_goes_too(kind, monkeypatch):
     owner = f"o-{uuid4()}"

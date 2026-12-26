@@ -20,6 +20,7 @@ import { refreshCapabilities, serviceName } from './capabilities';
 import { chatCheckMessage, requestChatCheck, type ChatCheckState } from './ConnectionCheck';
 import { runtimeErrorText } from './errorCopy';
 import { adoptShelves, shelved, useModelShelf } from './modelShelf';
+import { accessWords } from './providerCatalog';
 import type { ShiftTransaction } from './shiftTransaction';
 import {
   buildProviderFallbackModels,
@@ -134,6 +135,7 @@ export function useProviderRuntime({
   openConnectionsAt,
   openConnectionRow,
   onConversationRuntimeCommitted,
+  onPicked,
 }: {
   locked: boolean;
   relocating: boolean;
@@ -151,6 +153,8 @@ export function useProviderRuntime({
   openConnectionsAt: (target: 'key' | 'list') => void;
   openConnectionRow: (providerId: string, focus: 'key' | 'row') => void;
   onConversationRuntimeCommitted: (conversationId: string, providerId: string, model: string) => void;
+  /** The person has picked a connection, a model or a depth of thought. */
+  onPicked: () => void;
 }): ProviderRuntimeController {
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
@@ -557,6 +561,7 @@ export function useProviderRuntime({
   ): Promise<SetRuntimeResult | null> => {
     const setRuntime = wsBridgeRef.current.setRuntime;
     if (relocating || conversationBusy || !setRuntime) return null;
+    onPicked();
     const originConversationId = activeConversationIdRef.current;
     const originConversationEpoch = conversationEpochRef.current;
     const originWorldline = worldline;
@@ -796,10 +801,11 @@ export function useProviderRuntime({
   const needsApiKey = credentialChecked && Boolean(activeProvider) && !credentialConfigured;
   const activeCheck = checkFor(activeProviderId, activeModelId);
   const activeProviderName = activeProvider?.display_name || serviceName(activeProviderId);
+  const access = accessWords(activeProviderId);
   const modelAlert: ModelAlert | null = needsApiKey
     ? {
-      label: '填写密钥',
-      description: `「${activeProviderName}」还没有密钥，点这里去「系统 → 02 连接」填写。`,
+      label: access.act,
+      description: `「${activeProviderName}」${access.missing}，点这里去「系统 → 02 连接」${access.act}。`,
       onClick: () => openConnectionRow(activeProviderId, 'key'),
     }
     : activeCheck?.status === 'failed'

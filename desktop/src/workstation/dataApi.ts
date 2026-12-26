@@ -151,11 +151,19 @@ export type UsageGroup = {
   pricing: Pricing | null;
   estimated_cost: number | null;
 };
+/** Requests on a ChatGPT plan for one purpose: counted, never priced, and what is left of the plan is not known. */
+export type PlanUsage = {
+  purpose: 'chat' | 'translation' | 'memory' | 'title' | 'diary' | 'compression' | 'other';
+  calls: number;
+  input_tokens: number | null;
+  output_tokens: number | null;
+};
 export type UsageReport = {
   estimate: boolean;
   range: 'month' | 'conversation' | 'all';
   tz: number;
   groups: UsageGroup[];
+  plan: PlanUsage[];
   totals_by_currency: Record<string, number>;
   unreported_calls: number;
   unpriced_models: { provider_id: string; model_id: string }[];

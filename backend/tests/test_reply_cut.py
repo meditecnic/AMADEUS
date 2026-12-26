@@ -11,7 +11,10 @@ from uuid import uuid4
 
 import pytest
 
+from app.db import get_db
+from app.services import one_page
 from app.services.memory_v11 import jobs
+from app.services.memory_v11.material import material_start
 from app.services.search import SearchResponse, search_service
 from app.services.tts_queue import tts_manager
 from foreground_gates import Gate, install, wav
@@ -121,6 +124,25 @@ def test_a_reply_that_is_stored_already_ends_where_the_person_broke_into_it(chat
     assert chat.reply("译文", at=1)["translation"] == "译文"
     assert provider.sent("assistant") == [f"[EMO:happy] {SAID[0]}"]
     assert SAID[1] in last_words(provider)
+
+
+def test_a_reply_broken_into_still_says_that_she_had_borrowed_lines_at_hand(chat, provider, monkeypatch):
+    async def render(*_args):
+        return "〔記録〕", True
+
+    monkeypatch.setattr(one_page, "render", render)
+    provider.scripts = [spoken(HANG), ANSWER]
+    chat.send("あの説明書、なくした")
+    cut_in(chat, "やっぱり映画がいい", two_sentences(chat), said=1)
+
+    async def marked():
+        history = await get_db("steins_gate", "history")
+        try:
+            return await material_start(history, chat.conversation_id)
+        finally:
+            await history.close()
+
+    assert chat.client.portal.call(marked) == chat.rows()[1]["id"]
 
 
 @pytest.mark.parametrize("how", ["line", "stop"])

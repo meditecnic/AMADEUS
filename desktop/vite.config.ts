@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { cssLayersPlugin } from "./src/vite-plugin-css-layers";
 import { fontsourceWoff2OnlyPlugin, pruneRedundantFontBuildArtifactsPlugin } from "./src/vite-plugin-font-assets";
 import { localBootstrapPlugin } from "./src/dev-mock/vite-plugin-bootstrap";
 import { devMockPlugin } from "./src/dev-mock/vite-plugin-mock";
@@ -16,7 +17,7 @@ if (frontendPortValue.match(/^\d+$/)?.[0] !== frontendPortValue || frontendPort 
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [fontsourceWoff2OnlyPlugin(), pruneRedundantFontBuildArtifactsPlugin(), shikiLitePlugin(), react(), localBootstrapPlugin(), ...(process.env.AMADEUS_DEV_MOCK === "0" ? [] : [devMockPlugin()])],
+  plugins: [fontsourceWoff2OnlyPlugin(), cssLayersPlugin(), pruneRedundantFontBuildArtifactsPlugin(), shikiLitePlugin(), react(), localBootstrapPlugin(), ...(process.env.AMADEUS_DEV_MOCK === "0" ? [] : [devMockPlugin()])],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

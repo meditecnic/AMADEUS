@@ -1039,9 +1039,13 @@ async def process_diary_job(
                 )
             except _UnsupportedJsonOutputError:
                 return await discard_and_cancel("json_unsupported")
-            except Exception:
+            except Exception as exc:
                 if await truncated_since(expected_truncate):
                     return await finish("cancelled", "conversation_truncated")
+                if getattr(exc, "waits", False):
+                    return await _transition_owned(
+                        job_id=diary_id, worldline=worldline, lease_owner=lease_owner, state="wait",
+                    )
                 attempts = int(job["attempt_count"] or 0)
                 next_state = "failed" if attempts >= DIARY_MAX_ATTEMPTS else "failed_or_retry"
                 return await _transition_owned(

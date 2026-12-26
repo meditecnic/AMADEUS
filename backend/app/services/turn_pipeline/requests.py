@@ -3,7 +3,7 @@ import time
 
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.models import user_message_times
-from app.services import attachments, sheets
+from app.services import attachments, old_chats, one_page, sheets
 from app.services import turn_tool_orchestrator as orchestrator
 from app.services.conversation_slots import registry
 from app.services.memory_v11.deleted_sources import forgotten_lines
@@ -20,6 +20,8 @@ from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
 CLOSING_RETRIES = 2
+# One look back takes at most this part of what a request may hold.
+LOOK_BACK_SHARE = 12
 # Seconds between two looks at a sheet that is still being written.
 DRAWING_INTERVAL = 0.1
 # What endpoints answer when a model or its host does not take tools, and when a request is too long.
@@ -56,6 +58,7 @@ class TurnRequests:
         self.ending: ReplyEnding | None = None
         self.looking_back = asyncio.Lock()
         self.turn_record: orchestrator.TurnExecutionRecord
+        self.page: one_page.Page | None = None
         self.outbound = TurnOutbound(execute_tool_call, person=[
             str(row.get("content") or "") for row in turn.active_history if row.get("role") == "user"
         ])
@@ -124,9 +127,12 @@ class TurnRequests:
             snapshot=orchestrator.snapshot_from_session(self.turn.session, self.provider),
             injected_fact_ids=self.turn.session.turn_injected_fact_ids,
             facts_complete=self.turn.compiled_prompt is not None and self.turn.compiled_prompt.resident_complete,
+            look_back_budget=min(
+                old_chats.RESULT_BUDGET, orchestrator.effective_request_budget(self.provider)[0] // LOOK_BACK_SHARE),
             in_view_from=min((row["id"] for row in self.turn.active_history if row.get("id")), default=None),
         )
         self.turn.session.turn_execution = self.turn_record
+        self.page = await self.turn.page if self.turn.page is not None else None
         compiled = self.turn.compiled_prompt
         self.tools = orchestrator.turn_tools(
             self.provider,
@@ -193,7 +199,10 @@ class TurnRequests:
         long = refusal.status_code in _TOO_LONG and orchestrator.may_be_too_long(
             self.provider, self.turn_record.request_tokens,
         )
-        offered = self.tools is not None and not self.called and refusal.status_code in _TOOLS_REFUSED
+        offered = (
+            self.tools is not None and not self.called
+            and refusal.status_code in _TOOLS_REFUSED and refusal.may_drop_tools
+        )
         # A refusal does not say which of the two it was, so only what then gets an answer is remembered.
         tools = self.tools
         for shorter, toolless in ((True, False), (False, True), (True, True)):
@@ -274,6 +283,8 @@ class TurnRequests:
                 )
                 self.turn_record.recalls.append(result)
                 looking.result = ""
+                if result.borrowed:
+                    self.turn.borrowed = True
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
@@ -338,8 +349,8 @@ class TurnRequests:
         }))
 
     def handed_over(self) -> list[dict]:
-        """What the reply leaves beside its words: the sheets she drew, then the sources she read."""
-        return [*self.turn.drawn, *self.turn.sources]
+        """What the reply leaves beside its words: the sheets she drew, then where the words may come from."""
+        return [*self.turn.drawn, *self.turn.origins()]
 
     async def recheck_memories(self, _attempt: int):
         """Send only memories that are still there; the reply credits the ones it was sent."""
@@ -349,9 +360,12 @@ class TurnRequests:
             self.left_out = forgotten
             await self.load_history()
         record = self.turn_record
+        session = self.turn.session
+        session.turn_page, borrowed = await one_page.render(orchestrator.recall_scope(record), self.page)
+        self.turn.borrowed = self.turn.borrowed or borrowed
         sent = list(record.sent_recall_fact_ids)
         for index, result in enumerate(record.recalls):
-            result = await orchestrator.recheck_recall(record, self.turn.session, self.provider, result)
+            result = await orchestrator.recheck_recall(record, session, self.provider, result)
             record.recalls[index] = result
             sent.extend(
                 str(item["fact_id"]) for item in result.ranked_items

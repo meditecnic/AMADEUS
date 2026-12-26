@@ -1,5 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
-import { useExitPresence } from '../design-system/useExitPresence';
+import React, { useState, useEffect, useLayoutEffect, useCallback, useRef, useSyncExternalStore } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import {
   getOrCreateAmadeusSessionId,
@@ -11,9 +10,9 @@ import {
   loadStoredIdentityMode,
   loadStoredSelfName,
   normalizeIdentityMode,
+  persistIdentityMode,
   type IdentityMode,
 } from './SettingsModal';
-import { HistorySidebar } from './HistorySidebar';
 import * as assetPackMod from '../assetPack';
 import { Atmosphere } from '../workstation/Atmosphere';
 import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
@@ -24,14 +23,13 @@ import { refreshCapabilities, serviceName } from '../workstation/capabilities';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
 import { ShiftTransaction } from '../workstation/shiftTransaction';
 import { sessionDialogFallback } from '../workstation/focusHandoff';
-import { SideColumn, SideGrip, SIDE_WIDTH_KEY, loadSideWidth } from '../workstation/SideGrip';
 import { PresenceModal } from '../design-system/PresenceModal';
 import { type DataRelocationState } from '../workstation/DataPanel';
 import { useRestoreFailure } from '../workstation/RestoreNotice';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn } from '../workstation/StageColumn';
-import { conversationNo, nextConversationNumber } from '../workstation/numbering';
+import { conversationNo } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
 import { useKeptVoices } from '../workstation/keptVoices';
 import { TruncateConfirmDialog, formatReplayError } from '../workstation/MessageMenu';
@@ -64,14 +62,12 @@ import { SIGNAL_MS } from '../workstation/shiftFaults';
 import { ShiftSignal } from '../workstation/ShiftSignal';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
-import { wsTransition } from '../workstation/motionTokens';
-import { MotionConfig } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
 import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstation/WorkstationDialogs';
-import type { MemoryLink, MemorySpaceControl } from '../memory-space/MemorySpace';
-import { type MemoryOpenRequest } from '../memory-space/ChatMarks';
-
-const LazyMemorySpace = lazy(() => import('../memory-space/MemorySpace').then((m) => ({ default: m.MemorySpace })));
+import { MemorySlot } from '../workstation/slots/MemorySlot';
+import { useMemoryDoor } from '../workstation/slots/useMemoryDoor';
+import { RailSlot } from '../workstation/slots/RailSlot';
+import { useRail } from '../workstation/slots/useRail';
 
 /**
  * Post-login entrance, driven by the login terminal's timeline:
@@ -95,9 +91,6 @@ interface WorkstationProps {
   /** The original's line was typed at the login: the meter rolls its digits like dice before it settles. */
   easterEgg?: boolean;
 }
-
-// Memory sessions opened in this run of the app. Kept outside the workstation, which is mounted afresh after a re-login.
-const memorySeenThisRun = new Set<string>();
 
 export const Workstation: React.FC<WorkstationProps> = ({
   worldline,
@@ -131,48 +124,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
   }, [eggNote]);
   const [systemPrompt, setSystemPrompt] = useState('');
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
-  const [isMemoryOpen, setIsMemoryOpen] = useState(false);
-  const memoryControlRef = useRef<MemorySpaceControl | null>(null);
-  const [memoryLink, setMemoryLink] = useState<MemoryLink | null>(null);
-  // Where focus goes back once the transcript and header are live again: the chat mark that opened the memory
-  // space, or '' for the header key. null while nothing is waiting.
-  const memoryOriginRef = useRef<string | null>(null);
-  // Each opening is its own visit; a session seen before in this run gets the short return entrance (v0.1.1 §3.2).
-  const [memoryVisit, setMemoryVisit] = useState({ n: 0, revisit: false });
-  const openMemory = (origin: string, link: MemoryLink | null) => {
-    memoryOriginRef.current = origin;
-    setMemoryLink(link);
-    const revisit = memorySeenThisRun.has(sessionId);
-    memorySeenThisRun.add(sessionId);
-    setMemoryVisit((visit) => ({ n: visit.n + 1, revisit }));
-    // One page at a time: the system page gives way to the memory page.
-    setIsSettingsOpen(false);
-    setIsMemoryOpen(true);
-  };
-  const openMemoryFromMark = (request: MemoryOpenRequest) => {
-    if (relocating) return;
-    openMemory(request.origin, { select: request.select, mark: request.mark, hintAt: request.hintAt });
-  };
-  useEffect(() => {
-    if (isMemoryOpen || memoryOriginRef.current === null) return;
-    const origin = memoryOriginRef.current;
-    memoryOriginRef.current = null;
-    const mark = origin ? document.querySelector<HTMLElement>(`[data-memory-mark="${CSS.escape(origin)}"]`) : null;
-    (mark ?? document.querySelector<HTMLElement>('.ws2 button[aria-label="MEMORY"]'))?.focus({ preventScroll: true });
-  }, [isMemoryOpen]);
-  // Closing hands the page back at once; the sheet plays its exit on top, inert, and unmounts when it ends.
-  const closeMemory = () => setIsMemoryOpen(false);
-  const memoryPresence = useExitPresence(isMemoryOpen ? memoryVisit : null, reducedMotion, { keepOnReduced: true });
   const [messageTooLong, setMessageTooLong] = useState(false);
   const assetPackRevision = useSyncExternalStore(
     (cb) => assetPackMod.subscribeAssetPack?.(cb) ?? (() => {}),
     () => assetPackMod.getAssetPackRevision?.() ?? 0,
   );
-  const packInstalled = (
-    assetPackMod.hasAssetPack
-      ? assetPackMod.hasAssetPack()
-      : Boolean(assetPackMod.packAsset?.('assets/images/kurisu_normal1.png'))
-  ) && assetPackRevision >= 0;
   const [assetPackError, setAssetPackError] = useState<string | null>(null);
   const [assetPackInfo, setAssetPackInfo] = useState<{ text: string } | null>(null);
   const [sessionId] = useState(getOrCreateAmadeusSessionId);
@@ -195,6 +151,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [dataRelocation, setDataRelocation] = useState<DataRelocationState | null>(null);
   const restoreFailure = useRestoreFailure(!locked && !dataRelocation);
   const relocating = Boolean(dataRelocation);
+  const memory = useMemoryDoor({ sessionId, relocating, reducedMotion, onOpen: () => setIsSettingsOpen(false) });
   const markDataRelocating = useCallback((path?: string) => {
     setDataRelocation((cur) => {
       if (cur) return path && !cur.path ? { ...cur, path } : cur;
@@ -280,7 +237,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const onKeepFault = useCallback((code: string | undefined, step: 'keep' | 'drop') => pushMessageNotice(
     step === 'keep' && code ? formatReplayError(code) : { text: step === 'keep' ? '没存下来，请稍后再试。' : '没能取消，请稍后再试。', kind: 'error' },
   ), [pushMessageNotice]);
-  const keptVoices = useKeptVoices({ sessionId, worldline, paused: locked || isMemoryOpen, onError: onKeepFault });
+  const keptVoices = useKeptVoices({ sessionId, worldline, paused: locked || memory.isOpen, onError: onKeepFault });
   // The quiet update check, once per run; a waiting version is marked on the 系统 key and under 关于.
   const updates = useUpdates();
   const updateMark = updateWaiting(updates);
@@ -288,6 +245,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [shiftConfirm, setShiftConfirm] = useState<'steins_gate' | 'beta' | null>(null);
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
+  /** The microphone is open. */
+  const [hearing, setHearing] = useState(false);
   const [leftOut, setLeftOut] = useState<LeftOut | null>(null);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
@@ -313,7 +272,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const shiftSourceMessages = useRef<Message[]>([]);
   useEffect(() => () => { shiftRef.current?.dispose(); shiftRef.current = null; }, []);
   const systemButtonRef = useRef<HTMLButtonElement>(null);
-  const sideToggleRef = useRef<HTMLButtonElement>(null);
   const openMenu = useCallback((section?: MenuSection) => {
     if (section) setMenuSection(section);
     setIsSettingsOpen(true);
@@ -368,42 +326,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     openMenu('connections');
     focusConnectionRow(providerId, focus);
   }, [openMenu]);
-  const [isHistoryCollapsed, setIsHistoryCollapsed] = useState(() => {
-    // Narrow windows open with the rail so the floating list never covers the conversation on arrival.
-    if (typeof window !== 'undefined' && window.innerWidth < 1240) return true;
-    try {
-      const stored = localStorage.getItem('amadeus_pc_history_collapsed');
-      if (stored !== null) return stored === 'true';
-    } catch {}
-    return false;
-  });
-  // Below the breakpoint the open list is a drawer over the reading column, also when the window narrows with it open
-  // (#469): a press outside it (or the header) folds it away.
-  useEffect(() => {
-    if (isHistoryCollapsed) return;
-    const onDown = (event: PointerEvent) => {
-      if (window.innerWidth >= 1240) return;
-      if ((event.target as Element | null)?.closest?.('.ws2-side, .ws2-top, .ws2-dialog-scrim, [data-ws2-overlay]')) return;
-      setIsHistoryCollapsed(true);
-    };
-    document.addEventListener('pointerdown', onDown);
-    return () => document.removeEventListener('pointerdown', onDown);
-  }, [isHistoryCollapsed]);
-
-  // Persist history collapsed state
-  useEffect(() => {
-    try { localStorage.setItem('amadeus_pc_history_collapsed', String(isHistoryCollapsed)); } catch {}
-  }, [isHistoryCollapsed]);
-  // The open list's own width, remembered on this machine; folding into the rail leaves it as it was.
-  const [sideWidth, setSideWidth] = useState(loadSideWidth);
-  const [sideResizing, setSideResizing] = useState(false);
-  // A width the grip settles on (double-click, release, keys) eases there; cleared when the column's move ends.
-  const [sideEasing, setSideEasing] = useState(false);
-  const settleSideWidth = useCallback((width: number, ease: boolean) => {
-    setSideWidth(width);
-    if (ease) setSideEasing(true);
-    try { localStorage.setItem(SIDE_WIDTH_KEY, String(width)); } catch {}
-  }, []);
+  const rail = useRail();
+  const { setCollapsed: foldRail } = rail;
 
   useEffect(() => {
     if (!assetPackInfo) return;
@@ -435,6 +359,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     openConnectionsAt,
     openConnectionRow,
     onConversationRuntimeCommitted: conv.updateConversationRuntime,
+    onPicked: conv.cancelBackgroundEntry,
   });
   const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
   const initialSynced = conv.initialSynced && providerRuntime.initialSynced && searchSettings.initialSynced;
@@ -704,6 +629,28 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }, duration);
   }, []);
 
+  const { cancelBackgroundEntry } = conv;
+  const hear = useCallback((on: boolean) => {
+    setHearing(on);
+    if (on) cancelBackgroundEntry();
+  }, [cancelBackgroundEntry]);
+
+  /** Before the first line: a conversation keeps its identity, so another one means another blank page. */
+  const speakAs = (mode: IdentityMode) => {
+    if (mode === activeIdentityMode || relocating) return;
+    setDefaultIdentityMode(mode);
+    persistIdentityMode(mode);
+    updateConfig({ identityMode: mode });
+    if (!activeConversationId) {
+      conv.cancelBackgroundEntry();
+      return;
+    }
+    void conv.createConversation(mode, {
+      reuseEmpty: true,
+      onCreated: (id) => composerHandleRef.current?.markMaterializing(`${worldline}:${activeConversationId}`, `${worldline}:${id}`),
+    });
+  };
+
   const speakingConversationId = playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId;
   convBridgeRef.current = {
     status,
@@ -840,7 +787,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const elsewhere = speakingId
     ? { title: speakingRow?.title, onGo: () => { if (speakingRow && !relocating) void conv.selectConversation(speakingRow); } }
     : null;
-  const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
+  const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : hearing ? 'listening' : online ? 'idle' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
   const linkState = online ? 'up'
     : sessionConnecting || reconnecting ? 'connecting'
@@ -877,7 +824,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       composerHandleRef.current?.fieldElement() ?? null,
     ],
     replyStoppable: stopMode,
-    blocked: isSettingsOpen || isMemoryOpen,
+    blocked: isSettingsOpen || memory.isOpen,
   });
   const truncate = useMessageTruncate({
     sessionId,
@@ -932,7 +879,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const shortcutBlocked = relocating
     || entering
     || isSettingsOpen
-    || isMemoryOpen
+    || memory.isOpen
     || Boolean(shift)
     || unplugAsk
     || Boolean(shiftConfirm)
@@ -953,11 +900,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
       )) return;
       event.preventDefault();
       if (isCancel) handleCancelTurnRef.current();
-      else setIsHistoryCollapsed((v) => !v);
+      else foldRail((v) => !v);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [stopMode, locked, shortcutBlocked]);
+  }, [stopMode, locked, shortcutBlocked, foldRail]);
 
   return (
     <SearchSettingsContext.Provider value={searchSettings}>
@@ -965,13 +912,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     <TipProvider>
     <div
       ref={setWsRoot}
-      className={`ws2${isHistoryCollapsed ? ' rail' : ''}${isSettingsOpen ? ' menu-open' : ''}${isMemoryOpen ? ' memory-space-open' : ''}${memoryPresence.leaving ? ' memory-space-leaving' : ''}`}
-      style={{ '--ws-side-w': `${sideWidth}px` } as React.CSSProperties}
-      data-resizing={sideResizing || undefined}
-      data-side-easing={sideEasing || undefined}
-      onTransitionEnd={(e) => { if (e.target === e.currentTarget && e.propertyName === 'grid-template-columns') setSideEasing(false); }}
+      className={`ws2${rail.collapsed ? ' rail' : ''}${isSettingsOpen ? ' menu-open' : ''}${memory.isOpen ? ' memory-space-open' : ''}${memory.presence.leaving ? ' memory-space-leaving' : ''}`}
+      style={{ '--ws-side-w': `${rail.width}px` } as React.CSSProperties}
+      data-resizing={rail.resizing || undefined}
+      data-side-easing={rail.easing || undefined}
+      onTransitionEnd={(e) => { if (e.target === e.currentTarget && e.propertyName === 'grid-template-columns') rail.setEasing(false); }}
       // React hands transitioncancel over as a plain event, so the property is read from the native one.
-      onTransitionCancel={(e) => { if (e.target === e.currentTarget && (e.nativeEvent as TransitionEvent).propertyName === 'grid-template-columns') setSideEasing(false); }}
+      onTransitionCancel={(e) => { if (e.target === e.currentTarget && (e.nativeEvent as TransitionEvent).propertyName === 'grid-template-columns') rail.setEasing(false); }}
       data-wl={worldline === 'beta' ? 'beta' : 'sg'}
       data-link={linkState}
       // Held under the terminal the room is drawn as it will finally look (data-hold), so every picture, filter and
@@ -1017,24 +964,24 @@ export const Workstation: React.FC<WorkstationProps> = ({
         menuOpen={isSettingsOpen}
         menuSection={menuSection}
         onBack={() => { closeMenu(); systemButtonRef.current?.focus({ preventScroll: true }); }}
-        sideCollapsed={isHistoryCollapsed}
-        onToggleSide={() => setIsHistoryCollapsed((v) => !v)}
-        sideToggleRef={sideToggleRef}
+        sideCollapsed={rail.collapsed}
+        onToggleSide={() => rail.setCollapsed((v) => !v)}
+        sideToggleRef={rail.toggleRef}
         title={activeConversation?.title || undefined}
         titleNo={conv.activeConversationNo ? conversationNo(conv.activeConversationNo) : undefined}
         sheets={conversationSheets}
         canPinSheet={desk.canPin}
         onJumpSheet={(sheet) => transcriptRef.current?.jumpToSheet(sheet.id)}
         onPinSheet={(sheet) => desk.pin(sheet)}
-        memoryOpen={isMemoryOpen}
+        memoryOpen={memory.isOpen}
         relocating={relocating}
         onMemory={() => {
-          if (isMemoryOpen) {
-            (memoryControlRef.current?.requestClose ?? closeMemory)();
+          if (memory.isOpen) {
+            (memory.controlRef.current?.requestClose ?? memory.close)();
             return;
           }
           if (relocating) return;
-          openMemory('', null);
+          memory.open('', null);
         }}
         eggNote={eggNote}
         meter={meter}
@@ -1054,66 +1001,21 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onUnplug={() => setUnplugAsk(true)}
       />
 
-      {/* Folding and opening the list is one short move, whatever starts it (#467). */}
-      <SideColumn collapsed={isHistoryCollapsed} reduced={reducedMotion} inert={isSettingsOpen || isMemoryOpen} list={(rail) => (
-        <MotionConfig transition={wsTransition(worldline, 'base')} reducedMotion="user">
-        <HistorySidebar
-          conversationTurns={listedTurns}
-          speakingId={speakingId}
-          isCollapsed={rail}
-          onToggle={() => setIsHistoryCollapsed((v) => !v)}
-          conversations={conv.conversations}
-          nextNo={nextConversationNumber(conv.conversations, defaultIdentityMode)}
-          activeId={conv.pendingConversation?.conversationId ?? activeConversationId}
-          searchResults={conv.searchResults}
-          searchQuery={conv.conversationSearch}
-          onSearchChange={conv.setConversationSearch}
-          onPick={(conversation, byPointer) => composerHandleRef.current?.turnTo(conversation.id, byPointer)}
-          onSelect={(conversation) => {
-            const turned = () => composerHandleRef.current?.turned(conversation.id);
-            if (relocating) { turned(); return; }
-            if (window.innerWidth < 1240) {
-              setIsHistoryCollapsed(true);
-              if (document.activeElement !== composerHandleRef.current?.fieldElement()) sideToggleRef.current?.focus({ preventScroll: true });
-            }
-            void conv.selectConversation(conversation).finally(turned);
-          }}
-          onNew={() => {
-            if (relocating) return;
-            const here = conv.activeConversationId;
-            void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }).then(async (made) => {
-              // Already on the unused one: the note stirs and the cursor waits in the line, or the button looks dead.
-              if (made.status !== 'created' || made.conversation.id !== here || !await made.entered) return;
-              document.querySelector('.ws2-fly, .ws2-chalk-head')?.animate?.(
-                [{ rotate: '0deg' }, { rotate: '1.6deg' }, { rotate: '-1deg' }, { rotate: '0deg' }],
-                { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 420, easing: 'ease-in-out' },
-              );
-              // The field takes the cursor only once it is drawn open again.
-              requestAnimationFrame(() => composerHandleRef.current?.fieldElement()?.focus({ preventScroll: true }));
-            });
-          }}
-          onRename={(conversation, title) => conv.renameConversation(conversation, title)}
-          onTogglePin={conv.toggleConversationPin}
-          onDelete={(conversation) => { conv.requestDeleteConversation(conversation); }}
-          onForget={(conversation) => { if (relocating) return; conv.setForgetError(null); conv.setForgetTarget(conversation); }}
-          busy={relocating || (conv.conversationBusy && !conv.pendingConversation)}
-          loadFailed={conv.conversationListFailed && conv.conversationListWorldline !== worldline}
-          refreshFailed={conv.conversationListFailed && conv.conversationListWorldline === worldline}
-          onRetry={() => { void conv.loadConversations().catch(() => undefined); }}
-        />
-        </MotionConfig>
-      )} />
-      <SideGrip
-        root={overlayRoot}
-        width={sideWidth}
-        collapsed={isHistoryCollapsed}
-        inert={isSettingsOpen || isMemoryOpen}
-        onWidth={settleSideWidth}
-        onCollapsed={setIsHistoryCollapsed}
-        onResizing={setSideResizing}
+      <RailSlot
+        rail={rail}
+        conv={conv}
+        worldline={worldline}
+        turns={listedTurns}
+        speakingId={speakingId}
+        defaultIdentityMode={defaultIdentityMode}
+        relocating={relocating}
+        reducedMotion={reducedMotion}
+        inert={isSettingsOpen || memory.isOpen}
+        overlayRoot={overlayRoot}
+        composerRef={composerHandleRef}
       />
 
-      <section className="ws2-talk" inert={isSettingsOpen || isMemoryOpen}>
+      <section className="ws2-talk" data-surface="talk" inert={isSettingsOpen || memory.isOpen}>
         <TranscriptPane
           ref={transcriptRef}
           worldline={worldline}
@@ -1162,7 +1064,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onStopVoice={handleStopVoice}
           onTruncateRequest={truncate.request}
           editingId={truncate.editing?.message.dbId ?? null}
-          onOpenMemory={openMemoryFromMark}
+          onOpenMemory={memory.openFromMark}
           pushMessageNotice={pushMessageNotice}
           queuedTurns={queuedTurns}
           queuedTexts={activeConversationTurns?.queuedTexts}
@@ -1182,6 +1084,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           retryCount={retryCount}
           retryMax={retry?.max ?? 5}
           needsApiKey={providerRuntime.needsApiKey}
+          activeProviderId={providerRuntime.activeProviderId}
           activeProviderLabel={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           onOpenConnections={openConnectionsAt}
           onReconnect={reconnect}
@@ -1222,12 +1125,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
           perched={worldline === 'beta' && sessionUsable && !providerRuntime.needsApiKey && !replyRunning
             && visibleMessages.length === 0 && queuedTurns.length === 0}
           relocating={relocating}
-          overlayBlocked={isSettingsOpen || isMemoryOpen}
+          overlayBlocked={isSettingsOpen || memory.isOpen}
           activeConversationId={activeConversationId}
           activeConversationIdRef={activeConversationIdRef}
           latestWorldlineRef={latestWorldlineRef}
           conversationBusy={conv.conversationBusy}
           defaultIdentityMode={defaultIdentityMode}
+          speaker={sessionUsable && !replyRunning && visibleMessages.length === 0 && queuedTurns.length === 0
+            ? { mode: conv.conversationBusy ? defaultIdentityMode : activeIdentityMode, selfName, onChange: speakAs } : null}
+          onHearing={hear}
           providerRuntime={providerRuntime}
           searchReady={Boolean(searchSettings.pool && routeLookup(searchSettings.pool).kind !== 'none')}
           typingBlocked={typingBlocked}
@@ -1248,6 +1154,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onSubmitEdit={(edit) => { void truncate.submitEdit(edit); }}
           onCancelEdit={truncate.cancelEdit}
           createConversation={conv.createConversation}
+          onBlankPageActivity={conv.cancelBackgroundEntry}
+          needsMaterializeOnDraftSend={conv.needsMaterializeOnDraftSend}
           pushMessageNotice={pushMessageNotice}
           onCancelTurn={handleCancelTurn}
           onStopVoice={handleStopVoice}
@@ -1263,7 +1171,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       <StageColumn
         presence={presence}
         elsewhere={elsewhere}
-        inert={isMemoryOpen}
+        inert={memory.isOpen}
         offline={linkState === 'down'}
         emotion={emotion}
         speaking={playback.isPlaying}
@@ -1273,13 +1181,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onVoiceVolume={playback.setVoiceVolume}
         onToggleMute={playback.toggleVoiceMute}
         onScopeStop={() => { playback.playSfx('ui'); handleStopVoice(); }}
-        packInstalled={packInstalled}
-        onInstallPack={() => openMenu('character')}
         saying={isSettingsOpen ? saying() : ''}
       />
 
       {/* A sheet out in its own window (non-modal, floating over the conversation; the stage stays clear). */}
-      {desk.sheet && !isSettingsOpen && !isMemoryOpen && (
+      {desk.sheet && !isSettingsOpen && !memory.isOpen && (
         <SheetDesk
           sheet={desk.sheet}
           sheets={conversationSheets}
@@ -1310,34 +1216,18 @@ export const Workstation: React.FC<WorkstationProps> = ({
         messageInfo={messageInfo}
       />
 
-      {memoryPresence.shown ? (
-        // The sheet rises over the page as it steps back, and sinks away as the page comes forward (sheet.css).
-        <div
-          key={memoryPresence.shown.n}
-          className={`ws2-memory-layer${memoryPresence.leaving ? ' leaving' : ''}`}
-          data-reduced-fade={memoryPresence.leaving ? 'out' : 'in'}
-          inert={memoryPresence.leaving || undefined}
-          onAnimationEnd={(event) => { if (memoryPresence.leaving && event.target === event.currentTarget) memoryPresence.done(); }}
-        >
-          <Suspense fallback={null}>
-            <LazyMemorySpace
-              sessionId={sessionId}
-              chatWorldline={worldline}
-              chatIdentityMode={activeIdentityMode}
-              onClose={closeMemory}
-              controlRef={memoryControlRef}
-              link={memoryLink}
-              voice={{
-                keptId: playback.replayStatus?.keptId ?? null,
-                heard: playback.replayStatus?.phase === 'playing' && playback.isPlaying,
-                play: (line, onFault) => { stopVoice(); void playback.playKept(line, onFault); },
-                stop: () => playback.stopReplay(true),
-              }}
-              revisit={memoryPresence.shown.revisit}
-            />
-          </Suspense>
-        </div>
-      ) : null}
+      <MemorySlot
+        door={memory}
+        sessionId={sessionId}
+        chatWorldline={worldline}
+        chatIdentityMode={activeIdentityMode}
+        voice={{
+          keptId: playback.replayStatus?.keptId ?? null,
+          heard: playback.replayStatus?.phase === 'playing' && playback.isPlaying,
+          play: (line, onFault) => { stopVoice(); void playback.playKept(line, onFault); },
+          stop: () => playback.stopReplay(true),
+        }}
+      />
 
       <SettingsOverlay
         open={isSettingsOpen}

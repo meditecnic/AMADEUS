@@ -8,6 +8,9 @@ import sqlite3
 from app import db
 from app.services.model_catalog import model_catalog
 
+_PLAN = "chatgpt"
+_PLAN_PURPOSES = ("chat", "translation", "memory", "title", "diary", "compression", "other")
+
 
 def _price_at(price: dict | None, time_utc: str) -> dict | None:
     if price is None or not price.get("schedule"):
@@ -63,11 +66,19 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
         clauses.extend(["time_utc>=?", "time_utc<?"])
         params.extend([start.astimezone(timezone.utc).isoformat(), end.astimezone(timezone.utc).isoformat()])
     where = " WHERE " + " AND ".join(clauses) if clauses else ""
-    groups, totals, unpriced = {}, {}, []
+    groups, plan, totals, unpriced = {}, {}, {}, []
     with closing(sqlite3.connect(db._resolve_path("steins_gate", "control"))) as conn:
         conn.row_factory = sqlite3.Row
         # One cursor = one consistent SQLite read snapshot. Iterate, don't load history.
         for row in conn.execute("SELECT * FROM model_usage" + where, params):
+            if row["provider_id"] == _PLAN:
+                purpose = row["source"] if row["source"] in _PLAN_PURPOSES else "other"
+                sent = plan.setdefault(purpose, {"purpose": purpose, "calls": 0, "input_tokens": None, "output_tokens": None})
+                sent["calls"] += 1
+                for name in ("input_tokens", "output_tokens"):
+                    if row[name] is not None:
+                        sent[name] = (sent[name] or 0) + row[name]
+                continue
             key = row["provider_id"], row["model_id"], row["purpose"], row["billing_tier"]
             free = key[3] == "free_pool"
             if key not in groups:
@@ -117,6 +128,7 @@ def usage_report(period: str, conversation_id: str | None, tz: int, *, now=None)
         if group["estimated_cost"] is not None:
             group["estimated_cost"] = float(group["estimated_cost"])
     return {"estimate": True, "range": period, "tz": tz, "groups": result,
+            "plan": [plan[purpose] for purpose in _PLAN_PURPOSES if purpose in plan],
             "totals_by_currency": {k: float(v) for k, v in sorted(totals.items())},
             "unreported_calls": sum(g["unreported_calls"] for g in result),
             "unpriced_models": unpriced}

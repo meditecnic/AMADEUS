@@ -315,6 +315,7 @@ export function SideColumn({ collapsed, reduced, inert, list }: {
     <nav
       className="ws2-side"
       id="ws2-side"
+      data-surface="rail"
       aria-label="会话"
       inert={inert}
       data-side-motion={motion ?? undefined}

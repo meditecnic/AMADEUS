@@ -5,7 +5,7 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useExitPresence } from './useExitPresence';
 import { Tip } from './Tip';
 import { AbilityGlyph } from './composer/glyphs';
-import { isChatModel } from './providerCatalog';
+import { accessWords, isChatModel } from './providerCatalog';
 import './modelDeck.css';
 
 /** Options past this index enter together, so a long catalog finishes its cascade promptly. */
@@ -300,7 +300,7 @@ export function ModelPicker({
                       style={{ '--i': i } as CSSProperties}
                       aria-label={conn.name}
                       aria-pressed={!q && conn.id === browseId}
-                      aria-description={conn.current ? '正在使用' : conn.needsKey ? '缺密钥' : conn.locked ? '回复中暂不可切换' : undefined}
+                      aria-description={conn.current ? '正在使用' : conn.needsKey ? accessWords(conn.id).short : conn.locked ? '回复中暂不可切换' : undefined}
                       onClick={() => { goBrowse(i); searchRef.current?.focus({ preventScroll: true }); }}
                     >
                       {conn.mark ?? <span className="ws2-deck-initial" aria-hidden="true">{conn.name.slice(0, 1)}</span>}
@@ -324,7 +324,7 @@ export function ModelPicker({
                   <span className="big" aria-hidden="true">{browsed.mark}</span>
                   <button type="button" className="ws2-deck-cta" onClick={() => toKey(browsed)}>
                     <svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.8" cy="3.8" r="2.4" /><path d="M5.5 5.5 10.6 10.6M8.6 8.6l1.2-1.2M9.8 9.8l1-1" /></svg>
-                    填写密钥
+                    {accessWords(browsed.id).act}
                   </button>
                 </div>
               ) : (

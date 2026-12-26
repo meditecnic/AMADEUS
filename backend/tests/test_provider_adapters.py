@@ -315,7 +315,7 @@ async def test_openai_compatible_structured_output_and_model_listing():
 def test_glm_and_custom_are_registered_without_kimi():
     definitions = {row.id: row for row in provider_registry.list_definitions()}
 
-    assert set(definitions) == {"deepseek", "glm", "custom", "openai", "gemini"}
+    assert set(definitions) == {"deepseek", "glm", "custom", "openai", "chatgpt", "gemini"}
     assert "kimi" not in definitions
     assert definitions["glm"].default_model == "glm-5.3"
     assert definitions["custom"].base_url_configurable is True

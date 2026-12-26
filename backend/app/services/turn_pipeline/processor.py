@@ -16,10 +16,12 @@ from app.domain.segments import (
     TurnIdentity,
     prepare_tts_text,
 )
+from app.services import one_page
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.conversation_slots import registry
 from app.services.diagnostics import diagnostic_runtime
+from app.services.memory_v11.recall import MemoryScope
 from app.services.model_catalog import ModelUnavailableError, model_catalog
 from app.services.prompt_compiler import compile_for_session
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
@@ -27,6 +29,7 @@ from app.services.provider_runtime import deepseek_service, provider_registry
 from app.services.reply_cut import LastReply, ReplyCut, Started
 from app.services.reply_ending import ReplyCutOff, ReplyEnding
 from app.services.search import search_service
+from app.services.sheets import RECALLED
 from app.services.tts_queue import TTSServiceError, tts_manager, tts_speech_surface
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
 from app.services.turn_pipeline.generation import get_clean_text_stream
@@ -362,11 +365,29 @@ class TurnState:
         self.active_history = []
         self.drawn: list[dict] = []
         self.sources: list[dict] = []
+        # She was shown old lines that may repeat a file or a page, so what she says now may repeat it too.
+        self.borrowed = False
+        self.page: asyncio.Task[one_page.Page | None] | None = None
         self.reply: LastReply | None = None
         self.started: list[Started] = []
         self.lookups: list[Lookup] = []
         self.compiled_prompt = None
         self.pending_user = None
+
+    def origins(self) -> list[dict]:
+        """Where the words of the reply may come from, when they are not only hers."""
+        return [*self.sources, *([RECALLED] if self.borrowed else [])]
+
+    def look_for_page(self) -> None:
+        """Look for the one thing from before that belongs beside this line while the prompt is written."""
+        session = self.session
+        self.page = asyncio.create_task(one_page.find(
+            MemoryScope(session.session_id, self.turn_worldline, session.identity_mode), self.user_msg,
+            conversation_id=self.conversation_id or "",
+            in_view_from=min((row["id"] for row in self.active_history if row.get("id")), default=None),
+            just_before=one_page.just_before(self.active_history),
+            provider=self.turn_provider, api_key=self.turn_api_key,
+        ))
 
     @property
     def cut(self) -> ReplyCut | None:
@@ -476,7 +497,9 @@ class TurnState:
         target = session.turn.replacement if session.turn else None
         session.turn_previous_user_at = await _previous_user_interaction(session, target.user_id if target else None)
         session.turn_compiled_prompt = None
+        session.turn_page = ""
         if self.cut is None:
+            self.look_for_page()
             session.system_prompt = await compile_for_session(
                 session, user_msg, provider=self.turn_provider, with_files=bool(self.attachment_ids),
             )
@@ -753,12 +776,16 @@ async def processor_loop(
     async with lifecycle.run():
         if not await turn.receive(lifecycle.start_turn_deadline):
             return
-        await turn.prepare_context()
-        if turn.cut is not None:
-            # The next line came before this one was stored. Now it is, and the next one is answered.
-            raise asyncio.CancelledError
-        requests = turn.requests()
-        await requests.prepare()
+        try:
+            await turn.prepare_context()
+            if turn.cut is not None:
+                # The next line came before this one was stored. Now it is, and the next one is answered.
+                raise asyncio.CancelledError
+            requests = turn.requests()
+            await requests.prepare()
+        finally:
+            if turn.page is not None:
+                turn.page.cancel()
         _, final_emotion, emo_tag_found = await requests.generate()
         ending = turn.delivery.ending = requests.ending
         # With nobody looking, the reply is not held up by its subtitles: it is stored with them.

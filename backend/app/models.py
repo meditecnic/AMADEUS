@@ -68,6 +68,7 @@ async def save_message(
              ending.as_json() if ending else None, _cut_json(cut)),
         )
         message_id = cur.lastrowid
+        assert message_id is not None
         if attachment_ids:
             unique_ids = list(dict.fromkeys(attachment_ids))
             bound = await db.execute(

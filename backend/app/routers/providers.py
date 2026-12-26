@@ -25,6 +25,7 @@ from app.db import (
     touch_provider_configuration_version,
     update_provider_selector_admission,
 )
+from app.services.chatgpt_plan import PlanRequestError
 from app.services.credentials import credential_store
 from app.services.model_catalog import (
     ModelUnavailableError,
@@ -34,6 +35,7 @@ from app.services.model_catalog import (
 from app.services.model_discovery import (
     DiscoveryFailed,
     DiscoveryRefused,
+    choose_plan_model,
     discover_models,
     reconciled_models,
     snapshot_with_model_discovery,
@@ -95,6 +97,11 @@ def _definition(provider_id: str):
         return provider_registry.snapshot(provider_id, allow_unavailable=True)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _takes_a_key(provider_id: str) -> None:
+    if provider_id == "chatgpt":
+        raise HTTPException(409, detail={"code": "sign_in_required"})
 
 
 def _entry(provider_id: str) -> tuple[ProviderDefinition, ProviderAdapter]:
@@ -746,6 +753,7 @@ async def update_custom_provider_configuration(update: CustomProviderConfigurati
 @router.post("/{provider_id}/credentials")
 async def save_provider_credential(provider_id: str, update: CredentialUpdate):
     _definition(provider_id)
+    _takes_a_key(provider_id)
     if is_custom_profile_id(provider_id):
         await touch_provider_configuration_version(provider_id)
     credential_store.set(provider_id, update.api_key.get_secret_value())
@@ -757,12 +765,16 @@ async def save_provider_credential(provider_id: str, update: CredentialUpdate):
 @router.delete("/{provider_id}/credentials")
 async def delete_provider_credential(provider_id: str):
     _definition(provider_id)
+    _takes_a_key(provider_id)
     if is_custom_profile_id(provider_id):
         await touch_provider_configuration_version(provider_id)
     credential_store.delete(provider_id)
     provider_model_cache.clear(provider_id)
     model_catalog.clear_discovery(provider_id)
     return {"provider_id": provider_id, "configured": False}
+
+
+_PLAN_FAILURES = {"sign_in_again": 401, "plan_limit": 429, "plan_refused": 403}
 
 
 def _request_failure(
@@ -776,7 +788,9 @@ def _request_failure(
     status = getattr(exc, "status_code", None)
     if isinstance(exc, httpx.HTTPStatusError):
         status = exc.response.status_code
-    if status in {401, 403}:
+    if isinstance(exc, PlanRequestError) and exc.ending.reason in _PLAN_FAILURES:
+        status, code = _PLAN_FAILURES[exc.ending.reason], exc.ending.reason
+    elif status in {401, 403}:
         status, code = 401, "credential_rejected"
     elif isinstance(exc, (TimeoutError, httpx.TimeoutException)):
         status, code = 504, "discovery_timeout"
@@ -835,6 +849,8 @@ async def refresh_public_model_catalog():
 async def list_provider_models(provider_id: str, refresh: bool = False):
     with _discovery_errors(provider_id):
         result, catalog = await reconciled_models(provider_id, refresh=refresh)
+        if provider_id == "chatgpt":
+            await choose_plan_model()
     id_only = bool(catalog) and all(
         row.get("display_source") == "request_id" for row in catalog
     )

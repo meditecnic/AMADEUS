@@ -3,13 +3,15 @@ import type { Reply } from './data';
 
 /*
  * The providers routes the connections page uses (ConnectionsPanel.tsx): the built-ins (DeepSeek with a key, the
- * other three without), custom profiles at an address, a model list per service and a one-sentence check. No key
+ * others without), custom profiles at an address, a model list per service and a one-sentence check. No key
  * is kept: saving one only marks the service configured, and a key containing "bad" marks it as one the service
  * will refuse, so the failure words can be seen.
  */
 
 type Row = Record<string, unknown> & { id: string; display_name: string; default_model: string; configured: boolean };
-export type ProviderStore = { rows: Row[]; refused: Set<string>; versions: number };
+/** `polls`: how often the page has asked since the sign-in page opened; the mock person agrees at the second. */
+type ChatGPT = { state: 'signed_out' | 'waiting' | 'connected'; email: string | null; known: boolean; problem: null; polls: number };
+export type ProviderStore = { rows: Row[]; refused: Set<string>; versions: number; chatgpt: ChatGPT };
 
 const ok = (body: unknown, status = 200): Reply => ({ status, body });
 const fail = (status: number, code: string): Reply => ok({ detail: { code } }, status);
@@ -43,10 +45,12 @@ export function createProviderStore(ready: Record<string, unknown[]> = {}): Prov
       ...structuredClone(fixtureProviders).map((row) => ({ ...row, source: 'builtin', configuration_version: null }) as Row),
       builtin('glm', 'GLM', 'glm-5.3', COMPATIBLE_REASONING_PARAMETERS),
       builtin('openai', 'OpenAI', 'gpt-6-luna', RESPONSES_PARAMETERS),
+      builtin('chatgpt', 'ChatGPT', '', RESPONSES_PARAMETERS),
       withKey(builtin('gemini', 'Gemini', 'gemini-4-hydrogen', RESPONSES_PARAMETERS)),
     ],
     refused: new Set(),
     versions: 0,
+    chatgpt: { state: 'signed_out', email: null, known: false, problem: null, polls: 0 },
   };
 }
 
@@ -54,6 +58,7 @@ export function createProviderStore(ready: Record<string, unknown[]> = {}): Prov
 export function modelsFor(row: Row): string[] {
   const url = String(row.base_url ?? '');
   if (row.id === 'glm' || row.id === 'openai') return [row.default_model];
+  if (row.id === 'chatgpt') return ['gpt-6.2-sol', 'gpt-6-luna'];
   if (row.id === 'gemini') return [row.default_model, 'gemini-4-neon'];
   if (/moonshot/.test(url)) return ['kimi-k3.1-pro', 'kimi-k3.1-pro-highspeed', 'kimi-k3'];
   if (/api\.kimi\.(com|ai)\/coding/.test(url)) return ['k3.1-pro', 'k3.1-pro-highspeed', 'kimi-for-coding', 'kimi-for-coding-highspeed'];
@@ -62,6 +67,29 @@ export function modelsFor(row: Row): string[] {
   if (/openrouter/.test(url)) return ['anthropic/claude-sonnet-5.5', 'openai/gpt-6.2-astra', 'google/gemini-4-neon', 'deepseek/deepseek-v4.1-flash', 'qwen/qwen4-max', 'x-ai/grok-4.7', 'meta-llama/llama-4-maverick', 'mistralai/mistral-large-4-0'];
   if (/11434|1234/.test(url)) return ['qwen3.8', 'gemma4'];
   return ['model-a', 'model-b'];
+}
+
+function handleChatGPT(path: string, method: string, store: ProviderStore, row: Row): Reply | null {
+  const { chatgpt } = store;
+  if (path.endsWith('/credentials')) return fail(409, 'sign_in_required');
+  if (path.endsWith('/sign-in') && method === 'POST') {
+    if (row.configured) return fail(409, 'already_signed_in');
+    Object.assign(chatgpt, { state: 'waiting', polls: 0 });
+  } else if (path.endsWith('/sign-in') && method === 'DELETE') {
+    if (chatgpt.state === 'waiting') chatgpt.state = 'signed_out';
+  } else if (path.endsWith('/account') && method === 'DELETE') {
+    row.configured = false;
+    chatgpt.state = 'signed_out';
+  } else if (path.endsWith('/account')) {
+    if (chatgpt.state === 'waiting' && ++chatgpt.polls >= 2) {
+      Object.assign(chatgpt, { state: 'connected', email: 'mock@example.invalid', known: true });
+      const [first] = modelsFor(row);
+      Object.assign(row, { configured: true, default_model: first,
+        default_model_capability: { ...model, id: first, request_id: first, display_name: first, ...takes(first) } });
+    }
+  } else return null;
+  const { polls: _polls, ...account } = chatgpt;
+  return ok(account);
 }
 
 export function handleProviders(path: string, method: string, body: Record<string, unknown>, store: ProviderStore, catalog: unknown[]): Reply | null {
@@ -86,6 +114,8 @@ export function handleProviders(path: string, method: string, body: Record<strin
     return ok({ provider_id: id, display_name: row.display_name, base_url: url, default_model: row.default_model, enabled: true,
       selector_admission: 'pending', configuration_version: row.configuration_version, source: 'user_config', created_at_utc: fixedTime });
   }
+  const plan = path.startsWith('/api/providers/chatgpt/') && handleChatGPT(path, method, store, find('chatgpt')!);
+  if (plan) return plan;
   // One call: make or reuse the connection (same address and label), keep the key, read the list.
   if (path === '/api/providers/connect' && method === 'POST') {
     const stepFail = (status: number, code: string, step: string) => ok({ detail: { code, step } }, status);
