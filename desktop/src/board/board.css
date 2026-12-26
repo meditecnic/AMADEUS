@@ -1,0 +1,92 @@
+.hb {
+  --ink: #e4e8ea;
+  --soft: #b5c1ca;
+  --rule: #aabac34a;
+  --mark: #efc287;
+  --stroke: 2px;
+  container-type: inline-size;
+  margin-block: 1em;
+  max-width: 36rem;
+  color: var(--soft);
+  font: 400 .9rem/1.55 var(--ws-read, var(--font-ui));
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+[data-wl="beta"] .hb {
+  --ink: #fae9df;
+  --soft: #d4b8ae;
+  --rule: #c7705b61;
+  --mark: #ff8871;
+  --stroke: 3px;
+}
+.hb b, .hb-outcome, .hb-shares { font-family: var(--ws-mono, var(--font-mono)); font-weight: 400; color: var(--ink); }
+.hb small { font: 400 .85em var(--ws-read, var(--font-ui)); color: var(--soft); }
+.hb button, .hb-ref button {
+  appearance: none; background: none; border: 0; border-radius: 0; padding: 0;
+  color: inherit; font: inherit; text-align: inherit; touch-action: pan-y; cursor: pointer;
+  user-select: none; transition: color 90ms;
+}
+.hb button:hover, .hb button:active { color: var(--ink); }
+.hb button:focus-visible, .hb-ref button:focus-visible { outline: 1px solid var(--ink); outline-offset: 3px; }
+.hb-anchor, .hb-outcome, .hb-shares {
+  display: flex; align-items: center; flex-wrap: wrap; column-gap: 1em; justify-content: space-between;
+}
+.hb-anchor { font-size: .92em; margin-bottom: .45em; }
+.hb-anchor b { display: inline-block; font-size: 1.1em; margin-inline-start: .25em; }
+.hb [role="slider"] { cursor: ew-resize; }
+.hb-anchor button { min-height: 2.2em; }
+.hb-anchor button b { border-bottom: 1px dotted var(--soft); }
+.hb-anchor button:is(:hover,:focus-visible,:active) b { border-bottom-style: solid; }
+.hb-row, .hb-item {
+  width: 100%; min-height: 2.7em; display: grid; gap: .8em; align-items: center;
+  grid-template-columns: minmax(4em, 21%) 1fr 5.5em;
+}
+.hb-row b, .hb-item b { text-align: right; }
+.hb-path { position: relative; height: 1px; background-color: var(--rule); }
+.hb-path i, .hb-meter em, .hb-path em, .hb-meter strong { position: absolute; display: block; }
+.hb-path i {
+  top: 50%; transform: translateY(-50%); min-width: 1px; height: var(--stroke);
+  background: currentColor;
+}
+.hb-path i::after {
+  content: ''; position: absolute; top: 50%; right: 0; translate: 50% -50%;
+  width: .55em; height: .55em; border-radius: 50%; background: currentColor;
+  box-shadow: 0 0 0 2px #15171b; transition: box-shadow 100ms;
+}
+.hb-row:is(:hover,:focus-visible,:active) i::after { box-shadow: 0 0 0 .35em var(--rule); }
+.hb-path em, .hb-meter em { top: 50%; translate: 0 -50%; height: 2.7em; border-left: 1px dashed var(--soft); }
+.hb-gap { min-height: 1em; color: var(--mark); }
+.hb-gap .hb-path { background: none; }
+.hb-gap i { height: .5em; background: none; border: solid currentColor; border-width: 0 1px 1px; }
+.hb-gap i::after { display: none; }
+.hb-meter {
+  height: .55em; flex-direction: row; display: flex; position: relative;
+  background: var(--rule); margin: .75em 0 1em;
+}
+.hb-meter i { background: var(--soft); box-shadow: inset -2px 0 #18191c; }
+.hb-meter i:nth-child(2n) { background: var(--ink); }
+.hb-meter em { height: 1.6em; border-style: solid; border-width: 0 0 0 1px; }
+.hb-meter strong { top: 0; height: 100%; background: var(--mark); }
+.hb-item { grid-template-columns: 1fr minmax(5em,auto) 2.2em; }
+.hb-item > :last-child { justify-self: center; }
+.hb-item[aria-pressed] { cursor: grab; }
+.hb-item:active { cursor: grabbing; }
+.hb-item[aria-pressed=false] > :not(svg) { text-decoration: line-through; color: var(--soft); }
+.hb-item[aria-pressed=false] > span { translate: .75em; }
+.hb-item:is(:hover,:focus-visible,:active) > :first-child { text-decoration: underline; text-underline-offset: .35em; }
+.hb-outcome { min-height: 2.25em; margin-top: .4em; font-size: 1.12em; }
+.hb-outcome button { display: grid; place-items: center; width: 2em; height: 2em; color: var(--soft); }
+.hb-shares { margin-top: .6em; }
+@container (max-width: 21em) {
+  .hb-row { grid-template-columns: 1fr auto; gap: .3em; padding-block: .45em; }
+  .hb-path { grid-row: 2; grid-column: 1 / -1; margin: .4em; }
+  .hb-path em { height: 1em; }
+  .hb-item { gap: .45em; grid-template-columns: 1fr minmax(0, 42%) 2em; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hb-gap i { animation: hb-mark 190ms ease-out; transform-origin: left; }
+  @keyframes hb-mark { from { scale: 0 1; } }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hb button, .hb-path i::after { transition: none; }
+}
