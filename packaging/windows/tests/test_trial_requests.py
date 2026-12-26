@@ -106,3 +106,11 @@ def test_processes_share_one_count_and_cannot_pass_the_limit_together(plan, tmp_
     [worker.start() for worker in workers]
     [worker.join() for worker in workers]
     assert plan.count()["sent"] == 200
+
+
+def test_a_request_paid_for_with_an_api_key_is_not_counted(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    paid = httpx.Request("POST", "https://api.openai.com/v1/responses", headers={"authorization": "Bearer sk-made-up"})
+    planned = httpx.Request("POST", "https://api.openai.com/v1/responses", headers={"authorization": "Bearer made-up"})
+    assert trial_requests.refusal(paid) is None and not trial_requests.book().exists()
+    assert trial_requests.refusal(planned) is None and trial_requests.take(0)["sent"] == 1

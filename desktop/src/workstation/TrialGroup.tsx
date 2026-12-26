@@ -15,14 +15,14 @@ export function TrialGroup() {
   ];
   const asRecommended = Object.entries(RECOMMENDED).every(([key, value]) => options[key as keyof TrialChange] === value);
   return (
-    <section className="ws2-sound-panel" aria-label="试用开关">
+    <section className="ws2-sound-panel ws2-trial" aria-label="试用开关">
       {rows.map(([name, hint, on, next]) => (
         <div key={name} className="ws2-m-row">
           <div className="ws2-m-label"><b>{name}</b><small>{hint}</small></div>
           <button type="button" className={`ws2-led${on ? ' on' : ''}`} aria-pressed={on} aria-label={`启用${name}`} onClick={() => change(next)}><i />开启</button>
         </div>
       ))}
-      <p className="setting-field-hint">
+      <p className="ws2-m-note">
         下一句起生效。比人格时另开一段对话，免得她照着前面的口气说。
         {!asRecommended && <> <button type="button" className="ws2-m-link" onClick={() => change(RECOMMENDED)}>恢复推荐</button></>}
       </p>
