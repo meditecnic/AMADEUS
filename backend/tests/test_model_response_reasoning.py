@@ -184,8 +184,7 @@ def test_chat_frames_drop_reasoning_when_the_template_omits_the_opener(app_clien
 @pytest.mark.timeout(12)
 def test_chat_frames_keep_the_answer_when_thinking_quotes_the_closer(app_client, monkeypatch):
     chunks = [f"{PRIVATE} 終了の例は </think> よ。", f"</think>[EMO:neutral] {REPLY}"]
-    frames, spoken, history = _whole_turn(app_client, monkeypatch, chunks, model=MINIMAX)
-    assert frames[-1]["type"] == "turn.completed"
+    _, spoken, history = _whole_turn(app_client, monkeypatch, chunks, model=MINIMAX)
     assert spoken == [f"よ。</think> {REPLY}"]
     assert history == [f"[EMO:neutral] よ。</think> {REPLY}"]
 
@@ -196,7 +195,6 @@ SENTENCES = ["実験は成功したわ。", "次の実験も進めるわ。", "�
 @pytest.mark.timeout(12)
 def test_chat_turn_without_an_emotion_tag_keeps_every_sentence(app_client, monkeypatch):
     frames, spoken, history = _whole_turn(app_client, monkeypatch, SENTENCES)
-    assert frames[-1]["type"] == "turn.completed"
     assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == SENTENCES
     assert spoken == SENTENCES
     assert history == ["[EMO:neutral] " + "".join(SENTENCES)]
@@ -216,7 +214,6 @@ def test_chat_turn_without_an_emotion_tag_keeps_every_sentence(app_client, monke
 )
 def test_chat_turn_keeps_text_that_quotes_the_closer(app_client, monkeypatch, chunks, expected):
     frames, spoken, history = _whole_turn(app_client, monkeypatch, chunks)
-    assert frames[-1]["type"] == "turn.completed"
     assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [expected]
     assert spoken == [expected]
     assert history == [f"[EMO:neutral] {expected}"]

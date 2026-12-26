@@ -278,6 +278,8 @@ async def test_b1_outer_cancel_never_forges_voice_stopped():
     outer = asyncio.create_task(driver())
     await ready1_seen.wait()
     await audio_entered.wait()
+    while not any(event["type"] == "segment.translated" for event in events):
+        await asyncio.sleep(0)
     # seg0 is parked at the voice await; the subtitle of seg1 at the translation await.
     outer.cancel()
     try:
@@ -287,22 +289,16 @@ async def test_b1_outer_cancel_never_forges_voice_stopped():
     # Production processor_loop calls pipeline.cancel() from its CancelledError handler.
     await pipeline.cancel()
     # Gate stays closed: assert first, so a task still needing release would hang loudly.
-    assert [e["type"] for e in events] == [
+    assert [e["type"] for e in events if e["type"] != "segment.translated"] == [
         "turn.started",
         "segment.ready",
-        "segment.translated",
         "segment.ready",
         "turn.cancelled",
     ]
     assert not any("translation_error" in event for event in events)
     assert not [e for e in events if e["type"] in ("segment.audio", "segment.audio_error")]
+    cancelled = list(events)
     release.set()
     for _ in range(10):
         await asyncio.sleep(0)
-    assert [e["type"] for e in events] == [
-        "turn.started",
-        "segment.ready",
-        "segment.translated",
-        "segment.ready",
-        "turn.cancelled",
-    ]
+    assert events == cancelled

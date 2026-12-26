@@ -570,6 +570,8 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         # status(done), turn.completed.
         _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "你好红莉栖"})
         turn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
+        if not any(f["type"] == "segment.translated" for f in turn_frames):
+            turn_frames += _recv_until(ws, "/ws/chat", {"segment.translated"})
         turn_types = {f["type"] for f in turn_frames}
         assert {"turn.started", "segment.ready", "segment.translated", "segment.audio", "turn.completed"}.issubset(turn_types)
         assert any(f["type"] == "status" and f["state"] == "thinking" for f in turn_frames)

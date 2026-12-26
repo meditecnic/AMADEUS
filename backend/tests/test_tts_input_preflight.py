@@ -256,6 +256,7 @@ async def test_concurrent_segments_keep_immutable_source_text():
         Segment(0, "一。", "neutral"),
         Segment(1, "二。", "embarrassed"),
     ])
+    await pipeline.translated()
 
     assert set(synthesized) == {("一。", "neutral"), ("二。", "embarrassed")}
     assert ("译:一。", "neutral") not in synthesized

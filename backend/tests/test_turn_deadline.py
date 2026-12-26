@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 
 from pipeline_patch import patch_pipeline
+from subtitles import read_with_subtitles
 from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
 from app.services.tts_queue import tts_manager
@@ -83,16 +84,18 @@ def test_normal_turn_frames_match_main(app_client, fake_providers):
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
         authenticate(ws)
         ws.send_json({"type": "chat.send", "content": "おはよう"})
-        frames = receive_turn(ws)
+        frames = read_with_subtitles(ws)
         identity = {key: frames[1][key] for key in ("conversation_id", "turn_id", "generation")}
-        assert frames == [
+        assert [frame for frame in frames if frame["type"] == "segment.translated"] == [
+            {"type": "segment.translated", **identity, "segment_id": 0, "zh": TRANSLATION},
+        ]
+        assert [frame for frame in frames if frame["type"] != "segment.translated"] == [
             {"type": "turn.accepted", "task_id": frames[0]["task_id"], "queued": False,
              "conversation_id": identity["conversation_id"], "worldline": "steins_gate"},
             {"type": "turn.started", **identity},
             {"type": "status", "dsk": "thinking", "state": "thinking", "tts": "idle"},
             {"type": "segment.ready", **identity, "segment_id": 0,
              "ja": REPLY, "emotion": "neutral"},
-            {"type": "segment.translated", **identity, "segment_id": 0, "zh": TRANSLATION},
             {"type": "segment.audio_error", **identity, "segment_id": 0,
              "reason": "user_disabled", "emotion": "neutral"},
             {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"},
