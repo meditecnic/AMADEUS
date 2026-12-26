@@ -259,11 +259,24 @@ describe('the memory page', () => {
     expect(document.activeElement).toBe(within(page()).getByRole('button', { name: /更晚的一段/ }));
   });
 
-  it('"/" puts the cursor in the find field from anywhere on the page', async () => {
+  it('"/" puts the cursor in the find field at once, so the next key typed is not lost', async () => {
     mount();
     await pageOn('c-rain');
     fireEvent.keyDown(window, { key: '/' });
+    expect(document.activeElement).toBe(screen.getByTestId('memory-find'));
+  });
+
+  it('"/" in the archive goes to the archive\'s own search, and from the voices back to the words', async () => {
+    mount();
+    await pageOn('c-rain');
+    fireEvent.click(screen.getByTestId('memory-tab-archive'));
+    const query = await screen.findByTestId('archive-query');
+    fireEvent.keyDown(window, { key: '/' });
+    expect(document.activeElement).toBe(query);
+    fireEvent.click(screen.getByTestId('memory-tab-voices'));
+    fireEvent.keyDown(document.body, { key: '/' });
     await frame();
+    expect(screen.getByTestId('memory-tab-words')).toHaveAttribute('aria-selected', 'true');
     expect(document.activeElement).toBe(screen.getByTestId('memory-find'));
   });
 

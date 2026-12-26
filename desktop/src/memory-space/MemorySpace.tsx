@@ -141,8 +141,11 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
       const target = event.target instanceof Element ? event.target : null;
       if (event.key === '/' && !target?.closest('input, textarea, select, [contenteditable="true"]')) {
         event.preventDefault();
-        if (mode !== 'words') show('words');
-        window.requestAnimationFrame(() => wordsRef.current?.focusFind());
+        // The archive has its own search. Elsewhere it is the words': at once when they are showing, so the very
+        // next key lands in the field, or once the page has come back from the voices.
+        if (mode === 'archive') sheetRef.current?.querySelector<HTMLInputElement>('[data-testid="archive-query"]')?.focus();
+        else if (mode === 'words') wordsRef.current?.focusFind();
+        else { show('words'); window.requestAnimationFrame(() => wordsRef.current?.focusFind()); }
       }
     };
     window.addEventListener('keydown', onKey);

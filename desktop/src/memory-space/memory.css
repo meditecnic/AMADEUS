@@ -327,6 +327,7 @@
   .memory-space { --m-cols: 216px minmax(0, 1fr) 0px; }
   .m-figure { visibility: hidden; }
   .m-words[data-far] .m-figure { visibility: visible; }
+  .m-band { position: relative; }
   .m-band-end { position: absolute; right: 0; top: 0; bottom: 0; border-left: 0; }
 }
 @media (max-width: 720px) {
