@@ -227,7 +227,7 @@ def test_subtitle_benchmark_emotions_valid_and_zero_prompt_leakage():
     system = build_translation_system_content()
     benchmark_path = Path(__file__).resolve().parents[1] / "characters" / "subtitle_benchmark_v1.json"
     samples = json.loads(benchmark_path.read_text(encoding="utf-8"))["samples"]
-    assert len(samples) == 40
+    assert len(samples) == 41
     allowed_emotions = set(persona_bible.emotion_tones)
     for sample in samples:
         assert sample["ja_source"] not in system, f"leaked benchmark sample {sample['id']}"
@@ -237,6 +237,36 @@ def test_subtitle_benchmark_emotions_valid_and_zero_prompt_leakage():
     by_id = {sample["id"]: sample for sample in samples}
     for sid in ("S05", "S06", "S07", "S08"):
         assert by_id[sid]["context"]["emotion_tag"] == "embarrassed"
+
+
+def test_subtitle_benchmark_s41_counter_context_envelope():
+    benchmark_path = Path(__file__).resolve().parents[1] / "characters" / "subtitle_benchmark_v1.json"
+    samples = json.loads(benchmark_path.read_text(encoding="utf-8"))["samples"]
+    by_id = {sample["id"]: sample for sample in samples}
+    assert "S41" in by_id
+    sample = by_id["S41"]
+    assert sample["category"] == "context"
+    assert "一本" in sample["ja_source"]
+    assert "薯条" in sample["checks"]["forbidden_terms"]
+
+    messages = build_translation_messages(sample["ja_source"], context=sample.get("context"))
+    assert len(messages) == 2
+    assert messages[0]["role"] == "system" and messages[1]["role"] == "user"
+
+    system, user = messages[0]["content"], messages[1]["content"]
+    assert system == build_translation_system_content()
+    for leaked in (sample["ja_source"], "パンの耳", "砕いた乾麺", "薯条"):
+        assert leaked not in system, leaked
+
+    header = "【参考文脈（翻訳対象は source ブロックのみ・文脈自体は出力しない）】"
+    source_block = f"<source>\n{sample['ja_source']}\n</source>"
+    assert user.startswith(f"{header}\n")
+    assert user.endswith(f"\n\n{source_block}")
+    assert user.index(header) < user.index("<source>")
+
+    parsed_ctx = json.loads(user.splitlines()[1])
+    assert "パンの耳" in parsed_ctx["user_turn"] and "砕いた乾麺" in parsed_ctx["user_turn"]
+    assert parsed_ctx["prior_ja_zh_pairs"] == sample["context"]["prior_ja_zh_pairs"]
 
 
 def test_chat_ws_forwards_context_and_supports_two_arg_adapter(app_client):

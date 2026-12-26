@@ -250,8 +250,10 @@ def test_corpora_cover_all_scopes_and_have_unique_cases():
     assert any(len(r["turns"]) >= 8 for r in probes)
     assert any(r["context"].get("web_evidence") for r in probes if "context" in r)
     samples = ev.read_json(root / "subtitle_benchmark_v1.json")["samples"]
-    assert len({r["id"] for r in samples}) == len(samples) == 40
-    assert sorted(Counter(r["category"] for r in samples).values()) == [4] * 10
+    assert len({r["id"] for r in samples}) == len(samples) == 41
+    category_counts = Counter(r["category"] for r in samples)
+    assert category_counts["context"] == 5
+    assert sorted(category_counts.values()) == [4] * 9 + [5]
     assert all(r["signed_reference_zh"] is None for r in samples)
     expected_emotion = {"shy": "embarrassed", "sad": "sad"}
     assert all(
@@ -265,6 +267,21 @@ def test_corpora_cover_all_scopes_and_have_unique_cases():
         for r in samples
         if "emotion_tag" in r.get("context", {})
     )
+
+
+def test_subtitle_metrics_s41_rejects_hallucinated_food_noun():
+    samples = ev.read_json(ev.BACKEND_ROOT / "characters" / "subtitle_benchmark_v1.json")["samples"]
+    s41 = next(sample for sample in samples if sample["id"] == "S41")
+
+    mistranslated = ev.subtitle_metrics([
+        {"zh": "如果只是一根薯条的话，我倒是可以收下。", "checks": s41["checks"]},
+    ])
+    assert mistranslated["glossary_exact_rate"] == 0.0
+
+    faithful = ev.subtitle_metrics([
+        {"zh": "如果只是一根的话，我倒是可以收下。", "checks": s41["checks"]},
+    ])
+    assert faithful["glossary_exact_rate"] == 1.0
 
 
 @pytest.mark.asyncio
