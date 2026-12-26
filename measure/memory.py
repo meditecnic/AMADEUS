@@ -12,6 +12,10 @@ def now(label):
     m, f = me.memory_info(), me.memory_full_info()
     commit = getattr(m, "private", None)
     print(f"{label:34} working set {m.rss >> 20:4} MB | private to it {f.uss >> 20:4} MB" + (f" | committed {commit >> 20:4} MB" if commit else ""), flush=True)
+    if os.name == "nt" and label.startswith("after"):
+        import subprocess
+        q = f"(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter 'IDProcess={os.getpid()}').WorkingSetPrivate"
+        print("    Task Manager's column (private working set):", int(subprocess.run(["powershell", "-NoProfile", "-Command", q], capture_output=True, text=True).stdout.strip() or 0) >> 20, "MB", flush=True)
 
 LINES = ["今天从地铁口过来，他跑我走。", "The cat from downstairs only comes on Tuesdays.", "走る方が濡れないと言ったのは私よ。", "饺子皮买多了，还剩一袋。"] * 12
 async def main():
