@@ -243,6 +243,19 @@ describe('ArchiveView list and reading', () => {
     module.dispose();
   });
 
+  it('a list that could not be read gives no count: unknown is not zero', async () => {
+    const respond = viewResponder({ value: false });
+    stubFetch((url, init) => (url.startsWith('/api/memory/facts?') ? { status: 503, body: { detail: { code: 'memory_unavailable' } } } : respond(url, init)));
+    const module = createArchiveModule();
+    await act(async () => { module.open(SCOPE); });
+    render(<ArchiveView module={module} />);
+    expect(await screen.findByText('认知列表暂时不可用。')).toBeInTheDocument();
+    expect(screen.getByTestId('archive-tab-fact')).toHaveTextContent(/^认知$/);
+    expect(screen.getByTestId('archive-view')).not.toHaveTextContent('共 0 条');
+    await waitFor(() => expect(screen.getByTestId('archive-tab-experience')).toHaveTextContent('片段（1）'));
+    module.dispose();
+  });
+
   it('renders fact and experience rows with text-based pin/expiry markers', async () => {
     await renderArchive();
     await waitFor(() => {

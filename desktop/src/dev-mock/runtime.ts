@@ -209,8 +209,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       rows = listed.map((row, index) => ({
         ...makeConversation(row.identity_mode), id: row.id, title: row.title,
         model_id: row.model_id ?? model.id,
-        // listed newest first: the first row was opened last
-        created_at: new Date(Date.parse(fixedTime) - (index + 1) * 3_600_000).toISOString(),
+        // listed newest first: the first row was opened last, unless the scenario dates its rows itself
+        created_at: row.created_at ?? new Date(Date.parse(fixedTime) - (index + 1) * 3_600_000).toISOString(),
+        last_active_at: row.last_active_at ?? fixedTime,
         messages: structuredClone(row.messages).map((msg: HistoryMessage) => ({
           ...msg,
           id: msg.id ?? ++clientState.nextMessageId,

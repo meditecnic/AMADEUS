@@ -156,30 +156,7 @@ export function buildLayers(model: ChartModel, frame: ConeFrame, theme: ConeThem
       struct.push({ a: [-0.018, y, 0], b: [0.018, y, 0], w: 1, alpha: 0.35, kind: 0, col: ink, r0: 0.3, r1: 0.4, g: -2 });
     }
   }
-  ([[0.05, 0, 0], [0.036, 0.012, 15], [0.024, 0.022, 30]] as const).forEach(([half, lift, turn], i) => {
-    const square: Vec3[] = [];
-    for (let k = 0; k <= 4; k += 1) {
-      const a = rad(turn + 45 + k * 90);
-      square.push([Math.cos(a) * half * Math.SQRT2, -frame.hc + lift - 0.012, Math.sin(a) * half * Math.SQRT2]);
-    }
-    struct.push(...polyline(square, { w: 1, alpha: 0.75 - i * 0.12, kind: 0, col: ink, r0: 0, r1: 0.12, g: -3 }));
-  });
-
   rim.push(...polyline(circle(frame.rToday, 0), { w: 1.25, alpha: hasChart ? 0.85 : 0.35, kind: 0, col: acc, r0: 0, r1: 1 }));
-  rim.push(...polyline(circle(frame.rToday + 0.046, 0), { w: 1, alpha: 0.2, kind: 0, col: ink, r0: 0, r1: 1 }));
-  rim.push(...polyline(circle(frame.rim, 0), { w: 1, alpha: 0.42, kind: 0, col: ink, r0: 0, r1: 1 }));
-  rim.push(...polyline(circle(frame.rim, -0.016), { w: 1, alpha: 0.16, kind: 0, col: ink, r0: 0, r1: 1 }));
-  // One short tick per record on the bezel: the whole circle reads as "which way she remembers".
-  const tickAlpha = 0.6 * clamp(Math.sqrt(150 / Math.max(1, model.stars.length)), 0.2, 1);
-  if (hasChart) {
-    for (const star of model.stars) {
-      const a = rad(star.phi);
-      const from = frame.rToday + 0.008;
-      const to = from + (star.pinned ? 0.04 : 0.024);
-      rim.push({ a: [Math.sin(a) * from, 0, Math.cos(a) * from], b: [Math.sin(a) * to, 0, Math.cos(a) * to], w: 1, alpha: tickAlpha, kind: 0, col: ink, r0: 0.5, r1: 0.9, g: sg(star) });
-    }
-  }
-
   if (hasChart) {
     for (const ring of rings) plan.push(...polyline(circle(frame.r(ring.theta), 0, 128), { w: 1, alpha: 0.07, kind: 1, col: ink }));
     if (normal && !model.collapsed) {

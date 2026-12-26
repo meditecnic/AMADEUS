@@ -612,10 +612,10 @@ class Journey:
     def star_map(self):
         wait_until(lambda: self.fact_count() == 1, 100, "First turn did not produce a memory point", self.tick)
         self.click(self.find('button[aria-label="MEMORY"]'))
-        self.wait('document.querySelector(\'[data-testid=memory-stars]\')?.textContent.trim() === "1 + 0"',
-                  "Chart did not display the single ingested memory point", 40)
+        self.wait(f"document.querySelector('[data-testid=memory-leaf]')?.textContent.includes({json.dumps(SUBTITLE)})",
+                  "Memory did not open on the first turn's words", 40)
         self.snap("04-star-map")
-        return "Chart route and visible star count show one stable fact created by the first turn."
+        return "Chart route shows one stable fact; Memory opened on the first turn's own words."
 
     def diary(self):
         self.click(self.find('[data-testid="memory-tab-archive"]'))
@@ -624,7 +624,7 @@ class Journey:
                   '!document.querySelector("#archive-panel-diary")?.textContent.includes("正在读取"))',
                   "Diary archive list did not render")
         self.snap("05-diary")
-        self.click(self.find('[data-testid="memory-tab-chart"]'))
+        self.click(self.find('[data-testid="memory-tab-words"]'))
         self.click(self.find('[data-testid="memory-back"]'))
         self.wait("!document.querySelector('.ws2-memory-layer')", "Memory overlay did not close")
         return "Opened Archive → Diary and captured the rendered diary list."
@@ -702,20 +702,14 @@ class Journey:
                                   f".includes({json.dumps(FIRST)})"), "References omitted the matching fact")
         self.snap("08-references")
         self.click(self.find('[data-testid="memory-refs-open"]'))
-        plate = self.find('[data-testid="memory-display-plate"]')
-        self.wait("Boolean(document.querySelector('[data-testid=memory-ref-hint]'))", "Reference hint missing")
-        if self.cdp.evaluate(f"Boolean({plate} && {plate}.getAttribute('aria-pressed') === 'false')"):
-            self.click(plate)
-        self.wait("""(() => {
-            const mark = document.querySelector('[data-testid=plate-ref] circle');
-            return Boolean(document.querySelector('[data-testid=memory-ref-hint]') &&
-                mark && getComputedStyle(mark).strokeDasharray !== 'none');
-        })()""",
-                  "Reference chart hint or dashed crosshair missing", 45)
+        self.wait("document.querySelector('[data-testid=archive-within]')?.textContent.includes('这一轮参照的')",
+                  "The reference list did not open the archive on the referenced records", 45)
+        self.wait(f"document.querySelector('[data-testid=archive-view]')?.textContent.includes({json.dumps(FIRST)})",
+                  "The archive omitted the referenced fact", 45)
         self.snap("08-crosshair")
         self.click(self.find('[data-testid="memory-back"]'))
         self.wait("!document.querySelector('.ws2-memory-layer')", "Memory overlay did not close")
-        return "34 actual stored facts; expanded the related turn’s reference list and followed it to dashed chart crosshair."
+        return "34 actual stored facts; expanded the related turn’s reference list and followed it to those records in the archive."
 
     def login_geometry(self):
         import win32con

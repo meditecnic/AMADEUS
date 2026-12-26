@@ -1,7 +1,7 @@
 {
   "name": "memory-error",
   "extends": "streaming",
-  "description": "Normal library; GET /api/memory/chart returns HTTP 500.",
+  "description": "Normal library; GET /api/memory/experiences returns HTTP 500; the fact list and what was said still read.",
   "memory": {
     "preset": "normal",
     "facts": [],
@@ -10,7 +10,7 @@
   "errors": [
     {
       "method": "GET",
-      "pathPrefix": "/api/memory/chart",
+      "pathPrefix": "/api/memory/experiences",
       "status": 500,
       "body": {
         "detail": {

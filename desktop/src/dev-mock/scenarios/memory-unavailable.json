@@ -1,7 +1,7 @@
 {
   "name": "memory-unavailable",
   "extends": "streaming",
-  "description": "Normal library; GET /api/memory/chart returns HTTP 503 (memory storage unavailable).",
+  "description": "Normal library; GET /api/memory/facts returns HTTP 503 (memory storage unavailable); what was said still reads.",
   "memory": {
     "preset": "normal",
     "facts": [],
@@ -10,7 +10,7 @@
   "errors": [
     {
       "method": "GET",
-      "pathPrefix": "/api/memory/chart",
+      "pathPrefix": "/api/memory/facts",
       "status": 503,
       "body": {
         "detail": {

@@ -442,9 +442,6 @@ describe('Workstation S4-DS dark-only chrome', () => {
     fireEvent.click(aperture);
     // The page is a chunk of its own: on a busy machine its first import takes longer than the default second.
     expect(await screen.findByTestId('memory-space', {}, { timeout: 10_000 })).toBeInTheDocument();
-    await waitFor(() => {
-      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/memory/chart'))).toBe(true);
-    });
     expect(await screen.findByTestId('memory-plate')).toBeInTheDocument();
     expect(document.querySelector('.ws2')).toHaveClass('memory-space-open');
     // One page at a time: the header band lifts away under the memory page and is out of reach.

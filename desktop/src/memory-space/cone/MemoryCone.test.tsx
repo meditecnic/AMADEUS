@@ -3,7 +3,6 @@ import { createRef, StrictMode, useEffect, useRef } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { plateGeometry } from '../chartCoordinates';
-import { ymd } from '../chartFormat';
 import { MemoryCone, type ConeControls, type MemoryConeProps } from './MemoryCone';
 import { modelOf } from './coneFixtures';
 import type { ConeCallbacks } from './coneRenderer';
@@ -21,6 +20,7 @@ vi.mock('./coneRenderer', () => ({
     const handle = {
       setModel: vi.fn(), setWorldline: vi.fn(), setView: vi.fn(), resize: vi.fn(), setTier: vi.fn(), entrance: vi.fn(), holdPlate: vi.fn(),
       toPlate: vi.fn((done: () => void) => done()), fromPlate: vi.fn((done: () => void) => { if (!h.hold) done(); }), setSlow: vi.fn(), dispose: vi.fn(),
+      project: vi.fn(() => ({ x: 120, y: 240, z: 0 })),
     };
     h.made.push({ cb, handle });
     return { ok: true, handle };
@@ -134,34 +134,30 @@ describe('MemoryCone', () => {
     expect(p.onUnavailable).toHaveBeenCalledTimes(1);
   });
 
-  it('shows the note beside a hovered star: the sentence, its number, date and how often it was mentioned', () => {
-    render(<MemoryCone {...props()} />);
-    const star = model.stars.find((s) => s.evidenceCount > 1) ?? model.stars[2];
+  it('describes a hovered point in the words the page gives it, and says nothing for a point it has no words for', () => {
+    const star = model.stars[2];
+    render(<MemoryCone {...props({ describe: (id) => (id === star.id ? { text: '只洗一张就选甲。', meta: '10/27 · 17:00' } : null) })} />);
     act(() => latest().cb.onHover({ kind: 'star', id: star.id, x: 300, y: 200 }));
-    const tip = screen.getByTestId('cone-hover');
-    expect(tip).toHaveTextContent(star.label.slice(0, 10));
-    expect(tip).toHaveTextContent(/No\.\d+ · \d\d\/\d\d/);
-    act(() => latest().cb.onHover(null));
+    expect(screen.getByTestId('cone-hover')).toHaveTextContent('只洗一张就选甲。');
+    expect(screen.getByTestId('cone-hover')).toHaveTextContent('10/27 · 17:00');
+    act(() => latest().cb.onHover({ kind: 'star', id: model.stars[3].id, x: 300, y: 200 }));
+    expect(screen.queryByTestId('cone-hover')).toBeNull();
+    act(() => latest().cb.onHover({ kind: 'cell', key: 'x', group: 'y', x: 300, y: 200 }));
     expect(screen.queryByTestId('cone-hover')).toBeNull();
   });
 
-  it('names a hovered ribbon "主题 · YYYY.MM · N 条" and says a click opens it', () => {
-    const big = modelOf(2000);
-    render(<MemoryCone {...props({ model: big })} />);
-    const cell = [...big.cells.values()].find((c) => c.collapsedIds.length > 3)!;
-    const group = big.groups.find((t) => t.id === cell.groupId)!;
-    act(() => latest().cb.onHover({ kind: 'cell', key: cell.key, group: group.id, x: 300, y: 200 }));
-    const tip = screen.getByTestId('cone-band-hover');
-    expect(tip).toHaveTextContent(`${group.label} · ${cell.band.key.replace('-', '.')} · ${cell.starIds.length} 条`);
-    expect(tip).toHaveTextContent('点一下展开');
-  });
-
-  it('captions the cone: the disc is today, and each ring further down is a month earlier', () => {
-    render(<MemoryCone {...props()} />);
-    expect(screen.getByTestId('cone-fig')).toHaveTextContent(`FIG. 1 — 自 ${ymd(model.origin!)} 起 · 圆盘是今天 · 往下每圈早一个月`);
-    cleanup();
-    render(<MemoryCone {...props({ model: modelOf(2000) })} />);
-    expect(screen.getByTestId('cone-legend')).toHaveTextContent('一根刻线 = 收起的一条');
+  it('writes the point of the page out beside the cone, only once the cone has finished drawing itself', () => {
+    const callout = { id: model.stars[4].id, date: '10/27', title: '两张相纸', line: '只洗一张就选甲。' };
+    const { rerender } = render(<MemoryCone {...props({ callout })} />);
+    const note = screen.getByTestId('cone-callout');
+    expect(note).toHaveTextContent('10/27');
+    expect(note).toHaveTextContent('「两张相纸」');
+    expect(note).toHaveTextContent('只洗一张就选甲。');
+    expect(note).not.toHaveAttribute('data-shown');
+    rerender(<MemoryCone {...props({ callout, entering: false })} />);
+    expect(screen.getByTestId('cone-callout')).toHaveAttribute('data-shown');
+    rerender(<MemoryCone {...props({ callout: null, entering: false })} />);
+    expect(screen.queryByTestId('cone-callout')).toBeNull();
   });
 
   it('lowers the pixel ratio after one slow window and gives way to the plate after the second', () => {

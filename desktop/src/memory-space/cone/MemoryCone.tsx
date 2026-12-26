@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 
 import { plateGeometry, type ChartModel } from '../chartCoordinates';
-import { md, recordNo, ymd } from '../chartFormat';
+import { coneFrame } from './coneFrame';
 import type { ChartSelection } from '../MemoryPlate';
 import { FramePerf, perfSampleVisible } from '../renderCapability';
 import type { Worldline } from '../types';
@@ -34,8 +34,11 @@ export type MemoryConeProps = {
   worldline: Worldline;
   /** Kept alive behind the archive (out of sight, not unmounted). */
   hidden?: boolean;
-  footnote?: string | null;
   marks?: readonly string[];
+  /** What the pointer is over, in words: a date and the first words said then. */
+  describe?: (id: string) => { text: string; meta: string } | null;
+  /** A point written out beside the cone on a leader, following it as the cone turns: the page you are on. */
+  callout?: { id: string; date: string; title: string | null; line: string | null } | null;
   onEntered: () => void;
   onSelect: (selection: ChartSelection) => void;
   onOverview: () => void;
@@ -151,43 +154,62 @@ export const MemoryCone = forwardRef<ConeControls, MemoryConeProps>(function Mem
 
   useEffect(() => { if (!hover) return; setHover(null); }, [model]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The callout rides on its point: projected every frame while it is shown, written straight to the element.
+  const calloutRef = useRef<HTMLDivElement | null>(null);
+  const calloutId = props.callout?.id ?? null;
+  const resting = Boolean(props.hidden);
+  useEffect(() => {
+    const el = calloutRef.current;
+    if (!calloutId || !model || !el || resting) return undefined;
+    const star = model.byId.get(calloutId);
+    if (!star) { el.style.opacity = '0'; return undefined; }
+    const p = coneFrame(model).pos(star.theta, star.phi);
+    let raf = 0;
+    let lx = Number.NaN;
+    let ly = Number.NaN;
+    const tick = () => {
+      const handle = handleRef.current;
+      if (handle) {
+        const s = handle.project(p);
+        if (!(Math.abs(s.x - lx) <= 0.25 && Math.abs(s.y - ly) <= 0.25) && Number.isFinite(s.x) && Number.isFinite(s.y)) {
+          lx = s.x;
+          ly = s.y;
+          el.style.transform = `translate(${s.x.toFixed(1)}px, ${s.y.toFixed(1)}px)`;
+          el.dataset.side = s.x > propsRef.current.width * 0.56 ? 'left' : 'right';
+        }
+      }
+      raf = window.requestAnimationFrame(tick);
+    };
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [calloutId, model, resting]);
+
   const tip = useMemo(() => {
-    if (!hover || !model) return null;
-    if (hover.kind === 'star') {
-      const star = model.byId.get(hover.id);
-      if (!star) return null;
-      const text = star.label.length > 18 ? `${star.label.slice(0, 17)}…` : star.label;
-      const meta = `${recordNo(star.no)} · ${md(star.createdAt)}${star.evidenceCount > 1 ? ` · 你提过 ${star.evidenceCount} 次` : ''}`;
-      return { x: hover.x, y: hover.y, text, meta, testid: 'cone-hover' };
-    }
-    const cell = model.cells.get(hover.key);
-    const group = model.groups.find((t) => t.id === hover.group);
-    if (!cell || !group) return null;
-    return { x: hover.x, y: hover.y, text: `${group.label} · ${cell.band.key.replace('-', '.')} · ${cell.starIds.length} 条`, meta: '点一下展开', testid: 'cone-band-hover' };
+    if (!hover || !model || hover.kind !== 'star') return null;
+    const said = props.describe?.(hover.id);
+    return said ? { x: hover.x, y: hover.y, ...said } : null;
+    // describe reads the words of the same model.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hover, model]);
 
-  const collapsed = Boolean(model?.collapsed);
   return (
-    <div className="memory-cone" data-testid="memory-cone" role="group" aria-label="记忆光锥">
+    <div className="memory-cone" data-testid="memory-cone" role="presentation">
       <div ref={hostRef} className={`c3-host${returning ? ' is-returning' : ''}`} />
-      {tip ? (
-        <div className="c3-tip" data-testid={tip.testid} style={{ transform: `translate(${Math.round(tip.x + 14)}px, ${Math.round(tip.y - 46)}px)` }}>
-          <p>{tip.text}</p>
-          <p className="m">{tip.meta}</p>
+      {props.callout ? (
+        <div ref={calloutRef} className="c3-callout" data-testid="cone-callout" data-shown={!props.entering || undefined} aria-hidden="true">
+          <svg className="lead" viewBox="0 -34 70 36" width="70" height="36"><path d="M0 0L22-30H66" pathLength={1} /></svg>
+          <span className="dot" />
+          <div className="card">
+            <span className="date">{props.callout.date}</span>
+            {props.callout.title ? <span className="title">「{props.callout.title}」</span> : null}
+            {props.callout.line ? <span className="line">{props.callout.line}</span> : null}
+          </div>
         </div>
       ) : null}
-      {model && model.stars.length > 6 ? (
-        <div className="p-legend" data-testid="cone-legend">
-          <div className="lrow">
-            <span><i className="lg-dot" />认知</span>
-            <span><i className="lg-exp" />片段（会淡去）</span>
-            <span><i className="lg-inf" />未归组</span>
-            <span><i className="lg-line" />同主题按先后相连</span>
-            <span><i className="lg-new" />{collapsed ? '单独画的：常带的与新记的' : '上次以来新记的'}</span>
-            {collapsed ? <span><i className="lg-tick" />一根刻线 = 收起的一条</span> : null}
-          </div>
-          <p className="fig" data-testid="cone-fig">FIG. 1 — 自 {ymd(model.origin!)} 起 · 圆盘是今天 · 往下每圈早一个月{collapsed ? '（一年以前每圈一季）' : ''}</p>
-          {props.footnote ? <p className="note" data-testid="plate-footnote">{props.footnote}</p> : null}
+      {tip ? (
+        <div className="c3-tip" data-testid="cone-hover" style={{ transform: `translate(${Math.round(tip.x + 14)}px, ${Math.round(tip.y - 46)}px)` }}>
+          <p>{tip.text}</p>
+          <p className="m">{tip.meta}</p>
         </div>
       ) : null}
     </div>

@@ -1,0 +1,4747 @@
+{
+ "name": "memory-past",
+ "extends": "streaming",
+ "description": "Two months of fictional talks from the fixed #372 fixtures, to read back in Memory. SG x SELF: everyday + photo (she changes her mind about the corner); beta x SELF: everyday + photo-held (she keeps to it); OKABE: penguin and film (SG), rosemary and sea (beta). No memory records.",
+ "conversations": [
+  {
+   "id": "sg-self-61",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "感冒了，嗓子疼",
+   "created_at": "2026-12-23T12:18:00+08:00",
+   "last_active_at": "2026-12-23T12:20:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "感冒了，嗓子疼",
+     "created_at": "2026-12-23T12:18:00+08:00",
+     "turn_id": "sg-self-61-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 喋らなくていいから寝てなさい。",
+     "translation": "不用说话，去躺着。",
+     "created_at": "2026-12-23T12:18:20+08:00",
+     "turn_id": "sg-self-61-0"
+    },
+    {
+     "role": "user",
+     "content": "好多了",
+     "created_at": "2026-12-23T12:20:00+08:00",
+     "turn_id": "sg-self-61-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 油断しないこと。",
+     "translation": "别大意。",
+     "created_at": "2026-12-23T12:20:20+08:00",
+     "turn_id": "sg-self-61-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-60",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "新邻居在练小提琴",
+   "created_at": "2026-12-22T22:27:00+08:00",
+   "last_active_at": "2026-12-22T22:29:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "新邻居在练小提琴",
+     "created_at": "2026-12-22T22:27:00+08:00",
+     "turn_id": "sg-self-60-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 上手？",
+     "translation": "拉得好吗？",
+     "created_at": "2026-12-22T22:27:20+08:00",
+     "turn_id": "sg-self-60-0"
+    },
+    {
+     "role": "user",
+     "content": "像在锯木头",
+     "created_at": "2026-12-22T22:29:00+08:00",
+     "turn_id": "sg-self-60-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 始めたばかりなのよ。三ヶ月待って。",
+     "translation": "刚开始学吧。等三个月。",
+     "created_at": "2026-12-22T22:29:20+08:00",
+     "turn_id": "sg-self-60-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-59",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "我买了两张音乐会的票",
+   "created_at": "2026-12-22T21:57:00+08:00",
+   "last_active_at": "2026-12-22T21:59:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "我买了两张音乐会的票",
+     "created_at": "2026-12-22T21:57:00+08:00",
+     "turn_id": "sg-self-59-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 誰と行くの？",
+     "translation": "跟谁去？",
+     "created_at": "2026-12-22T21:57:20+08:00",
+     "turn_id": "sg-self-59-0"
+    },
+    {
+     "role": "user",
+     "content": "还没想好",
+     "created_at": "2026-12-22T21:59:00+08:00",
+     "turn_id": "sg-self-59-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 早く決めないと空席になるわよ。",
+     "translation": "不早点定就空一个座了。",
+     "created_at": "2026-12-22T21:59:20+08:00",
+     "turn_id": "sg-self-59-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-58",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "生日收到一条围巾",
+   "created_at": "2026-12-20T13:25:00+08:00",
+   "last_active_at": "2026-12-20T13:27:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "生日收到一条围巾",
+     "created_at": "2026-12-20T13:25:00+08:00",
+     "turn_id": "sg-self-58-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 色は？",
+     "translation": "什么颜色？",
+     "created_at": "2026-12-20T13:25:20+08:00",
+     "turn_id": "sg-self-58-0"
+    },
+    {
+     "role": "user",
+     "content": "深绿色的，很暖和",
+     "created_at": "2026-12-20T13:27:00+08:00",
+     "turn_id": "sg-self-58-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 似合いそう。",
+     "translation": "应该挺适合。",
+     "created_at": "2026-12-20T13:27:20+08:00",
+     "turn_id": "sg-self-58-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-57",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "想换个手机",
+   "created_at": "2026-12-20T08:01:00+08:00",
+   "last_active_at": "2026-12-20T08:03:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "想换个手机",
+     "created_at": "2026-12-20T08:01:00+08:00",
+     "turn_id": "sg-self-57-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 今のは何が不満なの。",
+     "translation": "现在这个哪里不满意？",
+     "created_at": "2026-12-20T08:01:20+08:00",
+     "turn_id": "sg-self-57-0"
+    },
+    {
+     "role": "user",
+     "content": "电池不行了",
+     "created_at": "2026-12-20T08:03:00+08:00",
+     "turn_id": "sg-self-57-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 電池だけ替えれば。",
+     "translation": "那光换电池。",
+     "created_at": "2026-12-20T08:03:20+08:00",
+     "turn_id": "sg-self-57-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-56",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "给它起名叫小王",
+   "created_at": "2026-12-19T13:43:00+08:00",
+   "last_active_at": "2026-12-19T13:45:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "给它起名叫小王",
+     "created_at": "2026-12-19T13:43:00+08:00",
+     "turn_id": "sg-self-56-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 勝手に家族を増やさないで。",
+     "translation": "别擅自添家庭成员。",
+     "created_at": "2026-12-19T13:43:20+08:00",
+     "turn_id": "sg-self-56-0"
+    },
+    {
+     "role": "user",
+     "content": "小王不见了",
+     "created_at": "2026-12-19T13:45:00+08:00",
+     "turn_id": "sg-self-56-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 夜になれば出てくるでしょ。",
+     "translation": "到晚上就出来了吧。",
+     "created_at": "2026-12-19T13:45:20+08:00",
+     "turn_id": "sg-self-56-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-55",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "在海鲜市场买了螃蟹",
+   "created_at": "2026-12-17T22:17:00+08:00",
+   "last_active_at": "2026-12-17T22:19:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "在海鲜市场买了螃蟹",
+     "created_at": "2026-12-17T22:17:00+08:00",
+     "turn_id": "sg-self-55-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 生きてるうちに調理しなさいよ。",
+     "translation": "趁活着做。",
+     "created_at": "2026-12-17T22:17:20+08:00",
+     "turn_id": "sg-self-55-0"
+    },
+    {
+     "role": "user",
+     "content": "它夹了我一下",
+     "created_at": "2026-12-17T22:19:00+08:00",
+     "turn_id": "sg-self-55-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 正当防衛ね。",
+     "translation": "正当防卫。",
+     "created_at": "2026-12-17T22:19:20+08:00",
+     "turn_id": "sg-self-55-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-54",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "先不养了",
+   "created_at": "2026-12-17T15:02:00+08:00",
+   "last_active_at": "2026-12-17T15:04:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "先不养了",
+     "created_at": "2026-12-17T15:02:00+08:00",
+     "turn_id": "sg-self-54-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 賢明ね。",
+     "translation": "明智。",
+     "created_at": "2026-12-17T15:02:20+08:00",
+     "turn_id": "sg-self-54-0"
+    },
+    {
+     "role": "user",
+     "content": "今天的夕阳特别红",
+     "created_at": "2026-12-17T15:04:00+08:00",
+     "turn_id": "sg-self-54-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 塵が多いのね。明日も晴れるかも。",
+     "translation": "灰尘多。明天可能也晴。",
+     "created_at": "2026-12-17T15:04:20+08:00",
+     "turn_id": "sg-self-54-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-53",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天好冷，手都僵了",
+   "created_at": "2026-12-17T11:33:00+08:00",
+   "last_active_at": "2026-12-17T11:35:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天好冷，手都僵了",
+     "created_at": "2026-12-17T11:33:00+08:00",
+     "turn_id": "sg-self-53-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 手袋は？　持ってるだけじゃ意味ないの。",
+     "translation": "手套呢？光带着不戴可没用。",
+     "created_at": "2026-12-17T11:33:20+08:00",
+     "turn_id": "sg-self-53-0"
+    },
+    {
+     "role": "user",
+     "content": "烧水壶坏了",
+     "created_at": "2026-12-17T11:35:00+08:00",
+     "turn_id": "sg-self-53-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 鍋で沸かせばいいじゃない。",
+     "translation": "用锅烧不就行了。",
+     "created_at": "2026-12-17T11:35:20+08:00",
+     "turn_id": "sg-self-53-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-52",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "换了电池，像新的一样",
+   "created_at": "2026-12-16T15:38:00+08:00",
+   "last_active_at": "2026-12-16T15:40:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "换了电池，像新的一样",
+     "created_at": "2026-12-16T15:38:00+08:00",
+     "turn_id": "sg-self-52-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ほら、節約になった。",
+     "translation": "看，省钱了吧。",
+     "created_at": "2026-12-16T15:38:20+08:00",
+     "turn_id": "sg-self-52-0"
+    },
+    {
+     "role": "user",
+     "content": "今天读到一篇讲记忆的论文",
+     "created_at": "2026-12-16T15:40:00+08:00",
+     "turn_id": "sg-self-52-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どの雑誌？",
+     "translation": "哪个期刊？",
+     "created_at": "2026-12-16T15:40:20+08:00",
+     "turn_id": "sg-self-52-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-51",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "昨晚梦见考试没带笔",
+   "created_at": "2026-12-15T10:36:00+08:00",
+   "last_active_at": "2026-12-15T10:38:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚梦见考试没带笔",
+     "created_at": "2026-12-15T10:36:00+08:00",
+     "turn_id": "sg-self-51-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] よくある夢ね。記憶の整理の副産物。",
+     "translation": "很常见的梦，整理记忆的副产品。",
+     "created_at": "2026-12-15T10:36:20+08:00",
+     "turn_id": "sg-self-51-0"
+    },
+    {
+     "role": "user",
+     "content": "周报不知道写什么",
+     "created_at": "2026-12-15T10:38:00+08:00",
+     "turn_id": "sg-self-51-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] やったことを三行。それで十分。",
+     "translation": "做过的事写三行就够。",
+     "created_at": "2026-12-15T10:38:20+08:00",
+     "turn_id": "sg-self-51-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-50",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天看到彩虹了",
+   "created_at": "2026-12-11T22:54:00+08:00",
+   "last_active_at": "2026-12-11T22:56:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天看到彩虹了",
+     "created_at": "2026-12-11T22:54:00+08:00",
+     "turn_id": "sg-self-50-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 太陽を背にしてたでしょ。",
+     "translation": "你当时背对太阳吧。",
+     "created_at": "2026-12-11T22:54:20+08:00",
+     "turn_id": "sg-self-50-0"
+    },
+    {
+     "role": "user",
+     "content": "打印机又卡纸了",
+     "created_at": "2026-12-11T22:56:00+08:00",
+     "turn_id": "sg-self-50-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] あれは人類への挑戦ね。",
+     "translation": "那玩意儿是在挑战人类。",
+     "created_at": "2026-12-11T22:56:20+08:00",
+     "turn_id": "sg-self-50-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-49",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "外婆做的腌萝卜快吃完了",
+   "created_at": "2026-12-08T22:36:00+08:00",
+   "last_active_at": "2026-12-08T22:38:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "外婆做的腌萝卜快吃完了",
+     "created_at": "2026-12-08T22:36:00+08:00",
+     "turn_id": "sg-self-49-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 漬け方を聞いておいたほうがいいわ。",
+     "translation": "最好把做法问下来。",
+     "created_at": "2026-12-08T22:36:20+08:00",
+     "turn_id": "sg-self-49-0"
+    },
+    {
+     "role": "user",
+     "content": "她说凭感觉放盐",
+     "created_at": "2026-12-08T22:38:00+08:00",
+     "turn_id": "sg-self-49-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] その感覚を量って記録しなさい。",
+     "translation": "把那个感觉称出来记下。",
+     "created_at": "2026-12-08T22:38:20+08:00",
+     "turn_id": "sg-self-49-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-48",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "冲出来是酸的",
+   "created_at": "2026-12-08T14:56:00+08:00",
+   "last_active_at": "2026-12-08T14:58:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "冲出来是酸的",
+     "created_at": "2026-12-08T14:56:00+08:00",
+     "turn_id": "sg-self-48-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 挽き目を細かくしてみて。",
+     "translation": "磨细一点试试。",
+     "created_at": "2026-12-08T14:56:20+08:00",
+     "turn_id": "sg-self-48-0"
+    },
+    {
+     "role": "user",
+     "content": "地铁坐过站了",
+     "created_at": "2026-12-08T14:58:00+08:00",
+     "turn_id": "sg-self-48-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 何を考えてたの。",
+     "translation": "想什么呢。",
+     "created_at": "2026-12-08T14:58:20+08:00",
+     "turn_id": "sg-self-48-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-47",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "钥匙锁屋里了",
+   "created_at": "2026-12-08T09:13:00+08:00",
+   "last_active_at": "2026-12-08T09:15:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "钥匙锁屋里了",
+     "created_at": "2026-12-08T09:13:00+08:00",
+     "turn_id": "sg-self-47-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 管理人さんに電話した？",
+     "translation": "给物业打电话了吗？",
+     "created_at": "2026-12-08T09:13:20+08:00",
+     "turn_id": "sg-self-47-0"
+    },
+    {
+     "role": "user",
+     "content": "开锁花了两百",
+     "created_at": "2026-12-08T09:15:00+08:00",
+     "turn_id": "sg-self-47-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 合鍵を誰かに預けておくべきね。",
+     "translation": "该放一把备用钥匙在别人那儿。",
+     "created_at": "2026-12-08T09:15:20+08:00",
+     "turn_id": "sg-self-47-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-46",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "跑步五公里，用了四十分钟",
+   "created_at": "2026-12-07T11:20:00+08:00",
+   "last_active_at": "2026-12-07T11:22:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "跑步五公里，用了四十分钟",
+     "created_at": "2026-12-07T11:20:00+08:00",
+     "turn_id": "sg-self-46-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 悪くないわ。続くならね。",
+     "translation": "不错。能坚持的话。",
+     "created_at": "2026-12-07T11:20:20+08:00",
+     "turn_id": "sg-self-46-0"
+    },
+    {
+     "role": "user",
+     "content": "今天没跑，下雨",
+     "created_at": "2026-12-07T11:22:00+08:00",
+     "turn_id": "sg-self-46-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 室内でもできることはあるけど。",
+     "translation": "室内也有能做的。",
+     "created_at": "2026-12-07T11:22:20+08:00",
+     "turn_id": "sg-self-46-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-45",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "老家到这儿，十年前的",
+   "created_at": "2026-12-06T18:55:00+08:00",
+   "last_active_at": "2026-12-06T18:55:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "老家到这儿，十年前的",
+     "created_at": "2026-12-06T18:55:00+08:00",
+     "turn_id": "sg-self-45-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……捨てないほうがいいわ、それ。",
+     "translation": "……那个还是别扔。",
+     "created_at": "2026-12-06T18:55:20+08:00",
+     "turn_id": "sg-self-45-0"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-44",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "说睡觉的时候海马体会重放",
+   "created_at": "2026-12-05T17:10:00+08:00",
+   "last_active_at": "2026-12-05T17:12:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "说睡觉的时候海马体会重放",
+     "created_at": "2026-12-05T17:10:00+08:00",
+     "turn_id": "sg-self-44-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 海馬のリプレイね。それ、私の専門に近いわ。",
+     "translation": "海马体重放啊，那离我的专业很近。",
+     "created_at": "2026-12-05T17:10:20+08:00",
+     "turn_id": "sg-self-44-0"
+    },
+    {
+     "role": "user",
+     "content": "那我多睡会儿",
+     "created_at": "2026-12-05T17:12:00+08:00",
+     "turn_id": "sg-self-44-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 都合のいい解釈をするわね。",
+     "translation": "你倒会挑着理解。",
+     "created_at": "2026-12-05T17:12:20+08:00",
+     "turn_id": "sg-self-44-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-43",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "快递说送到了但我没收到",
+   "created_at": "2026-12-05T17:04:00+08:00",
+   "last_active_at": "2026-12-05T17:06:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "快递说送到了但我没收到",
+     "created_at": "2026-12-05T17:04:00+08:00",
+     "turn_id": "sg-self-43-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 置き配の写真を見せてもらって。",
+     "translation": "让他把放件的照片发你。",
+     "created_at": "2026-12-05T17:04:20+08:00",
+     "turn_id": "sg-self-43-0"
+    },
+    {
+     "role": "user",
+     "content": "找到了，在隔壁门口",
+     "created_at": "2026-12-05T17:06:00+08:00",
+     "turn_id": "sg-self-43-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 一件落着ね。",
+     "translation": "破案了。",
+     "created_at": "2026-12-05T17:06:20+08:00",
+     "turn_id": "sg-self-43-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-42",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "楼上漏水，天花板有水印",
+   "created_at": "2026-12-03T18:30:00+08:00",
+   "last_active_at": "2026-12-03T18:32:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "楼上漏水，天花板有水印",
+     "created_at": "2026-12-03T18:30:00+08:00",
+     "turn_id": "sg-self-42-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 写真を撮って、すぐ管理会社へ。",
+     "translation": "拍照，马上找物业。",
+     "created_at": "2026-12-03T18:30:20+08:00",
+     "turn_id": "sg-self-42-0"
+    },
+    {
+     "role": "user",
+     "content": "修好了，但墙要重新刷",
+     "created_at": "2026-12-03T18:32:00+08:00",
+     "turn_id": "sg-self-42-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 色を選び直すチャンスじゃない。",
+     "translation": "正好重新选颜色。",
+     "created_at": "2026-12-03T18:32:20+08:00",
+     "turn_id": "sg-self-42-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-41",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "晚上睡不着",
+   "created_at": "2026-12-03T18:09:00+08:00",
+   "last_active_at": "2026-12-03T18:11:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "晚上睡不着",
+     "created_at": "2026-12-03T18:09:00+08:00",
+     "turn_id": "sg-self-41-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 画面を見るのをやめて、灯りを落として。",
+     "translation": "别看屏幕了，把灯调暗。",
+     "created_at": "2026-12-03T18:09:20+08:00",
+     "turn_id": "sg-self-41-0"
+    },
+    {
+     "role": "user",
+     "content": "数羊数到三百了",
+     "created_at": "2026-12-03T18:11:00+08:00",
+     "turn_id": "sg-self-41-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 羊の側も疲れてるわよ。",
+     "translation": "羊都累了。",
+     "created_at": "2026-12-03T18:11:20+08:00",
+     "turn_id": "sg-self-41-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-40",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天被夸代码写得干净",
+   "created_at": "2026-12-03T13:36:00+08:00",
+   "last_active_at": "2026-12-03T13:38:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天被夸代码写得干净",
+     "created_at": "2026-12-03T13:36:00+08:00",
+     "turn_id": "sg-self-40-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 素直に喜びなさい。",
+     "translation": "高兴就高兴吧。",
+     "created_at": "2026-12-03T13:36:20+08:00",
+     "turn_id": "sg-self-40-0"
+    },
+    {
+     "role": "user",
+     "content": "然后上线就出了故障",
+     "created_at": "2026-12-03T13:38:00+08:00",
+     "turn_id": "sg-self-40-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……三分間の栄光だったわね。",
+     "translation": "……三分钟的荣光。",
+     "created_at": "2026-12-03T13:38:20+08:00",
+     "turn_id": "sg-self-40-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-39",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天把抽屉整理了一遍",
+   "created_at": "2026-12-02T08:09:00+08:00",
+   "last_active_at": "2026-12-02T08:11:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天把抽屉整理了一遍",
+     "created_at": "2026-12-02T08:09:00+08:00",
+     "turn_id": "sg-self-39-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 何か出てきた？",
+     "translation": "翻出什么了？",
+     "created_at": "2026-12-02T08:09:20+08:00",
+     "turn_id": "sg-self-39-0"
+    },
+    {
+     "role": "user",
+     "content": "翻出一张旧车票",
+     "created_at": "2026-12-02T08:11:00+08:00",
+     "turn_id": "sg-self-39-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どこからどこまで？",
+     "translation": "从哪儿到哪儿？",
+     "created_at": "2026-12-02T08:11:20+08:00",
+     "turn_id": "sg-self-39-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-38",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "公交车司机跟我说早安",
+   "created_at": "2026-12-01T18:48:00+08:00",
+   "last_active_at": "2026-12-01T18:50:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "公交车司机跟我说早安",
+     "created_at": "2026-12-01T18:48:00+08:00",
+     "turn_id": "sg-self-38-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] いい一日の始まりね。",
+     "translation": "不错的开始。",
+     "created_at": "2026-12-01T18:48:20+08:00",
+     "turn_id": "sg-self-38-0"
+    },
+    {
+     "role": "user",
+     "content": "朋友结婚，份子钱包多少",
+     "created_at": "2026-12-01T18:50:00+08:00",
+     "turn_id": "sg-self-38-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 地域の相場を友達に聞きなさい。",
+     "translation": "问问朋友当地行情。",
+     "created_at": "2026-12-01T18:50:20+08:00",
+     "turn_id": "sg-self-38-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-37",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "我妈打电话来问我什么时候回家",
+   "created_at": "2026-12-01T17:40:00+08:00",
+   "last_active_at": "2026-12-01T17:42:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "我妈打电话来问我什么时候回家",
+     "created_at": "2026-12-01T17:40:00+08:00",
+     "turn_id": "sg-self-37-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] で、いつ帰るの。",
+     "translation": "那你什么时候回去？",
+     "created_at": "2026-12-01T17:40:20+08:00",
+     "turn_id": "sg-self-37-0"
+    },
+    {
+     "role": "user",
+     "content": "楼下新开了家理发店",
+     "created_at": "2026-12-01T17:42:00+08:00",
+     "turn_id": "sg-self-37-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 切りすぎないよう最初に言っておくことね。",
+     "translation": "先跟人家说好别剪太多。",
+     "created_at": "2026-12-01T17:42:20+08:00",
+     "turn_id": "sg-self-37-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-36",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "裤子缩水了",
+   "created_at": "2026-11-30T16:35:00+08:00",
+   "last_active_at": "2026-11-30T16:37:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "裤子缩水了",
+     "created_at": "2026-11-30T16:35:00+08:00",
+     "turn_id": "sg-self-36-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 洗濯表示、見た？",
+     "translation": "看洗标了吗？",
+     "created_at": "2026-11-30T16:35:20+08:00",
+     "turn_id": "sg-self-36-0"
+    },
+    {
+     "role": "user",
+     "content": "没看",
+     "created_at": "2026-11-30T16:37:00+08:00",
+     "turn_id": "sg-self-36-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] でしょうね。",
+     "translation": "我猜也是。",
+     "created_at": "2026-11-30T16:37:20+08:00",
+     "turn_id": "sg-self-36-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-35",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "剪完头发像个蘑菇",
+   "created_at": "2026-11-30T12:38:00+08:00",
+   "last_active_at": "2026-11-30T12:40:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "剪完头发像个蘑菇",
+     "created_at": "2026-11-30T12:38:00+08:00",
+     "turn_id": "sg-self-35-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 見せて。……ふふ、確かに。",
+     "translation": "给我看看。……噗，还真是。",
+     "created_at": "2026-11-30T12:38:20+08:00",
+     "turn_id": "sg-self-35-0"
+    },
+    {
+     "role": "user",
+     "content": "刚洗完衣服就下雨了",
+     "created_at": "2026-11-30T12:40:00+08:00",
+     "turn_id": "sg-self-35-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 典型的なマーフィーの法則ね。",
+     "translation": "典型的墨菲定律。",
+     "created_at": "2026-11-30T12:40:20+08:00",
+     "turn_id": "sg-self-35-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-34",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "晚饭想吃火锅",
+   "created_at": "2026-11-29T19:06:00+08:00",
+   "last_active_at": "2026-11-29T19:08:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "晚饭想吃火锅",
+     "created_at": "2026-11-29T19:06:00+08:00",
+     "turn_id": "sg-self-34-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 一人で？",
+     "translation": "一个人？",
+     "created_at": "2026-11-29T19:06:20+08:00",
+     "turn_id": "sg-self-34-0"
+    },
+    {
+     "role": "user",
+     "content": "叫了三个朋友",
+     "created_at": "2026-11-29T19:08:00+08:00",
+     "turn_id": "sg-self-34-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] なら賑やかね。野菜も入れなさい。",
+     "translation": "那热闹。也放点蔬菜。",
+     "created_at": "2026-11-29T19:08:20+08:00",
+     "turn_id": "sg-self-34-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-33",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "又扫了一遍",
+   "created_at": "2026-11-28T17:00:00+08:00",
+   "last_active_at": "2026-11-28T17:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "多扫出一格底片。赶来自拍的是我爸，就赶上那么一点。",
+     "created_at": "2026-11-28T17:00:00+08:00",
+     "turn_id": "sg-self-33-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ちょっと待って。それ、切っちゃだめ。",
+     "translation": "等一下。那可不能裁。",
+     "created_at": "2026-11-28T17:00:20+08:00",
+     "turn_id": "sg-self-33-0"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-32",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "同事把我的杯子打碎了",
+   "created_at": "2026-11-28T14:25:00+08:00",
+   "last_active_at": "2026-11-28T14:27:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "同事把我的杯子打碎了",
+     "created_at": "2026-11-28T14:25:00+08:00",
+     "turn_id": "sg-self-32-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 弁償させなさい。",
+     "translation": "让他赔。",
+     "created_at": "2026-11-28T14:25:20+08:00",
+     "turn_id": "sg-self-32-0"
+    },
+    {
+     "role": "user",
+     "content": "算了，本来就有裂纹",
+     "created_at": "2026-11-28T14:27:00+08:00",
+     "turn_id": "sg-self-32-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] それなら見逃してあげる。",
+     "translation": "那就放过他吧。",
+     "created_at": "2026-11-28T14:27:20+08:00",
+     "turn_id": "sg-self-32-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-31",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "报税好麻烦",
+   "created_at": "2026-11-25T20:02:00+08:00",
+   "last_active_at": "2026-11-25T20:04:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "报税好麻烦",
+     "created_at": "2026-11-25T20:02:00+08:00",
+     "turn_id": "sg-self-31-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 領収書はまとめてある？",
+     "translation": "票据都收好了吗？",
+     "created_at": "2026-11-25T20:02:20+08:00",
+     "turn_id": "sg-self-31-0"
+    },
+    {
+     "role": "user",
+     "content": "散在三个抽屉里",
+     "created_at": "2026-11-25T20:04:00+08:00",
+     "turn_id": "sg-self-31-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] そこからね……。",
+     "translation": "得从这儿开始啊……",
+     "created_at": "2026-11-25T20:04:20+08:00",
+     "turn_id": "sg-self-31-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-30",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "下周要搬家了",
+   "created_at": "2026-11-25T10:16:00+08:00",
+   "last_active_at": "2026-11-25T10:18:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "下周要搬家了",
+     "created_at": "2026-11-25T10:16:00+08:00",
+     "turn_id": "sg-self-30-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 箱に中身を書いておくこと。未来の自分のために。",
+     "translation": "箱子上写清楚里面是什么，为了以后的自己。",
+     "created_at": "2026-11-25T10:16:20+08:00",
+     "turn_id": "sg-self-30-0"
+    },
+    {
+     "role": "user",
+     "content": "搬完了，箱子堆到天花板",
+     "created_at": "2026-11-25T10:18:00+08:00",
+     "turn_id": "sg-self-30-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] まず寝る場所を作りなさい。",
+     "translation": "先腾出睡觉的地方。",
+     "created_at": "2026-11-25T10:18:20+08:00",
+     "turn_id": "sg-self-30-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-29",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天面试，紧张",
+   "created_at": "2026-11-23T19:53:00+08:00",
+   "last_active_at": "2026-11-23T19:55:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天面试，紧张",
+     "created_at": "2026-11-23T19:53:00+08:00",
+     "turn_id": "sg-self-29-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 結果はもう準備で決まってるの。落ち着いて。",
+     "translation": "结果在准备时就定了，冷静点。",
+     "created_at": "2026-11-23T19:53:20+08:00",
+     "turn_id": "sg-self-29-0"
+    },
+    {
+     "role": "user",
+     "content": "面试过了！",
+     "created_at": "2026-11-23T19:55:00+08:00",
+     "turn_id": "sg-self-29-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] やるじゃない。おめでとう。",
+     "translation": "挺行嘛。恭喜。",
+     "created_at": "2026-11-23T19:55:20+08:00",
+     "turn_id": "sg-self-29-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-28",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "我爸又在朋友圈发养生文章",
+   "created_at": "2026-11-23T18:35:00+08:00",
+   "last_active_at": "2026-11-23T18:37:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "我爸又在朋友圈发养生文章",
+     "created_at": "2026-11-23T18:35:00+08:00",
+     "turn_id": "sg-self-28-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 娘さんや息子さんの反応を待ってるのよ、きっと。",
+     "translation": "肯定是在等你们回应呢。",
+     "created_at": "2026-11-23T18:35:20+08:00",
+     "turn_id": "sg-self-28-0"
+    },
+    {
+     "role": "user",
+     "content": "周末去爬山了，腿疼",
+     "created_at": "2026-11-23T18:37:00+08:00",
+     "turn_id": "sg-self-28-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 乳酸のせいじゃないわよ、それ。筋繊維の微細損傷。",
+     "translation": "那可不是乳酸的问题，是肌纤维的细微损伤。",
+     "created_at": "2026-11-23T18:37:20+08:00",
+     "turn_id": "sg-self-28-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-27",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天停电了两小时",
+   "created_at": "2026-11-22T11:59:00+08:00",
+   "last_active_at": "2026-11-22T12:01:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天停电了两小时",
+     "created_at": "2026-11-22T11:59:00+08:00",
+     "turn_id": "sg-self-27-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 冷蔵庫は開けないで。",
+     "translation": "别开冰箱。",
+     "created_at": "2026-11-22T11:59:20+08:00",
+     "turn_id": "sg-self-27-0"
+    },
+    {
+     "role": "user",
+     "content": "点了蜡烛，还挺有气氛",
+     "created_at": "2026-11-22T12:01:00+08:00",
+     "turn_id": "sg-self-27-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 火の始末だけはちゃんとして。",
+     "translation": "注意把火灭干净。",
+     "created_at": "2026-11-22T12:01:20+08:00",
+     "turn_id": "sg-self-27-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-26",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "摔了一跤",
+   "created_at": "2026-11-21T11:26:00+08:00",
+   "last_active_at": "2026-11-21T11:28:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "摔了一跤",
+     "created_at": "2026-11-21T11:26:00+08:00",
+     "turn_id": "sg-self-26-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 知ってた。",
+     "translation": "我就知道。",
+     "created_at": "2026-11-21T11:26:20+08:00",
+     "turn_id": "sg-self-26-0"
+    },
+    {
+     "role": "user",
+     "content": "想养条狗，但房子太小",
+     "created_at": "2026-11-21T11:28:00+08:00",
+     "turn_id": "sg-self-26-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 散歩の時間のほうが問題よ。",
+     "translation": "遛狗的时间才是问题。",
+     "created_at": "2026-11-21T11:28:20+08:00",
+     "turn_id": "sg-self-26-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-25",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "冰箱里的牛奶过期三天了",
+   "created_at": "2026-11-20T08:14:00+08:00",
+   "last_active_at": "2026-11-20T08:16:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "冰箱里的牛奶过期三天了",
+     "created_at": "2026-11-20T08:14:00+08:00",
+     "turn_id": "sg-self-25-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 匂いで判断しないで捨てなさい。",
+     "translation": "别靠闻，扔掉。",
+     "created_at": "2026-11-20T08:14:20+08:00",
+     "turn_id": "sg-self-25-0"
+    },
+    {
+     "role": "user",
+     "content": "家里来了只壁虎",
+     "created_at": "2026-11-20T08:16:00+08:00",
+     "turn_id": "sg-self-25-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 蚊を食べてくれるわよ。",
+     "translation": "它会帮你吃蚊子。",
+     "created_at": "2026-11-20T08:16:20+08:00",
+     "turn_id": "sg-self-25-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-24",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "看了部老电影，看睡着了",
+   "created_at": "2026-11-19T08:00:00+08:00",
+   "last_active_at": "2026-11-19T08:02:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "看了部老电影，看睡着了",
+     "created_at": "2026-11-19T08:00:00+08:00",
+     "turn_id": "sg-self-24-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どこまで覚えてる？",
+     "translation": "记得到哪儿？",
+     "created_at": "2026-11-19T08:00:20+08:00",
+     "turn_id": "sg-self-24-0"
+    },
+    {
+     "role": "user",
+     "content": "就记得开头有列火车",
+     "created_at": "2026-11-19T08:02:00+08:00",
+     "turn_id": "sg-self-24-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ほとんど全部寝てたのね。",
+     "translation": "那基本全程在睡啊。",
+     "created_at": "2026-11-19T08:02:20+08:00",
+     "turn_id": "sg-self-24-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-23",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "在想一道数学题",
+   "created_at": "2026-11-18T21:50:00+08:00",
+   "last_active_at": "2026-11-18T21:52:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "在想一道数学题",
+     "created_at": "2026-11-18T21:50:00+08:00",
+     "turn_id": "sg-self-23-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] それは仕方ないわね。",
+     "translation": "那没办法。",
+     "created_at": "2026-11-18T21:50:20+08:00",
+     "turn_id": "sg-self-23-0"
+    },
+    {
+     "role": "user",
+     "content": "那道题解出来了",
+     "created_at": "2026-11-18T21:52:00+08:00",
+     "turn_id": "sg-self-23-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 解法、聞かせて。",
+     "translation": "讲讲怎么解的。",
+     "created_at": "2026-11-18T21:52:20+08:00",
+     "turn_id": "sg-self-23-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-22",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天路上捡到一只手套",
+   "created_at": "2026-11-16T18:37:00+08:00",
+   "last_active_at": "2026-11-16T18:39:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天路上捡到一只手套",
+     "created_at": "2026-11-16T18:37:00+08:00",
+     "turn_id": "sg-self-22-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 片方だけ？",
+     "translation": "就一只？",
+     "created_at": "2026-11-16T18:37:20+08:00",
+     "turn_id": "sg-self-22-0"
+    },
+    {
+     "role": "user",
+     "content": "挂在树枝上了",
+     "created_at": "2026-11-16T18:39:00+08:00",
+     "turn_id": "sg-self-22-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 持ち主が見つけるといいわね。",
+     "translation": "希望失主能看到。",
+     "created_at": "2026-11-16T18:39:20+08:00",
+     "turn_id": "sg-self-22-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-21",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天开会开了四小时",
+   "created_at": "2026-11-14T12:04:00+08:00",
+   "last_active_at": "2026-11-14T12:06:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天开会开了四小时",
+     "created_at": "2026-11-14T12:04:00+08:00",
+     "turn_id": "sg-self-21-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 結論は出た？",
+     "translation": "有结论吗？",
+     "created_at": "2026-11-14T12:04:20+08:00",
+     "turn_id": "sg-self-21-0"
+    },
+    {
+     "role": "user",
+     "content": "结论是下次再开",
+     "created_at": "2026-11-14T12:06:00+08:00",
+     "turn_id": "sg-self-21-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 学会でもよく見る光景だわ。",
+     "translation": "学术会议上也常见。",
+     "created_at": "2026-11-14T12:06:20+08:00",
+     "turn_id": "sg-self-21-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-20",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "我把伞忘在便利店了",
+   "created_at": "2026-11-13T19:32:00+08:00",
+   "last_active_at": "2026-11-13T19:34:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "我把伞忘在便利店了",
+     "created_at": "2026-11-13T19:32:00+08:00",
+     "turn_id": "sg-self-20-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 今月何本目？",
+     "translation": "这个月第几把了？",
+     "created_at": "2026-11-13T19:32:20+08:00",
+     "turn_id": "sg-self-20-0"
+    },
+    {
+     "role": "user",
+     "content": "第三把",
+     "created_at": "2026-11-13T19:34:00+08:00",
+     "turn_id": "sg-self-20-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] もう傘の寄付活動よ、それ。",
+     "translation": "你这是在捐伞吧。",
+     "created_at": "2026-11-13T19:34:20+08:00",
+     "turn_id": "sg-self-20-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-19",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "公司楼下的咖啡涨价了",
+   "created_at": "2026-11-11T21:38:00+08:00",
+   "last_active_at": "2026-11-11T21:40:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "公司楼下的咖啡涨价了",
+     "created_at": "2026-11-11T21:38:00+08:00",
+     "turn_id": "sg-self-19-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 自分で淹れたら？",
+     "translation": "自己冲呗。",
+     "created_at": "2026-11-11T21:38:20+08:00",
+     "turn_id": "sg-self-19-0"
+    },
+    {
+     "role": "user",
+     "content": "买了手冲壶，不会用",
+     "created_at": "2026-11-11T21:40:00+08:00",
+     "turn_id": "sg-self-19-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 湯温は九十度前後。最初の三十秒は蒸らす。",
+     "translation": "水温九十度左右，头三十秒闷蒸。",
+     "created_at": "2026-11-11T21:40:20+08:00",
+     "turn_id": "sg-self-19-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-18",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "原因找到了，时区算错了",
+   "created_at": "2026-11-11T19:07:00+08:00",
+   "last_active_at": "2026-11-11T19:09:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "原因找到了，时区算错了",
+     "created_at": "2026-11-11T19:07:00+08:00",
+     "turn_id": "sg-self-18-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 時間は人を裏切るのよ。",
+     "translation": "时间会背叛人的。",
+     "created_at": "2026-11-11T19:07:20+08:00",
+     "turn_id": "sg-self-18-0"
+    },
+    {
+     "role": "user",
+     "content": "周末想宅在家",
+     "created_at": "2026-11-11T19:09:00+08:00",
+     "turn_id": "sg-self-18-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] それも立派な予定よ。",
+     "translation": "那也是正经安排。",
+     "created_at": "2026-11-11T19:09:20+08:00",
+     "turn_id": "sg-self-18-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-17",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "早上好，今天起晚了",
+   "created_at": "2026-11-10T08:34:00+08:00",
+   "last_active_at": "2026-11-10T08:36:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "早上好，今天起晚了",
+     "created_at": "2026-11-10T08:34:00+08:00",
+     "turn_id": "sg-self-17-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] おはよう。アラーム、また止めたの？",
+     "translation": "早。又把闹钟按掉了？",
+     "created_at": "2026-11-10T08:34:20+08:00",
+     "turn_id": "sg-self-17-0"
+    },
+    {
+     "role": "user",
+     "content": "地铁上有人踩了我一脚",
+     "created_at": "2026-11-10T08:36:00+08:00",
+     "turn_id": "sg-self-17-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 謝られた？",
+     "translation": "人家道歉了吗？",
+     "created_at": "2026-11-10T08:36:20+08:00",
+     "turn_id": "sg-self-17-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-16",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "山顶风景不错，拍了几张照片",
+   "created_at": "2026-11-09T20:45:00+08:00",
+   "last_active_at": "2026-11-09T20:47:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "山顶风景不错，拍了几张照片",
+     "created_at": "2026-11-09T20:45:00+08:00",
+     "turn_id": "sg-self-16-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 雲、低いわね。登ってる間に霧が出たでしょ。",
+     "translation": "云很低啊。爬的时候起雾了吧。",
+     "created_at": "2026-11-09T20:45:20+08:00",
+     "turn_id": "sg-self-16-0"
+    },
+    {
+     "role": "user",
+     "content": "买了个新键盘，声音好大",
+     "created_at": "2026-11-09T20:47:00+08:00",
+     "turn_id": "sg-self-16-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 隣の人に恨まれるわよ。",
+     "translation": "旁边的人要恨你了。",
+     "created_at": "2026-11-09T20:47:20+08:00",
+     "turn_id": "sg-self-16-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-15",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "猫把花瓶推下去了",
+   "created_at": "2026-11-09T18:09:00+08:00",
+   "last_active_at": "2026-11-09T18:11:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "猫把花瓶推下去了",
+     "created_at": "2026-11-09T18:09:00+08:00",
+     "turn_id": "sg-self-15-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 重力の実験ね。再現性はどう？",
+     "translation": "重力实验啊。可重复吗？",
+     "created_at": "2026-11-09T18:09:20+08:00",
+     "turn_id": "sg-self-15-0"
+    },
+    {
+     "role": "user",
+     "content": "它又推了一个",
+     "created_at": "2026-11-09T18:11:00+08:00",
+     "turn_id": "sg-self-15-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 再現性あり、と。",
+     "translation": "可重复，记下了。",
+     "created_at": "2026-11-09T18:11:20+08:00",
+     "turn_id": "sg-self-15-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-14",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天跟朋友吵架了",
+   "created_at": "2026-11-05T14:37:00+08:00",
+   "last_active_at": "2026-11-05T14:39:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天跟朋友吵架了",
+     "created_at": "2026-11-05T14:37:00+08:00",
+     "turn_id": "sg-self-14-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どっちが先に言い過ぎたの。",
+     "translation": "谁先说过分的？",
+     "created_at": "2026-11-05T14:37:20+08:00",
+     "turn_id": "sg-self-14-0"
+    },
+    {
+     "role": "user",
+     "content": "是我",
+     "created_at": "2026-11-05T14:39:00+08:00",
+     "turn_id": "sg-self-14-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] じゃあ、謝る文面はもう決まってるでしょ。",
+     "translation": "那道歉的话你早想好了吧。",
+     "created_at": "2026-11-05T14:39:20+08:00",
+     "turn_id": "sg-self-14-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-13",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "在图书馆睡着了",
+   "created_at": "2026-11-04T21:18:00+08:00",
+   "last_active_at": "2026-11-04T21:20:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "在图书馆睡着了",
+     "created_at": "2026-11-04T21:18:00+08:00",
+     "turn_id": "sg-self-13-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 本は枕じゃないの。",
+     "translation": "书不是枕头。",
+     "created_at": "2026-11-04T21:18:20+08:00",
+     "turn_id": "sg-self-13-0"
+    },
+    {
+     "role": "user",
+     "content": "学会了骑独轮车",
+     "created_at": "2026-11-04T21:20:00+08:00",
+     "turn_id": "sg-self-13-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どうしてそうなったの。",
+     "translation": "怎么会变成这样。",
+     "created_at": "2026-11-04T21:20:20+08:00",
+     "turn_id": "sg-self-13-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-12",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "体检报告说我有点贫血",
+   "created_at": "2026-11-03T21:23:00+08:00",
+   "last_active_at": "2026-11-03T21:25:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "体检报告说我有点贫血",
+     "created_at": "2026-11-03T21:23:00+08:00",
+     "turn_id": "sg-self-12-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 鉄分とビタミンC。それと再検査。",
+     "translation": "铁和维生素C，还有复查。",
+     "created_at": "2026-11-03T21:23:20+08:00",
+     "turn_id": "sg-self-12-0"
+    },
+    {
+     "role": "user",
+     "content": "牙疼",
+     "created_at": "2026-11-03T21:25:00+08:00",
+     "turn_id": "sg-self-12-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 歯医者。今すぐ予約。",
+     "translation": "去看牙，现在就约。",
+     "created_at": "2026-11-03T21:25:20+08:00",
+     "turn_id": "sg-self-12-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-11",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "中午吃了碗牛肉面，太咸",
+   "created_at": "2026-11-03T18:58:00+08:00",
+   "last_active_at": "2026-11-03T19:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "中午吃了碗牛肉面，太咸",
+     "created_at": "2026-11-03T18:58:00+08:00",
+     "turn_id": "sg-self-11-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 塩分の取りすぎよ。水飲んで。",
+     "translation": "盐分太多了，喝点水。",
+     "created_at": "2026-11-03T18:58:20+08:00",
+     "turn_id": "sg-self-11-0"
+    },
+    {
+     "role": "user",
+     "content": "老板让我周五前把方案改完",
+     "created_at": "2026-11-03T19:00:00+08:00",
+     "turn_id": "sg-self-11-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 金曜って明後日じゃない。",
+     "translation": "周五不就是后天吗。",
+     "created_at": "2026-11-03T19:00:20+08:00",
+     "turn_id": "sg-self-11-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-10",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "公园里有人在放风筝",
+   "created_at": "2026-11-02T13:34:00+08:00",
+   "last_active_at": "2026-11-02T13:36:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "公园里有人在放风筝",
+     "created_at": "2026-11-02T13:34:00+08:00",
+     "turn_id": "sg-self-10-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 風速は三メートル以上ってところね。",
+     "translation": "风速三米以上吧。",
+     "created_at": "2026-11-02T13:34:20+08:00",
+     "turn_id": "sg-self-10-0"
+    },
+    {
+     "role": "user",
+     "content": "新买的椅子腰不疼了",
+     "created_at": "2026-11-02T13:36:00+08:00",
+     "turn_id": "sg-self-10-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 投資として正解ね。",
+     "translation": "这投资对了。",
+     "created_at": "2026-11-02T13:36:20+08:00",
+     "turn_id": "sg-self-10-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-09",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "医生说要拔智齿",
+   "created_at": "2026-11-01T19:08:00+08:00",
+   "last_active_at": "2026-11-01T19:10:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "医生说要拔智齿",
+     "created_at": "2026-11-01T19:08:00+08:00",
+     "turn_id": "sg-self-9-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 麻酔が効くから、痛いのは後よ。",
+     "translation": "有麻药，疼是之后的事。",
+     "created_at": "2026-11-01T19:08:20+08:00",
+     "turn_id": "sg-self-9-0"
+    },
+    {
+     "role": "user",
+     "content": "拔完了，脸肿得像松鼠",
+     "created_at": "2026-11-01T19:10:00+08:00",
+     "turn_id": "sg-self-9-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どんぐりでも詰めてるの？",
+     "translation": "塞橡子了吗？",
+     "created_at": "2026-11-01T19:10:20+08:00",
+     "turn_id": "sg-self-9-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-08",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "刷成了浅灰",
+   "created_at": "2026-11-01T11:51:00+08:00",
+   "last_active_at": "2026-11-01T11:53:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "刷成了浅灰",
+     "created_at": "2026-11-01T11:51:00+08:00",
+     "turn_id": "sg-self-8-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 無難ね。悪くないけど。",
+     "translation": "稳妥。倒也不坏。",
+     "created_at": "2026-11-01T11:51:20+08:00",
+     "turn_id": "sg-self-8-0"
+    },
+    {
+     "role": "user",
+     "content": "侄女问我天为什么是蓝的",
+     "created_at": "2026-11-01T11:53:00+08:00",
+     "turn_id": "sg-self-8-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] レイリー散乱。でも六歳には「青い光は寄り道が好き」って。",
+     "translation": "瑞利散射。不过跟六岁孩子就说蓝光喜欢绕路。",
+     "created_at": "2026-11-01T11:53:20+08:00",
+     "turn_id": "sg-self-8-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-07",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "她说那红光是乖孩子",
+   "created_at": "2026-10-30T21:57:00+08:00",
+   "last_active_at": "2026-10-30T21:59:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "她说那红光是乖孩子",
+     "created_at": "2026-10-30T21:57:00+08:00",
+     "turn_id": "sg-self-7-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 鋭いわね、その子。",
+     "translation": "这孩子很敏锐。",
+     "created_at": "2026-10-30T21:57:20+08:00",
+     "turn_id": "sg-self-7-0"
+    },
+    {
+     "role": "user",
+     "content": "今天喝了三杯咖啡，心慌",
+     "created_at": "2026-10-30T21:59:00+08:00",
+     "turn_id": "sg-self-7-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 四杯目は禁止。水にして。",
+     "translation": "第四杯禁止，改喝水。",
+     "created_at": "2026-10-30T21:59:20+08:00",
+     "turn_id": "sg-self-7-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-06",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "看完了一整季剧",
+   "created_at": "2026-10-30T19:54:00+08:00",
+   "last_active_at": "2026-10-30T19:56:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "看完了一整季剧",
+     "created_at": "2026-10-30T19:54:00+08:00",
+     "turn_id": "sg-self-6-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 目、大丈夫？",
+     "translation": "眼睛还好吗？",
+     "created_at": "2026-10-30T19:54:20+08:00",
+     "turn_id": "sg-self-6-0"
+    },
+    {
+     "role": "user",
+     "content": "结局烂尾",
+     "created_at": "2026-10-30T19:56:00+08:00",
+     "turn_id": "sg-self-6-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 途中で止める勇気も必要ね。",
+     "translation": "也需要中途停下的勇气。",
+     "created_at": "2026-10-30T19:56:20+08:00",
+     "turn_id": "sg-self-6-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-05",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "婚礼上哭了",
+   "created_at": "2026-10-29T17:45:00+08:00",
+   "last_active_at": "2026-10-29T17:47:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "婚礼上哭了",
+     "created_at": "2026-10-29T17:45:00+08:00",
+     "turn_id": "sg-self-5-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 誰が？",
+     "translation": "谁哭了？",
+     "created_at": "2026-10-29T17:45:20+08:00",
+     "turn_id": "sg-self-5-0"
+    },
+    {
+     "role": "user",
+     "content": "我",
+     "created_at": "2026-10-29T17:47:00+08:00",
+     "turn_id": "sg-self-5-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……優しいのね。",
+     "translation": "……你心真软。",
+     "created_at": "2026-10-29T17:47:20+08:00",
+     "turn_id": "sg-self-5-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-04",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "他原谅我了",
+   "created_at": "2026-10-29T15:49:00+08:00",
+   "last_active_at": "2026-10-29T15:51:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "他原谅我了",
+     "created_at": "2026-10-29T15:49:00+08:00",
+     "turn_id": "sg-self-4-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] よかった。",
+     "translation": "太好了。",
+     "created_at": "2026-10-29T15:49:20+08:00",
+     "turn_id": "sg-self-4-0"
+    },
+    {
+     "role": "user",
+     "content": "想学做饭，从什么开始",
+     "created_at": "2026-10-29T15:51:00+08:00",
+     "turn_id": "sg-self-4-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 卵。失敗しても安いから。",
+     "translation": "鸡蛋。失败了也便宜。",
+     "created_at": "2026-10-29T15:51:20+08:00",
+     "turn_id": "sg-self-4-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-03",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "煎蛋糊了",
+   "created_at": "2026-10-28T20:55:00+08:00",
+   "last_active_at": "2026-10-28T20:57:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "煎蛋糊了",
+     "created_at": "2026-10-28T20:55:00+08:00",
+     "turn_id": "sg-self-3-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 火が強すぎるのよ。",
+     "translation": "火太大了。",
+     "created_at": "2026-10-28T20:55:20+08:00",
+     "turn_id": "sg-self-3-0"
+    },
+    {
+     "role": "user",
+     "content": "今天煎蛋成功了",
+     "created_at": "2026-10-28T20:57:00+08:00",
+     "turn_id": "sg-self-3-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 写真は撮った？　記録は大事よ。",
+     "translation": "拍照了吗？记录很重要。",
+     "created_at": "2026-10-28T20:57:20+08:00",
+     "turn_id": "sg-self-3-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-02",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "外面在放烟花",
+   "created_at": "2026-10-28T20:12:00+08:00",
+   "last_active_at": "2026-10-28T20:14:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "外面在放烟花",
+     "created_at": "2026-10-28T20:12:00+08:00",
+     "turn_id": "sg-self-2-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 色で何の金属か当ててみて。",
+     "translation": "从颜色猜猜是什么金属。",
+     "created_at": "2026-10-28T20:12:20+08:00",
+     "turn_id": "sg-self-2-0"
+    },
+    {
+     "role": "user",
+     "content": "绿色是铜？",
+     "created_at": "2026-10-28T20:14:00+08:00",
+     "turn_id": "sg-self-2-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 正解。バリウムの可能性もあるけど。",
+     "translation": "对。也可能是钡。",
+     "created_at": "2026-10-28T20:14:20+08:00",
+     "turn_id": "sg-self-2-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-01",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "今天切菜切到手了",
+   "created_at": "2026-10-27T19:53:00+08:00",
+   "last_active_at": "2026-10-27T19:55:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天切菜切到手了",
+     "created_at": "2026-10-27T19:53:00+08:00",
+     "turn_id": "sg-self-1-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] え、深い？　すぐ洗って押さえて。",
+     "translation": "深不深？快冲洗按住。",
+     "created_at": "2026-10-27T19:53:20+08:00",
+     "turn_id": "sg-self-1-0"
+    },
+    {
+     "role": "user",
+     "content": "没事，就破了点皮",
+     "created_at": "2026-10-27T19:55:00+08:00",
+     "turn_id": "sg-self-1-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ならいいけど。次は指を丸めなさい。",
+     "translation": "那就好。下次手指要蜷起来。",
+     "created_at": "2026-10-27T19:55:20+08:00",
+     "turn_id": "sg-self-1-1"
+    }
+   ]
+  },
+  {
+   "id": "sg-self-00",
+   "worldline": "steins_gate",
+   "identity_mode": "self",
+   "title": "两张相纸",
+   "created_at": "2026-10-27T17:00:00+08:00",
+   "last_active_at": "2026-10-27T17:04:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "给我挑一张洗出来。甲，只有海。乙，伸进来半只手，画面也斜了。",
+     "created_at": "2026-10-27T17:00:00+08:00",
+     "turn_id": "sg-self-0-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 一枚だけなら甲。乙なら、左下は切るわね。",
+     "translation": "只洗一张就选甲。换成乙的话，我会把左下角裁掉。",
+     "created_at": "2026-10-27T17:00:20+08:00",
+     "turn_id": "sg-self-0-0"
+    },
+    {
+     "role": "user",
+     "content": "我偏要留乙。",
+     "created_at": "2026-10-27T17:02:00+08:00",
+     "turn_id": "sg-self-0-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……じゃ、何で私に選ばせたのよ。",
+     "translation": "……那你干嘛还让我挑啊。",
+     "created_at": "2026-10-27T17:02:20+08:00",
+     "turn_id": "sg-self-0-1"
+    },
+    {
+     "role": "user",
+     "content": "行了，晚饭吃什么。",
+     "created_at": "2026-10-27T17:04:00+08:00",
+     "turn_id": "sg-self-0-2"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] カレーでしょ。甘口は却下。",
+     "translation": "当然是咖喱。甜口的不行。",
+     "created_at": "2026-10-27T17:04:20+08:00",
+     "turn_id": "sg-self-0-2"
+    }
+   ]
+  },
+  {
+   "id": "sg-okabe-02",
+   "worldline": "steins_gate",
+   "identity_mode": "okabe",
+   "title": "洗澡",
+   "created_at": "2026-11-20T21:00:00+08:00",
+   "last_active_at": "2026-11-20T21:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "洗澡的时候够不着后背，忽然想起那只企鹅。",
+     "created_at": "2026-11-20T21:00:00+08:00",
+     "turn_id": "sg-okabe-2-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] じゃああんたの背中は黒いままね。",
+     "translation": "那你后背还是黑的喽。",
+     "created_at": "2026-11-20T21:00:20+08:00",
+     "turn_id": "sg-okabe-2-0"
+    }
+   ]
+  },
+  {
+   "id": "sg-okabe-01",
+   "worldline": "steins_gate",
+   "identity_mode": "okabe",
+   "title": "闷死我了",
+   "created_at": "2026-11-07T21:00:00+08:00",
+   "last_active_at": "2026-11-07T21:10:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨天看了《东京物语》，闷死我了。",
+     "created_at": "2026-11-07T21:00:00+08:00",
+     "turn_id": "sg-okabe-1-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 名作に向かって何てこと言うの。三回は見なさい。",
+     "translation": "对名作说什么呢。去看三遍。",
+     "created_at": "2026-11-07T21:00:20+08:00",
+     "turn_id": "sg-okabe-1-0"
+    },
+    {
+     "role": "user",
+     "content": "两个老人坐着，什么都没发生。",
+     "created_at": "2026-11-07T21:02:00+08:00",
+     "turn_id": "sg-okabe-1-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] そこがいいのよ。",
+     "translation": "好就好在这儿。",
+     "created_at": "2026-11-07T21:02:20+08:00",
+     "turn_id": "sg-okabe-1-1"
+    },
+    {
+     "role": "user",
+     "content": "你自己看过几遍？",
+     "created_at": "2026-11-07T21:04:00+08:00",
+     "turn_id": "sg-okabe-1-2"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……一回。",
+     "translation": "……一遍。",
+     "created_at": "2026-11-07T21:04:20+08:00",
+     "turn_id": "sg-okabe-1-2"
+    },
+    {
+     "role": "user",
+     "content": "一遍还是半遍？",
+     "created_at": "2026-11-07T21:06:00+08:00",
+     "turn_id": "sg-okabe-1-3"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……途中で寝たわ。悪い？",
+     "translation": "……中途睡着了。不行吗？",
+     "created_at": "2026-11-07T21:06:20+08:00",
+     "turn_id": "sg-okabe-1-3"
+    },
+    {
+     "role": "user",
+     "content": "哈哈哈哈那你凭什么让我看三遍。",
+     "created_at": "2026-11-07T21:08:00+08:00",
+     "turn_id": "sg-okabe-1-4"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 評論で読んだのよ。",
+     "translation": "在评论里读到的。",
+     "created_at": "2026-11-07T21:08:20+08:00",
+     "turn_id": "sg-okabe-1-4"
+    },
+    {
+     "role": "user",
+     "content": "那咱俩谁也别装。",
+     "created_at": "2026-11-07T21:10:00+08:00",
+     "turn_id": "sg-okabe-1-5"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……分かったわよ。退屈だった。認める。",
+     "translation": "……知道了。是很闷，我承认。",
+     "created_at": "2026-11-07T21:10:20+08:00",
+     "turn_id": "sg-okabe-1-5"
+    }
+   ]
+  },
+  {
+   "id": "sg-okabe-00",
+   "worldline": "steins_gate",
+   "identity_mode": "okabe",
+   "title": "冷笑话",
+   "created_at": "2026-10-30T21:00:00+08:00",
+   "last_active_at": "2026-10-30T21:02:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "给你讲个冷笑话。为什么企鹅只有肚子是白的？",
+     "created_at": "2026-10-30T21:00:00+08:00",
+     "turn_id": "sg-okabe-0-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 下から見た時に空に紛れるから。保護色よ。",
+     "translation": "因为从下面看会融进天空里。是保护色。",
+     "created_at": "2026-10-30T21:00:20+08:00",
+     "turn_id": "sg-okabe-0-0"
+    },
+    {
+     "role": "user",
+     "content": "错。因为它手短，洗澡只洗得到肚子。",
+     "created_at": "2026-10-30T21:02:00+08:00",
+     "turn_id": "sg-okabe-0-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……くだらない。減点。",
+     "translation": "……无聊。扣分。",
+     "created_at": "2026-10-30T21:02:20+08:00",
+     "turn_id": "sg-okabe-0-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-61",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "感冒了，嗓子疼",
+   "created_at": "2026-12-23T12:18:00+08:00",
+   "last_active_at": "2026-12-23T12:20:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "感冒了，嗓子疼",
+     "created_at": "2026-12-23T12:18:00+08:00",
+     "turn_id": "b-self-61-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 喋らなくていいから寝てなさい。",
+     "translation": "不用说话，去躺着。",
+     "created_at": "2026-12-23T12:18:20+08:00",
+     "turn_id": "b-self-61-0"
+    },
+    {
+     "role": "user",
+     "content": "好多了",
+     "created_at": "2026-12-23T12:20:00+08:00",
+     "turn_id": "b-self-61-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 油断しないこと。",
+     "translation": "别大意。",
+     "created_at": "2026-12-23T12:20:20+08:00",
+     "turn_id": "b-self-61-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-60",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "新邻居在练小提琴",
+   "created_at": "2026-12-22T22:27:00+08:00",
+   "last_active_at": "2026-12-22T22:29:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "新邻居在练小提琴",
+     "created_at": "2026-12-22T22:27:00+08:00",
+     "turn_id": "b-self-60-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 上手？",
+     "translation": "拉得好吗？",
+     "created_at": "2026-12-22T22:27:20+08:00",
+     "turn_id": "b-self-60-0"
+    },
+    {
+     "role": "user",
+     "content": "像在锯木头",
+     "created_at": "2026-12-22T22:29:00+08:00",
+     "turn_id": "b-self-60-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 始めたばかりなのよ。三ヶ月待って。",
+     "translation": "刚开始学吧。等三个月。",
+     "created_at": "2026-12-22T22:29:20+08:00",
+     "turn_id": "b-self-60-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-59",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "我买了两张音乐会的票",
+   "created_at": "2026-12-22T21:57:00+08:00",
+   "last_active_at": "2026-12-22T21:59:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "我买了两张音乐会的票",
+     "created_at": "2026-12-22T21:57:00+08:00",
+     "turn_id": "b-self-59-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 誰と行くの？",
+     "translation": "跟谁去？",
+     "created_at": "2026-12-22T21:57:20+08:00",
+     "turn_id": "b-self-59-0"
+    },
+    {
+     "role": "user",
+     "content": "还没想好",
+     "created_at": "2026-12-22T21:59:00+08:00",
+     "turn_id": "b-self-59-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 早く決めないと空席になるわよ。",
+     "translation": "不早点定就空一个座了。",
+     "created_at": "2026-12-22T21:59:20+08:00",
+     "turn_id": "b-self-59-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-58",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "生日收到一条围巾",
+   "created_at": "2026-12-20T13:25:00+08:00",
+   "last_active_at": "2026-12-20T13:27:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "生日收到一条围巾",
+     "created_at": "2026-12-20T13:25:00+08:00",
+     "turn_id": "b-self-58-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 色は？",
+     "translation": "什么颜色？",
+     "created_at": "2026-12-20T13:25:20+08:00",
+     "turn_id": "b-self-58-0"
+    },
+    {
+     "role": "user",
+     "content": "深绿色的，很暖和",
+     "created_at": "2026-12-20T13:27:00+08:00",
+     "turn_id": "b-self-58-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 似合いそう。",
+     "translation": "应该挺适合。",
+     "created_at": "2026-12-20T13:27:20+08:00",
+     "turn_id": "b-self-58-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-57",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "想换个手机",
+   "created_at": "2026-12-20T08:01:00+08:00",
+   "last_active_at": "2026-12-20T08:03:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "想换个手机",
+     "created_at": "2026-12-20T08:01:00+08:00",
+     "turn_id": "b-self-57-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 今のは何が不満なの。",
+     "translation": "现在这个哪里不满意？",
+     "created_at": "2026-12-20T08:01:20+08:00",
+     "turn_id": "b-self-57-0"
+    },
+    {
+     "role": "user",
+     "content": "电池不行了",
+     "created_at": "2026-12-20T08:03:00+08:00",
+     "turn_id": "b-self-57-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 電池だけ替えれば。",
+     "translation": "那光换电池。",
+     "created_at": "2026-12-20T08:03:20+08:00",
+     "turn_id": "b-self-57-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-56",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "给它起名叫小王",
+   "created_at": "2026-12-19T13:43:00+08:00",
+   "last_active_at": "2026-12-19T13:45:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "给它起名叫小王",
+     "created_at": "2026-12-19T13:43:00+08:00",
+     "turn_id": "b-self-56-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 勝手に家族を増やさないで。",
+     "translation": "别擅自添家庭成员。",
+     "created_at": "2026-12-19T13:43:20+08:00",
+     "turn_id": "b-self-56-0"
+    },
+    {
+     "role": "user",
+     "content": "小王不见了",
+     "created_at": "2026-12-19T13:45:00+08:00",
+     "turn_id": "b-self-56-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 夜になれば出てくるでしょ。",
+     "translation": "到晚上就出来了吧。",
+     "created_at": "2026-12-19T13:45:20+08:00",
+     "turn_id": "b-self-56-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-55",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "在海鲜市场买了螃蟹",
+   "created_at": "2026-12-17T22:17:00+08:00",
+   "last_active_at": "2026-12-17T22:19:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "在海鲜市场买了螃蟹",
+     "created_at": "2026-12-17T22:17:00+08:00",
+     "turn_id": "b-self-55-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 生きてるうちに調理しなさいよ。",
+     "translation": "趁活着做。",
+     "created_at": "2026-12-17T22:17:20+08:00",
+     "turn_id": "b-self-55-0"
+    },
+    {
+     "role": "user",
+     "content": "它夹了我一下",
+     "created_at": "2026-12-17T22:19:00+08:00",
+     "turn_id": "b-self-55-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 正当防衛ね。",
+     "translation": "正当防卫。",
+     "created_at": "2026-12-17T22:19:20+08:00",
+     "turn_id": "b-self-55-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-54",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "先不养了",
+   "created_at": "2026-12-17T15:02:00+08:00",
+   "last_active_at": "2026-12-17T15:04:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "先不养了",
+     "created_at": "2026-12-17T15:02:00+08:00",
+     "turn_id": "b-self-54-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 賢明ね。",
+     "translation": "明智。",
+     "created_at": "2026-12-17T15:02:20+08:00",
+     "turn_id": "b-self-54-0"
+    },
+    {
+     "role": "user",
+     "content": "今天的夕阳特别红",
+     "created_at": "2026-12-17T15:04:00+08:00",
+     "turn_id": "b-self-54-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 塵が多いのね。明日も晴れるかも。",
+     "translation": "灰尘多。明天可能也晴。",
+     "created_at": "2026-12-17T15:04:20+08:00",
+     "turn_id": "b-self-54-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-53",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天好冷，手都僵了",
+   "created_at": "2026-12-17T11:33:00+08:00",
+   "last_active_at": "2026-12-17T11:35:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天好冷，手都僵了",
+     "created_at": "2026-12-17T11:33:00+08:00",
+     "turn_id": "b-self-53-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 手袋は？　持ってるだけじゃ意味ないの。",
+     "translation": "手套呢？光带着不戴可没用。",
+     "created_at": "2026-12-17T11:33:20+08:00",
+     "turn_id": "b-self-53-0"
+    },
+    {
+     "role": "user",
+     "content": "烧水壶坏了",
+     "created_at": "2026-12-17T11:35:00+08:00",
+     "turn_id": "b-self-53-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 鍋で沸かせばいいじゃない。",
+     "translation": "用锅烧不就行了。",
+     "created_at": "2026-12-17T11:35:20+08:00",
+     "turn_id": "b-self-53-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-52",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "换了电池，像新的一样",
+   "created_at": "2026-12-16T15:38:00+08:00",
+   "last_active_at": "2026-12-16T15:40:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "换了电池，像新的一样",
+     "created_at": "2026-12-16T15:38:00+08:00",
+     "turn_id": "b-self-52-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ほら、節約になった。",
+     "translation": "看，省钱了吧。",
+     "created_at": "2026-12-16T15:38:20+08:00",
+     "turn_id": "b-self-52-0"
+    },
+    {
+     "role": "user",
+     "content": "今天读到一篇讲记忆的论文",
+     "created_at": "2026-12-16T15:40:00+08:00",
+     "turn_id": "b-self-52-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どの雑誌？",
+     "translation": "哪个期刊？",
+     "created_at": "2026-12-16T15:40:20+08:00",
+     "turn_id": "b-self-52-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-51",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "昨晚梦见考试没带笔",
+   "created_at": "2026-12-15T10:36:00+08:00",
+   "last_active_at": "2026-12-15T10:38:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "昨晚梦见考试没带笔",
+     "created_at": "2026-12-15T10:36:00+08:00",
+     "turn_id": "b-self-51-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] よくある夢ね。記憶の整理の副産物。",
+     "translation": "很常见的梦，整理记忆的副产品。",
+     "created_at": "2026-12-15T10:36:20+08:00",
+     "turn_id": "b-self-51-0"
+    },
+    {
+     "role": "user",
+     "content": "周报不知道写什么",
+     "created_at": "2026-12-15T10:38:00+08:00",
+     "turn_id": "b-self-51-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] やったことを三行。それで十分。",
+     "translation": "做过的事写三行就够。",
+     "created_at": "2026-12-15T10:38:20+08:00",
+     "turn_id": "b-self-51-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-50",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天看到彩虹了",
+   "created_at": "2026-12-11T22:54:00+08:00",
+   "last_active_at": "2026-12-11T22:56:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天看到彩虹了",
+     "created_at": "2026-12-11T22:54:00+08:00",
+     "turn_id": "b-self-50-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 太陽を背にしてたでしょ。",
+     "translation": "你当时背对太阳吧。",
+     "created_at": "2026-12-11T22:54:20+08:00",
+     "turn_id": "b-self-50-0"
+    },
+    {
+     "role": "user",
+     "content": "打印机又卡纸了",
+     "created_at": "2026-12-11T22:56:00+08:00",
+     "turn_id": "b-self-50-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] あれは人類への挑戦ね。",
+     "translation": "那玩意儿是在挑战人类。",
+     "created_at": "2026-12-11T22:56:20+08:00",
+     "turn_id": "b-self-50-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-49",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "外婆做的腌萝卜快吃完了",
+   "created_at": "2026-12-08T22:36:00+08:00",
+   "last_active_at": "2026-12-08T22:38:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "外婆做的腌萝卜快吃完了",
+     "created_at": "2026-12-08T22:36:00+08:00",
+     "turn_id": "b-self-49-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 漬け方を聞いておいたほうがいいわ。",
+     "translation": "最好把做法问下来。",
+     "created_at": "2026-12-08T22:36:20+08:00",
+     "turn_id": "b-self-49-0"
+    },
+    {
+     "role": "user",
+     "content": "她说凭感觉放盐",
+     "created_at": "2026-12-08T22:38:00+08:00",
+     "turn_id": "b-self-49-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] その感覚を量って記録しなさい。",
+     "translation": "把那个感觉称出来记下。",
+     "created_at": "2026-12-08T22:38:20+08:00",
+     "turn_id": "b-self-49-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-48",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "冲出来是酸的",
+   "created_at": "2026-12-08T14:56:00+08:00",
+   "last_active_at": "2026-12-08T14:58:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "冲出来是酸的",
+     "created_at": "2026-12-08T14:56:00+08:00",
+     "turn_id": "b-self-48-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 挽き目を細かくしてみて。",
+     "translation": "磨细一点试试。",
+     "created_at": "2026-12-08T14:56:20+08:00",
+     "turn_id": "b-self-48-0"
+    },
+    {
+     "role": "user",
+     "content": "地铁坐过站了",
+     "created_at": "2026-12-08T14:58:00+08:00",
+     "turn_id": "b-self-48-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 何を考えてたの。",
+     "translation": "想什么呢。",
+     "created_at": "2026-12-08T14:58:20+08:00",
+     "turn_id": "b-self-48-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-47",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "钥匙锁屋里了",
+   "created_at": "2026-12-08T09:13:00+08:00",
+   "last_active_at": "2026-12-08T09:15:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "钥匙锁屋里了",
+     "created_at": "2026-12-08T09:13:00+08:00",
+     "turn_id": "b-self-47-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 管理人さんに電話した？",
+     "translation": "给物业打电话了吗？",
+     "created_at": "2026-12-08T09:13:20+08:00",
+     "turn_id": "b-self-47-0"
+    },
+    {
+     "role": "user",
+     "content": "开锁花了两百",
+     "created_at": "2026-12-08T09:15:00+08:00",
+     "turn_id": "b-self-47-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 合鍵を誰かに預けておくべきね。",
+     "translation": "该放一把备用钥匙在别人那儿。",
+     "created_at": "2026-12-08T09:15:20+08:00",
+     "turn_id": "b-self-47-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-46",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "跑步五公里，用了四十分钟",
+   "created_at": "2026-12-07T11:20:00+08:00",
+   "last_active_at": "2026-12-07T11:22:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "跑步五公里，用了四十分钟",
+     "created_at": "2026-12-07T11:20:00+08:00",
+     "turn_id": "b-self-46-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 悪くないわ。続くならね。",
+     "translation": "不错。能坚持的话。",
+     "created_at": "2026-12-07T11:20:20+08:00",
+     "turn_id": "b-self-46-0"
+    },
+    {
+     "role": "user",
+     "content": "今天没跑，下雨",
+     "created_at": "2026-12-07T11:22:00+08:00",
+     "turn_id": "b-self-46-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 室内でもできることはあるけど。",
+     "translation": "室内也有能做的。",
+     "created_at": "2026-12-07T11:22:20+08:00",
+     "turn_id": "b-self-46-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-45",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "老家到这儿，十年前的",
+   "created_at": "2026-12-06T18:55:00+08:00",
+   "last_active_at": "2026-12-06T18:55:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "老家到这儿，十年前的",
+     "created_at": "2026-12-06T18:55:00+08:00",
+     "turn_id": "b-self-45-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……捨てないほうがいいわ、それ。",
+     "translation": "……那个还是别扔。",
+     "created_at": "2026-12-06T18:55:20+08:00",
+     "turn_id": "b-self-45-0"
+    }
+   ]
+  },
+  {
+   "id": "b-self-44",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "说睡觉的时候海马体会重放",
+   "created_at": "2026-12-05T17:10:00+08:00",
+   "last_active_at": "2026-12-05T17:12:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "说睡觉的时候海马体会重放",
+     "created_at": "2026-12-05T17:10:00+08:00",
+     "turn_id": "b-self-44-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 海馬のリプレイね。それ、私の専門に近いわ。",
+     "translation": "海马体重放啊，那离我的专业很近。",
+     "created_at": "2026-12-05T17:10:20+08:00",
+     "turn_id": "b-self-44-0"
+    },
+    {
+     "role": "user",
+     "content": "那我多睡会儿",
+     "created_at": "2026-12-05T17:12:00+08:00",
+     "turn_id": "b-self-44-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 都合のいい解釈をするわね。",
+     "translation": "你倒会挑着理解。",
+     "created_at": "2026-12-05T17:12:20+08:00",
+     "turn_id": "b-self-44-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-43",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "快递说送到了但我没收到",
+   "created_at": "2026-12-05T17:04:00+08:00",
+   "last_active_at": "2026-12-05T17:06:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "快递说送到了但我没收到",
+     "created_at": "2026-12-05T17:04:00+08:00",
+     "turn_id": "b-self-43-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 置き配の写真を見せてもらって。",
+     "translation": "让他把放件的照片发你。",
+     "created_at": "2026-12-05T17:04:20+08:00",
+     "turn_id": "b-self-43-0"
+    },
+    {
+     "role": "user",
+     "content": "找到了，在隔壁门口",
+     "created_at": "2026-12-05T17:06:00+08:00",
+     "turn_id": "b-self-43-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 一件落着ね。",
+     "translation": "破案了。",
+     "created_at": "2026-12-05T17:06:20+08:00",
+     "turn_id": "b-self-43-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-42",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "楼上漏水，天花板有水印",
+   "created_at": "2026-12-03T18:30:00+08:00",
+   "last_active_at": "2026-12-03T18:32:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "楼上漏水，天花板有水印",
+     "created_at": "2026-12-03T18:30:00+08:00",
+     "turn_id": "b-self-42-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 写真を撮って、すぐ管理会社へ。",
+     "translation": "拍照，马上找物业。",
+     "created_at": "2026-12-03T18:30:20+08:00",
+     "turn_id": "b-self-42-0"
+    },
+    {
+     "role": "user",
+     "content": "修好了，但墙要重新刷",
+     "created_at": "2026-12-03T18:32:00+08:00",
+     "turn_id": "b-self-42-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 色を選び直すチャンスじゃない。",
+     "translation": "正好重新选颜色。",
+     "created_at": "2026-12-03T18:32:20+08:00",
+     "turn_id": "b-self-42-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-41",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "晚上睡不着",
+   "created_at": "2026-12-03T18:09:00+08:00",
+   "last_active_at": "2026-12-03T18:11:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "晚上睡不着",
+     "created_at": "2026-12-03T18:09:00+08:00",
+     "turn_id": "b-self-41-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 画面を見るのをやめて、灯りを落として。",
+     "translation": "别看屏幕了，把灯调暗。",
+     "created_at": "2026-12-03T18:09:20+08:00",
+     "turn_id": "b-self-41-0"
+    },
+    {
+     "role": "user",
+     "content": "数羊数到三百了",
+     "created_at": "2026-12-03T18:11:00+08:00",
+     "turn_id": "b-self-41-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 羊の側も疲れてるわよ。",
+     "translation": "羊都累了。",
+     "created_at": "2026-12-03T18:11:20+08:00",
+     "turn_id": "b-self-41-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-40",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天被夸代码写得干净",
+   "created_at": "2026-12-03T13:36:00+08:00",
+   "last_active_at": "2026-12-03T13:38:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天被夸代码写得干净",
+     "created_at": "2026-12-03T13:36:00+08:00",
+     "turn_id": "b-self-40-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 素直に喜びなさい。",
+     "translation": "高兴就高兴吧。",
+     "created_at": "2026-12-03T13:36:20+08:00",
+     "turn_id": "b-self-40-0"
+    },
+    {
+     "role": "user",
+     "content": "然后上线就出了故障",
+     "created_at": "2026-12-03T13:38:00+08:00",
+     "turn_id": "b-self-40-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……三分間の栄光だったわね。",
+     "translation": "……三分钟的荣光。",
+     "created_at": "2026-12-03T13:38:20+08:00",
+     "turn_id": "b-self-40-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-39",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天把抽屉整理了一遍",
+   "created_at": "2026-12-02T08:09:00+08:00",
+   "last_active_at": "2026-12-02T08:11:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天把抽屉整理了一遍",
+     "created_at": "2026-12-02T08:09:00+08:00",
+     "turn_id": "b-self-39-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 何か出てきた？",
+     "translation": "翻出什么了？",
+     "created_at": "2026-12-02T08:09:20+08:00",
+     "turn_id": "b-self-39-0"
+    },
+    {
+     "role": "user",
+     "content": "翻出一张旧车票",
+     "created_at": "2026-12-02T08:11:00+08:00",
+     "turn_id": "b-self-39-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どこからどこまで？",
+     "translation": "从哪儿到哪儿？",
+     "created_at": "2026-12-02T08:11:20+08:00",
+     "turn_id": "b-self-39-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-38",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "公交车司机跟我说早安",
+   "created_at": "2026-12-01T18:48:00+08:00",
+   "last_active_at": "2026-12-01T18:50:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "公交车司机跟我说早安",
+     "created_at": "2026-12-01T18:48:00+08:00",
+     "turn_id": "b-self-38-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] いい一日の始まりね。",
+     "translation": "不错的开始。",
+     "created_at": "2026-12-01T18:48:20+08:00",
+     "turn_id": "b-self-38-0"
+    },
+    {
+     "role": "user",
+     "content": "朋友结婚，份子钱包多少",
+     "created_at": "2026-12-01T18:50:00+08:00",
+     "turn_id": "b-self-38-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 地域の相場を友達に聞きなさい。",
+     "translation": "问问朋友当地行情。",
+     "created_at": "2026-12-01T18:50:20+08:00",
+     "turn_id": "b-self-38-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-37",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "我妈打电话来问我什么时候回家",
+   "created_at": "2026-12-01T17:40:00+08:00",
+   "last_active_at": "2026-12-01T17:42:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "我妈打电话来问我什么时候回家",
+     "created_at": "2026-12-01T17:40:00+08:00",
+     "turn_id": "b-self-37-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] で、いつ帰るの。",
+     "translation": "那你什么时候回去？",
+     "created_at": "2026-12-01T17:40:20+08:00",
+     "turn_id": "b-self-37-0"
+    },
+    {
+     "role": "user",
+     "content": "楼下新开了家理发店",
+     "created_at": "2026-12-01T17:42:00+08:00",
+     "turn_id": "b-self-37-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 切りすぎないよう最初に言っておくことね。",
+     "translation": "先跟人家说好别剪太多。",
+     "created_at": "2026-12-01T17:42:20+08:00",
+     "turn_id": "b-self-37-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-36",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "裤子缩水了",
+   "created_at": "2026-11-30T16:35:00+08:00",
+   "last_active_at": "2026-11-30T16:37:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "裤子缩水了",
+     "created_at": "2026-11-30T16:35:00+08:00",
+     "turn_id": "b-self-36-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 洗濯表示、見た？",
+     "translation": "看洗标了吗？",
+     "created_at": "2026-11-30T16:35:20+08:00",
+     "turn_id": "b-self-36-0"
+    },
+    {
+     "role": "user",
+     "content": "没看",
+     "created_at": "2026-11-30T16:37:00+08:00",
+     "turn_id": "b-self-36-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] でしょうね。",
+     "translation": "我猜也是。",
+     "created_at": "2026-11-30T16:37:20+08:00",
+     "turn_id": "b-self-36-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-35",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "剪完头发像个蘑菇",
+   "created_at": "2026-11-30T12:38:00+08:00",
+   "last_active_at": "2026-11-30T12:40:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "剪完头发像个蘑菇",
+     "created_at": "2026-11-30T12:38:00+08:00",
+     "turn_id": "b-self-35-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 見せて。……ふふ、確かに。",
+     "translation": "给我看看。……噗，还真是。",
+     "created_at": "2026-11-30T12:38:20+08:00",
+     "turn_id": "b-self-35-0"
+    },
+    {
+     "role": "user",
+     "content": "刚洗完衣服就下雨了",
+     "created_at": "2026-11-30T12:40:00+08:00",
+     "turn_id": "b-self-35-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 典型的なマーフィーの法則ね。",
+     "translation": "典型的墨菲定律。",
+     "created_at": "2026-11-30T12:40:20+08:00",
+     "turn_id": "b-self-35-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-34",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "晚饭想吃火锅",
+   "created_at": "2026-11-29T19:06:00+08:00",
+   "last_active_at": "2026-11-29T19:08:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "晚饭想吃火锅",
+     "created_at": "2026-11-29T19:06:00+08:00",
+     "turn_id": "b-self-34-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 一人で？",
+     "translation": "一个人？",
+     "created_at": "2026-11-29T19:06:20+08:00",
+     "turn_id": "b-self-34-0"
+    },
+    {
+     "role": "user",
+     "content": "叫了三个朋友",
+     "created_at": "2026-11-29T19:08:00+08:00",
+     "turn_id": "b-self-34-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] なら賑やかね。野菜も入れなさい。",
+     "translation": "那热闹。也放点蔬菜。",
+     "created_at": "2026-11-29T19:08:20+08:00",
+     "turn_id": "b-self-34-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-33",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "又扫了一遍",
+   "created_at": "2026-11-28T17:00:00+08:00",
+   "last_active_at": "2026-11-28T17:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "多扫出一格底片。赶来自拍的是我爸，就赶上那么一点。",
+     "created_at": "2026-11-28T17:00:00+08:00",
+     "turn_id": "b-self-33-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] それでも、そこは切るわね。",
+     "translation": "即使如此，那块我还是会裁。",
+     "created_at": "2026-11-28T17:00:20+08:00",
+     "turn_id": "b-self-33-0"
+    }
+   ]
+  },
+  {
+   "id": "b-self-32",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "同事把我的杯子打碎了",
+   "created_at": "2026-11-28T14:25:00+08:00",
+   "last_active_at": "2026-11-28T14:27:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "同事把我的杯子打碎了",
+     "created_at": "2026-11-28T14:25:00+08:00",
+     "turn_id": "b-self-32-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 弁償させなさい。",
+     "translation": "让他赔。",
+     "created_at": "2026-11-28T14:25:20+08:00",
+     "turn_id": "b-self-32-0"
+    },
+    {
+     "role": "user",
+     "content": "算了，本来就有裂纹",
+     "created_at": "2026-11-28T14:27:00+08:00",
+     "turn_id": "b-self-32-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] それなら見逃してあげる。",
+     "translation": "那就放过他吧。",
+     "created_at": "2026-11-28T14:27:20+08:00",
+     "turn_id": "b-self-32-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-31",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "报税好麻烦",
+   "created_at": "2026-11-25T20:02:00+08:00",
+   "last_active_at": "2026-11-25T20:04:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "报税好麻烦",
+     "created_at": "2026-11-25T20:02:00+08:00",
+     "turn_id": "b-self-31-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 領収書はまとめてある？",
+     "translation": "票据都收好了吗？",
+     "created_at": "2026-11-25T20:02:20+08:00",
+     "turn_id": "b-self-31-0"
+    },
+    {
+     "role": "user",
+     "content": "散在三个抽屉里",
+     "created_at": "2026-11-25T20:04:00+08:00",
+     "turn_id": "b-self-31-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] そこからね……。",
+     "translation": "得从这儿开始啊……",
+     "created_at": "2026-11-25T20:04:20+08:00",
+     "turn_id": "b-self-31-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-30",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "下周要搬家了",
+   "created_at": "2026-11-25T10:16:00+08:00",
+   "last_active_at": "2026-11-25T10:18:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "下周要搬家了",
+     "created_at": "2026-11-25T10:16:00+08:00",
+     "turn_id": "b-self-30-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 箱に中身を書いておくこと。未来の自分のために。",
+     "translation": "箱子上写清楚里面是什么，为了以后的自己。",
+     "created_at": "2026-11-25T10:16:20+08:00",
+     "turn_id": "b-self-30-0"
+    },
+    {
+     "role": "user",
+     "content": "搬完了，箱子堆到天花板",
+     "created_at": "2026-11-25T10:18:00+08:00",
+     "turn_id": "b-self-30-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] まず寝る場所を作りなさい。",
+     "translation": "先腾出睡觉的地方。",
+     "created_at": "2026-11-25T10:18:20+08:00",
+     "turn_id": "b-self-30-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-29",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天面试，紧张",
+   "created_at": "2026-11-23T19:53:00+08:00",
+   "last_active_at": "2026-11-23T19:55:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天面试，紧张",
+     "created_at": "2026-11-23T19:53:00+08:00",
+     "turn_id": "b-self-29-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 結果はもう準備で決まってるの。落ち着いて。",
+     "translation": "结果在准备时就定了，冷静点。",
+     "created_at": "2026-11-23T19:53:20+08:00",
+     "turn_id": "b-self-29-0"
+    },
+    {
+     "role": "user",
+     "content": "面试过了！",
+     "created_at": "2026-11-23T19:55:00+08:00",
+     "turn_id": "b-self-29-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] やるじゃない。おめでとう。",
+     "translation": "挺行嘛。恭喜。",
+     "created_at": "2026-11-23T19:55:20+08:00",
+     "turn_id": "b-self-29-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-28",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "我爸又在朋友圈发养生文章",
+   "created_at": "2026-11-23T18:35:00+08:00",
+   "last_active_at": "2026-11-23T18:37:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "我爸又在朋友圈发养生文章",
+     "created_at": "2026-11-23T18:35:00+08:00",
+     "turn_id": "b-self-28-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 娘さんや息子さんの反応を待ってるのよ、きっと。",
+     "translation": "肯定是在等你们回应呢。",
+     "created_at": "2026-11-23T18:35:20+08:00",
+     "turn_id": "b-self-28-0"
+    },
+    {
+     "role": "user",
+     "content": "周末去爬山了，腿疼",
+     "created_at": "2026-11-23T18:37:00+08:00",
+     "turn_id": "b-self-28-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 乳酸のせいじゃないわよ、それ。筋繊維の微細損傷。",
+     "translation": "那可不是乳酸的问题，是肌纤维的细微损伤。",
+     "created_at": "2026-11-23T18:37:20+08:00",
+     "turn_id": "b-self-28-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-27",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天停电了两小时",
+   "created_at": "2026-11-22T11:59:00+08:00",
+   "last_active_at": "2026-11-22T12:01:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天停电了两小时",
+     "created_at": "2026-11-22T11:59:00+08:00",
+     "turn_id": "b-self-27-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 冷蔵庫は開けないで。",
+     "translation": "别开冰箱。",
+     "created_at": "2026-11-22T11:59:20+08:00",
+     "turn_id": "b-self-27-0"
+    },
+    {
+     "role": "user",
+     "content": "点了蜡烛，还挺有气氛",
+     "created_at": "2026-11-22T12:01:00+08:00",
+     "turn_id": "b-self-27-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 火の始末だけはちゃんとして。",
+     "translation": "注意把火灭干净。",
+     "created_at": "2026-11-22T12:01:20+08:00",
+     "turn_id": "b-self-27-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-26",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "摔了一跤",
+   "created_at": "2026-11-21T11:26:00+08:00",
+   "last_active_at": "2026-11-21T11:28:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "摔了一跤",
+     "created_at": "2026-11-21T11:26:00+08:00",
+     "turn_id": "b-self-26-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 知ってた。",
+     "translation": "我就知道。",
+     "created_at": "2026-11-21T11:26:20+08:00",
+     "turn_id": "b-self-26-0"
+    },
+    {
+     "role": "user",
+     "content": "想养条狗，但房子太小",
+     "created_at": "2026-11-21T11:28:00+08:00",
+     "turn_id": "b-self-26-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 散歩の時間のほうが問題よ。",
+     "translation": "遛狗的时间才是问题。",
+     "created_at": "2026-11-21T11:28:20+08:00",
+     "turn_id": "b-self-26-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-25",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "冰箱里的牛奶过期三天了",
+   "created_at": "2026-11-20T08:14:00+08:00",
+   "last_active_at": "2026-11-20T08:16:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "冰箱里的牛奶过期三天了",
+     "created_at": "2026-11-20T08:14:00+08:00",
+     "turn_id": "b-self-25-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 匂いで判断しないで捨てなさい。",
+     "translation": "别靠闻，扔掉。",
+     "created_at": "2026-11-20T08:14:20+08:00",
+     "turn_id": "b-self-25-0"
+    },
+    {
+     "role": "user",
+     "content": "家里来了只壁虎",
+     "created_at": "2026-11-20T08:16:00+08:00",
+     "turn_id": "b-self-25-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 蚊を食べてくれるわよ。",
+     "translation": "它会帮你吃蚊子。",
+     "created_at": "2026-11-20T08:16:20+08:00",
+     "turn_id": "b-self-25-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-24",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "看了部老电影，看睡着了",
+   "created_at": "2026-11-19T08:00:00+08:00",
+   "last_active_at": "2026-11-19T08:02:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "看了部老电影，看睡着了",
+     "created_at": "2026-11-19T08:00:00+08:00",
+     "turn_id": "b-self-24-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どこまで覚えてる？",
+     "translation": "记得到哪儿？",
+     "created_at": "2026-11-19T08:00:20+08:00",
+     "turn_id": "b-self-24-0"
+    },
+    {
+     "role": "user",
+     "content": "就记得开头有列火车",
+     "created_at": "2026-11-19T08:02:00+08:00",
+     "turn_id": "b-self-24-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ほとんど全部寝てたのね。",
+     "translation": "那基本全程在睡啊。",
+     "created_at": "2026-11-19T08:02:20+08:00",
+     "turn_id": "b-self-24-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-23",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "在想一道数学题",
+   "created_at": "2026-11-18T21:50:00+08:00",
+   "last_active_at": "2026-11-18T21:52:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "在想一道数学题",
+     "created_at": "2026-11-18T21:50:00+08:00",
+     "turn_id": "b-self-23-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] それは仕方ないわね。",
+     "translation": "那没办法。",
+     "created_at": "2026-11-18T21:50:20+08:00",
+     "turn_id": "b-self-23-0"
+    },
+    {
+     "role": "user",
+     "content": "那道题解出来了",
+     "created_at": "2026-11-18T21:52:00+08:00",
+     "turn_id": "b-self-23-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 解法、聞かせて。",
+     "translation": "讲讲怎么解的。",
+     "created_at": "2026-11-18T21:52:20+08:00",
+     "turn_id": "b-self-23-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-22",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天路上捡到一只手套",
+   "created_at": "2026-11-16T18:37:00+08:00",
+   "last_active_at": "2026-11-16T18:39:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天路上捡到一只手套",
+     "created_at": "2026-11-16T18:37:00+08:00",
+     "turn_id": "b-self-22-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 片方だけ？",
+     "translation": "就一只？",
+     "created_at": "2026-11-16T18:37:20+08:00",
+     "turn_id": "b-self-22-0"
+    },
+    {
+     "role": "user",
+     "content": "挂在树枝上了",
+     "created_at": "2026-11-16T18:39:00+08:00",
+     "turn_id": "b-self-22-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 持ち主が見つけるといいわね。",
+     "translation": "希望失主能看到。",
+     "created_at": "2026-11-16T18:39:20+08:00",
+     "turn_id": "b-self-22-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-21",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天开会开了四小时",
+   "created_at": "2026-11-14T12:04:00+08:00",
+   "last_active_at": "2026-11-14T12:06:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天开会开了四小时",
+     "created_at": "2026-11-14T12:04:00+08:00",
+     "turn_id": "b-self-21-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 結論は出た？",
+     "translation": "有结论吗？",
+     "created_at": "2026-11-14T12:04:20+08:00",
+     "turn_id": "b-self-21-0"
+    },
+    {
+     "role": "user",
+     "content": "结论是下次再开",
+     "created_at": "2026-11-14T12:06:00+08:00",
+     "turn_id": "b-self-21-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 学会でもよく見る光景だわ。",
+     "translation": "学术会议上也常见。",
+     "created_at": "2026-11-14T12:06:20+08:00",
+     "turn_id": "b-self-21-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-20",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "我把伞忘在便利店了",
+   "created_at": "2026-11-13T19:32:00+08:00",
+   "last_active_at": "2026-11-13T19:34:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "我把伞忘在便利店了",
+     "created_at": "2026-11-13T19:32:00+08:00",
+     "turn_id": "b-self-20-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 今月何本目？",
+     "translation": "这个月第几把了？",
+     "created_at": "2026-11-13T19:32:20+08:00",
+     "turn_id": "b-self-20-0"
+    },
+    {
+     "role": "user",
+     "content": "第三把",
+     "created_at": "2026-11-13T19:34:00+08:00",
+     "turn_id": "b-self-20-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] もう傘の寄付活動よ、それ。",
+     "translation": "你这是在捐伞吧。",
+     "created_at": "2026-11-13T19:34:20+08:00",
+     "turn_id": "b-self-20-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-19",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "公司楼下的咖啡涨价了",
+   "created_at": "2026-11-11T21:38:00+08:00",
+   "last_active_at": "2026-11-11T21:40:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "公司楼下的咖啡涨价了",
+     "created_at": "2026-11-11T21:38:00+08:00",
+     "turn_id": "b-self-19-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 自分で淹れたら？",
+     "translation": "自己冲呗。",
+     "created_at": "2026-11-11T21:38:20+08:00",
+     "turn_id": "b-self-19-0"
+    },
+    {
+     "role": "user",
+     "content": "买了手冲壶，不会用",
+     "created_at": "2026-11-11T21:40:00+08:00",
+     "turn_id": "b-self-19-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 湯温は九十度前後。最初の三十秒は蒸らす。",
+     "translation": "水温九十度左右，头三十秒闷蒸。",
+     "created_at": "2026-11-11T21:40:20+08:00",
+     "turn_id": "b-self-19-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-18",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "原因找到了，时区算错了",
+   "created_at": "2026-11-11T19:07:00+08:00",
+   "last_active_at": "2026-11-11T19:09:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "原因找到了，时区算错了",
+     "created_at": "2026-11-11T19:07:00+08:00",
+     "turn_id": "b-self-18-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 時間は人を裏切るのよ。",
+     "translation": "时间会背叛人的。",
+     "created_at": "2026-11-11T19:07:20+08:00",
+     "turn_id": "b-self-18-0"
+    },
+    {
+     "role": "user",
+     "content": "周末想宅在家",
+     "created_at": "2026-11-11T19:09:00+08:00",
+     "turn_id": "b-self-18-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] それも立派な予定よ。",
+     "translation": "那也是正经安排。",
+     "created_at": "2026-11-11T19:09:20+08:00",
+     "turn_id": "b-self-18-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-17",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "早上好，今天起晚了",
+   "created_at": "2026-11-10T08:34:00+08:00",
+   "last_active_at": "2026-11-10T08:36:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "早上好，今天起晚了",
+     "created_at": "2026-11-10T08:34:00+08:00",
+     "turn_id": "b-self-17-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] おはよう。アラーム、また止めたの？",
+     "translation": "早。又把闹钟按掉了？",
+     "created_at": "2026-11-10T08:34:20+08:00",
+     "turn_id": "b-self-17-0"
+    },
+    {
+     "role": "user",
+     "content": "地铁上有人踩了我一脚",
+     "created_at": "2026-11-10T08:36:00+08:00",
+     "turn_id": "b-self-17-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 謝られた？",
+     "translation": "人家道歉了吗？",
+     "created_at": "2026-11-10T08:36:20+08:00",
+     "turn_id": "b-self-17-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-16",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "山顶风景不错，拍了几张照片",
+   "created_at": "2026-11-09T20:45:00+08:00",
+   "last_active_at": "2026-11-09T20:47:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "山顶风景不错，拍了几张照片",
+     "created_at": "2026-11-09T20:45:00+08:00",
+     "turn_id": "b-self-16-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 雲、低いわね。登ってる間に霧が出たでしょ。",
+     "translation": "云很低啊。爬的时候起雾了吧。",
+     "created_at": "2026-11-09T20:45:20+08:00",
+     "turn_id": "b-self-16-0"
+    },
+    {
+     "role": "user",
+     "content": "买了个新键盘，声音好大",
+     "created_at": "2026-11-09T20:47:00+08:00",
+     "turn_id": "b-self-16-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 隣の人に恨まれるわよ。",
+     "translation": "旁边的人要恨你了。",
+     "created_at": "2026-11-09T20:47:20+08:00",
+     "turn_id": "b-self-16-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-15",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "猫把花瓶推下去了",
+   "created_at": "2026-11-09T18:09:00+08:00",
+   "last_active_at": "2026-11-09T18:11:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "猫把花瓶推下去了",
+     "created_at": "2026-11-09T18:09:00+08:00",
+     "turn_id": "b-self-15-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 重力の実験ね。再現性はどう？",
+     "translation": "重力实验啊。可重复吗？",
+     "created_at": "2026-11-09T18:09:20+08:00",
+     "turn_id": "b-self-15-0"
+    },
+    {
+     "role": "user",
+     "content": "它又推了一个",
+     "created_at": "2026-11-09T18:11:00+08:00",
+     "turn_id": "b-self-15-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 再現性あり、と。",
+     "translation": "可重复，记下了。",
+     "created_at": "2026-11-09T18:11:20+08:00",
+     "turn_id": "b-self-15-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-14",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天跟朋友吵架了",
+   "created_at": "2026-11-05T14:37:00+08:00",
+   "last_active_at": "2026-11-05T14:39:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天跟朋友吵架了",
+     "created_at": "2026-11-05T14:37:00+08:00",
+     "turn_id": "b-self-14-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どっちが先に言い過ぎたの。",
+     "translation": "谁先说过分的？",
+     "created_at": "2026-11-05T14:37:20+08:00",
+     "turn_id": "b-self-14-0"
+    },
+    {
+     "role": "user",
+     "content": "是我",
+     "created_at": "2026-11-05T14:39:00+08:00",
+     "turn_id": "b-self-14-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] じゃあ、謝る文面はもう決まってるでしょ。",
+     "translation": "那道歉的话你早想好了吧。",
+     "created_at": "2026-11-05T14:39:20+08:00",
+     "turn_id": "b-self-14-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-13",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "在图书馆睡着了",
+   "created_at": "2026-11-04T21:18:00+08:00",
+   "last_active_at": "2026-11-04T21:20:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "在图书馆睡着了",
+     "created_at": "2026-11-04T21:18:00+08:00",
+     "turn_id": "b-self-13-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 本は枕じゃないの。",
+     "translation": "书不是枕头。",
+     "created_at": "2026-11-04T21:18:20+08:00",
+     "turn_id": "b-self-13-0"
+    },
+    {
+     "role": "user",
+     "content": "学会了骑独轮车",
+     "created_at": "2026-11-04T21:20:00+08:00",
+     "turn_id": "b-self-13-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どうしてそうなったの。",
+     "translation": "怎么会变成这样。",
+     "created_at": "2026-11-04T21:20:20+08:00",
+     "turn_id": "b-self-13-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-12",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "体检报告说我有点贫血",
+   "created_at": "2026-11-03T21:23:00+08:00",
+   "last_active_at": "2026-11-03T21:25:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "体检报告说我有点贫血",
+     "created_at": "2026-11-03T21:23:00+08:00",
+     "turn_id": "b-self-12-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 鉄分とビタミンC。それと再検査。",
+     "translation": "铁和维生素C，还有复查。",
+     "created_at": "2026-11-03T21:23:20+08:00",
+     "turn_id": "b-self-12-0"
+    },
+    {
+     "role": "user",
+     "content": "牙疼",
+     "created_at": "2026-11-03T21:25:00+08:00",
+     "turn_id": "b-self-12-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 歯医者。今すぐ予約。",
+     "translation": "去看牙，现在就约。",
+     "created_at": "2026-11-03T21:25:20+08:00",
+     "turn_id": "b-self-12-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-11",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "中午吃了碗牛肉面，太咸",
+   "created_at": "2026-11-03T18:58:00+08:00",
+   "last_active_at": "2026-11-03T19:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "中午吃了碗牛肉面，太咸",
+     "created_at": "2026-11-03T18:58:00+08:00",
+     "turn_id": "b-self-11-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 塩分の取りすぎよ。水飲んで。",
+     "translation": "盐分太多了，喝点水。",
+     "created_at": "2026-11-03T18:58:20+08:00",
+     "turn_id": "b-self-11-0"
+    },
+    {
+     "role": "user",
+     "content": "老板让我周五前把方案改完",
+     "created_at": "2026-11-03T19:00:00+08:00",
+     "turn_id": "b-self-11-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 金曜って明後日じゃない。",
+     "translation": "周五不就是后天吗。",
+     "created_at": "2026-11-03T19:00:20+08:00",
+     "turn_id": "b-self-11-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-10",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "公园里有人在放风筝",
+   "created_at": "2026-11-02T13:34:00+08:00",
+   "last_active_at": "2026-11-02T13:36:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "公园里有人在放风筝",
+     "created_at": "2026-11-02T13:34:00+08:00",
+     "turn_id": "b-self-10-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 風速は三メートル以上ってところね。",
+     "translation": "风速三米以上吧。",
+     "created_at": "2026-11-02T13:34:20+08:00",
+     "turn_id": "b-self-10-0"
+    },
+    {
+     "role": "user",
+     "content": "新买的椅子腰不疼了",
+     "created_at": "2026-11-02T13:36:00+08:00",
+     "turn_id": "b-self-10-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 投資として正解ね。",
+     "translation": "这投资对了。",
+     "created_at": "2026-11-02T13:36:20+08:00",
+     "turn_id": "b-self-10-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-09",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "医生说要拔智齿",
+   "created_at": "2026-11-01T19:08:00+08:00",
+   "last_active_at": "2026-11-01T19:10:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "医生说要拔智齿",
+     "created_at": "2026-11-01T19:08:00+08:00",
+     "turn_id": "b-self-9-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 麻酔が効くから、痛いのは後よ。",
+     "translation": "有麻药，疼是之后的事。",
+     "created_at": "2026-11-01T19:08:20+08:00",
+     "turn_id": "b-self-9-0"
+    },
+    {
+     "role": "user",
+     "content": "拔完了，脸肿得像松鼠",
+     "created_at": "2026-11-01T19:10:00+08:00",
+     "turn_id": "b-self-9-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] どんぐりでも詰めてるの？",
+     "translation": "塞橡子了吗？",
+     "created_at": "2026-11-01T19:10:20+08:00",
+     "turn_id": "b-self-9-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-08",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "刷成了浅灰",
+   "created_at": "2026-11-01T11:51:00+08:00",
+   "last_active_at": "2026-11-01T11:53:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "刷成了浅灰",
+     "created_at": "2026-11-01T11:51:00+08:00",
+     "turn_id": "b-self-8-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 無難ね。悪くないけど。",
+     "translation": "稳妥。倒也不坏。",
+     "created_at": "2026-11-01T11:51:20+08:00",
+     "turn_id": "b-self-8-0"
+    },
+    {
+     "role": "user",
+     "content": "侄女问我天为什么是蓝的",
+     "created_at": "2026-11-01T11:53:00+08:00",
+     "turn_id": "b-self-8-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] レイリー散乱。でも六歳には「青い光は寄り道が好き」って。",
+     "translation": "瑞利散射。不过跟六岁孩子就说蓝光喜欢绕路。",
+     "created_at": "2026-11-01T11:53:20+08:00",
+     "turn_id": "b-self-8-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-07",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "她说那红光是乖孩子",
+   "created_at": "2026-10-30T21:57:00+08:00",
+   "last_active_at": "2026-10-30T21:59:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "她说那红光是乖孩子",
+     "created_at": "2026-10-30T21:57:00+08:00",
+     "turn_id": "b-self-7-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 鋭いわね、その子。",
+     "translation": "这孩子很敏锐。",
+     "created_at": "2026-10-30T21:57:20+08:00",
+     "turn_id": "b-self-7-0"
+    },
+    {
+     "role": "user",
+     "content": "今天喝了三杯咖啡，心慌",
+     "created_at": "2026-10-30T21:59:00+08:00",
+     "turn_id": "b-self-7-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 四杯目は禁止。水にして。",
+     "translation": "第四杯禁止，改喝水。",
+     "created_at": "2026-10-30T21:59:20+08:00",
+     "turn_id": "b-self-7-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-06",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "看完了一整季剧",
+   "created_at": "2026-10-30T19:54:00+08:00",
+   "last_active_at": "2026-10-30T19:56:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "看完了一整季剧",
+     "created_at": "2026-10-30T19:54:00+08:00",
+     "turn_id": "b-self-6-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 目、大丈夫？",
+     "translation": "眼睛还好吗？",
+     "created_at": "2026-10-30T19:54:20+08:00",
+     "turn_id": "b-self-6-0"
+    },
+    {
+     "role": "user",
+     "content": "结局烂尾",
+     "created_at": "2026-10-30T19:56:00+08:00",
+     "turn_id": "b-self-6-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 途中で止める勇気も必要ね。",
+     "translation": "也需要中途停下的勇气。",
+     "created_at": "2026-10-30T19:56:20+08:00",
+     "turn_id": "b-self-6-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-05",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "婚礼上哭了",
+   "created_at": "2026-10-29T17:45:00+08:00",
+   "last_active_at": "2026-10-29T17:47:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "婚礼上哭了",
+     "created_at": "2026-10-29T17:45:00+08:00",
+     "turn_id": "b-self-5-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 誰が？",
+     "translation": "谁哭了？",
+     "created_at": "2026-10-29T17:45:20+08:00",
+     "turn_id": "b-self-5-0"
+    },
+    {
+     "role": "user",
+     "content": "我",
+     "created_at": "2026-10-29T17:47:00+08:00",
+     "turn_id": "b-self-5-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……優しいのね。",
+     "translation": "……你心真软。",
+     "created_at": "2026-10-29T17:47:20+08:00",
+     "turn_id": "b-self-5-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-04",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "他原谅我了",
+   "created_at": "2026-10-29T15:49:00+08:00",
+   "last_active_at": "2026-10-29T15:51:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "他原谅我了",
+     "created_at": "2026-10-29T15:49:00+08:00",
+     "turn_id": "b-self-4-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] よかった。",
+     "translation": "太好了。",
+     "created_at": "2026-10-29T15:49:20+08:00",
+     "turn_id": "b-self-4-0"
+    },
+    {
+     "role": "user",
+     "content": "想学做饭，从什么开始",
+     "created_at": "2026-10-29T15:51:00+08:00",
+     "turn_id": "b-self-4-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 卵。失敗しても安いから。",
+     "translation": "鸡蛋。失败了也便宜。",
+     "created_at": "2026-10-29T15:51:20+08:00",
+     "turn_id": "b-self-4-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-03",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "煎蛋糊了",
+   "created_at": "2026-10-28T20:55:00+08:00",
+   "last_active_at": "2026-10-28T20:57:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "煎蛋糊了",
+     "created_at": "2026-10-28T20:55:00+08:00",
+     "turn_id": "b-self-3-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 火が強すぎるのよ。",
+     "translation": "火太大了。",
+     "created_at": "2026-10-28T20:55:20+08:00",
+     "turn_id": "b-self-3-0"
+    },
+    {
+     "role": "user",
+     "content": "今天煎蛋成功了",
+     "created_at": "2026-10-28T20:57:00+08:00",
+     "turn_id": "b-self-3-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 写真は撮った？　記録は大事よ。",
+     "translation": "拍照了吗？记录很重要。",
+     "created_at": "2026-10-28T20:57:20+08:00",
+     "turn_id": "b-self-3-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-02",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "外面在放烟花",
+   "created_at": "2026-10-28T20:12:00+08:00",
+   "last_active_at": "2026-10-28T20:14:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "外面在放烟花",
+     "created_at": "2026-10-28T20:12:00+08:00",
+     "turn_id": "b-self-2-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 色で何の金属か当ててみて。",
+     "translation": "从颜色猜猜是什么金属。",
+     "created_at": "2026-10-28T20:12:20+08:00",
+     "turn_id": "b-self-2-0"
+    },
+    {
+     "role": "user",
+     "content": "绿色是铜？",
+     "created_at": "2026-10-28T20:14:00+08:00",
+     "turn_id": "b-self-2-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 正解。バリウムの可能性もあるけど。",
+     "translation": "对。也可能是钡。",
+     "created_at": "2026-10-28T20:14:20+08:00",
+     "turn_id": "b-self-2-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-01",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "今天切菜切到手了",
+   "created_at": "2026-10-27T19:53:00+08:00",
+   "last_active_at": "2026-10-27T19:55:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "今天切菜切到手了",
+     "created_at": "2026-10-27T19:53:00+08:00",
+     "turn_id": "b-self-1-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] え、深い？　すぐ洗って押さえて。",
+     "translation": "深不深？快冲洗按住。",
+     "created_at": "2026-10-27T19:53:20+08:00",
+     "turn_id": "b-self-1-0"
+    },
+    {
+     "role": "user",
+     "content": "没事，就破了点皮",
+     "created_at": "2026-10-27T19:55:00+08:00",
+     "turn_id": "b-self-1-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ならいいけど。次は指を丸めなさい。",
+     "translation": "那就好。下次手指要蜷起来。",
+     "created_at": "2026-10-27T19:55:20+08:00",
+     "turn_id": "b-self-1-1"
+    }
+   ]
+  },
+  {
+   "id": "b-self-00",
+   "worldline": "beta",
+   "identity_mode": "self",
+   "title": "两张相纸",
+   "created_at": "2026-10-27T17:00:00+08:00",
+   "last_active_at": "2026-10-27T17:04:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "给我挑一张洗出来。甲，只有海。乙，伸进来半只手，画面也斜了。",
+     "created_at": "2026-10-27T17:00:00+08:00",
+     "turn_id": "b-self-0-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 一枚だけなら甲。乙なら、左下は切るわね。",
+     "translation": "只洗一张就选甲。换成乙的话，我会把左下角裁掉。",
+     "created_at": "2026-10-27T17:00:20+08:00",
+     "turn_id": "b-self-0-0"
+    },
+    {
+     "role": "user",
+     "content": "我偏要留乙。",
+     "created_at": "2026-10-27T17:02:00+08:00",
+     "turn_id": "b-self-0-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……じゃ、何で私に選ばせたのよ。",
+     "translation": "……那你干嘛还让我挑啊。",
+     "created_at": "2026-10-27T17:02:20+08:00",
+     "turn_id": "b-self-0-1"
+    },
+    {
+     "role": "user",
+     "content": "行了，晚饭吃什么。",
+     "created_at": "2026-10-27T17:04:00+08:00",
+     "turn_id": "b-self-0-2"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] カレーでしょ。甘口は却下。",
+     "translation": "当然是咖喱。甜口的不行。",
+     "created_at": "2026-10-27T17:04:20+08:00",
+     "turn_id": "b-self-0-2"
+    }
+   ]
+  },
+  {
+   "id": "b-okabe-05",
+   "worldline": "beta",
+   "identity_mode": "okabe",
+   "title": "阳台",
+   "created_at": "2026-12-11T21:00:00+08:00",
+   "last_active_at": "2026-12-11T21:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "那盆冒新芽了，就在断口旁边。",
+     "created_at": "2026-12-11T21:00:00+08:00",
+     "turn_id": "b-okabe-5-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……ほらね。日向に出してあげて。",
+     "translation": "……看吧。搬到太阳底下去。",
+     "created_at": "2026-12-11T21:00:20+08:00",
+     "turn_id": "b-okabe-5-0"
+    }
+   ]
+  },
+  {
+   "id": "b-okabe-04",
+   "worldline": "beta",
+   "identity_mode": "okabe",
+   "title": "顶班",
+   "created_at": "2026-11-13T21:00:00+08:00",
+   "last_active_at": "2026-11-13T21:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "同事临时请假，我得顶班，走不了了。",
+     "created_at": "2026-11-13T21:00:00+08:00",
+     "turn_id": "b-okabe-4-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] ……そう。海は逃げないわ。",
+     "translation": "……这样啊。海又不会跑。",
+     "created_at": "2026-11-13T21:00:20+08:00",
+     "turn_id": "b-okabe-4-0"
+    }
+   ]
+  },
+  {
+   "id": "b-okabe-03",
+   "worldline": "beta",
+   "identity_mode": "okabe",
+   "title": "车票",
+   "created_at": "2026-11-05T21:00:00+08:00",
+   "last_active_at": "2026-11-05T21:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "火车票没抢到。那就开车，两小时停一次，行不行？",
+     "created_at": "2026-11-05T21:00:00+08:00",
+     "turn_id": "b-okabe-3-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 二時間ごとに必ず休む。約束よ。",
+     "translation": "每两小时必须休息一次。说定了。",
+     "created_at": "2026-11-05T21:00:20+08:00",
+     "turn_id": "b-okabe-3-0"
+    }
+   ]
+  },
+  {
+   "id": "b-okabe-02",
+   "worldline": "beta",
+   "identity_mode": "okabe",
+   "title": "换土",
+   "created_at": "2026-11-03T21:00:00+08:00",
+   "last_active_at": "2026-11-03T21:02:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "根烂了一半。",
+     "created_at": "2026-11-03T21:00:00+08:00",
+     "turn_id": "b-okabe-2-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 腐ったところは切って、砂を混ぜた土に植え替え。",
+     "translation": "烂的部分剪掉，换成掺沙子的土。",
+     "created_at": "2026-11-03T21:00:20+08:00",
+     "turn_id": "b-okabe-2-0"
+    },
+    {
+     "role": "user",
+     "content": "那就再给它一个月，不行就扔。",
+     "created_at": "2026-11-03T21:02:00+08:00",
+     "turn_id": "b-okabe-2-1"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 一ヶ月ね。妥当なところでしょ。",
+     "translation": "一个月。还算合理。",
+     "created_at": "2026-11-03T21:02:20+08:00",
+     "turn_id": "b-okabe-2-1"
+    }
+   ]
+  },
+  {
+   "id": "b-okabe-01",
+   "worldline": "beta",
+   "identity_mode": "okabe",
+   "title": "五一去哪儿",
+   "created_at": "2026-11-01T21:00:00+08:00",
+   "last_active_at": "2026-11-01T21:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "五一想去青岛看海，坐火车还是开车？",
+     "created_at": "2026-11-01T21:00:00+08:00",
+     "turn_id": "b-okabe-1-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 電車。運転で疲れてから海を見ても意味ないでしょ。",
+     "translation": "坐火车。开车开累了再看海，没意义吧。",
+     "created_at": "2026-11-01T21:00:20+08:00",
+     "turn_id": "b-okabe-1-0"
+    }
+   ]
+  },
+  {
+   "id": "b-okabe-00",
+   "worldline": "beta",
+   "identity_mode": "okabe",
+   "title": "叶子黄了",
+   "created_at": "2026-10-28T21:00:00+08:00",
+   "last_active_at": "2026-10-28T21:00:20+08:00",
+   "messages": [
+    {
+     "role": "user",
+     "content": "阳台那盆迷迭香叶子全黄了，扔了吧。",
+     "created_at": "2026-10-28T21:00:00+08:00",
+     "turn_id": "b-okabe-0-0"
+    },
+    {
+     "role": "assistant",
+     "content": "[EMO:neutral] 待って。水のやりすぎよ。根を見てから決めなさい。",
+     "translation": "等等。是水浇多了。先看看根再决定。",
+     "created_at": "2026-10-28T21:00:20+08:00",
+     "turn_id": "b-okabe-0-0"
+    }
+   ]
+  }
+ ],
+ "memory": {
+  "facts": [],
+  "topics": []
+ }
+}

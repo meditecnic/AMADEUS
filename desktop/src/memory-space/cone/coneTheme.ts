@@ -1,7 +1,5 @@
-// Two world lines, same geometry (DIRECTION 15.6). The colours match the sheet's --m-* roles. The memory sheet is
-// laid in the paper's tone (the matte band, hollow stars): the shaders take a hex's working-space channels, so these
-// hexes are the ones whose linear values come out as that sheet (SG about #222729 on screen, β about #141b19).
-// SHEET_PAPER below works the exact tone out of the band's own formula; MemorySpace paints the sheet with it.
+// Two world lines, same geometry. The colours follow the workstation's own: SG's chalk, β's ember red, her pink.
+// `paper` is the tone the hollow stars are filled with.
 import { Color } from 'three';
 
 import type { RGB } from './coneFrame';
@@ -26,7 +24,7 @@ export type ConeTheme = {
 
 export const CONE_THEMES: Record<ConeWorldline, ConeTheme> = {
   steins_gate: {
-    paper: '#5e6467', ink: '#ecebe7', acc: '#8fdcff', her: '#ff9cc3', struct: '#ecebe7',
+    paper: '#5e6467', ink: '#ecebe7', acc: '#cdd8da', her: '#ff9cc3', struct: '#ecebe7',
     structA: 1, dots: false, spring: { f: 1.55, z: 1 }, k: 1,
   },
   beta: {
@@ -40,22 +38,3 @@ export function rgb(hex: string): RGB {
   const c = new Color(hex);
   return [c.r, c.g, c.b];
 }
-
-/** The matte band's tone (BEZEL_FRAG): the paper lifted a little and touched with ink, in working-space channels. */
-export const BEZEL_PAPER_GAIN = 1.18;
-export const BEZEL_INK_MIX = 0.012;
-
-/** The band's tone as it lands on screen. The shader writes its working-space channels straight out, so these
- *  bytes are what the sheet under the cone must be for the band to have no edge. */
-function bandOnScreen(theme: ConeTheme): string {
-  const paper = new Color(theme.paper);
-  const ink = new Color(theme.ink);
-  const byte = (p: number, i: number) => Math.round(Math.min(1, p * BEZEL_PAPER_GAIN + i * BEZEL_INK_MIX) * 255);
-  return `#${[byte(paper.r, ink.r), byte(paper.g, ink.g), byte(paper.b, ink.b)].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
-}
-
-/** The memory sheet's ground, one per world line: exactly the cone's paper as drawn. */
-export const SHEET_PAPER: Record<ConeWorldline, string> = {
-  steins_gate: bandOnScreen(CONE_THEMES.steins_gate),
-  beta: bandOnScreen(CONE_THEMES.beta),
-};
