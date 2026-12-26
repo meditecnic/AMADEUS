@@ -58,7 +58,7 @@
 .ws2-sys-item.back { height: 40px; margin-top: 18px; border-top: 0; border-bottom: 0; }
 .ws2-sys-item.back .zh { font-size: 13px; letter-spacing: .24em; }
 .ws2-sys-item.back .no { width: 13px; height: 11px; padding: 0; rotate: 180deg; background: var(--ws-ink-3); -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat; transition: background .15s; }
-.ws2-sys-item.back:is(:hover, :focus-visible) .no { background: var(--log-pencil); }
+.ws2-sys-item.back:is(:hover, :focus-visible) .no { background: var(--ws-mark); }
 
 .ws2-sys-body {
   position: relative; z-index: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; max-width: 780px; padding: 0 12px 28px 40px; container-type: inline-size;
@@ -295,13 +295,15 @@
 /* where you are is stamped, where the other card has its key */
 .ws2-wlc .act .here { position: relative; flex: 1; height: 34px; }
 .ws2-wlc .act .ws2-wlc-stamp { --stamp-word: clamp(13px, 3.6cqi, 16px); left: 50%; top: 50%; translate: -50% -50%; padding: 5px 12px 4px; white-space: nowrap; animation-delay: .7s; }
+/* SG's card is stamped in its own slate silver: where you are is no danger (red stays for what cannot be undone) */
+.ws2-wlc.sg .act .here .ws2-stamp { --ink: rgb(214, 226, 233); }
 
 /* the other card's key is the same stamp, struck without ink; reaching for the card inks it */
 .ws2-wlc .act .ws2-wlc-key { padding: 0; border: 0; background: none; cursor: pointer; outline: none; }
 .ws2-wlc-key .ws2-stamp { opacity: 1; animation: none; transition: color .25s ease, border-color .25s ease, outline-color .25s ease, opacity .25s ease, scale .14s var(--ease-press); }
 .ws2-wlc:not(.aim) .ws2-wlc-key .ws2-stamp { --ink: rgba(236, 235, 231, .3); -webkit-mask: none; mask: none; text-shadow: 0 1px 0 rgba(0, 0, 0, .8); }
 .ws2-wlc.aim .ws2-wlc-key .ws2-stamp { opacity: .92; }
-.ws2-wlc.aim.sg .ws2-wlc-key .ws2-stamp { --ink: #d8343b; }
+.ws2-wlc.aim.sg .ws2-wlc-key .ws2-stamp { --ink: rgb(214, 226, 233); }
 .ws2-wlc.aim.beta .ws2-wlc-key .ws2-stamp { --ink: #e3542a; }
 .ws2-wlc-key:is(:hover, :focus-visible):not(:disabled) .ws2-stamp { scale: 1.05; }
 .ws2-wlc-key:active:not(:disabled) .ws2-stamp { scale: .95; }
@@ -376,7 +378,7 @@
 .ws2 .settings-embedded .identity-mode-option:hover { color: var(--ws-ink); }
 .ws2 .settings-embedded .identity-mode-option:has(input:checked) { color: var(--ws-ink); background: none; border: 0; }
 .ws2 .settings-embedded .identity-mode-option:has(input:checked)::after {
-  content: ''; position: absolute; inset: -4px -6px; pointer-events: none; background: var(--log-pencil);
+  content: ''; position: absolute; inset: -4px -6px; pointer-events: none; background: var(--ws-mark);
   -webkit-mask: var(--pencil-loop) center / 100% 100% no-repeat; mask: var(--pencil-loop) center / 100% 100% no-repeat;
   animation: ws2-loop-in .28s cubic-bezier(.2, .8, .2, 1) both;
 }
@@ -424,7 +426,7 @@
 /* web search providers: the one in use is pointed at in pencil */
 .ws2 .settings-embedded .search-provider-card { position: relative; display: grid; gap: 4px; width: 100%; max-width: 560px; padding-left: 24px; text-align: left; color: var(--ws-ink-2); cursor: pointer; }
 .ws2 .settings-embedded .search-provider-card::before {
-  content: ''; position: absolute; left: 2px; top: 15px; width: 13px; height: 11px; background: var(--log-pencil);
+  content: ''; position: absolute; left: 2px; top: 15px; width: 13px; height: 11px; background: var(--ws-mark);
   -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat; opacity: 0; transition: opacity .12s;
 }
 .ws2 .settings-embedded .search-provider-card:is(:hover, :focus-visible):not(:disabled, .active) { outline: none; color: var(--ws-ink); }
@@ -457,7 +459,7 @@
   width: 100%; padding: 9px 10px 9px 28px; text-align: left; color: var(--ws-ink-2); background: none; border: 0; border-bottom: 1px solid var(--ws-rule); border-radius: 0; cursor: pointer;
 }
 .ws2-conn-row::before {
-  content: ''; position: absolute; left: 7px; top: 50%; width: 13px; height: 11px; margin-top: -5.5px; background: var(--log-pencil);
+  content: ''; position: absolute; left: 7px; top: 50%; width: 13px; height: 11px; margin-top: -5.5px; background: var(--ws-mark);
   -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat; opacity: 0; transition: opacity .12s;
 }
 .ws2-conn-row .ws2-pmark { grid-row: 1 / span 2; }
@@ -532,7 +534,7 @@
 .ws2 .ws2-choice button:hover:not(:disabled) { color: var(--ws-ink); }
 .ws2 .ws2-choice button.on { color: var(--ws-ink); }
 .ws2 .ws2-choice button.on::after {
-  content: ''; position: absolute; inset: -3px -5px; pointer-events: none; background: var(--log-pencil);
+  content: ''; position: absolute; inset: -3px -5px; pointer-events: none; background: var(--ws-mark);
   -webkit-mask: var(--pencil-loop) center / 100% 100% no-repeat; mask: var(--pencil-loop) center / 100% 100% no-repeat;
   animation: ws2-loop-in .28s cubic-bezier(.2, .8, .2, 1) both;
 }
@@ -565,7 +567,7 @@
   min-height: 40px; padding: 0 0 0 24px; border-bottom: 1px solid var(--ws-rule); font-size: 12.5px; color: var(--ws-ink-2);
 }
 .ws2-backups li::before {
-  content: ''; position: absolute; left: 4px; top: 14px; width: 13px; height: 11px; background: var(--log-pencil); opacity: 0;
+  content: ''; position: absolute; left: 4px; top: 14px; width: 13px; height: 11px; background: var(--ws-mark); opacity: 0;
   -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat; transition: opacity .12s;
 }
 .ws2-backups li:is(:hover, :focus-within)::before { opacity: .45; }

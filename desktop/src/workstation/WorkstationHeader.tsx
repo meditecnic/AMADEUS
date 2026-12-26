@@ -107,7 +107,7 @@ export function WorkstationHeader({
             <span className="here">{MENU_SECTIONS.find((s) => s.key === menuSection)?.zh}</span>
           </span>
         ) : title ? (
-          <>
+          <span className="ws2-title-line">
             {titleNo ? <span className="no">{titleNo}</span> : null}
             <span className="t">{title}</span>
             <SheetIndex
@@ -116,7 +116,7 @@ export function WorkstationHeader({
               onJump={onJumpSheet}
               onPin={onPinSheet}
             />
-          </>
+          </span>
         ) : null}
       </span>
 

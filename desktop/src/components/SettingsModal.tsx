@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 
 import { type ModelCatalogEntry } from './ProviderControls';
+import { IDENTITY_NAME } from '../workstation/copy';
 
 export type CredentialStatus = 'checking' | 'configured' | 'not_configured' | 'saving' | 'error';
 
@@ -56,7 +57,7 @@ export function persistIdentityMode(mode: IdentityMode): void {
 
 export const SELF_NAME_MAX_CODEPOINTS = 40;
 export const SELF_NAME_STORAGE_KEY = 'amadeus_pc_self_name';
-export const RESERVED_OKABE_NAME_HINT = '如需使用冈部身份，请切换到「冈部」模式。';
+export const RESERVED_OKABE_NAME_HINT = `这是 ${IDENTITY_NAME.okabe} 的名字，请直接选 ${IDENTITY_NAME.okabe}。`;
 export const SELF_NAME_TOO_LONG_HINT = `称呼最多 ${SELF_NAME_MAX_CODEPOINTS} 个字符。`;
 export const SELF_NAME_INVALID_CHARS_HINT =
   "称呼只能包含字母、数字、空格及 - ' · ・ . 分隔符。";
@@ -320,7 +321,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="salieri-checkbox"
                 />
-                冈部（默认）
+                {IDENTITY_NAME.okabe}（默认）
               </label>
               <label className="checkbox-label identity-mode-option">
                 <input
@@ -335,7 +336,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="salieri-checkbox"
                 />
-                自己
+                {IDENTITY_NAME.self}
               </label>
             </div>
             <p className="setting-field-hint" data-testid="identity-memory-scope-hint">
@@ -343,14 +344,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </p>
           </div>
           <div className="setting-field field-full" data-testid="self-name-settings">
-            <label htmlFor="self-name-input">「自己」模式下的称呼</label>
+            <label htmlFor="self-name-input">{IDENTITY_NAME.self} 的称呼</label>
             <input
               id="self-name-input"
               data-testid="self-name-input"
               type="text"
               className="salieri-input"
               value={localSelfName}
-              placeholder="留空表示不设置"
+              placeholder={`留空则显示 ${IDENTITY_NAME.self}`}
               onChange={(e) => {
                 setLocalSelfName(e.target.value);
                 setSelfNameError(null);

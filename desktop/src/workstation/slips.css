@@ -14,10 +14,17 @@
   --slip-margin: linear-gradient(var(--slip-rule), var(--slip-rule)) 24px 0 / 1px 100% no-repeat;
   /* red ink that still reads at 13px on the dark ground (a stamp's own ink is deeper) */
   --ws-danger-ink: #e5484e;
-  /* a pencil arrow pointing right, drawn by hand; filled with the pencil's colour through a mask */
+  /* What points at, or rings, what is hovered, chosen or open: chalk on SG's slate, β's ember pencil there. SG's
+     everyday marks are chalk and silver; red stays for her notes and for what cannot be undone (U, [745]). */
+  --ws-mark: rgba(236, 235, 231, .86);
+  /* a pencil arrow pointing right, drawn by hand; filled with the mark's colour through a mask */
   --pencil-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 11'%3E%3Cpath d='M1.2 5.8C3.9 5.5 6.9 5.3 11 5.4M7.6 2C8.9 3.3 10 4.4 11.3 5.4C10 6.4 8.9 7.6 7.5 9' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
-.ws2[data-wl='beta'] { --ws-danger-ink: #f0606e; }
+.ws2[data-wl='beta'] { --ws-danger-ink: #f0606e; --ws-mark: var(--log-pencil); }
+/* SG: a slip is a piece of the slate lifted off the board, not a hole in it (U: 「弹层像石板，别像黑洞」) */
+.ws2:not([data-wl='beta']) {
+  --slip-bg: linear-gradient(180deg, rgba(16, 19, 22, .5), rgba(10, 12, 15, .7)), url('/assets/sheet/sg-slate.webp') 30% 40% / 1100px auto, #12161a;
+}
 
 /* ---------- the rows every slip is made of ---------- */
 
@@ -29,7 +36,7 @@
 .ws2 .ws2-picker-sources button + button { box-shadow: inset 0 1px 0 var(--slip-rule); }
 .ws2 :is(.ws2-menu-item, .ws2-picker-list li, .ws2-picker-sources button, .ws2-picker-manage, .salieri-select-option)::before {
   content: ''; position: absolute; left: 6px; top: 50%; width: 13px; height: 11px; margin-top: -5.5px; pointer-events: none;
-  background: var(--log-pencil); -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat;
+  background: var(--ws-mark); -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat;
   opacity: 0; transform: translateX(-3px); transition: opacity var(--dur-quick) var(--ease-press), transform var(--dur-quick) var(--ease-enter);
 }
 /* pointed at, by the mouse or the keys: the pencil arrow in the margin, the word in full ink */

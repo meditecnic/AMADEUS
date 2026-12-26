@@ -8,6 +8,7 @@ import { SessionMenuItems, TextFieldMenu, keepImeEscape } from '../workstation/m
 import { Lens, NewNode, PencilRing } from '../workstation/TitleStrip';
 import { conversationNo, conversationNumbers } from '../workstation/numbering';
 import { VoiceNode } from '../workstation/VoiceNode';
+import { IDENTITY_NAME } from '../workstation/copy';
 import type { ConversationTurnState } from '../hooks/useAmadeusWS';
 import {
   type IdentityMode,
@@ -39,6 +40,8 @@ type RowProps = {
   /** a whole reply is waiting here unseen (unreadReplies.ts) */
   isNew: boolean;
   activity: string;
+  /** who you are in it, as it is written on the row */
+  who: string;
   /** she is speaking here while another conversation is open */
   speaking: boolean;
   active: boolean;
@@ -86,6 +89,8 @@ interface HistorySidebarProps {
   loadFailed?: boolean;
   refreshFailed?: boolean;
   onRetry?: () => void;
+  /** The name chosen for speaking as oneself, or ''. */
+  selfName?: string;
 }
 
 /** Today → 21:04, this year → 9/26, older → 2025/9/26. */
@@ -98,9 +103,9 @@ function shortWhen(iso: string): string {
   return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}/${d.getDate()}` : `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-/** Who you are in it, as the settings name the modes (fixed when the conversation is opened). */
-function modeBadgeLabel(mode: IdentityMode | undefined): string {
-  return normalizeIdentityMode(mode) === 'self' ? '自己' : '冈部';
+/** Who you are in it (fixed when the conversation is opened), named as the composer names it. */
+function modeBadgeLabel(mode: IdentityMode | undefined, selfName: string): string {
+  return normalizeIdentityMode(mode) === 'self' ? selfName.trim() || IDENTITY_NAME.self : IDENTITY_NAME.okabe;
 }
 
 /** Seconds a row takes to move to another place in the list. */
@@ -285,7 +290,7 @@ function RenameField({ conversation, onCommit, onDone }: {
 
 /** One row. Memoised on its own data, so the many renders of a conversation switch leave the list alone. */
 const ConversationRow = memo(function ConversationRow({
-  conversation, index, no, isNew, activity, speaking, active, editing, actions, onSelect, onRename, onRenameDone,
+  conversation, index, no, isNew, activity, who, speaking, active, editing, actions, onSelect, onRename, onRenameDone,
 }: RowProps) {
   // Pinning carries the whole row to its new place, over the ones it passes.
   const wasPinned = useRef(conversation.is_pinned);
@@ -334,7 +339,7 @@ const ConversationRow = memo(function ConversationRow({
                   className={`identity-mode-badge mode-${normalizeIdentityMode(conversation.identity_mode)}`}
                   data-testid={`identity-badge-${conversation.id}`}
                 >
-                  {modeBadgeLabel(conversation.identity_mode)}
+                  {who}
                 </span>
                 <span className="conversation-sep" aria-hidden="true">·</span>
                 <time dateTime={conversation.last_active_at}>{shortWhen(conversation.last_active_at)}</time>
@@ -355,7 +360,7 @@ const ConversationRow = memo(function ConversationRow({
       </motion.article>
     </RowContextMenu>
   );
-}, (a, b) => a.index === b.index && a.no === b.no && a.isNew === b.isNew && a.activity === b.activity && a.speaking === b.speaking
+}, (a, b) => a.index === b.index && a.no === b.no && a.isNew === b.isNew && a.activity === b.activity && a.who === b.who && a.speaking === b.speaking
   && a.active === b.active && a.editing === b.editing
   && a.actions === b.actions && a.onSelect === b.onSelect && a.onRename === b.onRename && a.onRenameDone === b.onRenameDone
   && sameRow(a.conversation, b.conversation));
@@ -384,6 +389,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
   loadFailed = false,
   refreshFailed = false,
   onRetry,
+  selfName = '',
 }) => {
   const visible = useMemo(() => searchResults?.rows ?? conversations.filter((conversation) =>
     conversation.title.toLocaleLowerCase().includes(searchQuery.trim().toLocaleLowerCase())
@@ -611,6 +617,7 @@ export const HistorySidebar: React.FC<HistorySidebarProps> = ({
                   no={numbers.get(conversation.id) ?? 0}
                   isNew={isNew(conversation)}
                   activity={activityLabel(conversationTurns?.[conversation.id], conversation.id === speakingId)}
+                  who={modeBadgeLabel(conversation.identity_mode, selfName)}
                   speaking={conversation.id === speakingId}
                   active={conversation.id === shownActiveId}
                   editing={conversation.id === editingId}
