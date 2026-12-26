@@ -1472,11 +1472,16 @@ async def drop_deleted_memories(session) -> None:
             return []
         return [item for item in items if key(item) in there]
 
+    live_fact_keys: set[tuple[str, Any, Any]] | None = None
+
+    async def load_fact_candidates() -> list[dict[str, Any]]:
+        nonlocal live_fact_keys
+        rows = await load_resident_fact_candidates(scope)
+        live_fact_keys = {_fact_key(row) for row in rows}
+        return rows
+
     async def facts(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-        return await still_there(
-            rows, lambda row: (row["fact_id"], row["version_no"], row["display_text"]),
-            lambda: load_resident_fact_candidates(scope),
-        )
+        return await still_there(rows, _fact_key, load_fact_candidates)
 
     async def diaries() -> list[PromptDiary]:
         told = await diaries_to_tell(
@@ -1503,19 +1508,9 @@ async def drop_deleted_memories(session) -> None:
             serialize_ranked_result(previous=supplement.result, kept_items=offered)) if offered else None
     summaries = await still_there([inputs.working_summary] if inputs.working_summary else [], str, summary)
     learned = await facts(inputs.learned_facts)
-    familiarity = (
-        await _self_familiarity(
-            session,
-            [*(resident.facts if resident is not None else ()), *learned],
-            user_message=inputs.current_user_message,
-        )
-        if scope.identity_mode == "self"
-        else inputs.familiarity
-    )
     kept = replace(
         inputs,
         working_summary=summaries[0] if summaries else "",
-        familiarity=familiarity,
         resident_profile=resident,
         memory_supplement=supplement,
         episodic=await still_there(inputs.episodic, lambda item: (item.id, item.content), experiences),
@@ -1525,8 +1520,23 @@ async def drop_deleted_memories(session) -> None:
         learned_facts=learned,
         diaries=await still_there(inputs.diaries, lambda diary: (diary.diary_id, diary.body_ja), diaries),
     )
-    if kept != inputs:
-        session.system_prompt = _recompile(session, kept)
+    facts_changed = (
+        resident is not None
+        and live_fact_keys is not None
+        and not resident.known <= live_fact_keys
+    )
+    if kept != inputs or facts_changed:
+        if scope.identity_mode == "self":
+            kept = replace(
+                kept,
+                familiarity=await _self_familiarity(
+                    session,
+                    [*(resident.facts if resident is not None else ()), *learned],
+                    user_message=inputs.current_user_message,
+                ),
+            )
+        if kept != inputs:
+            session.system_prompt = _recompile(session, kept)
 
 
 def recompile_without_tools(session) -> None:
