@@ -434,7 +434,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       if (method === 'GET') {
         const query = url.searchParams.get('query')?.trim().toLowerCase();
         if (!query) {
-          return ok(rows.filter(row => sealed.get(row.id) !== 'delete').sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned)).map(summary));
+          const owner = JSON.stringify([url.searchParams.get('session_id'), url.searchParams.get('worldline')]);
+          const selected = state(name, client).selectedConversations.get(owner);
+          return ok(rows.filter(row => sealed.get(row.id) !== 'delete').sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned))
+            .map(row => ({ ...summary(row), is_selected: row.id === selected })));
         }
         return ok(rows.flatMap(row => {
           if (sealed.has(row.id)) return [];
@@ -842,10 +845,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       }
       const subtitleDelay = scenario.lateSubtitleTrigger && turn.content.includes(scenario.lateSubtitleTrigger)
         ? scenario.lateSubtitleMs ?? 0 : scenario.subtitleDelayMs;
+      const burst = Boolean(scenario.burstTrigger && turn.content.includes(scenario.burstTrigger));
       const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
       let voiced = 0;
       (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
-        elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
+        elapsed += burst && segmentId ? 20 : sentence.delayMs + (segmentId === 1 ? pause : 0);
         schedule(elapsed, () => {
           if (!running()) return;
           const said: Said = { ja: sentence.ja, zh: sentence.zh };
@@ -871,7 +875,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         });
       });
       const memory = mockMemoryForTurn(turn.content, turn.worldline);
-      schedule(Math.max(elapsed + scenario.dialogue.completionDelayMs, voiced), () => {
+      schedule(Math.max(elapsed + (burst ? 20 : scenario.dialogue.completionDelayMs), voiced), () => {
         if (!running()) return;
         if (broken) { leaveUnfinished(turn, broken.ending); return; }
         assistant.id = ++clientState.nextMessageId;
@@ -1245,6 +1249,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           conversation.model_id = selectedModel;
           currentRows().unshift(conversation);
           conversationId = conversation.id;
+          state(name, client).selectedConversations.set(selectionKey(worldline), conversationId);
         }
         if (sendId !== null && (conversation.messages.some((row) => row.turn_id === sendId)
           || [...lanes.values()].some((lane) => lane.some((item) => item.id === sendId)))) {
