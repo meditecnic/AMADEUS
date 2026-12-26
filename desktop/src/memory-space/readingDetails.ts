@@ -1,4 +1,6 @@
 import { apiFetch } from '../apiBase';
+import { parseMs } from './chartTime';
+import type { Place } from './library';
 import type { IdentityMode, Worldline } from './types';
 
 // P1R-3 reading / verification seam (contract 45e2ec6).
@@ -496,6 +498,8 @@ export type SourceLine = {
   sourceCreatedHuman: string | null;
   sourceErased: boolean;
   excerpt: string | null;
+  /** The line itself, while it is still there. */
+  place: Place | null;
 };
 
 export type HistoryVersion = {
@@ -581,6 +585,8 @@ export function formatTimeHuman(iso: string | null, now: number = Date.now()): s
 }
 
 function sourceLine(row: {
+  source_message_id: number;
+  conversation_id: string;
   source_created_at: string | null;
   source_state: string;
   excerpt: string | null;
@@ -593,6 +599,7 @@ function sourceLine(row: {
     // is defense-in-depth and never reconstructs content.
     sourceErased: erased,
     excerpt: erased ? null : row.excerpt,
+    place: erased ? null : { talkId: row.conversation_id, at: parseMs(row.source_created_at) || 0, lineId: row.source_message_id },
   };
 }
 

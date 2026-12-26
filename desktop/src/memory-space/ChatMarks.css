@@ -11,7 +11,8 @@
 .ws2 .ws2-mm:hover { color: var(--ws-ink); }
 .ws2-mm-list { min-width: 280px; max-width: 520px; border: 1px solid var(--ws-line-2); background: var(--ws-panel); }
 .ws2-mm-list ul { margin: 0; padding: 4px 0; list-style: none; }
-.ws2-mm-list li { display: flex; align-items: baseline; gap: 10px; padding: 4px 12px; font-size: 12.5px; line-height: 1.5; color: var(--ws-ink-2); }
+.ws2 .ws2-mm-list li button { display: flex; align-items: baseline; gap: 10px; width: 100%; padding: 5px 12px; border: 0; border-radius: 0; background: none; font: 12.5px/1.5 var(--ws-sans); text-align: left; color: var(--ws-ink-2); cursor: pointer; transition: color var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-mm-list li button:is(:hover, :focus-visible) { background: rgba(255, 255, 255, .05); color: var(--ws-ink); }
 .ws2-mm-list .kind { flex: none; font-size: 10.5px; letter-spacing: .14em; color: var(--ws-ink-3); }
 .ws2-mm-list .label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ws2-mm-list .date { flex: none; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .08em; color: var(--ws-ink-3); font-variant-numeric: tabular-nums; }
