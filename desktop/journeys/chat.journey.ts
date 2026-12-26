@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test';
 import { expect, test } from './support/fixtures';
 
 const REPLY_JA = '接続は安定しているわ。まず、観測したことを一つずつ記録しましょう。結論を急がずに、次の結果を待つの。';
@@ -231,7 +232,7 @@ test.describe('chat', () => {
     await expect(page.getByRole('article').filter({ hasText: 'KURISU' })).toHaveCount(1);
   });
 
-  test('spoken-aloud: she ends the sentence she is saying, and the rest of it is never heard', async ({ page, app }) => {
+  async function listen(page: Page) {
     await page.addInitScript(() => {
       localStorage.setItem('amadeus_pc_enable_tts', 'true');
       // Every segment of her voice, by how long it is and when it was left off.
@@ -249,8 +250,42 @@ test.describe('chat', () => {
       };
     });
     const heard = () => page.evaluate(() => (window as unknown as { heard: Array<{ seconds: number; from: number; to?: number }> }).heard);
+    const until = (count: number) => page.waitForFunction((n) => (window as unknown as { heard: unknown[] }).heard.length >= n, count, { timeout: 12000 });
+
+    return { heard, until };
+  }
+
+  test('spoken-aloud: returning from Memory and another chat follows the voice once', async ({ page, app }) => {
+    const { heard, until } = await listen(page);
     await app.enter('spoken-aloud');
-    const until = (count: number) => page.waitForFunction((n) => (window as unknown as { heard: unknown[] }).heard.length >= n, count);
+    await app.send('听完整段');
+    await until(1);
+    const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
+    await expect(reply).toContainText('连接很稳定。');
+    await page.getByRole('button', { name: 'MEMORY' }).click();
+    await expect(page.getByRole('region', { name: 'Memory Space' })).toBeVisible();
+    await page.getByRole('button', { name: '回到对话' }).click();
+    await until(2);
+    await expect(reply).toContainText(SECOND_ZH);
+    await app.session('实验记录').click();
+    await expect(app.line('记录很顺利。')).toBeVisible();
+    await expect(app.line(SECOND_ZH)).toHaveCount(0);
+    await app.session('新会话').click();
+    await expect(reply).toContainText(SECOND_ZH);
+    const during = await reply.innerText();
+    const count = (await heard()).length;
+    await until(3);
+    await expect(reply).toContainText(REPLY_ZH);
+    await expect.poll(async () => (await heard())[2].to).toBeTruthy();
+    expect(count).toBe(2);
+    expect(during).not.toContain('别急着下结论');
+    expect(await heard()).toHaveLength(3);
+    await expect(app.line('听完整段')).toHaveCount(1);
+  });
+
+  test('spoken-aloud: she ends the sentence she is saying, and the rest of it is never heard', async ({ page, app }) => {
+    const { heard, until } = await listen(page);
+    await app.enter('spoken-aloud');
     await app.send('第一句');
     await until(1);
     await app.cutIn('第二句');

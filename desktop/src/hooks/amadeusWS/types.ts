@@ -1,3 +1,4 @@
+import type { SpeechSource, SpeechEvent } from './speechCoordinator';
 import type { MemoryChange, MemoryRefs } from '../../memory-space/chatMarkers';
 import type {
   ChatConversationTurnState,
@@ -48,7 +49,11 @@ export interface UseAmadeusWSParams {
   identityMode?: IdentityMode;
   /** Slice B: app-level self-mode call name (empty = unset); resent on every auth. */
   selfName?: string;
-  onAudioChunk?: (sentenceId: number, base64Data: string, source?: { conversationId: string; turnId: string; ja?: string }) => void;
+  onAudioChunk?: (sentenceId: number, base64Data: string, source?: SpeechSource) => void;
+  speechIdentity?: IdentityMode;
+  voiceAudible?: boolean;
+  onStopSpeech?: () => void;
+  onSpeechEvent?: (event: SpeechEvent) => void;
   onAudioDegraded?: (reason: string) => void;
   /** How far her voice has got with this reply; null when nothing of it is spoken aloud. */
   voiceOf?: (turnId: string) => VoiceProgress | null;
@@ -137,6 +142,7 @@ export interface Message {
   emotion?: Emotion;
   turnId?: string;
   segments?: Sentence[];
+  speechGeneration?: number;
   streaming?: boolean;
   systemError?: boolean;
   /** Local failed-entry notice: keep it visible after rolling back to another provider. */

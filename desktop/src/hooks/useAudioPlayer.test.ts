@@ -94,6 +94,36 @@ describe('AudioPlayerManager', () => {
     expect(manager.getVoiceVolume()).toBe(0.35);
   });
 
+  it('stops after the audible tail while leaving a short natural release', async () => {
+    const source = {
+      buffer: null as AudioBuffer | null,
+      connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(),
+      onended: null as (() => void) | null,
+    };
+    const samples = new Float32Array(1000);
+    samples.fill(0.4, 0, 900);
+    class FakeAudioContext {
+      state = 'running'; currentTime = 0; destination = {};
+      createGain() { return { connect: vi.fn(), gain: { setValueAtTime: vi.fn() } }; }
+      createAnalyser() { return { connect: vi.fn(), fftSize: 0, frequencyBinCount: 1, getByteTimeDomainData: vi.fn() }; }
+      createBufferSource() { return source; }
+      async decodeAudioData() {
+        return {
+          duration: 1, length: 1000, numberOfChannels: 1, sampleRate: 1000,
+          getChannelData: () => samples,
+        } as unknown as AudioBuffer;
+      }
+    }
+    vi.stubGlobal('AudioContext', FakeAudioContext);
+    const manager = new AudioPlayerManager();
+
+    await manager.playBase64('AQ==');
+
+    expect(source.start).toHaveBeenCalledWith(0);
+    expect(source.stop).toHaveBeenCalledWith(0.96);
+    manager.stopAll();
+  });
+
   it('plays in arrival order when decoding completes out of order', async () => {
     const decodeResolvers: Array<(buffer: AudioBuffer) => void> = [];
     const started: number[] = [];
@@ -174,11 +204,13 @@ describe('AudioPlayerManager', () => {
     const manager = new AudioPlayerManager();
     const onSettled = vi.fn();
     const onEnded = vi.fn();
-    if (precedingAudio) await manager.playBase64('AQ==');
+    const onStarted = vi.fn();
+    if (precedingAudio) await manager.playBase64('AQ==', undefined, undefined, onStarted);
     await manager.playBase64('Ag==', onEnded, onSettled);
 
     if (precedingAudio) {
       expect(source.start).toHaveBeenCalledOnce();
+      expect(onStarted).toHaveBeenCalledOnce();
       expect(onSettled).not.toHaveBeenCalled();
       source.onended?.();
     }
