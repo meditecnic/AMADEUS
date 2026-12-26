@@ -78,7 +78,7 @@ async def _persist_unfinished(turn, ending: ReplyEnding) -> bool:
     if message_id is not None and content:
         _schedule_background_task(session, finish_subtitles(
             session, reply, conversation_id=conversation_id, worldline=worldline, stored=translation,
-        ))
+        ), droppable=True)
     return True
 
 

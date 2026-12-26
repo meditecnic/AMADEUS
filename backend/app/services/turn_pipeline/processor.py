@@ -719,7 +719,7 @@ class TurnState:
                     translate=translate_whole_turn,
                     deadline=turn_deadline,
                 ),
-            ))
+            ), droppable=True)
 
         session.turn_provider = self.turn_provider
         if session.turn is not None:

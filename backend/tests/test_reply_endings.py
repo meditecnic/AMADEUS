@@ -222,7 +222,7 @@ def test_a_reply_that_breaks_off_keeps_its_words_and_says_so(chat, provider, res
     assert "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready") == "".join(SAID)
     assert not [frame for frame in frames if frame["type"] == "error"]
     assert (frames[-1]["type"], frames[-1].get("ending")) == ("turn.completed", ending)
-    reply = chat.rows()[-1]
+    reply = chat.reply(SAID_ZH)
     assert (reply["content"], reply["translation"]) == (f"[EMO:happy] {''.join(SAID)}", SAID_ZH)
     assert reply["ending"] == ending
 
@@ -315,7 +315,7 @@ def test_trying_again_replaces_the_reply_that_never_came(chat, provider):
 def test_a_failed_second_try_leaves_the_reply_that_was_there(chat, provider):
     provider.scripts = [spoken(finish("stop"))]
     chat.ask("今日は何しよう")
-    whole = chat.rows()[-1]
+    whole = chat.reply(SAID_ZH)
     for script in ((402, {"error": {"message": "Insufficient Balance"}}), [words("[EMO:sad] 途中まで。")]):
         provider.scripts = [script]
         ended = chat.regenerate(whole["id"])[-1]

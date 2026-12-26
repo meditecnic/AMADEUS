@@ -249,3 +249,24 @@ def test_stopping_her_voice_after_the_end_also_stops_the_subtitles(chat, world):
     assert chat.translation(ZH[FIRST] + ZH[SECOND]) == ZH[FIRST] + ZH[SECOND]
     chat.ws.send_json({"type": "config_update", "reasoning_effort": "high"})
     assert subtitles(chat.until("config_applied")) == []
+
+
+@pytest.mark.parametrize("over", ["stopped", "ended"])
+def test_a_line_can_be_taken_back_while_the_chinese_of_her_reply_is_on_its_way(chat, world, over):
+    world.after = "hang" if over == "stopped" else "end"
+    chat.send()
+    if over == "stopped":
+        chat.until("segment.ready", 2)
+        chat.ws.send_json({"type": "turn.cancel"})
+    chat.until(END)
+    url, owner = f"/api/conversations/{chat.conversation_id}", {"session_id": chat.session_id}
+    asked, reply = chat.client.get(f"{url}/messages", params=owner).json()
+
+    taken_back = chat.client.post(f"{url}/truncate", params=owner,
+                                  json={"from_message_id": asked["id"], "expected_last_message_id": reply["id"]})
+
+    assert taken_back.status_code == 200, taken_back.json()
+    world.free.update([FIRST, SECOND])
+    chat.ws.send_json({"type": "config_update", "reasoning_effort": "high"})
+    assert subtitles(chat.until("config_applied")) == []
+    assert chat.client.get(f"{url}/messages", params=owner).json() == []

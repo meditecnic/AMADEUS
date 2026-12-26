@@ -63,6 +63,8 @@ class SlotEntry:
     task: asyncio.Task | None = None
     state: _ErasableState | None = None
     children: set = field(default_factory=set)
+    # Those of them that may be thrown away to change the conversation.
+    droppable: set = field(default_factory=set)
     on_seal: Callable[[], object] | None = None
     released: bool = False
     replied: bool = False
@@ -75,14 +77,23 @@ class SlotEntry:
         self.task = task
         task.add_done_callback(self._settle)
 
-    def add_child(self, task: asyncio.Task) -> None:
+    @property
+    def in_use(self) -> bool:
+        return self.task is None or not self.task.done() or any(
+            child not in self.droppable and not child.done() for child in self.children
+        )
+
+    def add_child(self, task: asyncio.Task, *, droppable: bool = False) -> None:
         if self.released or task.done():
             return
         self.children.add(task)
+        if droppable:
+            self.droppable.add(task)
         task.add_done_callback(self._child_done)
 
     def _child_done(self, task: asyncio.Task) -> None:
         self.children.discard(task)
+        self.droppable.discard(task)
         self._settle()
 
     def _settle(self, _task: asyncio.Task | None = None) -> None:
@@ -135,6 +146,10 @@ class ConversationSlot:
 
     def busy(self, *, kind: str | None = None) -> bool:
         return any(entry.occupying and kind in (None, entry.kind) for entry in self.turns)
+
+    @property
+    def in_use(self) -> bool:
+        return any(entry.in_use for entry in self.turns)
 
     def wake(self) -> None:
         if not self.turns and self._idle is not None:

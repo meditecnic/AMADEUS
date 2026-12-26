@@ -56,7 +56,7 @@ async def _settle_foreground(conversation_id: str, session_id: str, worldline: s
 
 
 def _refuse_busy_without_queueing(slot) -> None:
-    if slot.turns:
+    if slot.in_use:
         raise ErasureRefused("conversation_busy")
 
 
@@ -71,7 +71,7 @@ async def erase(conversation_id: str, session_id: str, worldline: str, work, *,
             record = await conversation_service.require_owned(conversation_id, session_id, worldline)
             if slot.sealed:
                 raise ErasureRefused("conversation_erasure_pending")
-            if require_idle and slot.turns:
+            if require_idle and slot.in_use:
                 raise ErasureRefused("conversation_busy")
             async with commit_lock(session_id):
                 slot.seals.add(checking)
