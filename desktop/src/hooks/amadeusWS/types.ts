@@ -103,6 +103,8 @@ export interface UseAmadeusWSParams {
   onUnsent?: (unsent: { worldline: string; conversationId: string; content: string }) => void;
   /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
   onLocalSend?: (messageId: string) => void;
+  /** Working sheets whose untold moves go along with the line being sent now. */
+  goingAlong?: () => Showed[];
   /** Something of the conversation did not go to the model this time. */
   onLeftOut?: (what: LeftOut) => void;
   /** Backend-normalized config after config_update (e.g. reasoning_effort aliases). */
@@ -154,6 +156,8 @@ export interface Message {
   attachments?: SentAttachment[];
   /** What she handed over with this reply (turn.completed, or the saved history): the sources of a lookup, … */
   sheets?: Sheet[];
+  /** Working sheets that went along with this line of yours, and what she learned of them by it. */
+  showed?: Showed[];
   /** Lookups this reply asked for that could not run, by what you could do about it (status `reason`). */
   lookupMissed?: LookupMiss[];
   /** Why this reply is not whole, or, without any words, why there is none. */
@@ -175,6 +179,8 @@ export interface LineElsewhere extends LeavingLine {
   onRejected: (away: boolean) => void;
 }
 
+export interface Showed { estimate_id: string; moves: number[] }
+
 export interface LookupMiss {
   tool: string;
   reason: string;
@@ -188,6 +194,7 @@ export interface HistoryMessageRow {
   content: string;
   translation?: string | null;
   sheets?: Sheet[];
+  showed?: Showed[];
   attachments?: AttachmentRecord[];
   ending?: ReplyEnding;
 }
@@ -263,6 +270,8 @@ export interface UseAmadeusWSReturn {
       attachmentIds?: readonly string[]; attachments?: SentAttachment[]; voicePreviewId?: string | null;
       /** The line `showLine` already shows. */
       lineId?: string;
+      /** Shows her the working sheets; the line may then be empty. */
+      showSheets?: boolean;
     },
   ) => boolean;
   /** Shows a line in its conversation before it can go out, while its files are still on the way. */

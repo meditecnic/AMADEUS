@@ -59,6 +59,13 @@ import {
   type WorkstationComposerHandle,
 } from '../workstation/composer/WorkstationComposer';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
+import { AskTogether } from '../workstation/working/AskTogether';
+import { useEstimates } from '../workstation/working/useEstimates';
+import { GoingAlong, Table, type AtTheTable } from '../workstation/working/WorkingSlip';
+import { WorkingSheet } from '../workstation/working/WorkingSheet';
+import type { Estimate } from '../workstation/working/estimate';
+import type { DeskSheet, WorkingPage } from '../workstation/stage2/types';
+import '../workstation/working/working.css';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import '../workstation/sheets/sheets.css';
 import { SIGNAL_MS } from '../workstation/shiftFaults';
@@ -641,6 +648,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       composerHandleRef.current?.stashUnsent(`${line}:${conversationId}`, content);
     },
     onLocalSend: (id) => transcriptRef.current?.markLocalSend(id),
+    goingAlong: () => estimatesRef.current.filter((row) => row.untold.length && !row.held)
+      .map((row) => ({ estimate_id: row.id, moves: row.untold })),
     onLeftOut: setLeftOut,
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
@@ -676,7 +685,21 @@ export const Workstation: React.FC<WorkstationProps> = ({
     credentialConfigured: providerRuntime.credentialConfigured,
     sessionState,
   });
-  const conversationSheets = visibleMessages.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind !== 'sources');
+  // She may have written on a sheet whenever a reply brings moves or ends, and a line taken back takes them off again.
+  const herMoves = messages.reduce((count, msg) => count + (msg.sheets ?? []).reduce((sum, sheet) => sum + (sheet.kind === 'estimate' ? sheet.moves.length : 0), 0), 0);
+  const table = useEstimates({
+    sessionId, worldline, conversationId: locked ? null : activeConversationId,
+    beat: `${turnActive}:${herMoves}:${messages.length}`,
+    onFailed: () => pushMessageNotice({ kind: 'error', text: '这一笔没写上，请再试一次。' }),
+  });
+  const estimatesRef = useRef<Estimate[]>([]);
+  estimatesRef.current = table.desk.estimates;
+  const pageOf = (estimate: Estimate): WorkingPage => ({ kind: 'estimate', id: estimate.id, no: estimate.no, title: estimate.question, estimate });
+  const [asking, setAsking] = useState(false);
+  const conversationSheets: DeskSheet[] = [
+    ...visibleMessages.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind === 'text'),
+    ...table.desk.estimates.map(pageOf),
+  ].sort((a, b) => a.no - b.no);
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
   // Between automatic attempts the socket is closed but the app is still trying; once they run out only the user can.
@@ -904,6 +927,42 @@ export const Workstation: React.FC<WorkstationProps> = ({
     replyStoppable: stopMode,
     blocked: isSettingsOpen || isMemoryOpen,
   });
+  const showSheet = (estimate: Estimate) => {
+    const send = () => {
+      playback.stopAllPlayback();
+      if (sendChat('', undefined, undefined, { showSheets: true })) transcriptRef.current?.scrollToLatest();
+      else pushMessageNotice({ kind: 'error', text: '现在给不了她看，请稍后再试。' });
+    };
+    if (estimate.held) void table.move(estimate.id, { act: 'show' }).then((moved) => { if (moved) send(); });
+    else send();
+  };
+  const askTogether = async (question: string) => {
+    if (!activeConversationIdRef.current) {
+      const made = await conv.createConversation(defaultIdentityMode, { reuseEmpty: true });
+      if (made.status !== 'created' || !await made.entered) return;
+    }
+    const opened = await table.open(question, activeConversationIdRef.current);
+    if (!opened) return;
+    setAsking(false);
+    desk.pin(pageOf(opened));
+    showSheet(opened);
+  };
+  const atTheTable: AtTheTable = {
+    estimates: table.desk.estimates, pinnedId: desk.sheet?.id, canPin: desk.canPin, busy: table.busy, canShow: !submitBlocked,
+    pin: (estimate, from) => {
+      setAsking(false);
+      desk.pin(pageOf(estimate), from);
+      // You go on talking under it, from where the talk is now.
+      if (desk.sheet?.id !== estimate.id) transcriptRef.current?.scrollToLatest();
+    },
+    move: (id, move) => {
+      void table.move(id, move).then((moved) => {
+        // Both numbers are up: from here on the sheet is what you work at.
+        if (moved && move.act === 'guess' && desk.canPin && desk.sheet?.id !== id) desk.pin(pageOf(moved));
+      });
+    },
+    show: showSheet,
+  };
   const truncate = useMessageTruncate({
     sessionId,
     relocating,
@@ -1049,8 +1108,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
         titleNo={conv.activeConversationNo ? conversationNo(conv.activeConversationNo) : undefined}
         sheets={conversationSheets}
         canPinSheet={desk.canPin}
-        onJumpSheet={(sheet) => transcriptRef.current?.jumpToSheet(sheet.id)}
-        onPinSheet={(sheet) => desk.pin(sheet)}
+        onJumpSheet={(sheet) => {
+          // One you opened yourself has no slip in the log until she has laid it out.
+          if (sheet.kind === 'estimate' && !document.querySelector(`.ws2-transcript [data-sheet-id="${CSS.escape(sheet.id)}"]`)) desk.pin(sheet);
+          else transcriptRef.current?.jumpToSheet(sheet.id);
+        }}
+        onPinSheet={(sheet) => { setAsking(false); desk.pin(sheet); }}
+        shelf={table.desk.shelf}
+        score={table.desk.score}
+        onAskSheet={() => { desk.close(false); setAsking(true); }}
+        onBringSheet={(row) => { void table.bring(row).then((brought) => { if (brought) atTheTable.pin(brought); }); }}
         memoryOpen={isMemoryOpen}
         relocating={relocating}
         onMemory={() => {
@@ -1139,6 +1206,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       />
 
       <section className="ws2-talk" inert={isSettingsOpen || isMemoryOpen}>
+        <Table.Provider value={atTheTable}>
         <TranscriptPane
           ref={transcriptRef}
           worldline={worldline}
@@ -1212,6 +1280,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onOpenConnections={openConnectionsAt}
           onReconnect={reconnect}
         />
+        </Table.Provider>
 
         <WorkstationNotices
           isSettingsOpen={isSettingsOpen}
@@ -1238,6 +1307,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           restoreFailure={restoreFailure}
           onOpenData={() => openMenu('data')}
         />
+        {!turnActive && <GoingAlong estimates={table.desk.estimates} onLeave={(estimate) => { void table.move(estimate.id, { act: 'hold' }); }} />}
         <WorkstationComposer
           ref={composerHandleRef}
           worldline={worldline}
@@ -1314,7 +1384,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
           closing={desk.closing}
           onSelect={desk.select}
           onClose={() => desk.close()}
+          working={desk.sheet.kind === 'estimate' && desk.sheet.estimate ? (
+            <WorkingSheet
+              key={desk.sheet.id}
+              estimate={desk.sheet.estimate}
+              busy={table.busy}
+              canShow={!submitBlocked}
+              onMove={(move) => { if (desk.sheet) void table.move(desk.sheet.id, move); }}
+              onShow={() => { if (desk.sheet?.kind === 'estimate' && desk.sheet.estimate) showSheet(desk.sheet.estimate); }}
+            />
+          ) : null}
         />
+      )}
+      {asking && !isSettingsOpen && !isMemoryOpen && (
+        <AskTogether ready={!submitBlocked} onAsk={askTogether} onClose={() => { setAsking(false); composerHandleRef.current?.fieldElement()?.focus({ preventScroll: true }); }} />
       )}
 
       <WorkstationToasts

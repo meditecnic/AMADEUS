@@ -378,6 +378,28 @@ CREATE TRIGGER IF NOT EXISTS exchange_vectors_outdated
 AFTER UPDATE OF content, translation ON messages BEGIN
   DELETE FROM exchange_vectors WHERE message_id=new.id OR reply_id=new.id;
 END;
+-- What the person did to a working sheet. `told_in` is the message it went out with; until then she does not know of it,
+-- and once that message is erased she no longer does.
+CREATE TABLE IF NOT EXISTS estimate_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    estimate_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    no INTEGER NOT NULL CHECK(no >= 1),
+    payload TEXT NOT NULL,
+    held INTEGER NOT NULL DEFAULT 0,
+    told_in INTEGER REFERENCES messages(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_estimate_moves_conversation ON estimate_moves(conversation_id, estimate_id);
+CREATE INDEX IF NOT EXISTS idx_estimate_moves_told ON estimate_moves(told_in);
+-- How the sheets lay when a message was sent, in the words she read then. Never rewritten.
+CREATE TABLE IF NOT EXISTS estimate_notes (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    seen TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_estimate_notes_conversation ON estimate_notes(conversation_id);
 """
 
 ERASURE_REQUEST_DDL = """

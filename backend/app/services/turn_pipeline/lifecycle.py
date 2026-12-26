@@ -2,6 +2,7 @@ import asyncio
 from contextlib import asynccontextmanager
 
 from app import models
+from app.services import estimates
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.reply_ending import ReplyEnding, ending_of
@@ -237,6 +238,8 @@ class TurnLifecycle:
             await self.settle_unless_done(ending, exc)
         finally:
             self.stop_deadline()
+            if turn.conversation_id is not None:
+                estimates.running(turn.turn_worldline, turn.conversation_id, None)
             if (turn.pending_user is not None and turn.pending_user.get("id") is None
                     and session._history and session._history[-1] is turn.pending_user):
                 session._history.pop()

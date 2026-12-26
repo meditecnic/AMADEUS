@@ -10,7 +10,10 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, TypeVar
 
 from app import config
-from app.agent_tools import DRAW_SHEET_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
+from app.agent_tools import (
+    CHANGE_ESTIMATE_TOOL, DRAW_SHEET_TOOL, OPEN_ESTIMATE_TOOL, READ_SHEET_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL,
+    WEB_SEARCH_TOOL,
+)
 from app.db import normalize_identity_mode, normalize_worldline
 from app.services import old_chats
 from app.services.llm_interface import REPLAY_FIELDS, SEARCH_EXECUTED_HEADER
@@ -174,11 +177,13 @@ def set_small_window(provider: Any, small: bool) -> None:
     (_SMALL_WINDOW.add if small else _SMALL_WINDOW.discard)(_model_key(provider))
 
 
-def turn_tools(provider: Any, *, web: bool, recall: bool) -> list | None:
+def turn_tools(provider: Any, *, web: bool, recall: bool, drawn: bool = False, play: bool = True, laid: bool = False) -> list | None:
+    """`drawn`: there is a page of hers to read again. `laid`: there is a working sheet to write on."""
     if not provider_tool_capable(provider):
         return None
     return [*([RECALL_MEMORY_TOOL] if recall else []), *([WEB_SEARCH_TOOL, WEB_FETCH_TOOL] if web else []),
-            DRAW_SHEET_TOOL]
+            DRAW_SHEET_TOOL, *([READ_SHEET_TOOL] if drawn else []), *([OPEN_ESTIMATE_TOOL] if play or laid else []),
+            *([CHANGE_ESTIMATE_TOOL] if laid else [])]
 
 
 def tool_status_payload(name: str) -> dict[str, str]:

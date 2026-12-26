@@ -625,6 +625,8 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
         await db.execute('''INSERT INTO conversation_content_epochs(session_id,conversation_id,epoch) VALUES(?,?,1)
                             ON CONFLICT(session_id,conversation_id) DO UPDATE SET epoch=epoch+1''',
                          (request['session_id'], request['conversation_id']))
+        from app.services import estimates
+
         # A new turn created after a forget request is not part of that request.
         messages = await db.execute(
             '''DELETE FROM messages WHERE session_id=? AND conversation_id=?
@@ -658,6 +660,8 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
             await insert_sheets(db, request["session_id"], request["conversation_id"],
                                 inserted.lastrowid, json.loads(staged["sheets"]))
             await db.execute("DELETE FROM staged_replies WHERE request_id=?", (request["request_id"],))
+        await estimates.drop_orphans(db, request['conversation_id'], everything=
+                                     request['action'] == 'forget' and request['cutoff_message_id'] is None)
         summaries = await db.execute('DELETE FROM memory_summaries WHERE session_id=? AND conversation_id=?',
                                      (request['session_id'], request['conversation_id']))
         if request['action'] == 'delete':

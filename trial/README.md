@@ -98,6 +98,11 @@ rounds: eight looks back at old talks, two interruptions, one killed and restart
 token. It counts to 180 with everything sent before. A subtitle is one request for each sentence or few, so how far 180
 go depends on how much she says: everything but the plain talk of the last rounds is over by round 24. What it found lies in
 `%LOCALAPPDATA%\amadeus-trial-thirty\result.json`, also when it stopped earlier; start it again to go on.
+## The table
+
+A fresh `table` copy opens with three working sheets left half way (`backend/app/services/trial_table.json`, played with the real
+model): one waits for your guess, one hangs on two figures, on one she proposes another way. 图纸 → 出一道题，一起估 begins an empty
+one. In a development backend, `AMADEUS_TRIAL=table` with a new data directory does the same.
 
 ## Libraries
 

@@ -38,6 +38,7 @@ APP_FILES = (
     "characters/persona_bible_v1.json", "characters/model_capability_manifest_v1.json",
     "characters/models-dev-v2.json.gz",
     "characters/tts_pronunciation_lexicon_v1.json", "prompts/kurisu_fewshot.json",
+    "app/services/trial_table.json",  # Trial branch only.
 )
 
 

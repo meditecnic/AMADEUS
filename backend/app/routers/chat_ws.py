@@ -521,7 +521,7 @@ class ChatConnection:
             self.reply(SEND_MISSING_CONTENT)
             return
         content = data.get("content", "").strip()
-        if not content and not data.get("attachment_ids"):
+        if not content and not data.get("attachment_ids") and data.get("show_sheets") is not True:
             self.reply(SEND_EMPTY)
             return
         if len(content) > MAX_USER_MESSAGE_LENGTH:

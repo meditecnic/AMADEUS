@@ -13,6 +13,7 @@ from typing import Any
 from pydantic_core import from_json
 
 from app.db import get_db, normalize_worldline
+from app.services import estimates
 
 
 DRAWN_HEADER = "【図面：机に出した】"
@@ -36,11 +37,16 @@ SHOWN_AGAIN_HEADER = "[桌上已有的图纸，是你之前画的，不是用户
 _CLOSING = re.compile(r"[。！？!?.」』）)】”’\"]+")
 
 
-# How many of the newest sheets the model reads again in full; of older ones it is told the title.
-SHOWN_AGAIN = 4
+# A sheet lies open before her for this many of the person's messages after she drew it. Later she knows its title and
+# takes it up with read_sheet: small talk no longer carries every page along.
+LIES_OPEN = 2
+_READ_AGAIN = "【図面{no}「{title}」：手に取った】\n{text}"
+_NO_SUCH_SHEET = "【図面：見つからない】その番号の図面はない。"
 
 # Not a sheet to look at: it stays with a reply that was given with old lines about a file or a page at hand.
 RECALLED = {"kind": "recalled"}
+# These are numbered each by themselves; the pages she drew and the sheets both work on share one row of numbers.
+APART = ("sources", RECALLED["kind"])
 
 
 class SheetRefused(ValueError):
@@ -106,19 +112,30 @@ async def last_number(worldline: str, conversation_id: str) -> int:
         await db.close()
 
 
-async def _last_number(db, conversation_id: str, kind: str = "text") -> int:
+async def _last_number(db, conversation_id: str, series: str = "text") -> int:
+    if series in APART:
+        row = await (await db.execute(
+            "SELECT COALESCE(MAX(no), 0) FROM message_sheets WHERE conversation_id=? AND kind=?", (conversation_id, series),
+        )).fetchone()
+        return int(row[0])
     row = await (await db.execute(
-        "SELECT COALESCE(MAX(no), 0) FROM message_sheets WHERE conversation_id=? AND kind=?", (conversation_id, kind),
+        "SELECT COALESCE(MAX(no), 0) FROM message_sheets WHERE conversation_id=? AND kind NOT IN (?,?)",
+        (conversation_id, *APART),
     )).fetchone()
-    return int(row[0])
+    return max(int(row[0]), await estimates.last_number(db, conversation_id))
 
 
 async def insert_sheets(db, session_id, conversation_id, message_id, sheets):
     """Store them with their message; returns those that are shown."""
-    numbers = {sheet["kind"]: await _last_number(db, conversation_id, sheet["kind"]) for sheet in sheets}
+    numbers: dict[str, int] = {}
     stored = []
     for sheet in sheets:
-        numbers[sheet["kind"]] = number = numbers[sheet["kind"]] + 1
+        series = sheet["kind"] if sheet["kind"] in APART else "text"
+        if series not in numbers:
+            numbers[series] = await _last_number(db, conversation_id, series)
+        # A working sheet keeps the number it was laid down with, however often she writes on it.
+        number = sheet["no"] if sheet["kind"] == estimates.KIND else numbers[series] + 1
+        numbers[series] = max(numbers[series], number)
         item = {"id": new_id(), **sheet, "no": number}
         await db.execute(
             "INSERT INTO message_sheets(id,session_id,conversation_id,message_id,no,kind,payload) "
@@ -142,8 +159,15 @@ async def for_conversation(worldline: str, conversation_id: str) -> dict[int, li
         await db.close()
     grouped: dict[int, list[dict[str, Any]]] = {}
     for row in rows:
-        grouped.setdefault(int(row["message_id"]), []).append(json.loads(row["payload"]))
+        grouped.setdefault(int(row["message_id"]), []).append(outward(json.loads(row["payload"])))
     return grouped
+
+
+def outward(sheet: dict[str, Any]) -> dict[str, Any]:
+    """A sheet as it leaves the backend: of a working sheet only which moves are hers, for her number may lie face down."""
+    if sheet.get("kind") != estimates.KIND:
+        return sheet
+    return {**{key: sheet[key] for key in ("id", "kind", "no", "title", "estimate_id")}, "moves": [move["at"] for move in sheet["moves"]]}
 
 
 async def with_drawn_sheets(history: list[dict[str, Any]], worldline: str, conversation_id: str) -> list[dict[str, Any]]:
@@ -153,17 +177,31 @@ async def with_drawn_sheets(history: list[dict[str, Any]], worldline: str, conve
     """
     rows = await for_conversation(worldline, conversation_id)
     drawn = {message_id: [sheet for sheet in sheets if sheet.get("kind") == "text"] for message_id, sheets in rows.items()}
-    full = {sheet["id"] for sheet in [sheet for sheets in drawn.values() for sheet in sheets][-SHOWN_AGAIN:]}
+    still_to_come = sum(row.get("role") == "user" for row in history)
     sent, waiting = [], []
     for row in history:
         if row.get("role") == "assistant":
             waiting += drawn.get(row.get("id") or 0, [])
-        elif row.get("role") == "user" and waiting:
-            blocks = [_shown_again(sheet, sheet["id"] in full) for sheet in waiting]
-            row = {**row, "content": "\n\n".join([SHOWN_AGAIN_HEADER, *blocks, str(row.get("content") or "")])}
-            waiting = []
+        elif row.get("role") == "user":
+            if waiting:
+                blocks = [_shown_again(sheet, still_to_come <= LIES_OPEN) for sheet in waiting]
+                row = {**row, "content": "\n\n".join([SHOWN_AGAIN_HEADER, *blocks, str(row.get("content") or "")])}
+                waiting = []
+            still_to_come -= 1
         sent.append(row)
     return sent
+
+
+async def any_drawn(worldline: str, conversation_id: str) -> bool:
+    return any(sheet.get("kind") == "text" for sheets in (await for_conversation(worldline, conversation_id)).values() for sheet in sheets)
+
+
+async def read_again(worldline: str, conversation_id: str, number: Any) -> str:
+    for drawn in (await for_conversation(worldline, conversation_id)).values():
+        for sheet in drawn:
+            if sheet.get("kind") == "text" and sheet["no"] == number:
+                return _READ_AGAIN.format(**sheet)
+    return _NO_SUCH_SHEET
 
 
 def _shown_again(sheet: dict[str, Any], full: bool) -> str:

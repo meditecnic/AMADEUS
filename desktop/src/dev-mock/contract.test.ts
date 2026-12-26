@@ -467,6 +467,14 @@ function exerciseScenario(
       expect(regenerate(last).status).toBe(409);
       socket.close();
     }
+    const estimates = `/api/conversations/${sampleConvId}/estimates`;
+    const laid = callRest('POST', '/api/conversations/{conversation_id}/estimates', `${estimates}?${convQuery}`,
+      { body: { question: '一栋楼里有几把伞' }, validateRequest: true }).body as { id: string };
+    const move = (act: string) => callRest('POST', '/api/conversations/{conversation_id}/estimates/{estimate_id}/moves',
+      `${estimates}/${laid.id}/moves?${convQuery}`, { body: { act }, validateRequest: true });
+    expect(move('hold').body).toMatchObject({ held: true });
+    expect(move('undo')).toMatchObject({ status: 422, body: { detail: { code: 'move_refused' } } });
+    callRest('GET', '/api/conversations/{conversation_id}/estimates', `${estimates}?${convQuery}`);
     const attachmentsPath = `/api/conversations/${sampleConvId}/attachments`;
     const uploaded = callRest(
       'POST',
@@ -1119,7 +1127,7 @@ describe('dev-mock 31-scenario contract validation against contracts/protocol.v1
     expect(frames.length).toBeGreaterThan(0);
   });
 
-  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 30 scenarios', () => {
+  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 31 scenarios', () => {
     const observedHttpSuccess = new Set<string>();
     const observedWsS2c = new Set<string>();
     for (const name of ALL_SCENARIO_NAMES) {

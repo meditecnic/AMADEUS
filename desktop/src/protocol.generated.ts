@@ -120,7 +120,17 @@ export interface SheetText {
   drawing?: true;
 }
 
-export type Sheet = SheetText | SheetSources;
+/** What a reply did to a working sheet: which of the sheet's moves came with it. The sheet itself is in GET /api/conversations/{conversation_id}/estimates. */
+export interface SheetEstimate {
+  id: string;
+  no: number;
+  title: string;
+  kind: 'estimate';
+  estimate_id: string;
+  moves: number[];
+}
+
+export type Sheet = SheetText | SheetSources | SheetEstimate;
 
 export interface ChatAuth {
   type: 'auth';
@@ -154,6 +164,8 @@ export interface ChatSend {
   attachment_ids?: string[];
   voice_preview_id?: string;
   cut?: ReplyCut;
+  /** The person shows her what they did to a working sheet, without a word if content is empty. Their moves go along with any message that is not told to leave them out; this only allows the empty one. */
+  show_sheets?: boolean;
   /** The client's own id for this line, up to 80 letters, digits and hyphens; it becomes the turn's id. Sent again with the same id after a lost connection, a line that is already in the conversation is accepted with `repeated` and not said twice. */
   send_id?: string;
 }
@@ -407,7 +419,7 @@ export interface ChatTurnSheets {
   conversation_id: string;
   turn_id: string;
   generation: number;
-  sheets: SheetText[];
+  sheets: (SheetText | SheetEstimate)[];
 }
 
 export interface ChatMemoryReferenced {

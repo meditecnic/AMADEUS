@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from app.security.local_transport import HTTPOriginGuardMiddleware, LOCAL_ORIGINS, LocalAPITokenMiddleware, LOCAL_API_TOKEN
 from app import config
-from app.routers import asset_pack, asset_pack_manage, auth, capabilities, chat_ws, chatgpt, conversations, data, data_location, diagnostics, providers, saved_voices, system_api, voice_output, voice_ws
+from app.routers import asset_pack, asset_pack_manage, auth, capabilities, chat_ws, chatgpt, conversations, data, data_location, diagnostics, estimates, providers, saved_voices, system_api, voice_output, voice_ws
 from app.services.chat_sessions import close_chat_sessions
 from app.services.tts_queue import tts_manager
 from app.services.tts_sidecar import sidecar_supervisor
@@ -86,6 +86,9 @@ async def lifespan(app: FastAPI):
 
     conversation_slots.clear()
     data_root = get_data_root()
+    if not had_databases:
+        from app.services import trial_table
+        await trial_table.lay()
     for worldline in ('steins_gate', 'beta'):
         if had_databases:
             await recover_erasures(worldline)
@@ -209,6 +212,7 @@ app.include_router(voice_ws.router)
 app.include_router(chatgpt.router)
 app.include_router(providers.router)
 app.include_router(conversations.router)
+app.include_router(estimates.router)
 app.include_router(asset_pack.router)
 app.include_router(asset_pack_manage.router)
 app.include_router(capabilities.router)

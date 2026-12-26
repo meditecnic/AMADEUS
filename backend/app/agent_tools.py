@@ -96,6 +96,101 @@ DRAW_SHEET_TOOL = {
     },
 }
 
+READ_SHEET_TOOL_NAME = "read_sheet"
+
+READ_SHEET_TOOL = {
+    "type": "function",
+    "function": {
+        "name": READ_SHEET_TOOL_NAME,
+        "description": (
+            "Read a sheet you drew earlier in this conversation again, when the user speaks of what is on it and you only "
+            "have its number and title. Call it before you answer, and before you draw a changed version of it."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"no": {"type": "integer", "description": "The number of the sheet."}},
+            "required": ["no"],
+        },
+    },
+}
+
+OPEN_ESTIMATE_TOOL_NAME = "open_estimate"
+CHANGE_ESTIMATE_TOOL_NAME = "change_estimate"
+ESTIMATE_TOOL_NAMES = (OPEN_ESTIMATE_TOOL_NAME, CHANGE_ESTIMATE_TOOL_NAME)
+
+_ESTIMATE_LINES = {
+    "type": "array",
+    "items": {
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "description": "What it is, 2 to 12 characters, in the language the user writes (中文 when they write Chinese)."},
+            "value": {"type": "number", "description": "Your figure for it. Leave it out where only the user can know."},
+            "unit": {
+                "type": "string",
+                "description": (
+                    "Its whole unit, such as 杯/天, 克/杯, 天, 公斤, 平方米, 元/枚, 万人, %. Units are converted for you, so "
+                    "never add a line or a factor for a conversion (365, 1000, 60)."
+                ),
+            },
+        },
+        "required": ["name", "unit"],
+    },
+}
+
+OPEN_ESTIMATE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": OPEN_ESTIMATE_TOOL_NAME,
+        "description": (
+            "A game for two: lay out a sheet on which you and the user each guess a number face down, then take the question "
+            "apart together and see who is nearer. Only when the user bets or dares you, wants to guess with you, tells you of "
+            "a dispute over an amount, or opened a sheet with only a question on it. A user who asks you how much or how many "
+            "wants to be told, however rough the answer (boxes for a move, meat for twelve, power a computer uses): answer in "
+            "words and lay out nothing. If they are bored, name one question out of their day, and lay it out once they take "
+            "it up. my_guess comes first, from the gut, and is locked. Leave at least one line that only the user can know "
+            "without a value, and stand behind at least one with a figure of your own."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "sheet": {"type": "integer", "description": "The number of a sheet the user opened with only a question. Leave out for a new one."},
+                "question": {"type": "string", "description": "The question, short, in the language the user writes, not the one you speak."},
+                "unit": {"type": "string", "description": "The unit of the answer, one people can picture, such as 公斤, 小时, 元, 个."},
+                "my_guess": {"type": "number", "description": "Your guess at the answer in that unit, before working anything out."},
+                "lines": {**_ESTIMATE_LINES, "description": "The two to six figures the answer hangs on."},
+                "answer": {
+                    "type": "string",
+                    "description": "The formula: line names as written, + - * / and brackets, such as 一天几杯 * 一杯几克 * 天数. No numbers (not 100 for a %).",
+                },
+            },
+            "required": ["question", "unit", "my_guess", "lines", "answer"],
+        },
+    },
+}
+
+CHANGE_ESTIMATE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": CHANGE_ESTIMATE_TOOL_NAME,
+        "description": (
+            "Write on an estimate sheet that is already laid out: put your own figure beside one of theirs you do not "
+            "believe, add something that was forgotten, or give in on a line. The user sees it at once and decides. Only "
+            "when you really think differently: not to repeat what is there, and never to win. A figure the user "
+            "measured stands. Your guess cannot be changed."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "sheet": {"type": "integer", "description": "The number of the sheet."},
+                "lines": {**_ESTIMATE_LINES, "description": "Lines you see differently, with your value, or new ones that were forgotten."},
+                "answer": {"type": "string", "description": "The whole new formula, only when a line is added or it was put together wrongly. No numbers in it."},
+                "agree": {"type": "array", "items": {"type": "string"}, "description": "Disputed lines on which you give in to the user's figure."},
+            },
+            "required": ["sheet"],
+        },
+    },
+}
+
 # Read gate shared by the system content and the tool description. The decision
 # remains with the model; the rule makes the required order and personal scope clear.
 MEMORY_RECALL_DECISION_RULE = (
@@ -178,7 +273,7 @@ RECALL_MEMORY_TOOL = {
 
 
 _BROKEN_CALL = re.compile(
-    r"</?[^<>\s]{0,12}?(?:web_search|web_fetch|recall_memory|draw_sheet|(?:tool|function)[_▁]calls?|invoke)(?![A-Za-z0-9_])",
+    r"</?[^<>\s]{0,12}?(?:web_search|web_fetch|recall_memory|draw_sheet|read_sheet|open_estimate|change_estimate|(?:tool|function)[_▁]calls?|invoke)(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
 

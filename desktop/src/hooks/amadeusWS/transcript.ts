@@ -1,6 +1,6 @@
 import { ALLOWED_EMOTIONS, parseLeadingEmotion, stripHistoryEmotionTags } from '../../workstation/emotion';
 import type { ChatSegmentReady, ChatSegmentTranslated, ReplyEnding } from '../../protocol.generated';
-import type { Sheet, TextSheet } from '../../workstation/stage2/types';
+import type { Sheet } from '../../workstation/stage2/types';
 import type { HistoryMessageRow, LookupMiss, Message, Sentence } from './types';
 
 /** How the transcript changes as frames arrive. Each step takes the current list and returns the next one. */
@@ -9,7 +9,7 @@ export const ABORT_NOTICE = '这一问中断了，没有收到回复。请再发
 
 /** Over: a sheet she had not finished writing goes with it. */
 function settled(message: Message): Message {
-  const sheets = message.sheets?.filter((sheet) => sheet.kind === 'sources' || !sheet.drawing);
+  const sheets = message.sheets?.filter((sheet) => sheet.kind !== 'text' || !sheet.drawing);
   return { ...message, streaming: false, ...(message.sheets ? { sheets: sheets?.length ? sheets : undefined } : {}) };
 }
 
@@ -32,7 +32,7 @@ export function settleMessage(messages: Message[], id: string): Message[] {
 }
 
 /** turn.sheets: every sheet of the running reply as far as it is drawn, in place of the frame before. */
-export function withDrawnSheets(messages: Message[], id: string, sheets: TextSheet[]): Message[] {
+export function withDrawnSheets(messages: Message[], id: string, sheets: Sheet[]): Message[] {
   return messages.map((message) => (message.id === id ? { ...message, sheets } : message));
 }
 
@@ -204,8 +204,9 @@ export function withHistoryIds(
     const content = message.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content;
     const sheets = !message.sheets && row.sheets?.length ? { sheets: row.sheets } : {};
     const attachments = row.attachments?.length ? row.attachments : message.attachments;
+    const showed = row.showed ? { showed: row.showed } : {};
     if (message.content === content) {
-      return { ...complete(message, row), dbId: row.id, ending: row.ending, ...sheets, ...(attachments ? { attachments } : {}) };
+      return { ...complete(message, row), dbId: row.id, ending: row.ending, ...sheets, ...showed, ...(attachments ? { attachments } : {}) };
     }
     return {
       ...message,
@@ -216,6 +217,7 @@ export function withHistoryIds(
       segments: undefined,
       emotion: message.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
       ...sheets,
+      ...showed,
       ...(attachments ? { attachments } : {}),
     };
   });
@@ -240,6 +242,7 @@ export function withHistoryIds(
           emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
           ...(row.attachments?.length ? { attachments: row.attachments } : {}),
           ...(row.sheets?.length ? { sheets: row.sheets } : {}),
+          ...(row.showed ? { showed: row.showed } : {}),
           ...(row.ending ? { ending: row.ending } : {}),
         });
       byId.delete(row.id);

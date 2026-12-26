@@ -277,6 +277,19 @@
         "sheets": {
           "type": "array",
           "items": { "$ref": "#/definitions/sheet" }
+        },
+        "showed": {
+          "type": "array",
+          "description": "Working sheets that went along with this message of the person, and the moves she learned of by it.",
+          "items": {
+            "type": "object",
+            "required": ["estimate_id", "moves"],
+            "properties": {
+              "estimate_id": { "type": "string", "minLength": 1 },
+              "moves": { "type": "array", "items": { "type": "integer" } }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false
@@ -604,11 +617,173 @@
       },
       "additionalProperties": false
     },
+    "sheet_estimate": {
+      "type": "object",
+      "description": "What a reply did to a working sheet: which of the sheet's moves came with it. The sheet itself is in GET /api/conversations/{conversation_id}/estimates.",
+      "required": ["id", "no", "title", "kind", "estimate_id", "moves"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "estimate" },
+        "estimate_id": { "type": "string", "minLength": 1 },
+        "moves": { "type": "array", "items": { "type": "integer" } }
+      },
+      "additionalProperties": false
+    },
     "sheet": {
       "oneOf": [
         { "$ref": "#/definitions/sheet_text" },
-        { "$ref": "#/definitions/sheet_sources" }
+        { "$ref": "#/definitions/sheet_sources" },
+        { "$ref": "#/definitions/sheet_estimate" }
       ]
+    },
+    "estimate_line": {
+      "type": "object",
+      "description": "One figure. value null: still empty. by is whose figure value is, other the other's where the two disagree.",
+      "required": ["name", "unit", "value", "by", "measured", "other"],
+      "properties": {
+        "name": { "type": "string" },
+        "unit": { "type": "string" },
+        "value": { "type": ["number", "null"] },
+        "by": { "type": ["string", "null"], "enum": ["you", "her", null] },
+        "measured": { "type": "boolean" },
+        "other": { "type": ["number", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "estimate_by": {
+      "type": "object",
+      "description": "On the person's figures and on hers.",
+      "properties": {
+        "you": { "type": "number" },
+        "her": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "estimate_nearer": {
+      "type": "object",
+      "properties": {
+        "you": { "type": "string", "enum": ["you", "her", "even"] },
+        "her": { "type": "string", "enum": ["you", "her", "even"] }
+      },
+      "additionalProperties": false
+    },
+    "estimate": {
+      "type": "object",
+      "description": "A working sheet as the person may see it. Until their own guess is locked, her number, the lines and the result are left out; her_guess_down says that she has laid hers. untold are the person's moves she has not been shown; held: the next message leaves them out. A result that cannot be worked out has stopped with the reason and no numbers; waiting: only because a line is still empty.",
+      "required": ["id", "no", "question", "unit", "formula", "lines", "offer", "guess", "her_guess_down", "void", "result", "trail", "undo", "untold", "held"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "question": { "type": "string" },
+        "unit": { "type": "string" },
+        "formula": { "type": "string" },
+        "lines": { "type": "array", "items": { "$ref": "#/definitions/estimate_line" } },
+        "offer": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "description": "Another way of working it out that she proposes, with the lines it adds.",
+              "required": ["answer", "lines"],
+              "properties": {
+                "answer": { "type": "string" },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "unit", "value"],
+                    "properties": {
+                      "name": { "type": "string" },
+                      "unit": { "type": "string" },
+                      "value": { "type": ["number", "null"] }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "guess": {
+          "type": "object",
+          "required": ["you", "her"],
+          "properties": {
+            "you": { "type": ["number", "null"] },
+            "her": { "type": ["number", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "her_guess_down": { "type": "boolean" },
+        "void": { "type": "boolean" },
+        "result": {
+          "type": "object",
+          "required": ["answer", "nearer", "stopped", "waiting"],
+          "properties": {
+            "answer": { "$ref": "#/definitions/estimate_by" },
+            "nearer": { "$ref": "#/definitions/estimate_nearer" },
+            "stopped": { "type": ["string", "null"] },
+            "waiting": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "trail": {
+          "type": "array",
+          "description": "Every move that holds, in order, with what the sheet came to after it. at names the move.",
+          "items": {
+            "type": "object",
+            "required": ["at", "by", "act", "name", "from", "to", "answer"],
+            "properties": {
+              "at": { "type": "integer" },
+              "by": { "type": "string", "enum": ["you", "her"] },
+              "act": { "type": "string", "enum": ["open", "bring", "guess", "frame", "set", "measure", "agree", "offer", "accept", "decline", "void"] },
+              "name": { "type": ["string", "null"] },
+              "from": { "type": ["number", "null"] },
+              "to": { "type": ["number", "null"] },
+              "answer": { "$ref": "#/definitions/estimate_by" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "undo": { "type": ["integer", "null"], "description": "The move an undo would take back." },
+        "untold": { "type": "array", "items": { "type": "integer" } },
+        "held": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "estimate_desk": {
+      "type": "object",
+      "description": "The conversation's working sheets by number; those of the person's other conversations in the same world line and identity, newest first; and how many settled bets each has won over all of them, a sheet taken along counting once.",
+      "required": ["estimates", "shelf", "score"],
+      "properties": {
+        "estimates": { "type": "array", "items": { "$ref": "#/definitions/estimate" } },
+        "shelf": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["conversation_id", "estimate_id", "question", "at"],
+            "properties": {
+              "conversation_id": { "type": "string", "minLength": 1 },
+              "estimate_id": { "type": "string", "minLength": 1 },
+              "question": { "type": "string" },
+              "at": { "type": "integer" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "score": {
+          "type": "object",
+          "required": ["you", "her"],
+          "properties": {
+            "you": { "type": "integer", "minimum": 0 },
+            "her": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     },
     "capability_entry": {
       "type": "object",
@@ -902,6 +1077,13 @@
                 "content": { "type": "string", "const": "" },
                 "attachment_ids": { "type": "array", "minItems": 1 }
               }
+            },
+            {
+              "required": ["show_sheets"],
+              "properties": {
+                "content": { "type": "string", "const": "" },
+                "show_sheets": { "type": "boolean", "const": true }
+              }
             }
           ],
           "properties": {
@@ -915,6 +1097,7 @@
             },
             "voice_preview_id": { "type": "string", "minLength": 1 },
             "cut": { "$ref": "#/definitions/reply_cut" },
+            "show_sheets": { "type": "boolean", "description": "The person shows her what they did to a working sheet, without a word if content is empty. Their moves go along with any message that is not told to leave them out; this only allows the empty one." },
             "send_id": { "type": "string", "minLength": 1, "description": "The client's own id for this line, up to 80 letters, digits and hyphens; it becomes the turn's id. Sent again with the same id after a lost connection, a line that is already in the conversation is accepted with `repeated` and not said twice." }
           },
           "additionalProperties": false
@@ -1362,7 +1545,7 @@
             "conversation_id": { "type": "string", "minLength": 1 },
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 1 },
-            "sheets": { "type": "array", "items": { "$ref": "#/definitions/sheet_text" } }
+            "sheets": { "type": "array", "items": { "oneOf": [{ "$ref": "#/definitions/sheet_text" }, { "$ref": "#/definitions/sheet_estimate" }] } }
           },
           "additionalProperties": false
         },
@@ -3936,6 +4119,76 @@
         },
         "error_statuses": [404],
         "error_codes": ["conversation_not_found", "attachment_missing"]
+      },
+      "GET /api/conversations/{conversation_id}/estimates": {
+        "method": "GET",
+        "path": "/api/conversations/{conversation_id}/estimates",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "responses": {
+          "200": { "content_type": "application/json", "schema": { "$ref": "#/definitions/estimate_desk" } }
+        },
+        "error_statuses": [404],
+        "error_codes": ["conversation_not_found"]
+      },
+      "POST /api/conversations/{conversation_id}/estimates": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/estimates",
+        "frontend_used": true,
+        "notes": "Opens a sheet with only a question on it, or takes one along from another conversation with everything that was done to it; the original stays where it is.",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "question": { "type": "string", "minLength": 1 },
+            "from": {
+              "type": "object",
+              "required": ["conversation_id", "estimate_id"],
+              "properties": {
+                "conversation_id": { "type": "string", "minLength": 1 },
+                "estimate_id": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "201": { "content_type": "application/json", "schema": { "$ref": "#/definitions/estimate" } }
+        },
+        "error_statuses": [404, 409, 422],
+        "error_codes": ["conversation_not_found", "estimate_not_found", "conversation_erasure_pending", "move_refused"]
+      },
+      "POST /api/conversations/{conversation_id}/estimates/{estimate_id}/moves": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/estimates/{estimate_id}/moves",
+        "frontend_used": true,
+        "notes": "One move of the person; it reaches no model. A guess cannot be changed once it is laid. hold leaves the moves she has not been shown out of the next message, until another move or show.",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "request_body": {
+          "type": "object",
+          "required": ["act"],
+          "properties": {
+            "act": { "type": "string", "enum": ["guess", "set", "measure", "agree", "accept", "decline", "void", "undo", "hold", "show"] },
+            "name": { "type": "string", "minLength": 1 },
+            "value": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": { "content_type": "application/json", "schema": { "$ref": "#/definitions/estimate" } }
+        },
+        "error_statuses": [404, 409, 422],
+        "error_codes": ["conversation_not_found", "estimate_not_found", "conversation_erasure_pending", "move_refused"]
       },
       "POST /api/conversations/{conversation_id}/regenerate": {
         "method": "POST",
