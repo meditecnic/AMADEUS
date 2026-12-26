@@ -212,7 +212,7 @@ async def delete_fact(
             await db.execute("BEGIN IMMEDIATE")
         row = await (
             await db.execute(
-                """SELECT state, active_version, topic_id FROM stable_facts
+                """SELECT state, active_version FROM stable_facts
                     WHERE fact_id=? AND session_id=? AND identity_mode=?""",
                 (fid, session, mode),
             )
@@ -343,21 +343,12 @@ async def delete_fact(
             )
         await db.execute("DELETE FROM stable_fact_versions WHERE fact_id=?", (fid,))
         # 5. Retain the shell only as state='deleted'.
-        old_topic_id = row["topic_id"]
         await db.execute(
             """UPDATE stable_facts
                SET state='deleted', active_version=NULL, is_pinned=0,
                    topic_id=NULL, deleted_at=?, updated_at=?
              WHERE fact_id=? AND session_id=? AND identity_mode=?""",
             (now, now, fid, session, mode),
-        )
-        from app.services.memory_v11.topics import prune_unused_topic
-
-        await prune_unused_topic(
-            db,
-            session_id=session,
-            identity_mode=mode,
-            topic_id=str(old_topic_id) if old_topic_id else None,
         )
         talks = await (await db.execute(
             """SELECT DISTINCT conversation_id FROM memory_deleted_sources

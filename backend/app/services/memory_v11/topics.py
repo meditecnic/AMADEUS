@@ -226,45 +226,6 @@ async def delete_empty_topic(*, session_id: str, worldline: str, identity_mode: 
         await db.close()
 
 
-async def prune_unused_topic(
-    db: Any,
-    *,
-    session_id: str,
-    identity_mode: str,
-    topic_id: str | None,
-) -> bool:
-    """Remove an auto-created topic and its aliases inside an open transaction when no fact references it."""
-    if not topic_id:
-        return False
-    scope = (topic_id, session_id, identity_mode)
-    orphan = await (
-        await db.execute(
-            """SELECT 1
-                 FROM memory_topics t
-                WHERE t.topic_id=? AND t.session_id=? AND t.identity_mode=?
-                  AND t.user_retained=0
-                  AND NOT EXISTS (
-                      SELECT 1 FROM stable_facts f
-                       WHERE f.topic_id=t.topic_id
-                         AND f.session_id=t.session_id
-                         AND f.identity_mode=t.identity_mode
-                  )""",
-            scope,
-        )
-    ).fetchone()
-    if orphan is None:
-        return False
-    await db.execute(
-        "DELETE FROM memory_topic_aliases WHERE topic_id=? AND session_id=? AND identity_mode=?",
-        scope,
-    )
-    await db.execute(
-        "DELETE FROM memory_topics WHERE topic_id=? AND session_id=? AND identity_mode=? AND user_retained=0",
-        scope,
-    )
-    return True
-
-
 async def rename_topic(
     *,
     session_id: str,
