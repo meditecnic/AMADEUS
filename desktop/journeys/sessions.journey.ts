@@ -64,35 +64,6 @@ test.describe('session list', () => {
     await expect(rows).toHaveCount(1);
   });
 
-  test('who speaks is seen and changed before the first line, and coming back opens what was left', async ({ page, app }) => {
-    await app.enter('session-list');
-    const as = (name: string) => page.getByRole('radiogroup', { name: '以谁的身份说话' }).getByRole('radio', { name });
-    await expect(as('OKABE')).toBeChecked();
-    await app.composer().fill('今天买到一把很顺手的伞');
-    await as('自己').check();
-    await expect(app.composer()).toHaveValue('今天买到一把很顺手的伞');
-    await app.composer().press('Enter');
-    await expect(app.line('今天买到一把很顺手的伞')).toBeVisible();
-    // From here on the line says who spoke, and the conversation keeps it.
-    await expect(page.getByRole('radiogroup', { name: '以谁的身份说话' })).toHaveCount(0);
-    const sidebar = page.getByRole('navigation', { name: '会话' });
-    await expect(sidebar.getByRole('article').first()).toContainText('自己');
-    await expect(app.line(/結論を急がずに/)).toBeVisible();
-
-    // A blank page that is open already changes hands too, with what is written on it.
-    await sidebar.getByRole('button', { name: '新建会话' }).click();
-    await expect(as('自己')).toBeChecked();
-    await app.composer().fill('晚上吃什么');
-    await as('OKABE').check();
-    await expect(sidebar.getByRole('article').first()).toContainText('冈部');
-    await expect(app.composer()).toHaveValue('晚上吃什么');
-
-    await sidebar.getByRole('article').filter({ hasText: '自己' }).last().getByRole('button').first().click();
-    await expect(app.line('今天买到一把很顺手的伞')).toBeVisible();
-    await app.enter('session-list');
-    await expect(app.line('今天买到一把很顺手的伞')).toBeVisible();
-  });
-
   test('pinning takes the conversation to the top at once, unpinning puts it back in its place', async ({ page, app }) => {
     await app.enter('workstation-long');
     const sidebar = page.getByRole('navigation', { name: '会话' });

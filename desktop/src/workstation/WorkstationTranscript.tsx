@@ -183,7 +183,7 @@ export const UserLine = memo(function UserLine({
 
 export const KurisuLine = memo(function KurisuLine({
   message, lineNumber, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
-  act, actDetail, activityBusy, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
+  act, actDetail, activityBusy, voicing, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory, keep, voiceOn, onKeep, speakingJa,
 }: {
   message: Message;
@@ -202,6 +202,7 @@ export const KurisuLine = memo(function KurisuLine({
   act: Act | null;
   actDetail?: string | null;
   activityBusy: boolean;
+  voicing: boolean;
   canStopVoice: boolean;
   endingActions?: EndingActions;
   onPin: (sheet: TextSheet, from: HTMLElement) => void;
@@ -220,8 +221,7 @@ export const KurisuLine = memo(function KurisuLine({
   speakingJa?: string;
 }) {
   const ownReplay = replay?.messageId === message.id ? replay : null;
-  const stored = Boolean(message.dbId && !message.streaming);
-  const marked = canStopVoice || (stored && (voiceOn || keep !== 'open' || Boolean(ownReplay)));
+  const marked = Boolean(message.dbId && !message.streaming && (voiceOn || keep !== 'open' || ownReplay));
   return (
     <article className={`ws2-line ws2-line-kurisu${arriving ? ' ws2-arrive' : ''}`} data-message-id={message.id}>
       <header data-line-number={lineNumber}>
@@ -254,7 +254,6 @@ export const KurisuLine = memo(function KurisuLine({
           <VoiceMarks
             replay={ownReplay}
             speaking={canStopVoice}
-            stored={stored}
             keep={keep}
             disabled={disabled}
             onKeep={() => onKeep(message)}
@@ -281,6 +280,14 @@ export const KurisuLine = memo(function KurisuLine({
       {act && (
         <div className="ws2-thinking" aria-busy={activityBusy}>
           <ActStatus act={act} detail={actDetail} worldline={worldline} testId="activity-operation-label" />
+        </div>
+      )}
+      {voicing && (
+        <div className="ws2-voicing">正在合成语音…</div>
+      )}
+      {canStopVoice && !marked && (
+        <div className="ws2-actions is-latest" role="group" aria-label="Current response controls">
+          <button type="button" onClick={onStopVoice}>停止本句</button>
         </div>
       )}
     </article>

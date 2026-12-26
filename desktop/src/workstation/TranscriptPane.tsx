@@ -436,6 +436,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                         act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
                         actDetail={msg.streaming ? activeQuery : null}
                         activityBusy={Boolean(msg.streaming && activityBusy)}
+                        voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
                         canStopVoice={(msg.id === lastAssistantId && !showRunningNotice && isSynthesizing)
                           || (msg.id === speakingLine?.id && isPlaying && !replayStatus)}
                         endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}

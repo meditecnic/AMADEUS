@@ -33,7 +33,6 @@ import type { TruncateTarget } from '../MessageMenu';
 import type { LineEdit } from '../useMessageTruncate';
 import { Composer, type ComposerPreview } from './Composer';
 import { RestingButterfly } from './RestingButterfly';
-import { Speaker, type SpeakerProps } from './Speaker';
 import { keepPreviews } from './sentPreviews';
 import { needsEyes, sentItem, toSentAttachment, uploadedItem, useComposerTray, type TrayItem } from './tray';
 import { editScopeOf, useDraftStore } from './useDraftStore';
@@ -95,10 +94,6 @@ export interface WorkstationComposerProps {
   latestWorldlineRef: MutableRefObject<'steins_gate' | 'beta'>;
   conversationBusy: boolean;
   defaultIdentityMode: IdentityMode;
-  /** Who the first line will be from; null once there is one. */
-  speaker: SpeakerProps | null;
-  /** The microphone is open, or not any more. */
-  onHearing: (on: boolean) => void;
   providerRuntime: ProviderRuntimeController;
   /** Some search service would take a look-up now. */
   searchReady: boolean;
@@ -121,8 +116,6 @@ export interface WorkstationComposerProps {
   onSubmitEdit: (edit: LineEdit) => void;
   onCancelEdit: () => void;
   createConversation: (mode: IdentityMode, options?: ConversationEntryOptions) => Promise<ConversationCreateResult>;
-  onBlankPageActivity?: () => void;
-  needsMaterializeOnDraftSend?: () => boolean;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   onCancelTurn: () => void;
   onStopVoice: () => void;
@@ -150,8 +143,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       latestWorldlineRef,
       conversationBusy,
       defaultIdentityMode,
-      speaker,
-      onHearing,
       providerRuntime,
       searchReady,
       typingBlocked,
@@ -172,8 +163,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       onSubmitEdit,
       onCancelEdit,
       createConversation,
-      onBlankPageActivity,
-      needsMaterializeOnDraftSend,
       pushMessageNotice,
       onCancelTurn,
       onStopVoice,
@@ -280,12 +269,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const trayItems = tray.items;
     const trayBlind = !seesImages && trayItems.some(needsEyes);
     const visionHint = capabilities.hint('vision');
-
-    useEffect(() => {
-      if (!activeConversationId && !opening && (draft.inputText.length > 0 || trayItems.length > 0)) {
-        onBlankPageActivity?.();
-      }
-    }, [activeConversationId, opening, draft.inputText, trayItems.length, onBlankPageActivity]);
 
     const uploadingCurrentScope = (uploadingByScope[draft.draftScopeKey] ?? 0) > 0;
     const trayHeld = trayBlind || tray.reading || uploadingCurrentScope || editBusy;
@@ -468,9 +451,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       worldline: line.worldline, conversationId, content: line.typed.trim(), attachments: line.items.map(toSentAttachment),
     });
 
-    const sendLine = async (line: Outgoing, mustOpen = false) => {
+    const sendLine = async (line: Outgoing) => {
       let conversationId = parseScope(line.scope).conversationId;
-      if (!conversationId && (defaultIdentityModeRef.current === 'self' || line.items.length || mustOpen)) {
+      if (!conversationId && (defaultIdentityModeRef.current === 'self' || line.items.length)) {
         if (!await openConversation(line)) {
           giveBack(line);
           return;
@@ -554,12 +537,8 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
         });
         return;
       }
-      if (!activeConversationId) onBlankPageActivity?.();
       const ids = idsOf(tray.items);
-      const mustOpen = !activeConversationId && (
-        defaultIdentityModeRef.current === 'self' || Boolean(needsMaterializeOnDraftSend?.())
-      );
-      const waits = ids.length < tray.items.length || mustOpen;
+      const waits = ids.length < tray.items.length || (!activeConversationId && defaultIdentityModeRef.current === 'self');
       if (!waits && !canGoOut(draft.inputText.trim(), ids)) {
         pushMessageNotice({
           text: tray.items.length ? '这条没有发出去，原文和附件还在输入框里。' : '这条没有发出去，原文还在输入框里。', kind: 'error',
@@ -575,7 +554,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
           y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
         });
       }
-      void sendLine(takeLine(), mustOpen);
+      void sendLine(takeLine());
       draft.lockHandoff();
       if (document.activeElement instanceof HTMLElement && document.activeElement !== composer) {
         document.activeElement.blur();
@@ -627,8 +606,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     return (
       <Composer
         onEdge={perched && !opening && !editing && <RestingButterfly away={draft.inputText !== ''} />}
-        speaker={speaker && !opening && !editing && <Speaker {...speaker} />}
-        onHearing={onHearing}
         worldline={worldline}
         onSubmit={handleSend}
         preview={composerPreview}
@@ -643,7 +620,6 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
               value={draft.inputText}
               onChange={(e) => {
                 if (!stopKey) draft.windRef.current += 1;
-                if (!activeConversationId && !opening && e.target.value.length > 0) onBlankPageActivity?.();
                 draft.setInputText(e.target.value);
                 hearKeystroke();
               }}

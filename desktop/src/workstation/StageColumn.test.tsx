@@ -19,7 +19,7 @@ afterEach(() => {
 
 const stage = (overrides: Partial<ComponentProps<typeof StageColumn>> = {}) => {
   const props: ComponentProps<typeof StageColumn> = {
-    presence: 'idle',
+    presence: 'listening',
     inert: false,
     offline: false,
     emotion: 'neutral',
@@ -30,6 +30,8 @@ const stage = (overrides: Partial<ComponentProps<typeof StageColumn>> = {}) => {
     onVoiceVolume: vi.fn(),
     onToggleMute: vi.fn(),
     onScopeStop: vi.fn(),
+    packInstalled: true,
+    onInstallPack: vi.fn(),
     saying: '',
     ...overrides,
   };
@@ -38,13 +40,13 @@ const stage = (overrides: Partial<ComponentProps<typeof StageColumn>> = {}) => {
 };
 
 describe('StageColumn', () => {
-  it('says nothing of her while she is quiet, and that she listens only while the microphone is open', () => {
-    stage({ presence: 'idle' });
-    expect(screen.getByRole('status')).toBeEmptyDOMElement();
-    expect(screen.queryByRole('button')).toBeNull();
+  it('offers the asset pack only while it is missing', () => {
+    const props = stage({ packInstalled: false });
+    fireEvent.click(screen.getByRole('button', { name: '装素材包' }));
+    expect(props.onInstallPack).toHaveBeenCalledTimes(1);
     cleanup();
-    stage({ presence: 'listening' });
-    expect(screen.getByRole('status')).toHaveTextContent('聆听中');
+    stage({ packInstalled: true });
+    expect(screen.queryByRole('button', { name: '装素材包' })).toBeNull();
   });
 
   it('says over her name what she is saying while a page covers the conversation, with the stop beside it', () => {

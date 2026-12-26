@@ -155,8 +155,6 @@ export interface ConversationManagerController {
   loadConversations: () => Promise<ConversationSummary[]>;
   scheduleConversationRefresh: () => void;
   abandonConversationEntry: (reconnectToSource?: boolean) => number;
-  cancelBackgroundEntry: () => void;
-  needsMaterializeOnDraftSend: () => boolean;
   acceptConversationEntry: (details: {
     conversationId?: string | null;
     worldline?: Worldline;
@@ -226,11 +224,6 @@ export function useConversationManager({
   const [initialSynced, setInitialSynced] = useState(false);
 
   const conversationRequestRef = useRef(0);
-  /** The conversation left last time has been opened again, once per run. */
-  const returnedRef = useRef(false);
-  const openRef = useRef<((conversation: ConversationSummary) => Promise<boolean>) | null>(null);
-  const backgroundEntryEpochRef = useRef<number | null>(null);
-  const abandonedBackgroundSwitchRef = useRef(false);
   const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
   const pendingConversationRef = useRef<ConversationEntry | null>(null);
   const conversationEpochRef = useRef(0);
@@ -245,7 +238,6 @@ export function useConversationManager({
   const abandonConversationEntry = useCallback((reconnectToSource = true) => {
     const hadTarget = pendingConversationRef.current !== null;
     const epoch = ++conversationEpochRef.current;
-    backgroundEntryEpochRef.current = null;
     pendingEntryRef.current?.resolve(false);
     pendingEntryRef.current = null;
     pendingConversationRef.current = null;
@@ -255,21 +247,6 @@ export function useConversationManager({
     if (hadTarget && reconnectToSource) setConversationReconnectEpoch(epoch);
     return epoch;
   }, []);
-
-  const cancelBackgroundEntry = useCallback(() => {
-    returnedRef.current = true;
-    if (backgroundEntryEpochRef.current !== null && backgroundEntryEpochRef.current === conversationEpochRef.current) {
-      if (pendingConversationRef.current?.switchDispatched) abandonedBackgroundSwitchRef.current = true;
-      abandonConversationEntry(false);
-    }
-  }, [abandonConversationEntry]);
-
-  const needsMaterializeOnDraftSend = useCallback(() => (
-    abandonedBackgroundSwitchRef.current
-    || (backgroundEntryEpochRef.current !== null
-      && backgroundEntryEpochRef.current === conversationEpochRef.current
-      && Boolean(pendingConversationRef.current?.switchDispatched))
-  ), []);
 
   useEffect(() => () => {
     conversationEpochRef.current += 1;
@@ -328,16 +305,9 @@ export function useConversationManager({
     let cancelled = false;
     if (pendingConversationRef.current?.worldline !== worldline
       && pendingConversationRef.current !== null) abandonConversationEntry(false);
-    abandonedBackgroundSwitchRef.current = false;
     setActiveConversationId(null);
     setConversationOpenError(null);
     void loadConversations()
-      .then((rows) => {
-        if (cancelled || returnedRef.current) return;
-        returnedRef.current = true;
-        const left = rows.find((row) => row.is_selected);
-        if (left && !pendingConversationRef.current && !activeConversationIdRef.current) void openRef.current?.(left);
-      })
       .catch((error) => {
         console.warn('Conversation synchronization failed:', error);
       })
@@ -377,8 +347,6 @@ export function useConversationManager({
   }, []);
 
   const clearConversationsForShift = useCallback(() => {
-    backgroundEntryEpochRef.current = null;
-    abandonedBackgroundSwitchRef.current = false;
     activeConversationIdRef.current = null;
     setActiveConversationId(null);
     setConversations([]);
@@ -421,8 +389,6 @@ export function useConversationManager({
       return rows.map((row) => ({ ...row, is_selected: row.id === target.conversationId }));
     });
     pendingConversationRef.current = null;
-    backgroundEntryEpochRef.current = null;
-    abandonedBackgroundSwitchRef.current = false;
     setPendingConversation(null);
     setConversationReconnectEpoch(null);
     setConversationBusy(false);
@@ -431,21 +397,15 @@ export function useConversationManager({
     return true;
   }, [bridgeRef, latestWorldlineRef]);
 
-  const beginConversationEntry = (busy = true) => {
+  const beginConversationEntry = () => {
     const target = pendingConversationRef.current;
-    const hadAbandonedBackgroundSwitch = abandonedBackgroundSwitchRef.current;
-    abandonedBackgroundSwitchRef.current = false;
     const epoch = abandonConversationEntry(false);
-    if (!busy) backgroundEntryEpochRef.current = epoch;
     const { status, sessionState } = bridgeRef.current;
-    if (
-      hadAbandonedBackgroundSwitch
-      || (target && (target.switchDispatched || status !== 'READY' || sessionState === 'unknown' || sessionState === 'rejected'))
-    ) {
+    if (target && (target.switchDispatched || status !== 'READY' || sessionState === 'unknown' || sessionState === 'rejected')) {
       setConversationReconnectEpoch(epoch);
     }
     setConversationOpenError(null);
-    if (busy) setConversationBusy(true);
+    setConversationBusy(true);
     return epoch;
   };
 
@@ -515,7 +475,7 @@ export function useConversationManager({
     void fetchMessageIds(conversationId, reconcile);
   }, [fetchMessageIds]);
 
-  const selectConversation = async (conversation: ConversationSummary, force = false, background = false) => {
+  const selectConversation = async (conversation: ConversationSummary, force = false) => {
     if (relocating) return false;
     if (!force && conversation.id === pendingConversationRef.current?.conversationId) return false;
     if (!force && conversation.id === activeConversationId) {
@@ -523,7 +483,7 @@ export function useConversationManager({
       return false;
     }
     if (conversationBusy && !pendingConversationRef.current) return false;
-    const epoch = beginConversationEntry(!background);
+    const epoch = beginConversationEntry();
     let failedStatus: number | null = null;
     try {
       const isCurrent = () => workstationMountedRef.current && epoch === conversationEpochRef.current
@@ -564,7 +524,6 @@ export function useConversationManager({
     } catch (error) {
       console.warn('Conversation switch failed:', error);
       if (epoch === conversationEpochRef.current) {
-        if (backgroundEntryEpochRef.current === epoch) backgroundEntryEpochRef.current = null;
         if (worldline === latestWorldlineRef.current) {
           setConversationOpenError(error instanceof HistoryPending ? 'history_pending_timeout'
             : failedStatus === null ? 'network' : `HTTP ${failedStatus}`);
@@ -574,8 +533,6 @@ export function useConversationManager({
       return false;
     }
   };
-
-  openRef.current = (conversation) => selectConversation(conversation, false, true);
 
   const createConversation = async (
     identityMode: IdentityMode = bridgeRef.current.defaultIdentityMode,
@@ -852,8 +809,6 @@ export function useConversationManager({
     loadConversations,
     scheduleConversationRefresh,
     abandonConversationEntry,
-    cancelBackgroundEntry,
-    needsMaterializeOnDraftSend,
     acceptConversationEntry,
     markActiveConversation,
     selectConversationRow,

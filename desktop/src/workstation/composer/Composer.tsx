@@ -48,14 +48,12 @@ export interface EditedLine {
 
 const HIDE_PROVIDER_MARK_BELOW_PX = 300;
 
-export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, editing = null, onEdge, speaker, onHearing }: {
+export function Composer({ worldline, onSubmit, field, sendKey, model, preview, voiceScope, editing = null, onEdge }: {
   worldline: 'steins_gate' | 'beta';
   voiceScope?: VoiceScope | null;
   editing?: EditedLine | null;
   /** Stands on the frame's upper edge. */
   onEdge?: ReactNode;
-  speaker?: ReactNode;
-  onHearing?: (on: boolean) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   field: ReactNode;
   sendKey: ReactNode;
@@ -69,8 +67,6 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
   const transcriber = useTranscriber();
   const voice = useVoiceCapture(transcriber, voiceScope ?? null);
   useStageGrowth(formRef, voice.phase);
-  const hearing = voice.phase === 'listening';
-  useEffect(() => { onHearing?.(hearing); }, [hearing, onHearing]);
   useHandedLineInView(formRef, voice.handed);
 
   useEffect(() => {
@@ -111,7 +107,6 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       onPaste={onPaste}
     >
       <span className="ws2-console" aria-hidden="true"><i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" />{onEdge}</span>
-      {speaker}
       {editing && (
         <div className="ws2-edit-out">
           <span className="ws2-vh" role="status">正在改<q>{editing.quote}</q></span>

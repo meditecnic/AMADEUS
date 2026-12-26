@@ -136,15 +136,15 @@ test.describe('rollback and edit-and-resend', () => {
     await messageAction(page, '回复进行中可不能删掉。', '重播');
     const replay = page.getByRole('status').filter({ hasText: '正在重播' });
     await expect(replay).toBeVisible();
-    const presence = page.getByRole('status').filter({ hasText: /^说话中$/ });
-    await expect(presence).toHaveCount(1);
+    const presence = page.getByRole('status').filter({ hasText: /^(说话中|聆听中)$/ });
+    await expect(presence).toHaveText('说话中');
     let checkedBeforeDelete = false;
     let sentBeforeConfirm = 0;
     await page.route('**/api/conversations/rollback-busy/truncate*', async (route: Route) => {
       // The server is told to stop the voice before it is asked to delete.
       expect(sent.slice(sentBeforeConfirm)).toContain('voice.stop');
       await expect(replay).toHaveCount(0, { timeout: 2000 });
-      await expect(presence).toHaveCount(0, { timeout: 2000 });
+      await expect(presence).toHaveText('聆听中', { timeout: 2000 });
       await expect(app.line('忙态第二轮：忙时不能被删。')).toBeVisible();
       checkedBeforeDelete = true;
       await route.continue();

@@ -72,9 +72,9 @@ test.describe('drafting', () => {
     await expect(pop).toHaveAttribute('aria-pressed', 'true');
     await expect(desk.getByRole('heading', { name: /^图纸 03：/ })).toBeFocused();
     // U 12-09: a window over the conversation, not over her; and the conversation stays in use under it.
-    const voice = page.getByRole('slider', { name: '角色语音音量' });
+    const presence = page.getByRole('status').filter({ hasText: /^(聆听中|思考中|说话中|准备语音|连接中|未连接)$/ });
     const clear = async () => {
-      const [w, her] = await Promise.all([desk.boundingBox(), voice.boundingBox()]);
+      const [w, her] = await Promise.all([desk.boundingBox(), presence.boundingBox()]);
       expect(w!.x + w!.width).toBeLessThanOrEqual(her!.x);
     };
     await clear();
@@ -398,12 +398,9 @@ test.describe('drafting', () => {
     await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'true');
     await expect(page.getByRole('status').filter({ hasText: '正在听' })).toHaveCount(1);
-    const listening = page.getByRole('status').filter({ hasText: /^聆听中$/ });
-    await expect(listening).toHaveCount(1);
     await expect(page.getByText('帮我查一下', { exact: true })).toBeVisible();
     await mic.click();
     await expect(mic).toHaveAttribute('aria-pressed', 'false');
-    await expect(listening).toHaveCount(0);
     const field = app.composer();
     await expect(field).toHaveValue('帮我查一下最近关于时间晶体的报道');
     await expect(field).toBeFocused();

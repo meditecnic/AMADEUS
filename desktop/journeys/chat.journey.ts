@@ -108,12 +108,12 @@ test.describe('chat', () => {
   test('slice: the thinking pause shows before a four-sentence reply', async ({ page, app }) => {
     await app.enter('slice');
     await app.send('继续');
-    const thinking = page.getByRole('status').filter({ hasText: /^思考中$/ });
-    await expect(thinking).toHaveCount(1);
+    const presence = page.getByRole('status').filter({ hasText: /^(思考中|聆听中)$/ });
+    await expect(presence).toHaveText('思考中');
     const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
     await expect(reply).toContainText('……空调又停了？');
     await expect(reply).toContainText('感冒了我也不会照顾你。');
-    await expect(thinking).toHaveCount(0);
+    await expect(presence).toHaveText('聆听中');
   });
 
   test('empty: an empty library still sends from the draft and lists the new session', async ({ page, app }) => {

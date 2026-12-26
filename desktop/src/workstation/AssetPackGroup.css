@@ -1,4 +1,30 @@
-/* Optional original asset pack section (04 角色与对话). */
+/* Optional original asset pack section (04 角色与对话) and stage plate hint. */
+
+.ws2-plate-pack {
+  grid-column: 1 / -1;
+  justify-self: end;
+  margin-top: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-family: var(--ws-sans);
+  font-size: 11.5px;
+  letter-spacing: .1em;
+  color: var(--ws-ink-3);
+  text-decoration: underline;
+  text-decoration-color: var(--ws-line-2);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+  transition: color .15s, text-decoration-color .15s;
+}
+
+.ws2-plate-pack:is(:hover, :focus-visible) {
+  outline: none;
+  color: var(--ws-ink);
+  text-decoration-color: var(--ws-accent);
+  text-decoration-thickness: 1.5px;
+}
 
 .ws2-pack-sec {
   margin-top: 28px;
@@ -313,6 +339,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ws2-plate-pack,
   .ws2-pack-drop {
     transition: none;
   }

@@ -1119,7 +1119,7 @@ describe('Workstation Q14 activity operation labels', () => {
     );
 
     await waitFor(() => {
-      expect(getAllByText('准备语音').length).toBeGreaterThan(0);
+      expect(getAllByText('正在合成语音…').length).toBeGreaterThan(0);
     });
     expect(queryByTestId('activity-operation-label')).toBeNull();
   });
@@ -1151,7 +1151,7 @@ describe('Workstation Q14 activity operation labels', () => {
 
     await waitFor(() => {
       expect(queryByTestId('activity-operation-label')).toBeNull();
-      expect(queryAllByText('准备语音')).toHaveLength(0);
+      expect(queryAllByText('正在合成语音…')).toHaveLength(0);
     });
   });
 });
