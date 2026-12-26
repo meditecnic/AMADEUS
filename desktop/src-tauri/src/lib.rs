@@ -11,6 +11,7 @@ mod export;
 mod instance;
 mod picker;
 mod redaction;
+mod trial;
 mod updater;
 
 use backend::{
@@ -50,6 +51,8 @@ fn show_startup_error(message: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let context = tauri::generate_context!();
+    trial::isolate(&context.config().identifier);
     tauri::Builder::default()
         // Tauri initializes plugins during build, before creating configured WebViews.
         // A rejected second instance must not create a controller and then process::exit.
@@ -132,6 +135,9 @@ pub fn run() {
         ])
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
+                if trial::name(&app.config().identifier).is_some() {
+                    window.set_title(app.config().product_name.as_deref().unwrap_or("Amadeus"))?;
+                }
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::Destroyed = event {
@@ -145,7 +151,7 @@ pub fn run() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Amadeus")
         .run(|app, event| {
             if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {

@@ -38,6 +38,8 @@ export function createRequestId(prefix: string): string {
 }
 
 export function getOrCreateAmadeusSessionId(): string {
+  // A trial copy opens a library made beforehand, so its person has a name known in advance (trial/world.py).
+  if (import.meta.env.VITE_AMADEUS_SESSION_ID) return import.meta.env.VITE_AMADEUS_SESSION_ID;
   let sessionId = '';
   try {
     sessionId = localStorage.getItem('amadeus_pc_session_id') || '';

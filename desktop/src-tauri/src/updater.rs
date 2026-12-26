@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 use tauri_plugin_updater::UpdaterExt;
 
-use crate::backend::stop_backend_and_release_lock;
+use crate::{backend::stop_backend_and_release_lock, trial};
 
 /// Set once the update hook has stopped the backend. If the installer then fails to launch, the app is still
 /// open without a backend, and the page asks this to tell the user to reopen it.
@@ -30,6 +30,10 @@ pub(crate) async fn check_update(
         return Err("updates are only available to the main window".into());
     }
     let app = webview.app_handle().clone();
+    // The feed holds the real app: its installer must not be offered to a trial copy.
+    if trial::name(&app.config().identifier).is_some() {
+        return Ok(None);
+    }
     // The hook belongs to the Update created by this check.
     let updater = webview
         .updater_builder()

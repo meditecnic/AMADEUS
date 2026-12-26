@@ -50,13 +50,13 @@ jobs:
       - id: version
         name: Validate release inputs
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          TAURI_SIGNING_PRIVATE_KEY: ''  # A trial copy is never signed as an update of the real app.
         run: python packaging/windows/release_artifacts.py check >> $env:GITHUB_OUTPUT
       - name: Prepare build tools
         run: |
           "BUILD_WORK=$env:RUNNER_TEMP/amadeus-build" >> $env:GITHUB_ENV
           "RELEASE_DIR=$env:RUNNER_TEMP/amadeus-release" >> $env:GITHUB_ENV
-          python -m pip install huggingface_hub==2.4.0 pytest==9.2.0 ruff==0.17.2 pefile==2024.8.26 websocket-client==1.9.0
+          python -m pip install huggingface_hub==2.4.0 pytest==9.2.0 ruff==0.17.2 pefile==2024.8.26 websocket-client==1.9.0 httpx portalocker aiosqlite  # The last three: tests of a trial copy import them.
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           rustup show active-toolchain
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -74,14 +74,15 @@ jobs:
           python -m pip install --require-hashes --only-binary=:all: -r packaging/windows/requirements-verify.lock
       - name: Packaging tests and lint
         run: |
-          python -m pytest -q packaging/windows/tests
+          python -m pytest -q -rs packaging/windows/tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ruff check --config backend/ruff.toml --extend-ignore B,TID251 packaging/windows
       - name: Build with existing installer builder
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
-        run: python packaging/windows/build_installer.py --work-dir $env:BUILD_WORK --embedding-source "$env:RUNNER_TEMP/jina-snapshot/$env:JINA_REVISION" --vc-redist $env:VC_REDIST
+          TAURI_SIGNING_PRIVATE_KEY: ''  # A trial copy is never signed as an update of the real app.
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        # trial/which names the trial copy this branch builds; it installs next to the real app.
+        run: python packaging/windows/build_installer.py --work-dir $env:BUILD_WORK --embedding-source "$env:RUNNER_TEMP/jina-snapshot/$env:JINA_REVISION" --vc-redist $env:VC_REDIST --config "trial/$((Get-Content trial/which -Raw).Trim()).json"
       - name: Compiled installer hook tests
         # They need makensis, which the build above downloads; before it they are skipped.
         run: |
@@ -193,6 +194,9 @@ jobs:
         run: |
           $installers = @(Get-ChildItem "$env:RUNNER_TEMP/smoke-installer" -Recurse -Filter '*_x64-setup.exe')
           if ($installers.Count -ne 1) { throw "Expected one installer artifact, found $($installers.Count)" }
+          $trial = Get-Content "trial/$((Get-Content trial/which -Raw).Trim()).json" -Raw | ConvertFrom-Json
+          $env:SMOKE_IDENTIFIER = $trial.identifier
+          $env:SMOKE_PRODUCT_NAME = $trial.productName
           python packaging/windows/install_smoke.py --installer $installers[0].FullName --evidence-dir "$env:RUNNER_TEMP/install-smoke-evidence" 2>&1 | Tee-Object "$env:RUNNER_TEMP/install-smoke-console.log"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -206,8 +210,9 @@ jobs:
 
   draft-release:
     needs: [windows, install-smoke]
+    # A trial copy is never released: without a tag this job has nothing to do.
     if: >-
-      always() && !cancelled() && needs.install-smoke.result == 'success' &&
+      always() && !cancelled() && github.ref_type == 'tag' && needs.install-smoke.result == 'success' &&
       (needs.windows.result == 'success' ||
        (needs.windows.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.smoke_run_id != ''))
     runs-on: ubuntu-latest
