@@ -5,6 +5,7 @@
     python trial/talk.py /tmp/year "在干嘛" --real                          the real one, under the limit of spend.py
     python trial/talk.py /tmp/year --new --real                             sit down and talk; an empty line ends it
     python trial/talk.py /tmp/year "在干嘛" --real --beside page.txt         with a page of your own laid beside that line
+    python trial/talk.py /tmp/year "在干嘛" --real --no-page                 without the page she finds by herself
     python trial/talk.py /tmp/year --new --real --script talk.json          line by line, each with its own page or none
 
 It runs the product's own turn: persona, memory, tools, storage. The library is written to; copy it to try a line twice.
@@ -12,7 +13,10 @@ The key is read from DEEPSEEK_API_KEY. Import `open_library` and `say` to write 
 the answer under "sent", with the system text first. What she remembers of a talk is written by the running app's
 background jobs, not here: give it to `world.add` as notes.
 
-A page shows what perfect memory would be worth before any of it is built. It is a message of its own, just before the
+She may find a page by herself (`app/services/one_page.py`): it is shown after the answer. The first talk on a library reads
+it into the index, about a minute for every two thousand exchanges.
+
+A page of yours shows what perfect memory would be worth before any of it is built. It is a message of its own, just before the
 person's line and never inside it, and goes with that one line: the next has none unless it is given one. It is stored
 nowhere. While talking, `/page FILE` lays a page beside the next line and `/page` lays the last one again. A script is a
 list of [line, page] or just line. `--log` keeps every line, its page and the answer.
@@ -24,6 +28,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -48,7 +53,43 @@ def beside(request: dict, page: str) -> dict:
     return {**request, "messages": [*messages[:newest], {"role": "system", "content": page}, *messages[newest:]]}
 
 
-def connect(real: bool) -> None:
+NUDGE = "相手の言葉を受けて、今の私が自分から言いたくなったことがあればそこから話すし、ひと言で済んだらそこまで。"
+PRESENT = "この会話で二人が実際に言ったことだけが私の経験。今ここで生まれた考えは私から話していい。まだ言っていないことと、すでに二人で話したことは別。"
+PLAIN = "脳科学の研究者。好奇心が強く、率直で少し負けず嫌い。会話の外での暮らしを作らない。"
+
+
+def voice_request(request: dict, voice: str) -> dict:
+    """Compare voices on the trial's self prompt, keeping its safety, tools and output format."""
+    messages = list(request["messages"])
+    if voice == "plain":
+        system = messages[0]["content"]
+        start = system.index("【わたしについて】")
+        context = system.index("相手には呼び名を決めつけず", start)
+        examples = system.index("【話し方の例】", context)
+        end = system.index("</examples>", examples) + len("</examples>")
+        messages[0] = {**messages[0], "content": system[:start] + PLAIN + "\n\n" + system[context:examples] + system[end:]}
+    elif voice == "visit":
+        system = messages[0]["content"]
+        start = system.index("表示された季節・曜日")
+        keep = system.index("気遣う時や見送る時", start)
+        examples = system.index("【話し方の例】", keep)
+        end = system.index("</examples>", examples) + len("</examples>")
+        messages[0] = {**messages[0], "content": system[:start] + system[keep:examples] + system[end:]}
+        for i, message in enumerate(messages[1:], 1):
+            content = message.get("content")
+            if not isinstance(content, str):
+                continue
+            if message["role"] == "system" and content.startswith("【今の時刻と前回から】"):
+                messages[i] = {**message, "content": content.partition("\n")[2]}
+            elif message["role"] == "user":
+                messages[i] = {**message, "content": re.sub(r"^\[\d{4}-\d\d-\d\d \(.\) \d\d:\d\d\] ", "", content)}
+        return beside({**request, "messages": messages}, PRESENT)
+    elif voice == "nudge":
+        return beside(request, NUDGE)
+    return {**request, "messages": messages}
+
+
+def connect(real: bool, voice: str = "current", max_tokens: int | None = None) -> None:
     """Before anything of the app is imported: write down every request, and play the model unless it is the real one."""
     import httpx
     import spend
@@ -62,6 +103,10 @@ def connect(real: bool) -> None:
 
         @asynccontextmanager
         async def stream(self, method, url, **kwargs):
+            if voice != "current":
+                kwargs["json"] = voice_request(kwargs["json"], voice)
+            if max_tokens is not None:
+                kwargs["json"] = {**kwargs["json"], "max_tokens": max_tokens}
             if BESIDE:
                 kwargs["json"] = beside(kwargs["json"], BESIDE)
             SENT.append(kwargs.get("json"))
@@ -72,10 +117,11 @@ def connect(real: bool) -> None:
 
 
 async def open_library(data: Path, *, owner: str = "trial", worldline: str = "steins_gate", identity: str = "self",
-                       model: str = "deepseek-flash", new: bool = False):
+                       model: str = "deepseek-flash", new: bool = False, page: bool = True):
     os.environ["AMADEUS_DATA_DIR"] = str(Path(data).resolve())
     os.environ.setdefault("AMADEUS_CREDENTIAL_BACKEND", "memory")
     from app.db import init_db
+    from app.services import one_page
     from app.services.conversations import conversation_service
     from app.services.provider_runtime import deepseek_service
     from app.services.turn_pipeline.session_state import SessionState
@@ -88,6 +134,15 @@ async def open_library(data: Path, *, owner: str = "trial", worldline: str = "st
     # Subtitles and titles are requests of their own; an experiment on her words does not pay for them.
     type(deepseek_service).translate_to_zh = staticmethod(untranslated)
     type(conversation_service).schedule_auto_title = staticmethod(lambda *_a, **_k: asyncio.get_running_loop().create_task(asyncio.sleep(0)))
+    found = one_page.find
+
+    async def find(*args, **kwargs):
+        return await found(*args, **kwargs) if page and not BESIDE else None
+
+    one_page.find = find
+    index = one_page.Indexer()
+    while page and await index.step():
+        pass
     if new or not (await conversation_service.get_selected(owner, worldline)).get("provider_id"):
         await create_selected(owner, worldline, provider_id="deepseek", model_id=model, identity_mode=identity)
     state = SessionState(owner)
@@ -118,7 +173,7 @@ async def say(state, text: str, page: str = "") -> dict:
     if spend.refused:
         raise spend.OverLimit(spend.refused[-1])
     last = state.history[-1]
-    return {"said": text, "page": page.strip(), "reply": last["content"] if last["role"] == "assistant" else "", "sent": list(SENT), "events": events,
+    return {"said": text, "page": page.strip() or state.turn_page, "reply": last["content"] if last["role"] == "assistant" else "", "sent": list(SENT), "events": events,
             "error": next((str(event) for event in events if event.get("type") == "error"), None)}
 
 
@@ -147,14 +202,16 @@ async def lines(args):
 
 
 async def main(args) -> None:
-    state = await open_library(args.data, model=args.model, new=args.new)
+    state = await open_library(args.data, model=args.model, new=args.new, page=not args.no_page)
     async for text, page in lines(args):
         answer = await say(state, text, page)
         if args.log:
             with args.log.open("a", encoding="utf-8") as log:
                 kept = {key: answer[key] for key in ("said", "page", "reply", "error")}
                 log.write(json.dumps({**kept, "model": args.model, "real": args.real}, ensure_ascii=False) + "\n")
-        print(f"他：{text}\n她：{answer['reply'] or answer['error']}   （{len(answer['sent'])} 次请求{'，旁边有一页' if answer['page'] else ''}）\n", flush=True)
+        print(f"他：{text}\n她：{answer['reply'] or answer['error']}   （{len(answer['sent'])} 次请求）\n", flush=True)
+        if answer["page"]:
+            print(f"  旁边那一页：\n    {answer['page'].replace(chr(10), chr(10) + '    ')}\n", flush=True)
         if args.sent:
             print(json.dumps(answer["sent"], ensure_ascii=False, indent=1))
 
@@ -166,10 +223,15 @@ if __name__ == "__main__":
     parser.add_argument("--beside", type=Path, help="a text file laid beside the first line, and only that one")
     parser.add_argument("--script", type=Path, help="a JSON list of lines, each alone or as [line, page]")
     parser.add_argument("--log", type=Path, help="add every line, its page and the answer to this file")
+    parser.add_argument("--no-page", action="store_true", help="do not look for a page from before")
     parser.add_argument("--real", action="store_true")
     parser.add_argument("--new", action="store_true", help="begin a new conversation")
     parser.add_argument("--model", default="deepseek-flash")
+    parser.add_argument("--voice", choices=("current", "nudge", "visit", "plain"), default="current")
+    parser.add_argument("--max-tokens", type=int, help="completion allowance including reasoning, for batch runs")
     parser.add_argument("--sent", action="store_true", help="print the requests")
     chosen = parser.parse_args()
-    connect(chosen.real)
+    if chosen.max_tokens is not None and chosen.max_tokens < 1:
+        parser.error("--max-tokens must be positive")
+    connect(chosen.real, chosen.voice, chosen.max_tokens)
     asyncio.run(main(chosen))

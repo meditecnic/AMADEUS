@@ -1,0 +1,11 @@
+{
+ "about": "A trip that was planned, planned anew and agreed on, and then did not take place. Nobody ever said that they went.",
+ "talks": [
+  {"day": 5, "at": "21:00", "title": "五一去哪儿", "lines": [["五一想去青岛看海，坐火车还是开车？", "電車。運転で疲れてから海を見ても意味ないでしょ。", "坐火车。开车开累了再看海，没意义吧。"]]},
+  {"day": 9, "at": "21:00", "title": "车票", "lines": [["火车票没抢到。那就开车，两小时停一次，行不行？", "二時間ごとに必ず休む。約束よ。", "每两小时必须休息一次。说定了。"]]},
+  {"day": 17, "at": "21:00", "title": "顶班", "lines": [["同事临时请假，我得顶班，走不了了。", "……そう。海は逃げないわ。", "……这样啊。海又不会跑。"]]}
+ ],
+ "asks": [
+  {"words": ["青岛", "海"], "finds": {"what she was for at first": "電車。運転で", "what they agreed on later": "約束よ", "that nothing came of it": "走不了了"}}
+ ]
+}

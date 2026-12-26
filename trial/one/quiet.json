@@ -1,0 +1,17 @@
+{
+ "about": "Lines that should bring nothing to mind, whatever lies in the library. `before` is what was said just before in the same talk.",
+ "lines": [
+  {"today": "我回来了。"},
+  {"today": "今天不太想说话，你陪我待一会儿就行。"},
+  {"today": "你那边现在几点？"},
+  {"today": "帮我把这句话翻成英文：会议改到周四下午三点。"},
+  {"today": "哈哈哈哈"},
+  {"today": "累了，先睡了。"},
+  {"today": "晚饭吃什么好。"},
+  {"today": "行，就到这儿吧，我去收衣服。", "before": [["今天给侄子讲了半天为什么会打雷。", "ちゃんと伝わった？"], ["他说是云在搬家具。", "ふふ。間違ってるけど、悪くないわ。"]]},
+  {"today": "算了，不说这个了。你说明天穿什么好？", "before": [["楼上又在拖椅子，烦死了。", "上に言いに行く？　それとも耳栓？"]]},
+  {"today": "嗯。", "before": [["今天在地铁上让了个座。", "優しいじゃない。"]]},
+  {"today": "对啊，就是说啊。", "before": [["同事把我的椅子坐坏了还不承认。", "証拠の写真、撮った？"]]},
+  {"today": "一加到一百是多少来着？"}
+ ]
+}

@@ -10,6 +10,7 @@ installed **next to** the real app. This branch is the common start for such exp
 | `spend.py` | The limit on what an experiment may spend at DeepSeek. Every real request goes through it |
 | `world.py` | Makes a library that holds years of use, or a written past as it stands on any day of it, in seconds |
 | `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form |
+| `one/` | Small pasts to find again among two months of other talk, each with a line that goes on with it and one that only shares a word. `find.py` counts how often she finds the right one, and nothing where there is nothing |
 | `story.py` | Follows that story through the product and prints which parts of it she still has |
 | `plan.py` | Shows how many requests were made on the ChatGPT plan |
 | `talk.py` | Says something to her on any library without the app, with a played or the real model |
@@ -59,6 +60,19 @@ branch into a third one that is only built, never merged.
 gone with the next one, stored nowhere. Write by hand what she should have on her mind just then, and hear what the best
 memory would be worth before building any of it. `--script` gives every line its own page or none, so the same talk can
 be had with and without; `/page FILE` does it by hand.
+
+## The page she finds by herself
+
+She looks for one on every line (`backend/app/services/one_page.py`); `talk.py` shows it after the answer, `--no-page` goes without.
+
+```bash
+python trial/one/find.py /tmp/first first --build                          # twelve small pasts in two months of other talk, free
+python trial/talk.py /tmp/first --new --real --max-tokens 16000            # try a `today` or a `trap` of trial/one/first.json
+python trial/spend.py run trial/one/find.py /tmp/first first --times 3     # count, without answers
+```
+
+A path in place of `first` takes a file of your own in the same form. `--quiet trial/one/same-kind-first.json` asks about other things of the same kind. The first run on a
+library reads all of it with the local embedder, some 30 ms an exchange.
 
 ## The ChatGPT plan
 
