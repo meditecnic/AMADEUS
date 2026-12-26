@@ -158,7 +158,7 @@ export const UserLine = memo(function UserLine({
 }) {
   return (
     <article className="ws2-line ws2-line-user" data-message-id={message.id} data-editing={editing || undefined}>
-      <header><span className="ws2-who" data-testid="speaker-user">{speaker}</span></header>
+      <header><span className="ws2-who" data-testid="speaker-user" data-blank={speaker === '——' ? '' : undefined}>{speaker}</span></header>
       <MessageMenu
         message={message}
         replay={replay}

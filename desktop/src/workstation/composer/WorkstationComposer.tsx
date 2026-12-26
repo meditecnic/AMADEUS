@@ -122,6 +122,7 @@ export interface WorkstationComposerProps {
   onCancelEdit: () => void;
   createConversation: (mode: IdentityMode, options?: ConversationEntryOptions) => Promise<ConversationCreateResult>;
   onBlankPageActivity?: () => void;
+  needsMaterializeOnDraftSend?: () => boolean;
   pushMessageNotice: (notice: { text: string; kind: 'info' | 'error' }) => void;
   onCancelTurn: () => void;
   onStopVoice: () => void;
@@ -172,6 +173,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       onCancelEdit,
       createConversation,
       onBlankPageActivity,
+      needsMaterializeOnDraftSend,
       pushMessageNotice,
       onCancelTurn,
       onStopVoice,
@@ -415,7 +417,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       !canSendChat || (ids.length ? canSendChat(content, ids) : canSendChat(content))
     );
 
-    /** The first line of a blank page needs a conversation before its files have a place. */
+    /** The first line of a blank page needs a conversation before its files or its identity have a place. */
     const openConversation = async (line: Outgoing): Promise<boolean> => {
       const blank = line.scope;
       markMaterializing(blank);
@@ -466,9 +468,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       worldline: line.worldline, conversationId, content: line.typed.trim(), attachments: line.items.map(toSentAttachment),
     });
 
-    const sendLine = async (line: Outgoing) => {
+    const sendLine = async (line: Outgoing, mustOpen = false) => {
       let conversationId = parseScope(line.scope).conversationId;
-      if (!conversationId && line.items.length) {
+      if (!conversationId && (defaultIdentityModeRef.current === 'self' || line.items.length || mustOpen)) {
         if (!await openConversation(line)) {
           giveBack(line);
           return;
@@ -554,7 +556,10 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       }
       if (!activeConversationId) onBlankPageActivity?.();
       const ids = idsOf(tray.items);
-      const waits = ids.length < tray.items.length;
+      const mustOpen = !activeConversationId && (
+        defaultIdentityModeRef.current === 'self' || Boolean(needsMaterializeOnDraftSend?.())
+      );
+      const waits = ids.length < tray.items.length || mustOpen;
       if (!waits && !canGoOut(draft.inputText.trim(), ids)) {
         pushMessageNotice({
           text: tray.items.length ? '这条没有发出去，原文和附件还在输入框里。' : '这条没有发出去，原文还在输入框里。', kind: 'error',
@@ -570,7 +575,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
           y: box.top + (parseFloat(cs.paddingTop) || 0) - composer.scrollTop,
         });
       }
-      void sendLine(takeLine());
+      void sendLine(takeLine(), mustOpen);
       draft.lockHandoff();
       if (document.activeElement instanceof HTMLElement && document.activeElement !== composer) {
         document.activeElement.blur();

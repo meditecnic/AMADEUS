@@ -250,6 +250,48 @@ describe('Workstation provider runtime changes', () => {
     expect(listRequests).toBe(2);
   });
 
+  it('shows a visible error when the selected model cannot create a conversation', async () => {
+    const initialFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/conversations' && init?.method === 'POST') {
+        return Promise.resolve({
+          ok: false,
+          status: 422,
+          json: async () => ({ detail: { code: 'model_unavailable' } }),
+        } as Response);
+      }
+      return initialFetch(input, init);
+    }));
+
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('没能新建对话：当前模型用不了，请先在下方换一个模型。');
+    // B05: the status stays in the log, not on the screen.
+    expect(alert).not.toHaveTextContent(/HTTP|422/);
+  });
+
+  it('says a failed new conversation in words when the server gives no reason ([427] B05)', async () => {
+    const initialFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/conversations' && init?.method === 'POST') {
+        return Promise.resolve({ ok: false, status: 502, json: async () => null } as unknown as Response);
+      }
+      return initialFetch(input, init);
+    }));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: '新建会话' }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('没能新建对话，请稍后再试。');
+    expect(alert).not.toHaveTextContent(/HTTP|502/);
+    expect(warn).toHaveBeenCalledWith('Conversation creation failed: HTTP 502');
+    warn.mockRestore();
+  });
+
   it('keeps a real provider/model selection while the workstation is still a draft', async () => {
     wsSpies.useAmadeusWS.mockReturnValue({
       ...providerRuntimeSocket,
@@ -2219,13 +2261,13 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
     await activate(view, 'conv-okabe');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
     expect(view.queryByText(/USER ID/i)).toBeNull();
-    expect(view.queryByText('SELF')).toBeNull();
+    expect(view.queryByText('——')).toBeNull();
   });
 
-  it('shows SELF for a self conversation without a name of its own', async () => {
+  it('shows the blank-start placeholder for a self conversation', async () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-self');
-    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('SELF'));
+    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('——'));
     expect(view.queryByText(/USER ID/i)).toBeNull();
     expect(view.queryByText('OKABE')).toBeNull();
   });
@@ -2234,14 +2276,14 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-missing');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
-    expect(view.queryByText('SELF')).toBeNull();
+    expect(view.queryByText('——')).toBeNull();
   });
 
   it('falls back to OKABE for unknown identity_mode values', async () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-unknown');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
-    expect(view.queryByText('SELF')).toBeNull();
+    expect(view.queryByText('——')).toBeNull();
   });
 
   it('updates the label when switching from okabe to self', async () => {
@@ -2250,18 +2292,18 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
 
     await activate(view, 'conv-self');
-    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('SELF'));
+    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('——'));
     expect(view.queryByText('OKABE')).toBeNull();
   });
 
   it('restores the OKABE label when switching back from self', async () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-self');
-    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('SELF'));
+    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('——'));
 
     await activate(view, 'conv-okabe');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
-    expect(view.queryByText('SELF')).toBeNull();
+    expect(view.queryByText('——')).toBeNull();
   });
 
   it('shows the stored self name for a self conversation (Slice B)', async () => {
@@ -2269,7 +2311,7 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-self');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('阿伟'));
-    expect(view.queryByText('SELF')).toBeNull();
+    expect(view.queryByText('——')).toBeNull();
     expect(view.queryByText('OKABE')).toBeNull();
     expect(view.queryByText(/USER ID/i)).toBeNull();
   });

@@ -1118,8 +1118,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           ? (typeof frame.reasoning_effort === 'string' && frame.reasoning_effort.trim() ? frame.reasoning_effort.trim() : null)
           : selectedReasoningEffort;
         const hasExplicitEffort = 'reasoning_effort' in frame;
-        const confirm = () => {
-          if (scenario.shift.fail && target !== worldline) {
+        schedule(scenario.shift.delayMs, () => {
+          if (scenario.shift.fail) {
             confirmed = false;
             emit({
               type: 'worldline.switch_error',
@@ -1155,10 +1155,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
               reasoning_effort: effectiveEffort,
             });
           }
-        };
-        // To its own worldline it is only a blank page: answered at once, in order with the frames around it.
-        if (target === worldline) confirm();
-        else schedule(scenario.shift.delayMs, confirm);
+        });
       } else if (frame.type === 'turn.cancel') {
         const read = readCut(frame.cut);
         const cut = read === 'invalid' ? null : read;

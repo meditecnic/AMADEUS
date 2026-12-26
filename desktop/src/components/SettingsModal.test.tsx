@@ -321,8 +321,8 @@ describe('SettingsModal UX contracts', () => {
     expect(screen.getByTestId('identity-settings')).toBeTruthy();
     expect(screen.getByTestId('identity-mode-okabe')).toBeChecked();
     expect(screen.getByTestId('identity-mode-self')).not.toBeChecked();
-    expect(screen.getByText('OKABE')).toBeTruthy();
-    expect(screen.getByText('SELF')).toBeTruthy();
+    expect(screen.getByText('冈部（默认）')).toBeTruthy();
+    expect(screen.getByText('自己')).toBeTruthy();
     expect(screen.queryByTestId('identity-boundary-note')).toBeNull();
     expect(screen.queryByTestId('identity-no-about')).toBeNull();
     expect(screen.queryByText(/非生身本尊/)).toBeNull();

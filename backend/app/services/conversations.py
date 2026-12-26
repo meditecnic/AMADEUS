@@ -674,11 +674,11 @@ class ConversationService:
         for _attempt in range(3):
             row = await self._selection(session_id, wl)
             if row is None:
-                # A new store starts on a blank page: a conversation exists from its first line on, never before.
-                existing = await self._replacement(session_id, wl)
-                if existing is None:
-                    return None
-                await self._select_if_unset(session_id, wl, str(existing["id"]))
+                try:
+                    default = await self.get_or_create_default(session_id, wl)
+                except ConversationNotFound:
+                    continue
+                await self._select_if_unset(session_id, wl, str(default["id"]))
                 continue
             current = row["conversation_id"] or ""
             if current:

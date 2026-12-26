@@ -13,13 +13,12 @@ test.describe('session list', () => {
     await create.hover();
     await expect(create).toContainText('No.02');
     await create.click();
-    // A blank page is no conversation: nothing joins the list, and the number stays for the one it will be.
-    await expect(create).toHaveAttribute('aria-current', 'page');
-    await expect(app.composer()).toBeFocused();
-    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveCount(2);
+    await expect(app.session('新会话')).toBeVisible();
+    // Another click would open the same blank one, so the number stays.
+    await expect(create).toContainText('No.02');
 
     await app.session('实验记录').click();
-    await expect(create).not.toHaveAttribute('aria-current', 'page');
     await expect(app.line('今天的实验进展如何？')).toBeVisible();
     await expect(app.line('记录很顺利。')).toBeVisible();
 
@@ -42,7 +41,7 @@ test.describe('session list', () => {
     await expect(sidebar.getByText('没有匹配的会话')).toBeVisible();
     await sidebar.getByRole('button', { name: '清除搜索' }).click();
     await expect(search).toHaveValue('');
-    await expect(rows).toHaveCount(1);
+    await expect(rows).toHaveCount(2);
 
     await sidebar.getByRole('button', { name: '会话操作 第二次实验记录' }).click();
     await page.getByRole('menuitem', { name: '清空 第二次实验记录' }).click();
@@ -62,75 +61,37 @@ test.describe('session list', () => {
     await page.getByRole('menuitem', { name: '删除 第二次实验记录' }).click();
     await remove.getByRole('button', { name: '删除会话' }).click();
     await expect(app.session('第二次实验记录')).toHaveCount(0);
-    await expect(rows).toHaveCount(0);
+    await expect(rows).toHaveCount(1);
   });
 
-  test('who speaks is seen and changed before the first line, which begins the conversation, and coming back opens what was left', async ({ page, app }) => {
+  test('who speaks is seen and changed before the first line, and coming back opens what was left', async ({ page, app }) => {
     await app.enter('session-list');
     const as = (name: string) => page.getByRole('radiogroup', { name: '以谁的身份说话' }).getByRole('radio', { name });
-    const sidebar = page.getByRole('navigation', { name: '会话' });
-    const rows = sidebar.getByRole('article');
     await expect(as('OKABE')).toBeChecked();
     await app.composer().fill('今天买到一把很顺手的伞');
-    await as('SELF').check();
+    await as('自己').check();
     await expect(app.composer()).toHaveValue('今天买到一把很顺手的伞');
-    await expect(rows).toHaveCount(1);
     await app.composer().press('Enter');
     await expect(app.line('今天买到一把很顺手的伞')).toBeVisible();
     // From here on the line says who spoke, and the conversation keeps it.
     await expect(page.getByRole('radiogroup', { name: '以谁的身份说话' })).toHaveCount(0);
-    await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toContainText('SELF');
+    const sidebar = page.getByRole('navigation', { name: '会话' });
+    await expect(sidebar.getByRole('article').first()).toContainText('自己');
     await expect(app.line(/結論を急がずに/)).toBeVisible();
 
-    await rows.filter({ hasText: '实验记录' }).getByRole('button').first().click();
-    await expect(app.line('记录很顺利。')).toBeVisible();
-    await rows.filter({ hasText: 'SELF' }).getByRole('button').first().click();
+    // A blank page that is open already changes hands too, with what is written on it.
+    await sidebar.getByRole('button', { name: '新建会话' }).click();
+    await expect(as('自己')).toBeChecked();
+    await app.composer().fill('晚上吃什么');
+    await as('OKABE').check();
+    await expect(sidebar.getByRole('article').first()).toContainText('冈部');
+    await expect(app.composer()).toHaveValue('晚上吃什么');
+
+    await sidebar.getByRole('article').filter({ hasText: '自己' }).last().getByRole('button').first().click();
     await expect(app.line('今天买到一把很顺手的伞')).toBeVisible();
     await app.enter('session-list');
     await expect(app.line('今天买到一把很顺手的伞')).toBeVisible();
   });
-
-  for (const worldline of ['steins_gate', 'beta'] as const) {
-    // U 12-26: changing hands on a blank page threw the list about and stamped NEW on empty conversations.
-    test(`${worldline}: twenty changes of identity on a blank page leave the list where it was`, async ({ page, app }) => {
-      await app.enter('workstation-long', { worldline });
-      const sidebar = page.getByRole('navigation', { name: '会话' });
-      const rows = sidebar.getByRole('article');
-      await expect(rows).toHaveCount(16);
-      await sidebar.getByRole('button', { name: '新建会话' }).click();
-      await expect(sidebar.getByRole('button', { name: '新建会话' })).toHaveAttribute('aria-current', 'page');
-      await rows.nth(12).scrollIntoViewIfNeeded();
-      // Every frame from here on: where each row is, how far the list is scrolled, and anything called NEW.
-      await page.evaluate(() => {
-        const list = document.querySelector('.history-session-list')!;
-        const seen = new Set<string>();
-        const look = () => {
-          seen.add(JSON.stringify([
-            list.scrollTop,
-            ...[...list.querySelectorAll('[data-conversation-id]')].map((row) => [row.getAttribute('data-conversation-id'), Math.round(row.getBoundingClientRect().top)]),
-            list.textContent!.includes('NEW'),
-            list.querySelectorAll('.conversation-active-plate').length,
-          ]));
-          requestAnimationFrame(look);
-        };
-        look();
-        Object.assign(window, { seenLists: seen });
-      });
-      await app.composer().fill('写到一半');
-      for (let i = 0; i < 20; i += 1) {
-        const radio = page.getByRole('radio', { name: i % 2 ? 'OKABE' : 'SELF' });
-        await radio.check();
-        await expect(radio).toBeChecked();
-      }
-      await page.waitForTimeout(400);
-      const lists = await page.evaluate(() => [...(window as unknown as { seenLists: Set<string> }).seenLists]);
-      expect(lists).toHaveLength(1);
-      expect(lists[0]).toMatch(/,false,0\]$/);
-      await expect(app.composer()).toHaveValue('写到一半');
-      await expect(rows).toHaveCount(16);
-    });
-  }
 
   test('pinning takes the conversation to the top at once, unpinning puts it back in its place', async ({ page, app }) => {
     await app.enter('workstation-long');
@@ -171,8 +132,9 @@ test.describe('session list', () => {
   test('streaming: a reply keeps going in the background, a queued line can be withdrawn, and unread replies are marked', async ({ page, app }) => {
     await app.enter('streaming');
     const sidebar = page.getByRole('navigation', { name: '会话' });
-    await app.send('第二段对话');
-    await expect(app.line(/結論を急がずに/)).toBeVisible();
+    await sidebar.getByRole('button', { name: '新建会话' }).click();
+    await expect(app.session('新会话')).toBeVisible();
+
     await app.session('实验记录').click();
     await expect(app.line('记录很顺利。')).toBeVisible();
     await app.send('后台回复验收 [MOCK_SLOW]');
@@ -182,12 +144,13 @@ test.describe('session list', () => {
     // Type only once the switch has landed: until then the composer is still the running conversation's, and a line
     // typed there stays behind as that conversation's draft.
     await app.session('新会话').click();
-    await expect(app.line('第二段对话')).toBeVisible();
+    await expect(page.getByRole('heading', { name: '要聊点什么？' })).toBeVisible();
     await expect(app.composer()).toBeEnabled();
     await app.send('撤回验收');
     const withdraw = page.getByRole('button', { name: '撤回排队', exact: true });
     await expect(withdraw).toBeVisible();
     await expect(app.conversation('新会话').getByText('排队', { exact: true })).toBeVisible();
+    await expect(page.getByText('这个会话还是空的。', { exact: true })).toHaveCount(0);
     await withdraw.click();
     await expect(withdraw).toHaveCount(0);
     await expect(app.composer()).toHaveValue('撤回验收');
@@ -200,11 +163,8 @@ test.describe('session list', () => {
     await expect(page.getByRole('status').filter({ hasText: /^她还在回复。$/ })).toHaveCount(0);
     await expect(app.line('后台回复验收')).toHaveCount(1);
 
-    // Left for a blank page this time: her reply goes on, and only its end marks the row.
     await app.send('未读回复验收 [MOCK_SLOW]');
-    await sidebar.getByRole('button', { name: '新建会话' }).click();
-    await expect(page.getByRole('heading', { name: '要聊点什么？' })).toBeVisible();
-    await expect(app.conversation('实验记录').getByText('回复中', { exact: true })).toBeVisible();
+    await app.session('新会话').click();
     await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toBeVisible({ timeout: 30_000 });
     await app.session('实验记录').click();
     await expect(app.conversation('实验记录').getByText('NEW', { exact: true })).toHaveCount(0);

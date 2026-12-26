@@ -175,20 +175,9 @@ async def test_default_conversation_preserves_legacy_session_api(isolated_store)
 
 
 @pytest.mark.asyncio
-async def test_a_new_store_has_no_conversation_until_one_is_begun(isolated_store):
-    for worldline in ("steins_gate", "beta"):
-        assert await conversation_service.get_selected("newcomer", worldline) is None
-        assert await conversation_service.list_for_session("newcomer", worldline) == []
-
-    begun = await conversation_service.create("newcomer", "beta")
-    assert (await conversation_service.get_selected("newcomer", "beta"))["id"] == begun["id"]
-    assert await conversation_service.list_for_session("newcomer", "steins_gate") == []
-
-
-@pytest.mark.asyncio
 async def test_deleting_selected_conversation_selects_its_list_neighbor(isolated_store):
     session_id = "delete-selected-neighbor"
-    default = await conversation_service.create(session_id, "steins_gate")
+    default = await conversation_service.get_selected(session_id, "steins_gate")
     selected = await create_selected(session_id, "steins_gate")
     pinned = await conversation_service.create(session_id, "steins_gate")
     await conversation_service.update(

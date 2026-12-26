@@ -6,7 +6,6 @@ import './MemorySpace.css';
 import { PresencePopover } from '../design-system/PresencePopover';
 import { useExitPresence } from '../design-system/useExitPresence';
 import { useReducedMotion } from '../design-system/useReducedMotion';
-import { identityName } from '../workstation/identity';
 import { ArchiveView } from './ArchiveView';
 import { createArchiveModule, type ArchiveModule } from './archiveState';
 import { buildChartModel, plateGeometry, platePoint } from './chartCoordinates';
@@ -84,7 +83,7 @@ function writeLastOpen(key: string, at: number): void {
 }
 
 const wlShort = (worldline: Worldline) => (worldline === 'steins_gate' ? 'SG' : 'β');
-const who = (mode: IdentityMode) => identityName(mode);
+const who = (mode: IdentityMode) => (mode === 'self' ? 'USER' : 'OKABE');
 
 function ScopeName({ worldline, identityMode }: { worldline: Worldline; identityMode: IdentityMode }) {
   return <><span className={identityMode === 'okabe' ? 'okabe' : undefined}>{who(identityMode)}</span> · {wlShort(worldline)}</>;

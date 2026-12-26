@@ -1,4 +1,3 @@
-import { identityName } from '../workstation/identity';
 import {
   correctFactText,
   createTopic,
@@ -222,7 +221,7 @@ function scopeKey(scope: ArchiveScope): string {
 }
 
 export function scopeLabel(scope: ArchiveScope): string {
-  const identity = identityName(scope.identityMode);
+  const identity = scope.identityMode === 'self' ? 'USER' : 'OKABE';
   const line = scope.worldline === 'steins_gate' ? 'SG' : 'β';
   return `${identity} · ${line}`;
 }

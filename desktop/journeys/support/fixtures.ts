@@ -49,7 +49,7 @@ type App = {
   line: (text: string | RegExp) => ReturnType<Page['getByRole']>;
   /** A conversation's row in the sidebar, by its title. */
   conversation: (title: string) => ReturnType<Page['getByRole']>;
-  /** The button that opens a conversation from the sidebar ("No.01 OKABE 10/17 <title>"). */
+  /** The button that opens a conversation from the sidebar ("No.01 冈部 10/17 <title>"). */
   session: (title: string) => ReturnType<Page['getByRole']>;
   openSystemPage: (name: RegExp | string) => Promise<void>;
 };
@@ -120,7 +120,7 @@ export const test = base.extend<{ console: Console; app: App }>({
       await composer().press('Enter');
     };
     const sidebar = page.getByRole('navigation', { name: '会话' });
-    // "No.01 OKABE 10/17 [已置顶 ]<title>[ NEW][ 回复中 | 排队 | 回复中 · 排队 | 说话中]"
+    // "No.01 冈部 10/17 [已置顶 ]<title>[ NEW][ 回复中 | 排队 | 回复中 · 排队 | 说话中]"
     const sessionName = (title: string) => new RegExp(`^No\\.\\d+ \\S+ \\S+ (已置顶 )?${escape(title)}( NEW)?( (回复中|排队|回复中 · 排队|说话中))?$`);
     const session: App['session'] = (title) => sidebar.getByRole('button', { name: sessionName(title) });
     // A `has` locator is resolved inside each row, so it must not start from the sidebar again.

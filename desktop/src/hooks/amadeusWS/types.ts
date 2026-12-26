@@ -96,10 +96,6 @@ export interface UseAmadeusWSParams {
   onTurnCompleted?: (reconcileHistory?: boolean) => void;
   onTurnHistorySaved?: (conversationId: string, reconcile?: boolean) => void;
   onBackgroundHistorySaved?: (conversationId: string) => void;
-  /** A whole reply is stored in a conversation that is not on screen. */
-  onReplyUnseen?: (conversationId: string) => void;
-  /** The server is on the blank page too, and says which model its first line goes to. */
-  onBlankPageOpened?: (details: { worldline: Worldline; runtime: SessionRuntime }) => void;
   onUnsent?: (unsent: { worldline: string; conversationId: string; content: string }) => void;
   /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
   onLocalSend?: (messageId: string) => void;
@@ -288,9 +284,6 @@ export interface UseAmadeusWSReturn {
   reconnectStopReason?: ReconnectStopReason | null;
   /** Optional so existing test doubles keep compiling. */
   resetToDraft?: () => void;
-  openBlankPage?: (reasoningEffort?: string | null) => boolean;
-  /** The server has not confirmed the blank page yet. */
-  blankPending?: boolean;
   /** Remove failed-entry notices (conversationEntryError) once a runtime change reconnects the source conversation. */
   clearConversationEntryErrors?: () => void;
   /** Attach backend numeric message IDs onto matching in-memory transcript rows without disrupting segments/marks. */

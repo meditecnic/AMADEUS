@@ -317,25 +317,17 @@ def test_conversation_api_enforces_owner_worldline_and_provider(app_client):
     assert unknown_provider.status_code == 422
 
 
-def test_a_blank_page_stays_out_of_the_list_and_the_last_conversation_deleted_leaves_it_empty(app_client):
-    session_id = _session("last-delete")
-    scope = {"session_id": session_id, "worldline": "steins_gate"}
-    assert app_client.get("/api/conversations", params=scope).json() == []
-    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as socket:
-        socket.send_json({"type": "auth", "worldline": "steins_gate", "conversation_mode": "draft"})
-        assert socket.receive_json()["type"] == "session.ready"
-        # Another blank page, for the other identity: still nothing to list.
-        for mode in ("self", "okabe"):
-            socket.send_json({"type": "config_update", "default_identity_mode": mode, "reasoning_effort": None})
-            assert socket.receive_json()["type"] == "config_applied", mode
-    assert app_client.get("/api/conversations", params=scope).json() == []
-
-    created = app_client.post("/api/conversations", json=scope).json()
-    listed = app_client.get("/api/conversations", params=scope).json()
-    assert [row["id"] for row in listed] == [created["id"]]
+def test_deleting_last_default_conversation_stays_empty_after_reconnect(app_client):
+    session_id = _session("default-delete")
+    listed = app_client.get(
+        "/api/conversations",
+        params={"session_id": session_id, "worldline": "steins_gate"},
+    )
+    assert listed.status_code == 200
+    default = next(row for row in listed.json() if row["is_default"])
 
     response = app_client.delete(
-        f"/api/conversations/{created['id']}",
+        f"/api/conversations/{default['id']}",
         params={"session_id": session_id, "worldline": "steins_gate"},
     )
 

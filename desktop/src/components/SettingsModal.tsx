@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
 
-import { identityName } from '../workstation/identity';
 import { type ModelCatalogEntry } from './ProviderControls';
 
 export type CredentialStatus = 'checking' | 'configured' | 'not_configured' | 'saving' | 'error';
@@ -321,7 +320,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="salieri-checkbox"
                 />
-                {identityName('okabe')}
+                冈部（默认）
               </label>
               <label className="checkbox-label identity-mode-option">
                 <input
@@ -336,7 +335,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="salieri-checkbox"
                 />
-                {identityName('self')}
+                自己
               </label>
             </div>
             <p className="setting-field-hint" data-testid="identity-memory-scope-hint">
