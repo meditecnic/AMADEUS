@@ -329,7 +329,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   useLayoutEffect(() => {
     const previous = paramsRef.current;
     paramsRef.current = params;
-    if (previous.worldline !== params.worldline || (previous.conversationId === params.conversationId
+    // On a blank page the identity says who the next first line is from: a reply left talking elsewhere goes on.
+    const here = speech.current?.scope.conversationId === (params.conversationId ?? 'draft');
+    if (previous.worldline !== params.worldline || (here && previous.conversationId === params.conversationId
       && previous.speechIdentity !== params.speechIdentity)) {
       if (speech.current) cutTurnsRef.current.add(speech.current.scope.turnId);
       closeSpeech('scope_changed');

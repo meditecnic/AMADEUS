@@ -1926,6 +1926,21 @@ it('a connection lost while she speaks lets go of the sentences still waiting', 
   expect(says('二つ目。')).toBe(false);
 });
 
+it('left talking in A, she is not cut off by who the blank page speaks as', async () => {
+  const { audio, clips } = await listening();
+  fireEvent.click(newButton());
+  await flush(50);
+  for (const name of ['自己', 'OKABE', '自己']) {
+    fireEvent.click(screen.getByRole('radio', { name }));
+    await flush(50);
+  }
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
+  expect(sentTypes(latest())).not.toContain('voice.stop');
+  act(() => latest().emit(audio(2, '三つ目。')));
+  expect(clips()).toBe(3);
+  expect(screen.getByRole('button', { name: `在「${oldRow.title}」里说话` })).toBeInTheDocument();
+});
+
 it('an identity that changes under the conversation on screen ends the voice of the one before', async () => {
   const { audio, clips } = await listening();
   rows = rows.map((row) => row.id === 'old' ? { ...row, identity_mode: 'self' } : row);
