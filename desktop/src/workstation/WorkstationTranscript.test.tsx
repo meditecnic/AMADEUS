@@ -106,6 +106,20 @@ describe('WorkstationTranscript', () => {
     expect(screen.queryByText('正在合成语音…')).toBeNull();
   });
 
+  it('renders a verified board inside the conversation and exposes its controls', async () => {
+    render(<KurisuLine {...kurisu({
+      sheets: [{
+        id: 'board-1', no: 1, title: '条件', kind: 'board',
+        plan: {
+          kind: 'time', start: 1293, deadline: 1310, event: '末班车',
+          steps: [{ id: 'queue', name: '排队', minutes: 10 }],
+        },
+      }],
+    })} />);
+    expect(await screen.findByRole('slider', { name: '排队' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('21:43 到，还剩 7 分钟');
+  });
+
   it('lets a queued line be withdrawn and describes the button with its text', () => {
     const onWithdraw = vi.fn();
     render(<QueuedTurnNotice taskId="t9" text="还在吗" onWithdraw={onWithdraw} />);
