@@ -479,6 +479,50 @@ it('starts on a fresh page when nothing was left open', async () => {
   expect(screen.getByRole('radio', { name: 'OKABE' })).toBeChecked();
 });
 
+it('keeps the model menu openable while auto-opening the last selected conversation', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  FakeWebSocket.autoSwitch = false;
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(50);
+
+  const picker = screen.getByRole('button', { name: '模型' });
+  expect(picker).toBeEnabled();
+  fireEvent.click(picker);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(picker);
+
+  releaseHistory();
+  await flush(50);
+  expect(picker).toBeEnabled();
+  fireEvent.click(picker);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(picker);
+
+  await act(async () => switchAck());
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+});
+
+it('does not block the model menu or force a switch reconnect on return when auth is rejected', async () => {
+  FakeWebSocket.autoReady = false;
+  rows = [oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  act(() => latest().emit({ type: 'error', message: '缺失 deepseek API Key。请打开设置保存供应商凭据后重新连接。' }));
+  await flush(100);
+
+  expect(FakeWebSocket.instances).toHaveLength(1);
+  const picker = screen.getByRole('button', { name: '模型' });
+  expect(picker).toBeEnabled();
+  fireEvent.click(picker);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(picker);
+  expect(screen.queryByTestId('session-error-toast')).toBeNull();
+});
+
 it('restores the saved user line when the queued reply runs in the foreground', async () => {
   rows = [oldRow, newRow];
   await startOld(false);
