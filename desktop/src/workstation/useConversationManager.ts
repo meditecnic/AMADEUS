@@ -155,6 +155,7 @@ export interface ConversationManagerController {
   loadConversations: () => Promise<ConversationSummary[]>;
   scheduleConversationRefresh: () => void;
   abandonConversationEntry: (reconnectToSource?: boolean) => number;
+  stayHere: () => void;
   acceptConversationEntry: (details: {
     conversationId?: string | null;
     worldline?: Worldline;
@@ -227,6 +228,8 @@ export function useConversationManager({
   /** The conversation left last time has been opened again, once per run. */
   const returnedRef = useRef(false);
   const openRef = useRef<((conversation: ConversationSummary) => Promise<boolean>) | null>(null);
+  /** Which entry is that opening, while it is under way. */
+  const returningEpochRef = useRef<number | null>(null);
   const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
   const pendingConversationRef = useRef<ConversationEntry | null>(null);
   const conversationEpochRef = useRef(0);
@@ -315,7 +318,12 @@ export function useConversationManager({
         if (cancelled || returnedRef.current) return;
         returnedRef.current = true;
         const left = rows.find((row) => row.is_selected);
-        if (left && !pendingConversationRef.current && !activeConversationIdRef.current) void openRef.current?.(left);
+        if (!left || pendingConversationRef.current || activeConversationIdRef.current || !openRef.current) return;
+        const opened = openRef.current(left);
+        const epoch = returningEpochRef.current = conversationEpochRef.current;
+        void opened.finally(() => {
+          if (returningEpochRef.current === epoch) returningEpochRef.current = null;
+        });
       })
       .catch((error) => {
         console.warn('Conversation synchronization failed:', error);
@@ -369,6 +377,14 @@ export function useConversationManager({
       row.id === conversationId ? { ...row, provider_id: providerId, model_id: model } : row
     )));
   }, []);
+
+  /** The person has begun something on the blank page: the conversation left last time no longer comes over it. */
+  const stayHere = useCallback(() => {
+    returnedRef.current = true;
+    const returning = returningEpochRef.current;
+    returningEpochRef.current = null;
+    if (returning !== null && returning === conversationEpochRef.current) abandonConversationEntry();
+  }, [abandonConversationEntry]);
 
   const acceptConversationEntry = useCallback(({
     conversationId,
@@ -820,6 +836,7 @@ export function useConversationManager({
     loadConversations,
     scheduleConversationRefresh,
     abandonConversationEntry,
+    stayHere,
     acceptConversationEntry,
     markActiveConversation,
     selectConversationRow,

@@ -472,6 +472,53 @@ it('opens the conversation that was left last time, once', async () => {
   expect(screen.getByLabelText('输入消息')).toBeEnabled();
 });
 
+it.each(['its lines are fetched', 'the backend switches to it'])(
+  'leaves what the person has begun alone while the conversation left last time opens: %s', async (while_) => {
+    let releaseHistory!: () => void;
+    heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+    FakeWebSocket.autoSwitch = false;
+    rows = [newRow, oldRow];
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await act(async () => latest().open());
+    await flush(20);
+    if (while_ === 'the backend switches to it') {
+      releaseHistory();
+      await flush(20);
+      expect(latest().sent.some((f) => f.type === 'conversation.switch')).toBe(true);
+    }
+
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '今天好累' } });
+    releaseHistory();
+    await flush(20);
+    const switching = latest();
+    act(() => { if (switching.sent.some((f) => f.type === 'conversation.switch')) switchAck(); });
+    await flush(300);
+    if (latest().readyState === 0) await act(async () => latest().open());
+    await flush(20);
+
+    expect(screen.queryByText('旧对话内容')).toBeNull();
+    expect(screen.getByLabelText('输入消息')).toHaveValue('今天好累');
+    fireEvent.keyDown(screen.getByLabelText('输入消息'), { key: 'Enter' });
+    await flush(20);
+    expect(FakeWebSocket.instances.flatMap((socket) => socket.chats)).toEqual([{ content: '今天好累', conversationId: null }]);
+    expect(screen.getByText('今天好累')).toBeInTheDocument();
+    expect(screen.queryByText('旧对话内容')).toBeNull();
+  });
+
+it('keeps the blank page for the one who picks whose line it will be while the last conversation opens', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  releaseHistory();
+  await flush(300);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByRole('radio', { name: '自己' })).toBeChecked();
+});
+
 it('starts on a fresh page when nothing was left open', async () => {
   rows = [{ ...oldRow, is_selected: false }, newRow];
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);

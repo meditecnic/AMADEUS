@@ -99,6 +99,8 @@ export interface WorkstationComposerProps {
   speaker: SpeakerProps | null;
   /** The microphone is open, or not any more. */
   onHearing: (on: boolean) => void;
+  /** There is something in the box: words or a file. */
+  onBegun: () => void;
   providerRuntime: ProviderRuntimeController;
   /** Some search service would take a look-up now. */
   searchReady: boolean;
@@ -150,6 +152,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       defaultIdentityMode,
       speaker,
       onHearing,
+      onBegun,
       providerRuntime,
       searchReady,
       typingBlocked,
@@ -274,6 +277,8 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const seesImages = capabilities.usable('vision');
 
     const trayItems = tray.items;
+    const begun = draft.inputText !== '' || trayItems.length > 0;
+    useEffect(() => { if (begun) onBegun(); }, [begun, onBegun]);
     const trayBlind = !seesImages && trayItems.some(needsEyes);
     const visionHint = capabilities.hint('vision');
 

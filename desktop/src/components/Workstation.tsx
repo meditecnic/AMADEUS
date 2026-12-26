@@ -710,9 +710,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
     if (speakingTurnId && playback.speakingId !== null) voiceReached(speakingTurnId, playback.speakingId);
   }, [playback.speakingId, speakingTurnId, voiceReached]);
 
+  const { stayHere } = conv;
+  const hear = useCallback((on: boolean) => {
+    setHearing(on);
+    if (on) stayHere();
+  }, [stayHere]);
   /** Before the first line: a conversation keeps its identity, so another one means another blank page. */
   const speakAs = (mode: IdentityMode) => {
     if (mode === activeIdentityMode || relocating) return;
+    stayHere();
     setDefaultIdentityMode(mode);
     persistIdentityMode(mode);
     updateConfig({ identityMode: mode });
@@ -1249,7 +1255,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           defaultIdentityMode={defaultIdentityMode}
           speaker={sessionUsable && !replyRunning && visibleMessages.length === 0 && queuedTurns.length === 0
             ? { mode: conv.conversationBusy ? defaultIdentityMode : activeIdentityMode, selfName, onChange: speakAs } : null}
-          onHearing={setHearing}
+          onHearing={hear}
+          onBegun={stayHere}
           providerRuntime={providerRuntime}
           searchReady={Boolean(searchSettings.pool && routeLookup(searchSettings.pool).kind !== 'none')}
           typingBlocked={typingBlocked}
