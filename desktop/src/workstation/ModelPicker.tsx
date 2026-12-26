@@ -3,6 +3,7 @@ import {
 } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { useExitPresence } from './useExitPresence';
+import { useWritingReturn } from './focusHandoff';
 import { Tip } from './Tip';
 import { AbilityGlyph } from './composer/glyphs';
 import { accessWords, isChatModel } from './providerCatalog';
@@ -131,10 +132,15 @@ export function ModelPicker({
   const shown = rows[Math.min(active, rows.length - 1)];
   const optionId = (i: number) => `${listId}-o${i}`;
 
-  const close = (focusTrigger = true) => {
+  const writing = useWritingReturn();
+  /** Where focus goes once it is shut: `key`, its key (or the line it was opened from); `line`, that line if any;
+   *  `none`, nowhere (a click elsewhere, or a sheet opening, takes it). */
+  const close = (to: 'key' | 'line' | 'none' = 'key') => {
     setOpen(false);
     setHeld(false);
-    if (focusTrigger) triggerRef.current?.focus({ preventScroll: true });
+    if (to === 'key') writing.back(triggerRef.current);
+    else if (to === 'line') writing.back();
+    else writing.clear();
   };
   const openPicker = () => {
     setQuery('');
@@ -149,7 +155,7 @@ export function ModelPicker({
     setActive(selected);
     // The picker sits inside the clipped `.ws2` root; a plain focus() would scroll that root.
     searchRef.current?.focus({ preventScroll: true });
-    const onDown = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) close(false); };
+    const onDown = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) close('none'); };
     const onBlur = () => setHeld(false);
     document.addEventListener('mousedown', onDown);
     window.addEventListener('blur', onBlur);
@@ -191,10 +197,10 @@ export function ModelPicker({
       if (row.option.value !== value) onChange(row.option.value);
       return;
     }
-    close(false);
+    close('line');
     onSource?.(row.conn.id, row.option.value || undefined);
   };
-  const toKey = (conn: Conn) => { close(false); (onNeedsKey ?? onSource)?.(conn.id); };
+  const toKey = (conn: Conn) => { close('none'); (onNeedsKey ?? onSource)?.(conn.id); };
 
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -224,7 +230,7 @@ export function ModelPicker({
     <div
       className={`ws2-picker${open ? ' open' : ''}`}
       ref={rootRef}
-      onBlur={(event) => { if (open && !rootRef.current?.contains(event.relatedTarget as Node | null)) close(false); }}
+      onBlur={(event) => { if (open && !rootRef.current?.contains(event.relatedTarget as Node | null)) close('none'); }}
     >
       <Tip label={open || hushed ? undefined : title} side="top" align="end">
       <button
@@ -238,7 +244,8 @@ export function ModelPicker({
         aria-description={title}
         disabled={disabled}
         onPointerLeave={() => setHushed(false)}
-        onClick={() => { setHushed(true); if (open) close(); else openPicker(); }}
+        onPointerDown={writing.mark}
+        onClick={(event) => { setHushed(true); if (!event.detail) writing.clear(); if (open) close(); else openPicker(); }}
       >
         {sourceMark}
         <span className="name">{current?.triggerLabel ?? current?.label ?? (value || '选择模型')}</span>
@@ -267,7 +274,7 @@ export function ModelPicker({
             />
             {onManage && (
               <Tip label="管理连接…" side="top">
-                <button type="button" className="ws2-picker-refresh ws2-deck-gear" aria-label="管理连接…" onClick={() => { close(false); onManage(); }}>
+                <button type="button" className="ws2-picker-refresh ws2-deck-gear" aria-label="管理连接…" onClick={() => { close('none'); onManage(); }}>
                   <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" /></svg>
                 </button>
               </Tip>

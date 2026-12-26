@@ -5,6 +5,39 @@ import { ModelPicker } from './ModelPicker';
 afterEach(cleanup);
 
 describe('ModelPicker', () => {
+  it('gives the caret back to the line it was opened from with the pointer, and the focus to its key when opened from the keys', () => {
+    const onChange = vi.fn();
+    render(
+      <>
+        <textarea aria-label="输入消息" defaultValue="写到一半" />
+        <ModelPicker value="a" sourceName="甲" onChange={onChange}
+          options={[{ value: 'a', label: '甲一' }, { value: 'b', label: '甲二' }]} />
+      </>,
+    );
+    const field = screen.getByRole('textbox', { name: '输入消息' });
+    const key = screen.getByRole('button', { name: '模型' });
+
+    // Writing, the pointer opens the deck and picks: the next word lands in the line again.
+    field.focus();
+    fireEvent.pointerDown(key);
+    fireEvent.click(key, { detail: 1 });
+    fireEvent.click(screen.getByRole('option', { name: '甲二' }));
+    expect(onChange).toHaveBeenCalledWith('b');
+    expect(field).toHaveFocus();
+
+    // Writing, the pointer opens it and Esc shuts it: the same.
+    fireEvent.pointerDown(key);
+    fireEvent.click(key, { detail: 1 });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '搜索模型' }), { key: 'Escape' });
+    expect(field).toHaveFocus();
+
+    // From the keys, Esc goes back to the key.
+    key.focus();
+    fireEvent.click(key, { detail: 0 });
+    fireEvent.keyDown(screen.getByRole('textbox', { name: '搜索模型' }), { key: 'Escape' });
+    expect(key).toHaveFocus();
+  });
+
   it('hides non-chat models when browsing, keeps the active model visible, and reveals hidden models when searching', () => {
     const onChange = vi.fn();
     const onSource = vi.fn();
