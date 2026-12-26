@@ -14,6 +14,7 @@ from app.services import conversation_slots
 from app.services.history_window import stored
 from app.services.memory_v11 import diaries, jobs
 from app.services.provider_runtime import deepseek_service, provider_registry
+from app.services.reply_ending import ReplyEnding
 from app.services.turn_pipeline import session_state
 from app.services.turn_pipeline.history_compression import schedule_history_compression
 from tests.test_memory_v11_jobs import isolated_store  # noqa: F401  (fixture)
@@ -79,6 +80,20 @@ async def test_how_she_was_asked_to_speak_can_be_forgotten_too(monkeypatch):
     await _forget(owner, "fact")
     [after] = await _reopened(owner, conversation, monkeypatch)
     assert plain in after["system_prompt"]
+
+
+@KINDS
+async def test_what_she_was_kept_from_saying_about_it_goes_too(kind, monkeypatch):
+    owner = f"o-{uuid4()}"
+    conversation, ids = await _celery(owner, kind, monkeypatch)
+    await models.cut_reply(ids[1] + 1, SG, content="セロリ嫌い、", translation=None, ending=ReplyEnding("cut_in"),
+                           cut={"stopped": False, "last": "セロリ嫌い、", "unsaid": "子供ね。芹菜は体にいいのに。"})
+    [before] = await _reopened(owner, conversation, monkeypatch)
+    assert "体にいいのに" in _everything(before)
+
+    await _forget(owner, kind)
+    [after] = await _reopened(owner, conversation, monkeypatch)
+    assert "体にいいのに" not in _everything(after) and "弦按得手疼" in _everything(after)
 
 
 @KINDS

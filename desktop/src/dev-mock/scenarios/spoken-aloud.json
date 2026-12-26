@@ -1,0 +1,6 @@
+{
+  "name": "spoken-aloud",
+  "extends": "streaming",
+  "description": "Her voice as soft tones as long as each sentence would take to say. No recording is involved.",
+  "fakeVoiceMs": 500
+}

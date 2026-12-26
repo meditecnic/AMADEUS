@@ -30,6 +30,7 @@ export class AudioPlayerManager {
   private decodeSequence = 0;
   private encodedBacklog: Array<PlaybackCallbacks & { base64Data: string }> = [];
   private isPlaying = false;
+  private holding = false;
   private onVolumeCallback: ((vol: number) => void) | null = null;
   private onPlayStateChange: ((isPlaying: boolean) => void) | null = null;
   private onDecodeError: ((err: any) => void) | null = null;
@@ -176,14 +177,39 @@ export class AudioPlayerManager {
         this.audioQueue.push(decoded);
       }
     }
-    if (!this.isPlaying && this.audioQueue.length > 0) {
+    if (!this.isPlaying && !this.holding && this.audioQueue.length > 0) {
       this.processQueue();
     }
   }
 
+  isSpeaking(): boolean {
+    return this.currentSource !== null;
+  }
+
+  /** The segment being played is played to its end, and nothing after it until `resume` or `dropRest`. */
+  holdAfterCurrent() {
+    this.holding = true;
+  }
+
+  resume() {
+    this.holding = false;
+    this.flushDecodedQueue();
+  }
+
+  /** Forgets everything but the segment being played; what comes next follows it. */
+  dropRest() {
+    this.holding = false;
+    this.currentPlayId++;
+    this.audioQueue = [];
+    this.decodedQueue.clear();
+    this.encodedBacklog = [];
+    this.decodeSequence = 0;
+    this.nextDecodeSequence = 0;
+  }
+
   private processQueue() {
     if (!this.ctx || !this.analyser) return;
-    while (this.audioQueue.length > 0) {
+    while (!this.holding && this.audioQueue.length > 0) {
       const { buffer, onEnded, onSettled } = this.audioQueue.shift()!;
       if (!buffer) {
         onSettled?.();
@@ -263,6 +289,7 @@ export class AudioPlayerManager {
   }
 
   stopAll() {
+    this.holding = false;
     this.currentPlayId++;
     if (this.currentSource) {
       this.currentSource.onended = null;

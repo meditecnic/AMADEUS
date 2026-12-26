@@ -21,6 +21,7 @@ const audioSpies = vi.hoisted(() => ({
   init: vi.fn(),
   playBase64: vi.fn(),
   stopAll: vi.fn(),
+  holdAfterCurrent: vi.fn(),
 }));
 
 const providerRuntimeSocket = {
@@ -53,6 +54,7 @@ vi.mock('../hooks/useAudioPlayer', () => ({
     init: (...args: unknown[]) => audioSpies.init(...args),
     playBase64: (...args: unknown[]) => audioSpies.playBase64(...args),
     stopAll: (...args: unknown[]) => audioSpies.stopAll(...args),
+    holdAfterCurrent: () => audioSpies.holdAfterCurrent(),
   },
 }));
 
@@ -1302,12 +1304,13 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
     expect(send?.disabled).toBe(false);
   });
 
-  it('stops client playback and voice then sends when submitting while playing', async () => {
+  it('lets her end her sentence, then sends, when submitting while playing', async () => {
     audioSpies.isPlaying = true;
     const order: string[] = [];
     const sendChat = vi.fn(() => { order.push('sendChat'); });
     const stopVoice = vi.fn(() => { order.push('stopVoice'); });
     audioSpies.stopAll.mockImplementation(() => { order.push('stopAll'); });
+    audioSpies.holdAfterCurrent.mockImplementation(() => { order.push('hold'); });
     mockReadyChat({ sendChat, stopVoice });
 
     const { container } = render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />,
@@ -1320,7 +1323,7 @@ describe('Workstation UX-PLAYBACK-SEND-01 send while voice plays', () => {
     fireEvent.change(input, { target: { value: '新回合' } });
     fireEvent.submit(input.closest('form') as HTMLFormElement);
 
-    expect(order).toEqual(['stopAll', 'stopVoice', 'sendChat']);
+    expect(order).toEqual(['hold', 'sendChat']);
     expect(sendChat).toHaveBeenCalledWith('新回合', undefined, expect.any(Function));
   });
 

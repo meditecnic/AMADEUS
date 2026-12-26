@@ -43,6 +43,8 @@ type App = {
   enter: (scenario: string, options?: { worldline?: Worldline }) => Promise<void>;
   composer: () => ReturnType<Page['getByRole']>;
   send: (text: string) => Promise<void>;
+  /** Sends a line at once, also into a reply that is still running. */
+  cutIn: (text: string) => Promise<void>;
   /** The transcript line (user or assistant) that shows the text. */
   line: (text: string | RegExp) => ReturnType<Page['getByRole']>;
   /** A conversation's row in the sidebar, by its title. */
@@ -108,8 +110,12 @@ export const test = base.extend<{ console: Console; app: App }>({
       await expect(composer()).toBeEnabled();
     };
     const send: App['send'] = async (text) => {
+      // A reply whose text is all in can still be running. This line waits for the end of it; `cutIn` does not.
+      await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toHaveCount(0);
+      await cutIn(text);
+    };
+    const cutIn: App['cutIn'] = async (text) => {
       await composer().fill(text);
-      // A reply whose text is all in can still be running; until its turn ends the send key is Stop and Enter is dropped.
       await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled();
       await composer().press('Enter');
     };
@@ -127,6 +133,6 @@ export const test = base.extend<{ console: Console; app: App }>({
       await page.getByRole('button', { name: /^系统设置/ }).click();
       await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name }).click();
     };
-    await use({ open, passcodeKnown, submitLogin, enter, composer, send, line, conversation, session, openSystemPage });
+    await use({ open, passcodeKnown, submitLogin, enter, composer, send, cutIn, line, conversation, session, openSystemPage });
   },
 });

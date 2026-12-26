@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from app.db import normalize_identity_mode
 from app.services.credentials import credential_store
+from app.services.reply_cut import ReplyCut, cut_stored
 from app.services.reply_ending import ReplyEnding
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import SlotEntry, keep_turn_emotion, load_turn_state, registry
@@ -91,7 +92,11 @@ class ChatTurn:
     queue: ChatTurnQueue | None = None
     visible_generation: int | None = None
     cancelled: bool = False
-    stopped_by_user: bool = False
+    # How far the person let this reply get before they stopped it or sent their next line.
+    cut: ReplyCut | None = None
+    # The reply this turn broke into.
+    into: ReplyCut | None = None
+    question_stored: bool = False
     voice_stopped: bool = False
     reported: bool = False
     ended: bool = False
@@ -266,7 +271,7 @@ class ChatTurnQueue:
             {
                 "type": "conversation.turn_state",
                 "running": any(other.task is not None for other in matching),
-                "queued": [other.id for other in matching if other.task is None],
+                "queued": [other.id for other in matching if other.task is None and other.queued],
             },
         )
 
@@ -283,6 +288,7 @@ class ChatTurnQueue:
         voice_preview_id: str | None = None,
         attachment_ids: tuple[str, ...] = (),
         send_id: str | None = None,
+        cut: ReplyCut | None = None,
         on_reject: Callable[[], None] | None = None,
     ) -> ChatTurn | None:
         from app import models
@@ -351,12 +357,31 @@ class ChatTurnQueue:
             reasoning_effort=reasoning_effort,
             attachment_ids=attachment_ids,
             queue=self,
+            into=cut,
         )
         preview = voice_previews.take(view.session_id, voice_preview_id) if voice_preview_id else None
         if preview is not None and preview.worldline == worldline:
             turn.confirmed_speech_emotion = (preview.emotion, preview.confidence)
         await self.stop_speech(except_conversation=conversation_id)
+        if cut is not None:
+            self.break_into(cut, turn)
         return self.register(turn)
+
+    def break_into(self, cut: ReplyCut, line: ChatTurn) -> None:
+        """End the reply the line cuts short, without waiting: its last words need the admission held here."""
+        for turn in self.turns():
+            if (
+                turn.id != cut.turn_id or turn.owner != line.owner or turn.replacement or turn.cut or turn.cancelled
+                or (turn.box, turn.conversation_id) != (line.box, line.conversation_id)
+                or (turn.task is not None and turn.task.done())
+            ):
+                continue
+            turn.cut = cut
+            if turn.state is not None and turn.state.active_segment_pipeline is not None:
+                turn.state.active_segment_pipeline.seal()
+            # Until its question is stored it runs on, and then ends by itself.
+            if turn.task is not None and turn.question_stored:
+                turn.task.cancel()
 
     async def find_send_conversation(self, send_id: str, worldline: str) -> str | None:
         from app import models
@@ -377,7 +402,7 @@ class ChatTurnQueue:
     def register(self, turn: ChatTurn) -> ChatTurn:
         box = turn.box
         lane = self.lanes.setdefault(box, [])
-        turn.queued = any(other.task is None or not other.task.done() for other in lane)
+        turn.queued = any(other.cut is None and (other.task is None or not other.task.done()) for other in lane)
         turn.entry = registry.register(turn.worldline, self.view.session_id, turn.conversation_id, "chat", turn.owner)
         turn.entry.on_seal = lambda: self.drop(turn)
         lane.append(turn)
@@ -464,6 +489,13 @@ class ChatTurnQueue:
             if (turn.visible_generation == generation and turn.hidden and turn.task is not None
                     and not turn.ended):
                 self.publish(turn)
+
+    async def cut_last_reply(self, worldline: str, conversation_id: str, cut: ReplyCut) -> None:
+        """A reply that was stored before the person broke into it. The conversation's admission is held."""
+        try:
+            await cut_stored(worldline, self.view.session_id, conversation_id, cut)
+        except Exception as exc:
+            logger.warning("[Turn] could not cut a stored reply short (%s)", type(exc).__name__)
 
     async def snapshot(self, turn: ChatTurn, record: ConversationRecord) -> SessionState:
         from app.services.turn_pipeline.session_state import render_system_prompt, turn_state
@@ -589,6 +621,8 @@ class ChatTurnQueue:
                         )
                         if normalize_identity_mode(record["identity_mode"]) != turn.identity_mode:
                             raise ConversationNotFound(turn.conversation_id)
+                        if turn.into is not None:
+                            await self.cut_last_reply(turn.worldline, turn.conversation_id, turn.into)
                         state = await self.snapshot(turn, record)
                     except Exception as exc:
                         if not isinstance(exc, ConversationNotFound):

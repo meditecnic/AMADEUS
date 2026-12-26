@@ -46,6 +46,20 @@
       ]
     },
     {
+      "name": "a line with cut ends the reply it names and is answered without waiting",
+      "conversations": { "A": {} },
+      "steps": [
+        { "send": { "type": "auth", "client": "desktop", "worldline": "steins_gate", "conversation_mode": "history", "conversation_id": "$A" } },
+        { "expect": { "type": "session.ready", "conversation_id": "$A" } },
+        { "send": { "type": "chat.send", "content": "A で続く", "conversation_id": "$A" }, "hold": true },
+        { "expect": { "type": "turn.started", "conversation_id": "$A" }, "capture": { "RUNNING": "turn_id" } },
+        { "send": { "type": "chat.send", "content": "割り込む", "conversation_id": "$A", "send_id": "line-2", "cut": { "turn_id": "$RUNNING", "said": 0 } } },
+        { "expect": { "type": "turn.accepted", "task_id": "line-2", "queued": false } },
+        { "expect": { "type": "turn.history_saved", "turn_id": "$RUNNING" } },
+        { "expect": { "type": "turn.started", "turn_id": "line-2" } }
+      ]
+    },
+    {
       "name": "a send longer than 8000 characters is refused",
       "conversations": { "A": {} },
       "steps": [
