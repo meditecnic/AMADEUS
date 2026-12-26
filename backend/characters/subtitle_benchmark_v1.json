@@ -548,6 +548,30 @@
         "review": "结合上一句辨认追问、引用或调侃，保持短句节奏。"
       },
       "signed_reference_zh": null
+    },
+    {
+      "id": "S41",
+      "category": "context",
+      "ja_source": "一本だけなら、もらってやってもいいけど。",
+      "context": {
+        "user_turn": "砕いた乾麺とパンの耳、机の端にまだ残ってるよ。",
+        "prior_ja_zh_pairs": [
+          {
+            "ja": "パンの耳と砕いた乾麺を同じ皿に混ぜないでよ。",
+            "zh": "别把面包边和捏碎的干面混在同一个盘子里啊。"
+          }
+        ]
+      },
+      "checks": {
+        "stutters": 0,
+        "ellipses": 0,
+        "glossary": [],
+        "forbidden_terms": [
+          "薯条"
+        ],
+        "review": "结合上文面包边与碎干面语境，保留「一本」对应「一根」的指代，不得凭空捏造「薯条」等无关食物名词。"
+      },
+      "signed_reference_zh": null
     }
   ]
 }
