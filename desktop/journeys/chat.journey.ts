@@ -231,7 +231,32 @@ test.describe('chat', () => {
     await expect(page.getByRole('article').filter({ hasText: 'KURISU' })).toHaveCount(1);
   });
 
-  test('spoken-aloud: she ends the sentence she is saying, and the rest of it is never heard', async ({ page, app }) => {
+  for (const how of ['a line', 'Esc'] as const) {
+    test(`streaming: a reply that came all at once is broken into by ${how} where she had got to, for good`, async ({ page, app }) => {
+      await app.enter('streaming');
+      await app.cutIn('一口气说完 [MOCK_BURST]');
+      if (how === 'a line') await app.composer().fill('等一下');
+      const [first, second] = ['接続は安定しているわ。', 'まず、観測したことを一つずつ記録しましょう。'];
+      const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).first();
+      await expect(reply).toContainText(first);
+      // The rest is here already and not said yet.
+      await expect(reply).not.toContainText(second);
+      if (how === 'a line') await app.composer().press('Enter');
+      else await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toHaveCount(0);
+      if (how === 'a line') await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText(REPLY_ZH);
+      await page.waitForTimeout(1500);
+      await expect(reply).toContainText(first);
+      await expect(reply).not.toContainText(second);
+
+      await app.enter('streaming');
+      await app.session('新会话').click();
+      await expect(reply).toContainText(first);
+      await expect(reply).not.toContainText(second);
+    });
+  }
+
+  test('spoken-aloud: broken into, she trails off before she answers, and the rest of it is never heard', async ({ page, app }) => {
     await page.addInitScript(() => {
       localStorage.setItem('amadeus_pc_enable_tts', 'true');
       // Every segment of her voice, by how long it is and when it was left off.
@@ -254,10 +279,13 @@ test.describe('chat', () => {
     await app.send('第一句');
     await until(1);
     await app.cutIn('第二句');
+    const cut = await page.evaluate(() => performance.now());
     await until(2);
     const [first, second] = await heard();
-    // Played to its end, and what follows it is the first sentence of the new reply, not the second of the old one.
-    expect(first.to! - first.from).toBeGreaterThan(first.seconds * 1000 - 150);
+    // Not on the instant, and not for long; what follows is the first sentence of the new reply, not the second of the old.
+    expect(first.to! - cut).toBeGreaterThan(200);
+    expect(first.to! - cut).toBeLessThan(1700);
+    expect(second.from).toBeGreaterThan(first.to! - 50);
     expect(second.seconds).toBeCloseTo(first.seconds, 1);
 
     // Esc is at once, also when only her voice is left.
