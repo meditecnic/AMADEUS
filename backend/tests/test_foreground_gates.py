@@ -454,6 +454,29 @@ def test_a13_draft_send_behind_a_running_box_is_queued_with_its_conversation(env
     assert env.history(x)[0] == ("user", "X の質問")
 
 
+def test_a_blank_page_opened_over_a_running_reply_keeps_it_and_takes_the_identity_set_on_the_page(env):
+    a = env.conv(identity_mode="okabe")
+    held = env.provider.hold("A の質問")
+    with ExitStack() as stack:
+        chat = env.chat(stack)
+        auth(chat, a)
+        send(chat, "A の質問")
+        assert held.started.wait(5)
+        chat.send({"type": "worldline.switch", "target_worldline": SG, "conversation_mode": "draft", "request_id": "blank"})
+        assert chat.expect("worldline.switched", request_id="blank")["conversation_id"] is None
+        for mode in ("self", "okabe", "self"):
+            chat.send({"type": "config_update", "default_identity_mode": mode})
+        assert [row["id"] for row in env.listing()] == [a]
+        accepted = send(chat, "はじめまして")
+        begun = accepted["conversation_id"]
+        chat.expect("turn.completed", conversation_id=begun)
+        assert not held.cancelled.is_set()
+        held.finish.set()
+        chat.expect("turn.history_saved", conversation_id=a)
+    assert {row["id"]: row["identity_mode"] for row in env.listing()} == {a: "okabe", begun: "self"}
+    assert env.history(a)[-1][0] == "assistant"
+
+
 def test_a15_second_compression_sees_rows_added_after_the_first(env, monkeypatch):
     """A15: one conversation compresses again over rows added after its first summary."""
     monkeypatch.setattr("app.config.HISTORY_COMPRESS_TOKENS", 60)
@@ -502,7 +525,7 @@ def test_a4_failed_switch_before_the_turn_starts_keeps_it_in_front(env):
 
 
 def test_a_conversation_nobody_chose_a_model_for_uses_the_last_one_and_keeps_it_once_talked_in(env):
-    first = env.listing()[0]["id"]
+    first = str(env.client.portal.call(conversation_service.create, env.owner, SG)["id"])
     env.conv(BETA, provider_id="deepseek", model_id="deepseek-v4-pro")
     with ExitStack() as stack:
         chat = env.chat(stack)

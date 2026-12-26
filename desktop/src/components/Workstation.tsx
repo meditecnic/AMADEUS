@@ -32,7 +32,8 @@ import { useRestoreFailure } from '../workstation/RestoreNotice';
 import { WorkstationToasts } from '../workstation/WorkstationToasts';
 import { checkAfterLogin, updateWaiting, useUpdates } from '../workstation/updates';
 import { StageColumn } from '../workstation/StageColumn';
-import { conversationNo, nextConversationNumber } from '../workstation/numbering';
+import { identityName } from '../workstation/identity';
+import { conversationNo } from '../workstation/numbering';
 import { OverlayRootContext, TipProvider } from '../workstation/Tip';
 import { useKeptVoices } from '../workstation/keptVoices';
 import { TruncateConfirmDialog, formatReplayError } from '../workstation/MessageMenu';
@@ -440,9 +441,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const activeIdentityMode = normalizeIdentityMode(
     activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
   );
-  const userHudLabel = activeIdentityMode === 'self'
-    ? (selfName.trim() ? selfName.trim() : '——')
-    : 'OKABE';
+  const userHudLabel = identityName(activeIdentityMode, selfName);
 
   // WebSocket hook connection management
   const {
@@ -475,6 +474,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
     retry,
     reconnectStopReason,
     resetToDraft,
+    openBlankPage,
+    blankPending,
     clearConversationEntryErrors,
     hydrateMessageIds,
     applyTruncate,
@@ -634,6 +635,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
       conv.refreshMessageIds(conversationId, true);
       void conv.loadConversations().catch(() => undefined);
     },
+    onReplyUnseen: conv.markUnread,
+    onBlankPageOpened: ({ worldline: line, runtime }) => {
+      if (line === latestWorldlineRef.current && !activeConversationIdRef.current) providerRuntime.commitRuntime(runtime, line, null);
+    },
     onUnsent: ({ worldline: line, conversationId, content }) => {
       composerHandleRef.current?.stashUnsent(`${line}:${conversationId}`, content);
     },
@@ -702,20 +707,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     }, duration);
   }, []);
 
-  /** Before the first line: a conversation keeps its identity, so another one means another blank page. */
+  /** Who the first line will be from. It belongs to the blank page: nothing is opened, listed or moved for it. */
   const speakAs = (mode: IdentityMode) => {
     if (mode === activeIdentityMode || relocating) return;
     setDefaultIdentityMode(mode);
     persistIdentityMode(mode);
     updateConfig({ identityMode: mode });
-    if (!activeConversationId) {
-      conv.cancelBackgroundEntry();
-      return;
-    }
-    void conv.createConversation(mode, {
-      reuseEmpty: true,
-      onCreated: (id) => composerHandleRef.current?.markMaterializing(`${worldline}:${activeConversationId}`, `${worldline}:${id}`),
-    });
+    conv.stayOnBlankPage();
   };
 
   const speakingConversationId = playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId;
@@ -733,6 +731,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     switchConversation,
     cancelTurn,
     resetToDraft,
+    openBlankPage: () => openBlankPage?.(providerRuntime.reasoningEffort) ?? false,
     hydrateMessageIds,
     invalidatePendingRuntime: providerRuntime.invalidatePendingRuntime,
     speakingConversationId,
@@ -880,7 +879,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     || conv.conversationBusy || conv.conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
   const submitBlocked = Boolean(regenerating) || typingBlocked || queuedTurns.length > 0
     // The first line of a blank page has no conversation yet that a second one could go to.
-    || (replyRunning && !activeConversationId);
+    || (!activeConversationId && (replyRunning || Boolean(blankPending)));
   const speakingHere = playback.speakingSource !== null && playback.speakingSource.conversationId === activeConversationId;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice || speakingHere);
   const desk = useSheetDesk({
@@ -1077,7 +1076,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
           isCollapsed={rail}
           onToggle={() => setIsHistoryCollapsed((v) => !v)}
           conversations={conv.conversations}
-          nextNo={nextConversationNumber(conv.conversations, defaultIdentityMode)}
+          nextNo={conv.conversations.length + 1}
+          blankPage={activeConversationId === null && !conv.pendingConversation}
+          unread={conv.unread}
           activeId={conv.pendingConversation?.conversationId ?? activeConversationId}
           searchResults={conv.searchResults}
           searchQuery={conv.conversationSearch}
@@ -1094,17 +1095,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
           }}
           onNew={() => {
             if (relocating) return;
-            const here = conv.activeConversationId;
-            void conv.createConversation(defaultIdentityMode, { reuseEmpty: true }).then(async (made) => {
-              // Already on the unused one: the note stirs and the cursor waits in the line, or the button looks dead.
-              if (made.status !== 'created' || made.conversation.id !== here || !await made.entered) return;
+            // Already there: the note stirs, or the button looks dead.
+            if (conv.openBlankPage()) {
               document.querySelector('.ws2-fly, .ws2-chalk-head')?.animate?.(
                 [{ rotate: '0deg' }, { rotate: '1.6deg' }, { rotate: '-1deg' }, { rotate: '0deg' }],
                 { duration: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 420, easing: 'ease-in-out' },
               );
-              // The field takes the cursor only once it is drawn open again.
-              requestAnimationFrame(() => composerHandleRef.current?.fieldElement()?.focus({ preventScroll: true }));
-            });
+            }
+            if (window.innerWidth < 1240) setIsHistoryCollapsed(true);
+            // Either way the next thing is to write.
+            requestAnimationFrame(() => composerHandleRef.current?.fieldElement()?.focus({ preventScroll: true }));
           }}
           onRename={(conversation, title) => conv.renameConversation(conversation, title)}
           onTogglePin={conv.toggleConversationPin}
@@ -1242,8 +1242,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           latestWorldlineRef={latestWorldlineRef}
           conversationBusy={conv.conversationBusy}
           defaultIdentityMode={defaultIdentityMode}
-          speaker={sessionUsable && !replyRunning && visibleMessages.length === 0 && queuedTurns.length === 0
-            ? { mode: conv.conversationBusy ? defaultIdentityMode : activeIdentityMode, selfName, onChange: speakAs } : null}
+          speaker={sessionUsable && !activeConversationId && !replyRunning && visibleMessages.length === 0
+            ? { mode: activeIdentityMode, selfName, onChange: speakAs } : null}
           onHearing={setHearing}
           providerRuntime={providerRuntime}
           searchReady={Boolean(searchSettings.pool && routeLookup(searchSettings.pool).kind !== 'none')}
@@ -1265,8 +1265,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onSubmitEdit={(edit) => { void truncate.submitEdit(edit); }}
           onCancelEdit={truncate.cancelEdit}
           createConversation={conv.createConversation}
-          onBlankPageActivity={conv.cancelBackgroundEntry}
-          needsMaterializeOnDraftSend={conv.needsMaterializeOnDraftSend}
+          onBlankPageActivity={conv.stayOnBlankPage}
           pushMessageNotice={pushMessageNotice}
           onCancelTurn={handleCancelTurn}
           onStopVoice={handleStopVoice}

@@ -321,9 +321,12 @@ test.describe('look and motion in the real browser', () => {
       const shift = page.getByRole('status').filter({ hasText: '世界线切换失败，已留在原来的世界线。' });
       await expect(shift).toBeVisible();
       await expect(app.session('实验记录')).toBeVisible();
-      // A conversation that cannot be created.
+      // A conversation that cannot be created: a first line with a file asks for one.
       await page.route((url) => url.pathname === '/api/conversations', (route) => (route.request().method() === 'POST' ? fail(route) : route.fallback()));
       await sidebar.getByRole('button', { name: '新建会话' }).click();
+      await page.locator('form.ws2-composer input[type="file"]').first().setInputFiles({ name: '记录.txt', mimeType: 'text/plain', buffer: Buffer.from('第三组') });
+      await expect(page.getByRole('list', { name: '附件' })).toContainText('记录.txt');
+      await app.send('看看这个');
       const create = page.getByRole('alert').filter({ hasText: '没能新建对话，请稍后再试。' });
       await expect(create).toBeVisible();
       // A conversation that cannot be opened.
