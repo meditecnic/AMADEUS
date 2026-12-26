@@ -9,7 +9,7 @@ export type ChatCheckState =
   | { status: 'failed'; code: string; at: number };
 
 const MESSAGES: Record<string, string> = {
-  credential_missing: '还没有填写密钥。',
+  credential_missing: '还没有填写密钥或登录。',
   credential_rejected: '服务拒绝了这个密钥，请检查是否填写正确。',
   model_unavailable: '所选模型当前不可用，请换一个模型。',
   model_id_required: '还没有选择模型。',
@@ -17,6 +17,9 @@ const MESSAGES: Record<string, string> = {
   discovery_timeout: '20 秒内没有回应。这不代表密钥无效，可以稍后重试。',
   address_unreachable: '连不上这个地址，请检查服务地址和网络。',
   rate_limited: '服务商说请求太多，或套餐额度用完了。等一会儿再试。',
+  sign_in_again: '登录失效了，请重新登录。',
+  plan_limit: 'ChatGPT 套餐的用量到上限了。',
+  plan_refused: 'ChatGPT 没有放行：这个账号、套餐或地区现在不能这样用。',
   insufficient_balance: '余额不足，或这个模型还没有在服务商那边开通。',
   empty_response: '服务有响应，但没有返回内容。',
   provider_unavailable: '无法连接到这个服务，请检查地址或网络。',

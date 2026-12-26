@@ -255,7 +255,7 @@ def test_invalid_catalog_pricing_rejected(patch):
 def test_usage_api_validation_and_empty_totals(app_client):
     response = app_client.get('/api/data/usage?range=all')
     assert response.status_code == 200
-    assert response.json() == dict(estimate=True, range='all', tz=0, groups=[], totals_by_currency={}, unreported_calls=0, unpriced_models=[])
+    assert response.json() == dict(estimate=True, range='all', tz=0, groups=[], plan=[], totals_by_currency={}, unreported_calls=0, unpriced_models=[])
     assert app_client.get('/api/data/usage?range=conversation').json() == {'detail': {'code': 'conversation_id_required'}}
     for query in ['range=invalid', 'tz=841', 'tz=abc']:
         assert app_client.get('/api/data/usage?'+query).status_code == 422

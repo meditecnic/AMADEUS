@@ -1207,6 +1207,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           retryCount={retryCount}
           retryMax={retry?.max ?? 5}
           needsApiKey={providerRuntime.needsApiKey}
+          activeProviderId={providerRuntime.activeProviderId}
           activeProviderLabel={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           onOpenConnections={openConnectionsAt}
           onReconnect={reconnect}

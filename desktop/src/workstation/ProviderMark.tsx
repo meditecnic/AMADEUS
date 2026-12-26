@@ -48,7 +48,7 @@ const ICONS: Record<string, string> = {
   openrouter, perplexity, ppio, qiniu, qwen, siliconcloud, stepfun, together, vercel, wenxin, xai, xiaomimimo, yi, zhipu,
 };
 
-const BUILTIN: Record<string, string> = { deepseek: 'deepseek', glm: 'zhipu', openai: 'openai', gemini: 'gemini' };
+const BUILTIN: Record<string, string> = { deepseek: 'deepseek', glm: 'zhipu', openai: 'openai', chatgpt: 'openai', gemini: 'gemini' };
 
 const HOSTS: Array<[RegExp, string]> = [
   [/(^|\.)deepseek\.com$/, 'deepseek'],

@@ -12,6 +12,8 @@ installed **next to** the real app. This branch is the common start for such exp
 | `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form |
 | `one/` | Small pasts to find again among two months of other talk, each with a line that goes on with it and one that only shares a word. `find.py` counts how often she finds the right one, and nothing where there is nothing |
 | `story.py` | Follows that story through the product and prints which parts of it she still has |
+| `probe.py` | Finds out in at most 15 requests what the ChatGPT plan accepts; `--fake` rehearses it for free |
+| `thirty.py` | Thirty rounds with her on the ChatGPT plan, with a restart and an hour in between; `--fake` rehearses it for free |
 | `plan.py` | Shows how many requests were made on the ChatGPT plan |
 | `talk.py` | Says something to her on any library without the app, with a played or the real model |
 
@@ -85,6 +87,17 @@ limit the caller gets a 429 with the code `trial_request_limit`. Scripts and the
   WebSocket is not seen. After the first request, look whether the count moved.
 - `python trial/plan.py` prints the count by purpose. `AMADEUS_TRIAL_REQUESTS=15` lowers the
   limit for one run.
+
+`python trial/probe.py` is the first thing to run after signing in, on the Windows computer of the person, with the
+sign-in of the installed copy. It carries its own limit of 15, makes the person set the weekly cap to 10% and look at the
+credits before anything but one shortest request leaves, and writes what it found to
+`%LOCALAPPDATA%\amadeus-trial-probe.json`, without tokens, addresses or the account. Started again, it goes on where it stopped.
+
+`python trial/thirty.py` comes after that. It starts the backend of this checkout on a library of its own and talks thirty
+rounds: eight looks back at old talks, two interruptions, one killed and restarted backend, one hour that ends the first
+token. It counts to 180 with everything sent before. A subtitle is one request for each sentence or few, so how far 180
+go depends on how much she says: everything but the plain talk of the last rounds is over by round 24. What it found lies in
+`%LOCALAPPDATA%\amadeus-trial-thirty\result.json`, also when it stopped earlier; start it again to go on.
 
 ## Libraries
 

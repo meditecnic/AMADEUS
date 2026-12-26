@@ -1,5 +1,6 @@
 import { RelocationRestartBanner, type DataRelocationState } from './DataPanel';
 import { NoticeSlot } from './NoticeSlot';
+import { accessWords } from './providerCatalog';
 import { RestoreNotice } from './RestoreNotice';
 import type { LeftOut } from '../hooks/useAmadeusWS';
 
@@ -88,9 +89,9 @@ export function WorkstationNotices({
         key: 'key-missing',
         node: (
           <div className="ws2-key-missing" role="status">
-            <span>「{activeProviderDisplayName || activeProviderId}」还没有密钥，她现在听不到你。</span>
+            <span>「{activeProviderDisplayName || activeProviderId}」{accessWords(activeProviderId).missing}，她现在听不到你。</span>
             <span className="ws2-notice-ways">
-              <button type="button" onClick={() => onOpenConnections('key')}>填写密钥</button>
+              <button type="button" onClick={() => onOpenConnections('key')}>{accessWords(activeProviderId).act}</button>
               <button type="button" onClick={() => onOpenConnections('list')}>换一个接入</button>
             </span>
           </div>
