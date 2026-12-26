@@ -33,6 +33,7 @@ import type { TruncateTarget } from '../MessageMenu';
 import type { LineEdit } from '../useMessageTruncate';
 import { Composer, type ComposerPreview } from './Composer';
 import { RestingButterfly } from './RestingButterfly';
+import { Speaker, type SpeakerProps } from './Speaker';
 import { keepPreviews } from './sentPreviews';
 import { needsEyes, sentItem, toSentAttachment, uploadedItem, useComposerTray, type TrayItem } from './tray';
 import { editScopeOf, useDraftStore } from './useDraftStore';
@@ -94,6 +95,10 @@ export interface WorkstationComposerProps {
   latestWorldlineRef: MutableRefObject<'steins_gate' | 'beta'>;
   conversationBusy: boolean;
   defaultIdentityMode: IdentityMode;
+  /** Who the first line will be from; null once there is one. */
+  speaker: SpeakerProps | null;
+  /** The microphone is open, or not any more. */
+  onHearing: (on: boolean) => void;
   providerRuntime: ProviderRuntimeController;
   /** Some search service would take a look-up now. */
   searchReady: boolean;
@@ -143,6 +148,8 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       latestWorldlineRef,
       conversationBusy,
       defaultIdentityMode,
+      speaker,
+      onHearing,
       providerRuntime,
       searchReady,
       typingBlocked,
@@ -606,6 +613,8 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     return (
       <Composer
         onEdge={perched && !opening && !editing && <RestingButterfly away={draft.inputText !== ''} />}
+        speaker={speaker && !opening && !editing && <Speaker {...speaker} />}
+        onHearing={onHearing}
         worldline={worldline}
         onSubmit={handleSend}
         preview={composerPreview}

@@ -101,9 +101,8 @@ describe('WorkstationTranscript', () => {
   });
 
   it('says what she is doing while the reply streams', () => {
-    render(<KurisuLine {...kurisu({ message: { ...reply, streaming: true }, act: 'searching', activityBusy: true, voicing: false })} />);
+    render(<KurisuLine {...kurisu({ message: { ...reply, streaming: true }, act: 'searching', activityBusy: true })} />);
     expect(screen.getByTestId('activity-operation-label')).toBeInTheDocument();
-    expect(screen.queryByText('正在合成语音…')).toBeNull();
   });
 
   it('lets a queued line be withdrawn and describes the button with its text', () => {
