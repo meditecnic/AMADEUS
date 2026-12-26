@@ -145,9 +145,6 @@
 /* ---------- the figure ---------- */
 .m-figure { position: absolute; inset: 0; z-index: 1; opacity: 0; visibility: hidden; transition: opacity var(--dur-base) var(--ease-exit), visibility 0s linear var(--dur-base); pointer-events: none; }
 .m-figure[data-shown] { opacity: 1; visibility: visible; transition: opacity var(--dur-page) var(--ease-enter); }
-.mf { position: absolute; inset: 0; pointer-events: none; -webkit-mask: url('/assets/sheet/tooth.webp') 0 0 / 256px 256px repeat; mask: url('/assets/sheet/tooth.webp') 0 0 / 256px 256px repeat; }
-.mf[data-far] { pointer-events: auto; cursor: grab; }
-.mf[data-far]:active { cursor: grabbing; }
 .m-step { position: absolute; pointer-events: auto; cursor: zoom-in !important; }
 .memory-space[data-choosing] .m-figure { opacity: .8; }
 
@@ -289,7 +286,7 @@ li[data-who='you'] .mp-marks { justify-content: flex-end; margin: 2px -4px -12px
 .m-say div { display: flex; gap: 10px; margin-top: 16px; }
 
 /* ---------- stepped back ---------- */
-.m-caption { position: absolute; z-index: 5; top: 50%; right: 34px; translate: 0 -50%; max-width: 330px; padding-left: 8px; animation: m-fade var(--dur-page) var(--ease-enter) both; }
+.m-caption { position: absolute; z-index: 5; bottom: 64px; right: 40px; width: min(306px, 26vw); padding-left: 8px; animation: m-fade var(--dur-page) var(--ease-enter) both; }
 .m-caption button { position: relative; display: grid !important; gap: 8px; width: 100%; padding-left: 18px !important; text-align: left; }
 .m-caption button::before { content: ''; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; border: solid var(--m-rule); border-width: 0 1px; }
 .m-caption b { font: 500 25px/1 var(--ws-serif); font-variant-numeric: lining-nums tabular-nums; }
@@ -319,19 +316,23 @@ li[data-who='you'] .mp-marks { justify-content: flex-end; margin: 2px -4px -12px
   .m-top { grid-template-columns: 46px auto minmax(0, 1fr) auto; }
   .m-word { display: none; }
   .m-date { grid-column: 2; }
+  .m-title { grid-column: 3; }
+  .m-booth { grid-column: 4; grid-template-columns: repeat(3, auto); gap: 14px; }
   .m-key span:last-child { display: none; }
   .m-side { padding: 56px 6px 0 6px; }
   .m-page, .m-pane { margin-top: 0; }
-  .mk { position: absolute; left: 14px; top: 10px; width: min(300px, 100vw - 40px); margin: 0; z-index: 6; }
+  .mk { position: absolute; left: 14px; top: 10px; width: min(264px, 100vw - 40px); margin: 0; z-index: 6; }
   .m-page { padding-top: 46px; }
   .mr { margin-left: 0; }
   .mr-here { display: none; }
   .mr-look { left: 74px; width: 250px; padding: 9px 12px; border: 1px solid var(--m-line2); background: var(--ws-panel); }
-  .m-caption { top: auto; bottom: 26px; left: 90px !important; right: 24px; max-width: none; translate: none; }
+  .m-side { border-image: linear-gradient(transparent 52px, var(--m-hair) 52px) 1; }
+  .m-page::before { top: 46px; }
 }
 @media (max-width: 760px) {
   .m-title, .m-scope .line, .m-key { display: none; }
-  .m-booth { grid-template-columns: auto auto; }
+  .m-booth { grid-column: 3 / -1; justify-self: end; grid-template-columns: auto auto; }
+  .m-booth::before { display: none; }
   .mp { --names: 0px; --right: 0px; }
   .m-page::before { left: 20px; }
   .mp-lines { padding-left: 24px; }
@@ -340,8 +341,11 @@ li[data-who='you'] .mp-marks { justify-content: flex-end; margin: 2px -4px -12px
   .mp-lines header, .mp-lines li[data-who='you'] header { top: 0; left: 0; right: auto; width: auto; flex-direction: row; align-items: baseline; gap: 12px; }
   .mp-lines li[data-who='you'] header { left: auto; right: 0; flex-direction: row-reverse; }
   .mp-lines > li[data-who='you'] { margin-right: 4px; max-width: 92%; }
-  .ms li, .mh-line { grid-template-columns: 58px minmax(0, 1fr); }
-  .ms li::before, .mh-line::before { display: none; }
+  .ms li, .mh-line { grid-template-columns: minmax(0, 1fr); gap: 4px; padding-left: 24px; }
+  .ms li::before, .mh-line::before { left: 1px; }
+  .ms .day, .mh-line .day { grid-auto-flow: column; justify-content: start; align-items: baseline; gap: 8px; padding: 0; }
+  .ms .words, .mh-line .words { padding: 0; }
+  .ms li::after { left: 14px; }
   .ms-none, .ms-note, .ms-more, .mh-days, .mp-record, .m-say, .m-leaf .m-say { padding-left: 24px !important; }
 }
 @media (prefers-reduced-motion: reduce) {

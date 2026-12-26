@@ -1,0 +1,27 @@
+.mf { position: absolute; inset: 0; pointer-events: none; touch-action: none; user-select: none; }
+.mf[data-far] { pointer-events: auto; cursor: grab; }
+.mf[data-far]:active { cursor: grabbing; }
+.mf-canvas { position: absolute; left: 0; top: 0; display: block; }
+.mf-words { position: absolute; left: 0; top: 0; overflow: hidden; pointer-events: none; --words: 0; --spots: 0; }
+.mf-words text { paint-order: stroke; stroke: color-mix(in srgb, var(--ws-bg) 62%, transparent); stroke-width: 3px; stroke-linejoin: round; }
+:is(.mf-months, .mf-today, .mf-name) { opacity: var(--words); }
+.mf-months text { font: 500 10px/1 var(--ws-mono); letter-spacing: .08em; fill: var(--m-ink3); }
+.mf-months text[data-year] { font-size: 11px; fill: var(--m-ink2); }
+.mf-today { font: 10px/1 var(--ws-mono); letter-spacing: .12em; dominant-baseline: central; fill: var(--mf-acc, var(--m-ink2)); }
+.ws2 .memory-space .mf-name:focus-visible { outline: none; }
+.mf[data-far] .mf-name { pointer-events: auto; cursor: pointer; }
+.mf-name .n { font: 13.5px/1 var(--ws-serif-cjk); letter-spacing: .2em; fill: var(--m-ink2); dominant-baseline: central; transition: fill .15s ease; }
+.mf-name .c { font: 10px/1 var(--ws-mono); fill: var(--m-ink3); dominant-baseline: central; }
+.mf-name .dot { fill: var(--m-ink2); display: none; }
+.mf-name[data-dot] .dot { display: inline; }
+.mf-name[data-dot] text { display: none; }
+.mf-name:is(:hover, :focus-visible, [data-on]) .n { fill: var(--m-ink); }
+.mf-name:focus-visible .n { text-decoration: underline; text-decoration-color: var(--m-pencil); text-underline-offset: 5px; }
+.mf-spot { opacity: var(--spots); transition: opacity .4s ease; }
+.mf-spot circle { fill: none; }
+.mf-spot .core { fill: var(--m-ink); }
+.mf-spot .ring { stroke: var(--m-pencil); stroke-width: 1.4; }
+.mf-spot .glow { fill: var(--m-pencil); opacity: .18; filter: blur(7px); }
+.mf-spot.is-held .core { fill: var(--m-pencil); }
+.mf-spot.is-held .ring { r: 5.5px; stroke-width: 1; stroke-dasharray: 2 2; }
+.mf-spot.is-hover .ring { stroke: var(--m-ink); stroke-width: 1.1; }

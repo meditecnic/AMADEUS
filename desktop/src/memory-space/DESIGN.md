@@ -29,10 +29,25 @@ only. The page, the ruler and the figure are three distances to the same place; 
 |---|---|
 | Page (`Passage.tsx`) | One *sitting*: a stretch of a talk without four hours of silence. The line you came for stands at 36% of the height on every page |
 | Ruler (`Rail.tsx`, `railScale.ts`) | Real time, today on top. Each sitting is a tick, longer when more was said. A long history folds, except the month being read |
-| Figure (`funnel/`) | One thread wound from the first day to today: a turn a week, height by the square root of time, today the rim. A young history has a small cone |
+| Figure (`funnel/`) | A light cone from the first day up to today's disc. Height is the square root of time, bearing is the subject. A young history has a small cone |
 
-The figure is Canvas 2D, drawn only while something moves. There is no WebGL path and so no fallback to maintain. It is
-never the only way to anything: every point is a tick on the ruler and a page.
+The figure is a thing with a volume: a translucent skin whose months take turns light and dark, lines that go behind it,
+a matte table round the disc, one strong ring for today (β's red, SG's blue). It can be turned, tipped and brought nearer.
+It has no plinth, no legend and no side drawings: what is on it can be read.
+
+- Every point is something: a record on its subject's line at its own date, a sitting in the open by its weekday, her
+  diary. No point is placed by a guess about which record came from which talk; that link is drawn (dotted, in pencil) only
+  from the page, where the record itself has named its source.
+- Pointing shows the words beside it, a click turns to them, points over each other are laid out as a list. A subject's name
+  is a button that lays out what was noted under it, so the keyboard gets to the same places.
+- A kept line and the one being read are joined by a pencil thread that takes a turn for every week between them.
+- `layout.ts` says where things stand, `build.ts` what lines that makes, `figure.ts` how it stands and moves. Two painters
+  draw it: `gl.ts`, and `ink.ts` on a 2D canvas where there is no graphics card, the context is lost, or frames stay slow.
+  They share the camera, so nothing else knows which one is at work.
+- It draws only while something moves. Left alone at full size it turns slowly; beside the page it never does. The first
+  sight of a history draws it flat, day by day, then lets the first day sink away from the disc. Reduced motion skips both.
+
+It is never the only way to anything: every sitting is also a tick on the ruler and a page, every record a row in the archive.
 
 ## 3. Coming in
 
@@ -91,5 +106,5 @@ None of them may ship.
 ## 9. Checks
 
 `MemorySpace.test.tsx` states the behaviour above against a small fake backend (`testShelf.ts`), `library.test.ts` the
-rules for sittings, diaries, hits and the ruler. Look at both worldlines, 1440×900 and 1080×640, 200% zoom, reduced
+rules for sittings, diaries, hits and the ruler, `funnel/layout.test.ts` where things stand on the figure. Look at both worldlines, 1440×900 and 1080×640, 200% zoom, reduced
 motion, and a library of one line, two months and three years before calling a change to this module done.

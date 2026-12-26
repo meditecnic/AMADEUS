@@ -18,8 +18,8 @@ import { hm, md } from './chartFormat';
 import { parseMs } from './chartTime';
 import { chartScopeKey, fetchMemoryChart, type ChartScope } from './fetchChart';
 import { Finder, Found } from './Finder';
-import type { Mark } from './funnel/draw';
 import { Funnel } from './funnel/Funnel';
+import { layout, type Mark } from './funnel/layout';
 import { createLibrary, diariesIn, landing, linesIn, sittingAt, type Library, type LibraryError, type Line, type Place, type Sitting } from './library';
 import { notesFor, sourcePlace, type NoteMap } from './notes';
 import { entriesOf, entryAt, Passage, type Entry } from './Passage';
@@ -58,7 +58,8 @@ export type MemorySpaceControl = { requestClose: () => void };
 
 type Mode = 'near' | 'far' | 'archive' | 'voices';
 /** A place to come back to: what was on the sheet, and exactly where. */
-type Frame = { mode: Mode; place: Place | null; y: number | null; found: boolean; query: string; cursor: string | null; scroll: number };
+type Frame = { mode: Mode; place: Place | null; y: number | null; found: boolean; query: string; cursor: string | null; scroll: number; pile: Pile | null };
+type Pile = { label: string; hits: Hit[] };
 type Kept = { place: Place; entry: Entry; at: number; sitting: string };
 
 const HEADER = 60;
@@ -69,6 +70,7 @@ const SCOPES: Array<{ worldline: Worldline; identityMode: IdentityMode }> = [
 ];
 const NO_PLAYER: VoicePlayer = { keptId: null, heard: false, play: () => undefined, stop: () => undefined };
 const NO_NOTES: NoteMap = new Map();
+const noteKey = (kind: 'fact' | 'experience', id: string) => `note:${kind}:${id}`;
 const NO_VOICES: ReadonlyMap<string, KeptVoice> = new Map();
 
 /** Where each scope was left, for as long as the app runs. Ids and a height, no words. */
@@ -108,6 +110,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const [turned, setTurned] = useState<-1 | 0 | 1>(0);
   const [held, setHeld] = useState<Kept | null>(null);
   const [pointed, setPointed] = useState<Sitting | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
 
   const [query, setQuery] = useState('');
   const [asked, setAsked] = useState('');
@@ -118,9 +121,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const [searchFailed, setSearchFailed] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   /** Lines laid out to choose from without a search: what a reply was given, or sittings that lie over each other. */
-  const [pile, setPile] = useState<{ label: string; hits: Hit[] } | null>(null);
+  const [pile, setPile] = useState<Pile | null>(null);
 
-  const [chart, setChart] = useState<{ key: string; chart: MemoryChart } | null>(null);
+  const [chart, setChart] = useState<{ key: string; chart: MemoryChart | null } | null>(null);
   const [notes, setNotes] = useState<{ key: string; notes: NoteMap } | null>(null);
   const [voices, setVoices] = useState<{ key: string; map: ReadonlyMap<string, KeptVoice> } | null>(null);
   const [record, setRecord] = useState<{ id: string; text: string } | null>(null);
@@ -147,8 +150,8 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     const reading = new AbortController();
     fetchMemoryChart(scope, { signal: reading.signal }).then((result) => {
       if (reading.signal.aborted) return;
-      setChart(result.type === 'ok' ? { key: scopeKey, chart: result.chart } : null);
-    }).catch(() => undefined);
+      setChart({ key: scopeKey, chart: result.type === 'ok' ? result.chart : null });
+    }).catch(() => { if (!reading.signal.aborted) setChart({ key: scopeKey, chart: null }); });
     listKeptVoices({ sessionId, worldline }, reading.signal).then((items) => {
       if (!reading.signal.aborted) setVoices({ key: scopeKey, map: new Map(items.filter((item) => item.identity_mode === identityMode).map((item) => [`${item.conversation_id}:${item.message_id}`, item])) });
     }).catch(() => undefined);
@@ -160,12 +163,11 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   // ---------- where the reader is ----------
 
   const { sittings, talks, diaries } = state;
-  /** Records whose line is not among what can be read. */
-  const loose = useMemo((): Array<Mark & { kindOf: 'fact' | 'experience'; id: string }> => (records ? [
-    ...records.facts.map((row) => ({ kindOf: 'fact' as const, id: row.id, at: parseMs(row.created_at) })),
-    ...records.experiences.map((row) => ({ kindOf: 'experience' as const, id: row.id, at: parseMs(row.created_at) })),
-  ].filter((row) => !sittings.some((sat) => row.at >= sat.at - 60_000 && row.at <= sat.until + 3_600_000))
-    .map((row) => ({ ...row, key: `note:${row.kindOf}:${row.id}`, kind: 'note' as const })) : []), [records, sittings]);
+  /** What has been noted down, each on its own day. */
+  const noted = useMemo((): Array<Mark & { of: 'fact' | 'experience'; id: string; label: string }> => (records ? [
+    ...records.facts.map((row) => ({ of: 'fact' as const, kind: 'fact' as const, row, topics: row.topic_id ? [row.topic_id] : [] })),
+    ...records.experiences.map((row) => ({ of: 'experience' as const, kind: 'fragment' as const, row, topics: [] })),
+  ].map(({ of, kind, row, topics }) => ({ key: noteKey(of, row.id), of, kind, id: row.id, label: row.label, at: parseMs(row.created_at), pinned: row.is_pinned, topics })) : []), [records]);
   const talkOf = (id: string) => talks.find((talk) => talk.id === id) ?? null;
   const known = place && !place.record ? library.peek(place.talkId) : undefined;
   const sitting = place && !place.record ? sittingAt(sittings, place) : null;
@@ -247,10 +249,10 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   // Nothing was said that is still here, but something was noted down: then the newest note is what there is to read.
   const [wordless, setWordless] = useState(false);
   useEffect(() => {
-    if (!wordless || place || !loose.length) return;
-    const last = loose.reduce((a, b) => (b.at > a.at ? b : a));
-    go({ talkId: '', at: last.at, record: { kind: last.kindOf, id: last.id } });
-  }, [wordless, place, loose, go]);
+    if (!wordless || place || !noted.length) return;
+    const last = noted.reduce((a, b) => (b.at > a.at ? b : a));
+    go({ talkId: '', at: last.at, record: { kind: last.of, id: last.id } });
+  }, [wordless, place, noted, go]);
 
   // A page whose talk went away, or turned out to hold nothing, gives way to its neighbour.
   useEffect(() => {
@@ -301,6 +303,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     return () => reading.abort();
     // pageKey stands for the scope and the sitting.
   }, [records, pageKey, lined]);
+  const kin = useMemo(() => (notes && notes.key === pageKey ? [...new Set([...notes.notes.values()].flat().map((note) => noteKey(note.kind, note.id)))] : []), [notes, pageKey]);
 
   const loneId = place?.record ? `${place.record.kind}:${place.record.id}` : null;
   useEffect(() => {
@@ -338,7 +341,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const results = pile?.hits ?? (words ? (settled ?? search?.result)?.hits ?? [] : []);
   const choosing = Boolean(pile) || (foundOpen && Boolean(words));
 
-  const frame = (): Frame => ({ mode, place, y: lineY(), found: foundOpen, query, cursor, scroll: foundRef.current?.scrollTop ?? 0 });
+  const frame = (): Frame => ({ mode, place, y: lineY(), found: foundOpen, query, cursor, scroll: foundRef.current?.scrollTop ?? 0, pile });
   const push = () => { const now = frame(); setTrail((steps) => [...steps, now]); };
   const clearSearch = () => { setQuery(''); setAsked(''); setSearch(null); setFoundOpen(false); setCursor(null); setPages(1); setSearchFailed(false); };
 
@@ -379,7 +382,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
 
   useEffect(() => { sheetRef.current?.focus({ preventScroll: true }); }, []);
   // Once there is something to find, the cursor waits in the search: an input method needs a field to begin in.
-  const ready = state.status === 'ready' && sittings.length + loose.length > 0;
+  const ready = state.status === 'ready' && sittings.length + noted.length > 0;
   const greeted = useRef(false);
   const cameWith = useRef(scopeKey);
   useEffect(() => {
@@ -480,8 +483,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
       setMode(step.mode);
       setPointed(null);
       if (step.query) { setQuery(step.query); setAsked(step.query); setFoundOpen(step.found); setCursor(step.cursor); scrollBack.current = step.scroll; } else clearSearch();
+      if (step.pile) { setPile(step.pile); setCursor(step.cursor); }
       if (step.place) go(step.place, { y: step.y });
-      wantFocus.current = step.found || (!step.query && query) ? 'input' : 'page';
+      wantFocus.current = step.found || step.pile || (!step.query && query) ? 'input' : 'page';
     });
   }
 
@@ -553,64 +557,67 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     return () => { window.removeEventListener('resize', measure); observer?.disconnect(); };
   }, []);
 
-  const marks = useMemo((): Mark[] => {
+  const read = chart?.key === scopeKey && state.status === 'ready';
+  const plan = useMemo(() => {
+    if (!read) return null;
     const wrote = new Map<string, number[]>();
     for (const diary of diaries) wrote.set(diary.conversationId, [...(wrote.get(diary.conversationId) ?? []), parseMs(diary.writtenAt)]);
-    const taken = records ? [...records.facts, ...records.experiences].map((row) => parseMs(row.created_at)).sort((a, b) => a - b) : [];
-    return sittings.map((row): Mark => {
+    const said = sittings.map((row): Mark => {
       const diary = wrote.get(row.talkId)?.some((at) => at >= row.at && at - row.until < 86_400_000);
-      const written = taken.some((at) => at >= row.at - 60_000 && at <= row.until + 3_600_000);
-      return { key: row.key, at: row.at, kind: diary ? 'diary' : written ? 'written' : 'talk' };
+      return { key: row.key, at: row.at, kind: diary ? 'diary' : 'talk', topics: [] };
     });
-  }, [sittings, diaries, records]);
-  const allMarks = useMemo(() => [...marks, ...loose], [marks, loose]);
-  const span = useMemo(() => {
-    const first = Math.min(...allMarks.map((mark) => mark.at), records?.origin_at ? parseMs(records.origin_at) || Infinity : Infinity);
-    return { origin: Number.isFinite(first) ? first : today, today };
-  }, [allMarks, records, today]);
+    const marks = [...said, ...noted];
+    const first = Math.min(...marks.map((mark) => mark.at), records?.origin_at ? parseMs(records.origin_at) || Infinity : Infinity);
+    return layout({ marks, topics: (records?.topics ?? []).map((row) => ({ id: row.id, label: row.label, at: parseMs(row.created_at) })), origin: Number.isFinite(first) ? first : null, today });
+  }, [read, sittings, diaries, noted, records, today]);
 
-  // While choosing, and from further back, the days the words were found on stand out; the page itself has only one day.
+  // While choosing, and from further back, the days on the list stand out; the page itself has only one day.
+  const keyOf = useCallback((to: Place) => (to.record ? noteKey(to.record.kind, to.record.id) : sittingAt(sittings, to)?.key ?? null), [sittings]);
   const lit = useMemo(() => {
-    if (!words || !settled || (!choosing && !inFar)) return null;
-    const keys = new Set<string>();
-    for (const hit of settled.hits) {
-      const at = hit.place.record ? null : sittingAt(sittings, hit.place);
-      if (at) keys.add(at.key);
-    }
-    return keys;
-  }, [words, settled, sittings, choosing, inFar]);
+    const hits = pile?.hits ?? (words && settled && (choosing || inFar) ? settled.hits : null);
+    return hits && new Set(hits.map((hit) => keyOf(hit.place)).filter((key) => key !== null));
+  }, [pile, words, settled, choosing, inFar, keyOf]);
+  const next = choosing ? results.find((hit) => hit.key === cursor) : null;
 
   const pointAt = (row: Sitting | null) => {
     setPointed((now) => (now?.key === row?.key ? now : row));
     if (row && !library.peek(row.talkId)) library.talk(row.talkId).catch(() => undefined);
   };
-  const hoverKey = (key: string | null) => pointAt(key ? sittings.find((row) => row.key === key) ?? null : null);
+  const hoverKey = (key: string | null) => {
+    setHover(key);
+    pointAt(key ? sittings.find((row) => row.key === key) ?? null : null);
+  };
   /** Drops back onto the page from the figure. */
   const land = (next?: Place) => {
     setTrail((steps) => (steps[steps.length - 1]?.mode === 'near' && !steps[steps.length - 1].query ? steps.slice(0, -1) : steps));
     setMode('near');
-    setPointed(null);
+    hoverKey(null);
     if (next) go(next);
     focusPage();
   };
+  const recordHit = (row: typeof noted[number]): Hit => ({
+    key: row.key, at: row.at, kind: 'record', talk: null, ja: null, zh: { before: '', match: '', after: row.label }, place: { talkId: '', at: row.at, record: { kind: row.of, id: row.id } },
+  });
+  const landOn = (row: Sitting | typeof noted[number]) => {
+    if ('of' in row) { land(); void goRecord(row.of, row.id, row.at); } else land(placeOf(row));
+  };
   const pick = (keys: string[]) => {
-    const rows = keys.map((key) => sittings.find((row) => row.key === key) ?? loose.find((mark) => mark.key === key)).filter((row) => row !== undefined);
-    const landOn = (row: typeof rows[number]) => {
-      if ('kindOf' in row) { land(); void goRecord(row.kindOf, row.id, row.at); } else land(placeOf(row));
-    };
+    const rows = keys.map((key) => sittings.find((row) => row.key === key) ?? noted.find((row) => row.key === key)).filter((row) => row !== undefined);
     if (rows.length === 1) { landOn(rows[0]); return; }
     void Promise.all(rows.slice(0, 12).map(async (row): Promise<Hit | null> => {
-      if ('kindOf' in row) {
-        const label = [...(records?.facts ?? []), ...(records?.experiences ?? [])].find((item) => item.id === row.id)?.label ?? '';
-        return { key: row.key, at: row.at, kind: 'record', talk: null, ja: null, zh: { before: '', match: '', after: label }, place: { talkId: '', at: row.at, record: { kind: row.kindOf, id: row.id } } };
-      }
+      if ('of' in row) return recordHit(row);
       const said = await library.talk(row.talkId).catch(() => null);
-      if (!said) return null;
-      const line = linesIn(row, said)[0];
+      const line = said ? linesIn(row, said)[0] : null;
       return line ? {
         key: row.key, at: row.at, kind: line.who, talk: talkOf(row.talkId), ja: null, zh: { before: '', match: '', after: line.zh || line.text }, place: placeOf(row),
       } : null;
-    })).then((hits) => { if (!library.closed) setPile({ label: slot('overlap'), hits: hits.filter((hit) => hit !== null) }); });
+    })).then((hits) => { if (!library.closed) lay({ label: slot('overlap'), hits: hits.filter((hit) => hit !== null) }); });
+  };
+  const lay = (next: Pile) => { setPile(next); setCursor(next.hits[0]?.key ?? null); hoverKey(null); wantFocus.current = 'input'; };
+  /** Everything noted under one subject, the newest first. */
+  const openTopic = (id: string) => {
+    const topic = records?.topics.find((row) => row.id === id);
+    if (topic) lay({ label: topic.label, hits: noted.filter((row) => row.topics.includes(id)).sort((a, b) => b.at - a.at).map(recordHit) });
   };
 
   // ---------- what is on the sheet ----------
@@ -622,17 +629,20 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const name = identityMode === 'self' ? loadStoredSelfName() || 'SELF' : 'OKABE';
   const reading = near || inFar;
   const find = trail.some((step) => step.found) && !choosing ? words : '';
-  const empty = state.status === 'ready' && !sittings.length && !loose.length;
-  const looseHere = place?.record ? loose.find((mark) => mark.id === place.record?.id) : null;
-  const hereAt = place?.record ? looseHere?.at ?? null : sitting?.at ?? null;
-  const seat = inFar
-    ? { x: size.side, y: HEADER, width: Math.max(280, size.width - size.side - Math.min(360, size.width * .3)), height: size.height - HEADER - FOOT }
+  const empty = state.status === 'ready' && !sittings.length && !noted.length;
+  const hereAt = place?.record ? noted.find((row) => row.id === place.record?.id)?.at ?? null : sitting?.at ?? null;
+  const hereKey = place?.record ? noteKey(place.record.kind, place.record.id) : sitting?.key ?? null;
+  const stood = inFar && !pile;
+  const seat = stood
+    ? { x: size.side, y: HEADER, width: size.width - size.side, height: size.height - HEADER - FOOT }
     : { x: size.width - size.stage, y: HEADER + 20, width: size.stage - 24, height: size.height - HEADER - FOOT - 40 };
   const lookLines = (row: Sitting | null) => {
     const said = row ? library.peek(row.talkId) : undefined;
     return row && said ? linesIn(row, said) : undefined;
   };
   const caption = pointed ? glimpse(lookLines(pointed) ?? []) : null;
+  const overNote = hover ? noted.find((row) => row.key === hover) ?? null : null;
+  const over = pointed ?? overNote;
   const railHeight = Math.max(160, size.height - HEADER - FOOT - 96);
   const turnLabel = (row: Sitting) => (md(row.at) === md(date.getTime()) && new Date(row.at).getFullYear() === date.getFullYear() ? hm(row.at) : `${new Date(row.at).getFullYear() === date.getFullYear() ? '' : `${new Date(row.at).getFullYear()}/`}${md(row.at)}`);
   const goThere = talk && onGoTo ? () => { onGoTo(talk.id, here?.line?.id ?? null); onCloseRef.current(); } : null;
@@ -733,9 +743,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
       </header>
 
       <div className="m-figure" data-testid="memory-plate" data-shown={reading && state.status === 'ready' ? true : undefined} aria-hidden={!inFar || undefined}>
-        <Funnel width={size.width} height={size.height} seat={seat} far={inFar} span={span} marks={allMarks} here={hereAt} held={held?.at ?? null}
-          hover={pointed?.key ?? null} lit={lit} worldline={worldline} reduced={reduced} onHover={hoverKey} onPick={pick} />
-        {near && ready ? <button type="button" className="m-step" tabIndex={-1} aria-hidden="true" style={{ left: seat.x, top: seat.y, width: seat.width, height: seat.height }} onClick={() => show('far')} /> : null}
+        <Funnel width={size.width} height={size.height} seat={seat} far={stood} plan={plan} visit={scopeKey} here={hereKey} held={held?.sitting ?? null} kin={kin}
+          hover={pointed?.key ?? hover ?? (next ? keyOf(next.place) : null)} lit={lit} worldline={worldline} reduced={reduced} onHover={hoverKey} onPick={pick} onTopic={openTopic} />
+        {!stood && reading && ready ? <button type="button" className="m-step" tabIndex={-1} aria-hidden="true" style={{ left: seat.x, top: seat.y, width: seat.width, height: seat.height }} onClick={() => { if (inFar) setPile(null); else show('far'); }} /> : null}
       </div>
 
       <div className="m-side" data-shown={reading || undefined} inert={!reading}>
@@ -799,11 +809,11 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
         )}
       </main>
 
-      {inFar && !pile && (pointed || here || place?.record) ? (
-        <aside className="m-caption" data-testid="memory-caption" style={{ left: seat.x + seat.width }}>
-          <button type="button" onClick={() => land(pointed ? placeOf(pointed) : undefined)}>
-            <b>{md(pointed?.at ?? shownAt ?? today)}<small>({WEEKDAY[new Date(pointed?.at ?? shownAt ?? today).getDay()]})</small></b>
-            {pointed ? <><span className="you">{caption?.you}</span><span className="zh">{caption?.her}</span></> : <HereWords entry={here} text={record?.id === loneId ? record?.text : undefined} />}
+      {inFar && !pile && (over || here || place?.record) ? (
+        <aside className="m-caption" data-testid="memory-caption">
+          <button type="button" onClick={() => { if (over) landOn(over); else land(); }}>
+            <b>{md(over?.at ?? shownAt ?? today)}<small>({WEEKDAY[new Date(over?.at ?? shownAt ?? today).getDay()]})</small></b>
+            {overNote ? <span className="zh">{overNote.label}</span> : pointed ? <><span className="you">{caption?.you}</span><span className="zh">{caption?.her}</span></> : <HereWords entry={here} text={record?.id === loneId ? record?.text : undefined} />}
           </button>
         </aside>
       ) : null}

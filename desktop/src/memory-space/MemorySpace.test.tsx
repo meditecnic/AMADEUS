@@ -417,6 +417,33 @@ describe('other scopes and other distances', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it('a subject on the figure lays out what was noted under it, and each opens and comes back', async () => {
+    serve();
+    mount();
+    await onPage('从假设开始确认吧。');
+    fireEvent.click(screen.getByTestId('memory-tab-chart'));
+    const [subject] = await waitFor(() => {
+      const names = within(screen.getByTestId('memory-plate')).getAllByRole('button', { name: /条$/ });
+      expect(names.length).toBeGreaterThan(1);
+      return names;
+    });
+    const count = Number(/(\d+) 条$/.exec(subject.getAttribute('aria-label') ?? '')?.[1]);
+    fireEvent.keyDown(subject, { key: 'Enter' });
+    const rows = await waitFor(() => within(found()).getAllByRole('option'));
+    expect(rows).toHaveLength(count);
+    const first = rows[0].textContent ?? '';
+    await waitFor(() => expect(screen.getByTestId('memory-query')).toHaveFocus());
+    key('Enter');
+    await waitFor(() => expect(within(page()).queryByRole('listbox')).toBeNull());
+    // The line it came from, or the note alone when that line is gone.
+    await waitFor(() => expect(reading() ?? [...page().querySelectorAll('p, span')].find((el) => el.textContent && first.includes(el.textContent))).toBeTruthy());
+    key('Escape');
+    await waitFor(() => expect(within(found()).getAllByRole('option')).toHaveLength(count));
+    key('Escape');
+    expect(within(page()).queryByRole('listbox')).toBeNull();
+    expect(screen.getByTestId('memory-tab-chart')).toHaveAttribute('aria-pressed', 'true');
+  });
+
   it('reading, looking and listening never write anything', async () => {
     const { calls } = serve({ diary: { talk: 'lab', at: '2026-10-05T21:40:00+08:00', first: 0, last: 1 } });
     mount();
