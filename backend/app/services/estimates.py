@@ -10,6 +10,7 @@ the number is shown to the other only when both are.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 import json
 import time
 from typing import Any
@@ -129,8 +130,9 @@ class Sheet:
             except Stopped as stopped:
                 found.update(stopped=str(stopped), waiting=stopped.waiting)
                 continue
-            if self.both_guessed and not self.void:
-                found["nearer"][whose] = nearer(self.guess[YOURS], self.guess[HERS], answer)
+            yours, hers = self.guess[YOURS], self.guess[HERS]
+            if yours is not None and hers is not None and not self.void:
+                found["nearer"][whose] = nearer(yours, hers, answer)
         if found["stopped"]:
             found["answer"], found["nearer"] = {}, {}
         return found
@@ -574,7 +576,7 @@ def _said(move: dict[str, Any], sheet: Sheet, before: Sheet) -> str:
             "undo": "ひとつ前の手を戻した", "bring": "前に二人でやったこの図面を、また机に出した", "open": f"問いを書いた：{sheet.question}"}[act]
 
 
-def describe(estimate: dict[str, Any], fresh: set[int] = frozenset()) -> str:
+def describe(estimate: dict[str, Any], fresh: Collection[int] = frozenset()) -> str:
     """The sheet as she knows it, with what the person has just done to it."""
     moves = told(estimate["moves"])
     sheet = lay(moves)
@@ -603,7 +605,7 @@ def describe(estimate: dict[str, Any], fresh: set[int] = frozenset()) -> str:
     if sheet.offer:
         rows.append(f"あなたの案（相手はまだ採っていない）＝{sheet.offer['answer']}")
     hers, yours = sheet.guess[HERS], sheet.guess[YOURS]
-    if sheet.both_guessed:
+    if yours is not None and hers is not None:
         rows.append(f"予想：相手 {_shown(yours)}、あなた {_shown(hers)}（{sheet.unit}、もう変えられない）")
         rows.append(_standing_words(sheet))
     elif hers is not None:

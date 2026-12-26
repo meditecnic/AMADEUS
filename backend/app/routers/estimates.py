@@ -11,7 +11,7 @@ from app.db import normalize_identity_mode, normalize_worldline
 from app.services import estimates, sheets
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_slots import registry
-from app.services.conversations import ConversationNotFound, conversation_service
+from app.services.conversations import ConversationNotFound, ConversationRecord, conversation_service
 
 
 router = APIRouter(prefix="/api/conversations/{conversation_id}/estimates", tags=["estimates"])
@@ -36,7 +36,7 @@ class Move(BaseModel):
     value: float | None = None
 
 
-async def _owned(conversation_id: str, session_id: str, worldline: str) -> dict:
+async def _owned(conversation_id: str, session_id: str, worldline: str) -> ConversationRecord:
     try:
         return await conversation_service.require_owned(conversation_id, session_id, worldline)
     except ConversationNotFound as exc:

@@ -361,7 +361,7 @@ class TurnRequests:
                     raise estimates.MoveRefused("already_laid")
                 moves = estimates.her_frame(asked, at, lies)
             else:
-                if not lies.formula:
+                if lies is None or not lies.formula:
                     raise estimates.MoveRefused("still_blank")
                 moves = estimates.her_changes(lies, asked, at)
         except estimates.MoveRefused as refused:
