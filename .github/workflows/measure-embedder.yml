@@ -1,0 +1,38 @@
+name: Measure the local model on Windows
+# Throwaway branch, never merged.
+on:
+  push:
+    branches: [claude/738-measure-windows]
+permissions:
+  contents: read
+jobs:
+  measure:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: '1'
+      REVISION: ac5d898c8d382b17167c33e5c8af644a3519b47d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14.11'
+      - run: |
+          python -m pip install -q -r backend/requirements.txt psutil huggingface_hub
+          hf download jinaai/jina-embeddings-v5-text-nano-retrieval onnx/model.onnx onnx/model.onnx_data tokenizer.json --revision $env:REVISION --local-dir model
+          python -c "import onnxruntime, os, psutil; print('onnxruntime', onnxruntime.__version__, '| cores', os.cpu_count(), '| memory MB', psutil.virtual_memory().total >> 20)"
+      - name: Measure
+        run: |
+          foreach ($round in 1, 2) {
+            git show a6df85b3dd8b19f9b37742b3168cbd5f3ae4df3a:backend/app/services/memory.py | Set-Content backend/app/services/memory.py
+            "== before, round $round"; python measure/memory.py model before.npy; if ($LASTEXITCODE) { exit 1 }
+            git checkout -q -- backend/app/services/memory.py
+            "== after, round $round"; python measure/memory.py model after.npy; if ($LASTEXITCODE) { exit 1 }
+          }
+          python measure/compare.py before.npy after.npy
