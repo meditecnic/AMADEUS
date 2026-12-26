@@ -27,11 +27,11 @@ export type Theme = {
 export const THEMES: Record<Worldline, Theme> = {
   steins_gate: {
     paper: '#5e6467', ink: '#ecebe7', acc: '#8fdcff', her: '#ff9cc3', pencil: '#e5484d', struct: '#ecebe7',
-    structA: 1, skin: 0.052, dots: false, spring: { f: 1.55, z: 1 }, k: 1,
+    structA: 1.15, skin: 0.062, dots: false, spring: { f: 1.55, z: 1 }, k: 1,
   },
   beta: {
     paper: '#495551', ink: '#ede6dd', acc: '#e98a4f', her: '#f28ca8', pencil: '#ff6a3c', struct: '#e98a4f',
-    structA: 1.25, skin: 0.062, dots: true, spring: { f: 1.2, z: 0.74 }, k: 1.3,
+    structA: 1.55, skin: 0.1, dots: true, spring: { f: 1.2, z: 0.74 }, k: 1.3,
   },
 };
 

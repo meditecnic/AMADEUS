@@ -10,7 +10,7 @@
    frame stay where they are (Atmosphere), its header band is redrawn in place with the day being read, and the red rule
    her lines hang from stands where it stands in the conversation. Colours, faces and curves are the workstation's. */
 .memory-space {
-  --m-ink: var(--ws-ink); --m-ink2: var(--ws-ink-2); --m-ink3: var(--ws-ink-3);
+  --m-ink: var(--ws-ink); --m-ink2: var(--ws-ink-2); --m-ink3: var(--ws-ink-3); --m-quiet: color-mix(in srgb, var(--m-ink2) 65%, var(--m-ink3));
   --m-line: var(--ws-line); --m-line2: var(--ws-line-2); --m-err: var(--ws-bad, #ff6b5e);
   --m-rule: rgba(216, 52, 59, .34); --m-pencil: #de3e42; --m-name: var(--ws-ink); --m-her: #ff9cc3; --m-word: var(--ws-ink);
   --m-ease: var(--ease-move); --m-hair: rgba(226, 232, 235, .14);
@@ -181,7 +181,7 @@
 .mp-lines p { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; transition: color var(--dur-base) ease; }
 .mp-lines .said { font-family: var(--ws-read); font-size: 15.5px; line-height: 1.8; color: var(--m-ink2); }
 .mp-lines .zh { font-family: var(--ws-read); font-size: 17px; line-height: 1.85; letter-spacing: .01em; color: color-mix(in srgb, var(--m-ink) 78%, transparent); }
-.mp-lines .ja { margin-top: 12px; padding-left: 14px; border-left: 1px solid var(--m-line2); font-family: var(--ws-serif-jp); font-size: 14px; line-height: 1.85; letter-spacing: .03em; color: var(--m-ink3); }
+.mp-lines .ja { margin-top: 12px; padding-left: 14px; border-left: 1px solid var(--m-line2); font-family: var(--ws-serif-jp); font-size: 14px; line-height: 1.85; letter-spacing: .03em; color: var(--m-quiet); }
 .mp-lines .ja.is-alone { margin: 0; padding: 0; border: 0; font-size: 16px; color: var(--m-ink); }
 .mp-lines li[data-here] :is(.zh, .said) { color: var(--m-ink); }
 .mp-lines li[data-here] .ja { color: var(--m-ink2); }
@@ -233,7 +233,7 @@ li[data-who='you'] .mp-marks { justify-content: flex-end; margin: 2px -4px -12px
 .mh-line .words { display: grid; gap: 6px; padding-left: 17px; }
 .mh-line .words > span { max-width: 600px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 .mh-line .zh { font-family: var(--ws-read); font-size: 17px; line-height: 1.7; color: var(--m-ink2); transition: color .15s ease; }
-.mh-line .ja { font-family: var(--ws-serif-jp); font-size: 13.5px; line-height: 1.7; letter-spacing: .03em; color: var(--m-ink3); }
+.mh-line .ja { font-family: var(--ws-serif-jp); font-size: 13.5px; line-height: 1.7; letter-spacing: .03em; color: var(--m-quiet); }
 .mh-line:hover .zh { color: var(--m-ink); }
 .mh-off { position: absolute; top: 2px; right: max(0px, (100% - 720px) / 2); display: grid !important; place-items: center; width: 26px; height: 26px; color: var(--m-ink3); }
 .mh-off:hover { color: var(--m-ink); }
@@ -242,7 +242,7 @@ li[data-who='you'] .mp-marks { justify-content: flex-end; margin: 2px -4px -12px
 .mh ~ .m-leaf .mp { -webkit-mask-image: linear-gradient(transparent, #000 20px calc(100% - 40px), transparent); mask-image: linear-gradient(transparent, #000 20px calc(100% - 40px), transparent); }
 
 /* ---------- found lines ---------- */
-.ms { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 22px clamp(20px, 2.6vw, 40px) 60px; animation: m-fade var(--dur-quick) ease both;
+.ms { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding: 22px clamp(20px, 2.6vw, 40px) 60px; scroll-padding: 40px 0 56px; animation: m-fade var(--dur-quick) ease both;
   -webkit-mask-image: linear-gradient(transparent, #000 22px calc(100% - 40px), transparent); mask-image: linear-gradient(transparent, #000 22px calc(100% - 40px), transparent); }
 .ms > * { max-width: 720px; margin-inline: auto; }
 .ms ul { margin-block: 0; padding: 0; list-style: none; transition: opacity .15s ease .2s; }
@@ -265,7 +265,7 @@ li[data-who='you'] .mp-marks { justify-content: flex-end; margin: 2px -4px -12px
 .ms li[data-kind='her'] .who small, .ms li[data-kind='diary'] .who small { color: var(--m-ink3); }
 .ms .zh { font-family: var(--ws-read); font-size: 15.5px; line-height: 1.7; color: var(--m-ink2); overflow-wrap: anywhere; }
 .ms li[data-cursor] .zh { color: var(--m-ink); }
-.ms .ja { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-serif-jp); font-size: 13px; line-height: 1.7; letter-spacing: .03em; color: var(--m-ink3); }
+.ms .ja { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--ws-serif-jp); font-size: 13px; line-height: 1.7; letter-spacing: .03em; color: var(--m-quiet); }
 .ms-none, .ms-note { padding: 8px 0 14px 113px; color: var(--m-ink2); font-family: var(--ws-read); font-size: 15px; }
 .ms-note { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .ms-note p { margin: 0; }
@@ -294,7 +294,7 @@ li[data-who='you'] .mp-marks { justify-content: flex-end; margin: 2px -4px -12px
 .m-caption span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; overflow-wrap: anywhere; }
 .m-caption .you { -webkit-line-clamp: 2; font-family: var(--ws-read); font-size: 13.5px; line-height: 1.7; color: var(--m-ink3); }
 .m-caption .zh { font-family: var(--ws-read); font-size: 16px; line-height: 1.8; }
-.m-caption .ja { -webkit-line-clamp: 3; font-family: var(--ws-serif-jp); font-size: 13px; line-height: 1.8; letter-spacing: .03em; color: var(--m-ink3); }
+.m-caption .ja { -webkit-line-clamp: 3; font-family: var(--ws-serif-jp); font-size: 13px; line-height: 1.8; letter-spacing: .03em; color: var(--m-quiet); }
 
 /* ---------- the archive and the voices ---------- */
 .m-pane { grid-column: 1 / -1; grid-row: 2; position: relative; z-index: 3; min-height: 0; opacity: 0; visibility: hidden; transition: opacity var(--dur-quick) var(--ease-exit), visibility 0s linear var(--dur-quick); }
