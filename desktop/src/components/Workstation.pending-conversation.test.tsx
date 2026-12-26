@@ -1682,6 +1682,7 @@ it('recovers from conversation switch timeout without busy deadlock', async () =
 });
 
 it('stops the voice of A from B even between two sentences', async () => {
+  localStorage.setItem('amadeus_pc_enable_tts', 'true');
   rows = [oldRow, newRow];
   await startOld(false);
   sendText('说两句');
@@ -1696,7 +1697,12 @@ it('stops the voice of A from B even between two sentences', async () => {
   await clickHistory('new');
   expect(screen.getByRole('button', { name: `在「${oldRow.title}」里说话` })).toBeInTheDocument();
   playback.playing = false;
-  act(() => vi.mocked(audioPlayer.playBase64).mock.calls[0][2]?.());
+  act(() => {
+    const play = vi.mocked(audioPlayer.playBase64).mock.calls[0];
+    play[3]?.();
+    play[1]?.();
+    play[2]?.();
+  });
   fireEvent.click(screen.getByRole('button', { name: '停止本句' }));
   expect(sentTypes(latest())).toContain('voice.stop');
   act(() => latest().emit({ ...audio, segment_id: 1 }));

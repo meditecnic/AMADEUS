@@ -56,6 +56,7 @@ async def test_synthesize_async_returns_bytes_with_v2pro_json_contract():
     assert payload["temperature"] == 0.6
     assert payload["speed_factor"] == 1.0
     assert payload["text_split_method"] == "cut5"
+    assert payload["fragment_interval"] == 0.06
     assert payload["batch_size"] == 1
 
 

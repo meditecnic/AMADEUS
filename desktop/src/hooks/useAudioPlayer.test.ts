@@ -174,11 +174,13 @@ describe('AudioPlayerManager', () => {
     const manager = new AudioPlayerManager();
     const onSettled = vi.fn();
     const onEnded = vi.fn();
-    if (precedingAudio) await manager.playBase64('AQ==');
+    const onStarted = vi.fn();
+    if (precedingAudio) await manager.playBase64('AQ==', undefined, undefined, onStarted);
     await manager.playBase64('Ag==', onEnded, onSettled);
 
     if (precedingAudio) {
       expect(source.start).toHaveBeenCalledOnce();
+      expect(onStarted).toHaveBeenCalledOnce();
       expect(onSettled).not.toHaveBeenCalled();
       source.onended?.();
     }

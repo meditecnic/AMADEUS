@@ -58,3 +58,30 @@ it('leaving the workstation does not lose the deletion', async () => {
   unmount();
   expect(deletions()).toHaveLength(1);
 });
+
+it('allows the same message and recording IDs to belong to different shelves during undo', async () => {
+  saved = [{ id: 'shared', conversation_id: 'c', message_id: 7 }];
+  const { result, rerender } = renderHook((worldline: 'steins_gate' | 'beta') =>
+    useKeptVoices({ ...shelf, worldline, paused: false, onError: vi.fn() }), { initialProps: shelf.worldline });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  await act(async () => result.current.toggle('c', 7));
+  rerender('beta');
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(result.current.stateOf('c', 7)).toBe('kept');
+  rerender('steins_gate');
+  expect(result.current.stateOf('c', 7)).toBe('leaving');
+});
+
+it('ignores a previous shelf read that finishes after the switch', async () => {
+  let finish!: (response: Response) => void;
+  vi.mocked(apiFetch).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  saved = [];
+  const { result, rerender } = renderHook((worldline: 'steins_gate' | 'beta') =>
+    useKeptVoices({ ...shelf, worldline, paused: false, onError: vi.fn() }), { initialProps: shelf.worldline });
+  rerender('beta');
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(0);
+    finish(Response.json({ items: [{ id: 'late', conversation_id: 'c', message_id: 7 }] }));
+  });
+  expect(result.current.stateOf('c', 7)).toBe('open');
+});

@@ -42,9 +42,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const DROP_AFTER_MS = 8_000;
 /** Ids taken off a line and not deleted yet: listed nowhere. */
 const leaving = new Set<string>();
+const recording = (shelf: VoiceShelf, id: string) => JSON.stringify([shelf.sessionId, shelf.worldline, id]);
 
 export const listKeptVoices = async (shelf: VoiceShelf, signal?: AbortSignal) => (
-  (await call<{ items: KeptVoice[] }>(keptVoicePath(shelf), { signal })).items.filter((item) => !leaving.has(item.id))
+  (await call<{ items: KeptVoice[] }>(keptVoicePath(shelf), { signal })).items.filter((item) => !leaving.has(recording(shelf, item.id)))
 );
 export const removeKeptVoice = (shelf: VoiceShelf, id: string) => (
   call(keptVoicePath(shelf, `/${encodeURIComponent(id)}`), { method: 'DELETE' })
@@ -52,8 +53,6 @@ export const removeKeptVoice = (shelf: VoiceShelf, id: string) => (
 export const keptVoiceAudio = async (shelf: VoiceShelf, id: string, signal?: AbortSignal) => (
   (await call<{ segments: string[] }>(keptVoicePath(shelf, `/${encodeURIComponent(id)}/audio`), { signal })).segments
 );
-
-const lineKey = (conversationId: string, messageId: number | '') => `${conversationId}:${messageId}`;
 
 /** `leaving`: just taken off, and pressing again puts it back. */
 export type KeepState = 'open' | 'keeping' | 'kept' | 'leaving';
@@ -69,6 +68,8 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
   const [dropping, setDropping] = useState<ReadonlyMap<string, string>>(() => new Map());
   const dropsRef = useRef(new Map<string, { timer: number; drop: () => void }>());
   const shelfKey = `${sessionId}:${worldline}`;
+  const lineKey = useCallback((conversationId: string, messageId: number | '') =>
+    `${shelfKey}:${conversationId}:${messageId}`, [shelfKey]);
   const shelfRef = useRef(shelfKey);
   shelfRef.current = shelfKey;
 
@@ -83,10 +84,14 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
     if (paused) return undefined;
     const reading = new AbortController();
     listKeptVoices({ sessionId, worldline }, reading.signal)
-      .then((items) => setKept(new Map(items.map((item) => [lineKey(item.conversation_id, item.message_id), item.id]))))
+      .then((items) => {
+        if (!reading.signal.aborted) {
+          setKept(new Map(items.map((item) => [lineKey(item.conversation_id, item.message_id), item.id])));
+        }
+      })
       .catch(() => { /* the ribbons stay hollow; keeping a kept line again returns the same one */ });
     return () => reading.abort();
-  }, [sessionId, worldline, paused]);
+  }, [sessionId, worldline, paused, lineKey]);
 
   const toggle = useCallback(async (conversationId: string, messageId: number) => {
     const key = lineKey(conversationId, messageId);
@@ -99,14 +104,14 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
       return next;
     });
     const settle = (voiceId: string) => {
-      window.clearTimeout(dropsRef.current.get(voiceId)?.timer);
-      dropsRef.current.delete(voiceId);
+      window.clearTimeout(dropsRef.current.get(recording(shelf, voiceId))?.timer);
+      dropsRef.current.delete(recording(shelf, voiceId));
       setDropping((current) => { const next = new Map(current); next.delete(key); return next; });
     };
     const taken = dropping.get(key);
     if (taken) {
       settle(taken);
-      leaving.delete(taken);
+      leaving.delete(recording(shelf, taken));
       put(taken);
       return;
     }
@@ -114,16 +119,15 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
       const drop = () => {
         settle(id);
         removeKeptVoice(shelf, id).catch((error: KeptVoiceError) => {
-          leaving.delete(id);
           if (!here() || error.code === 'saved_voice_not_found') return;
           put(id);
           onError(error.code, 'drop');
-        });
+        }).finally(() => leaving.delete(recording(shelf, id)));
       };
       put(null);
-      leaving.add(id);
+      leaving.add(recording(shelf, id));
       setDropping((current) => new Map(current).set(key, id));
-      dropsRef.current.set(id, { drop, timer: window.setTimeout(drop, DROP_AFTER_MS) });
+      dropsRef.current.set(recording(shelf, id), { drop, timer: window.setTimeout(drop, DROP_AFTER_MS) });
       return;
     }
     setKeeping((current) => new Set(current).add(key));
@@ -137,7 +141,7 @@ export function useKeptVoices({ sessionId, worldline, paused, onError }: VoiceSh
     } finally {
       setKeeping((current) => { const next = new Set(current); next.delete(key); return next; });
     }
-  }, [dropping, kept, onError, sessionId, shelfKey, worldline]);
+  }, [dropping, kept, onError, sessionId, shelfKey, worldline, lineKey]);
 
   const stateOf = (conversationId: string, messageId: number): KeepState => {
     const key = lineKey(conversationId, messageId);

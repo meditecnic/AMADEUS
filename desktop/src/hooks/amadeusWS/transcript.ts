@@ -136,6 +136,7 @@ export function withSegment(messages: Message[], replyId: string, frame: ChatSeg
     return {
       ...message,
       segments,
+      speechGeneration: frame.generation,
       content: segments.map((segment) => segment.ja).join(''),
       translation: segments.map((segment) => segment.zh).join(''),
       emotion: frame.emotion && ALLOWED_EMOTIONS.has(frame.emotion)
@@ -149,6 +150,7 @@ export function withSegment(messages: Message[], replyId: string, frame: ChatSeg
 export function withSubtitle(messages: Message[], frame: ChatSegmentTranslated): Message[] {
   return messages.map((message) => {
     if (message.role !== 'assistant' || message.turnId !== frame.turn_id
+      || (message.speechGeneration !== undefined && message.speechGeneration !== frame.generation)
       || !message.segments?.some((segment) => segment.id === frame.segment_id && segment.subtitle === 'coming')) return message;
     const segments = message.segments.map((segment) => (segment.id === frame.segment_id
       ? { id: segment.id, ja: segment.ja, zh: frame.zh, translationError: frame.translation_error, late: true } : segment));
@@ -157,9 +159,10 @@ export function withSubtitle(messages: Message[], frame: ChatSegmentTranslated):
 }
 
 /** turn.translation_repaired: one translation for the whole turn replaces the per-sentence ones. */
-export function withTurnTranslation(messages: Message[], replyId: string, translation: string): Message[] {
+export function withTurnTranslation(messages: Message[], replyId: string, translation: string, generation?: number): Message[] {
   return messages.map((message) => {
     if (message.id !== replyId) return message;
+    if (generation !== undefined && message.speechGeneration !== generation) return message;
     const segments = (message.segments || []).map((segment) => ({
       ...segment,
       translationError: undefined,

@@ -20,7 +20,7 @@ export interface PlaybackSettingsPatch {
   sfxVolume: number;
 }
 
-export type SpeakingSource = { conversationId: string; turnId: string; ja?: string };
+export type SpeakingSource = import('../hooks/amadeusWS/speechCoordinator').SpeechSource;
 
 export interface WorkstationPlaybackController {
   enableTts: boolean;
@@ -190,7 +190,10 @@ export function useWorkstationPlayback({
   const fadeOutAndStop = useCallback((ms = 400) => {
     if (!isPlaying) return stopAllPlayback();
     const fade = audioPlayer.fadeOut?.(ms);
-    if (fade) void fade.then(stopAllPlayback);
+    const queue = speakingQueueRef.current;
+    if (fade) void fade.then(() => {
+      if (queue === speakingQueueRef.current) stopAllPlayback();
+    });
     else stopAllPlayback();
   }, [isPlaying, stopAllPlayback]);
 
@@ -239,13 +242,23 @@ export function useWorkstationPlayback({
 
   const enqueueAudioChunk = useCallback((sentenceId: number, base64Data: string, source?: SpeakingSource) => {
     const queue = speakingQueueRef.current;
-    queue.push({ sentenceId, source });
-    setSpeaking(queue[0]);
-    void audioPlayer.playBase64(base64Data, undefined, () => {
-      if (queue !== speakingQueueRef.current) return;
-      queue.shift();
+    const item = { sentenceId, source };
+    queue.push(item);
+    let ended = false;
+    void audioPlayer.playBase64(base64Data, () => {
+      if (queue !== speakingQueueRef.current || queue[0] !== item) return;
+      ended = true;
       if (source) throughRef.current = { turnId: source.turnId, count: sentenceId + 1 };
-      setSpeaking(queue[0] ?? null);
+      source?.onEnded?.();
+    }, () => {
+      if (queue !== speakingQueueRef.current || queue[0] !== item) return;
+      queue.shift();
+      if (!ended) source?.onSkipped?.();
+      setSpeaking(null);
+    }, () => {
+      if (queue !== speakingQueueRef.current || queue[0] !== item) return;
+      setSpeaking(item);
+      source?.onStarted?.();
     });
   }, []);
 

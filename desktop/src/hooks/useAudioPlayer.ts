@@ -16,7 +16,7 @@ const readPersistedVoiceVolume = () => {
   }
 };
 
-type PlaybackCallbacks = { onEnded?: () => void; onSettled?: () => void };
+type PlaybackCallbacks = { onStarted?: () => void; onEnded?: () => void; onSettled?: () => void };
 type DecodedSegment = PlaybackCallbacks & { buffer: AudioBuffer | null };
 
 export class AudioPlayerManager {
@@ -59,8 +59,8 @@ export class AudioPlayerManager {
 
     this.gainNode.gain.setValueAtTime(this.isMuted ? 0 : this.voiceVolume, this.ctx.currentTime);
     const backlog = this.encodedBacklog.splice(0);
-    backlog.forEach(({ base64Data, onEnded, onSettled }) => {
-      void this.playBase64(base64Data, onEnded, onSettled);
+    backlog.forEach(({ base64Data, onStarted, onEnded, onSettled }) => {
+      void this.playBase64(base64Data, onEnded, onSettled, onStarted);
     });
     return true;
   }
@@ -131,10 +131,15 @@ export class AudioPlayerManager {
   }
 
   /** onSettled runs after the segment plays or is skipped, in queue order. */
-  async playBase64(base64Data: string, onEnded?: () => void, onSettled?: () => void) {
+  async playBase64(
+    base64Data: string,
+    onEnded?: () => void,
+    onSettled?: () => void,
+    onStarted?: () => void,
+  ) {
     if (!this.init() || !this.ctx || !this.analyser) {
-      this.encodedBacklog.push({ base64Data, onEnded, onSettled });
-      if (this.encodedBacklog.length > 32) this.encodedBacklog.shift();
+      this.encodedBacklog.push({ base64Data, onStarted, onEnded, onSettled });
+      if (this.encodedBacklog.length > 32) this.encodedBacklog.shift()?.onSettled?.();
       return;
     }
 
@@ -159,7 +164,7 @@ export class AudioPlayerManager {
         return;
       }
 
-      this.decodedQueue.set(sequence, { buffer: audioBuffer, onEnded, onSettled });
+      this.decodedQueue.set(sequence, { buffer: audioBuffer, onStarted, onEnded, onSettled });
     } catch (err) {
       if (generation !== this.currentPlayId) return;
       if (this.onDecodeError) this.onDecodeError(err);
@@ -210,7 +215,7 @@ export class AudioPlayerManager {
   private processQueue() {
     if (!this.ctx || !this.analyser) return;
     while (!this.holding && this.audioQueue.length > 0) {
-      const { buffer, onEnded, onSettled } = this.audioQueue.shift()!;
+      const { buffer, onStarted, onEnded, onSettled } = this.audioQueue.shift()!;
       if (!buffer) {
         onSettled?.();
         continue;
@@ -247,6 +252,7 @@ export class AudioPlayerManager {
       this.isPlaying = true;
       if (!wasPlaying) this.onPlayStateChange?.(true);
       this.startVolumeTracking();
+      onStarted?.();
       return;
     }
     const wasPlaying = this.isPlaying;
