@@ -6,7 +6,7 @@ installed **next to** the real app. This branch is the common start for such exp
 | File | What it is for |
 |---|---|
 | `which` | The copy this branch builds: `her`, `table`, `live` or `chatgpt`. Set it in the first commit: the budget follows from it, and `live` has none |
-| `her.json`, `table.json`, `live.json`, `chatgpt.json` | Name and identifier of each copy |
+| `her.json`, `table.json`, `live.json`, `chatgpt.json`, `whole.json` | Name and identifier of each copy. `whole` holds everything worth trying at once; its switches are in 角色与对话 |
 | `spend.py` | The limit on what an experiment may spend at DeepSeek. Every real request goes through it |
 | `world.py` | Makes a library that holds years of use, or a written past as it stands on any day of it, in seconds |
 | `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form. A past with `asks` says what has to be found again; `everyday.json` is two months of other talk |
