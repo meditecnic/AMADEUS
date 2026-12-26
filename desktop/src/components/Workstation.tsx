@@ -433,6 +433,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     openConnectionsAt,
     openConnectionRow,
     onConversationRuntimeCommitted: conv.updateConversationRuntime,
+    onPicked: conv.cancelBackgroundEntry,
   });
   const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
   const initialSynced = conv.initialSynced && providerRuntime.initialSynced && searchSettings.initialSynced;
@@ -701,6 +702,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setGlitchState('none');
     }, duration);
   }, []);
+
+  const { cancelBackgroundEntry } = conv;
+  const hear = useCallback((on: boolean) => {
+    setHearing(on);
+    if (on) cancelBackgroundEntry();
+  }, [cancelBackgroundEntry]);
 
   /** Before the first line: a conversation keeps its identity, so another one means another blank page. */
   const speakAs = (mode: IdentityMode) => {
@@ -1244,7 +1251,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           defaultIdentityMode={defaultIdentityMode}
           speaker={sessionUsable && !replyRunning && visibleMessages.length === 0 && queuedTurns.length === 0
             ? { mode: conv.conversationBusy ? defaultIdentityMode : activeIdentityMode, selfName, onChange: speakAs } : null}
-          onHearing={setHearing}
+          onHearing={hear}
           providerRuntime={providerRuntime}
           searchReady={Boolean(searchSettings.pool && routeLookup(searchSettings.pool).kind !== 'none')}
           typingBlocked={typingBlocked}
