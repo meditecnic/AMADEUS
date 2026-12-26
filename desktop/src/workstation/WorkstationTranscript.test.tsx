@@ -18,7 +18,7 @@ const reply: Message = {
 
 function kurisu(overrides: Partial<ComponentProps<typeof KurisuLine>> = {}): ComponentProps<typeof KurisuLine> {
   return {
-    message: reply,
+    message: reply,
     replay: null,
     disabled: false,
     worldline: 'steins_gate',
