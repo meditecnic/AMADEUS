@@ -237,7 +237,12 @@
 
 /* ---------- ＋ menu ---------- */
 
-.ws2 .ws2-attach-menu { min-width: 208px; }
+/* it stands on the bar's top line like the console's other slips, its foot lit over ＋ */
+.ws2 .ws2-attach-menu { position: relative; min-width: 208px; }
+.ws2 .ws2-attach-menu[data-side='top']::after {
+  content: ''; position: absolute; left: -1px; bottom: -1px; width: 24px; height: 1px; pointer-events: none; background: var(--ws-ink);
+}
+.ws2[data-wl='beta'] .ws2-attach-menu[data-side='top']::after { background: #ffb27c; box-shadow: 0 -1px 6px rgba(var(--ws-accent-rgb), .5); }
 .ws2 .ws2-attach-menu .ws2-menu-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; height: auto; min-height: 34px; padding-top: 6px; padding-bottom: 6px; }
 .ws2 .ws2-attach-menu .ws2-menu-item .main { font-size: 13px; }
 .ws2 .ws2-attach-menu .ws2-menu-item small { font-size: 10.5px; letter-spacing: .04em; color: var(--ws-ink-3); }

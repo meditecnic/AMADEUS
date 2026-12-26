@@ -260,7 +260,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
         </Tip>
         <DropdownMenu.Portal container={container}>
           <DropdownMenu.Content
-            className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={8} onEscapeKeyDown={keepImeEscape}
+            className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={10} onEscapeKeyDown={keepImeEscape}
             onCloseAutoFocus={(event) => { if (writing.writing()) { event.preventDefault(); writing.back(); } }}
           >
             <DropdownMenu.Item className="ws2-menu-item" disabled={!seesImages} onSelect={() => imageInput.current?.click()}>

@@ -8,6 +8,7 @@ import { Tip } from './Tip';
 import { AbilityGlyph } from './composer/glyphs';
 import { accessWords, isChatModel } from './providerCatalog';
 import { gearOutline } from './drafting';
+import { consoleParts } from './consoleFrame';
 import './modelDeck.css';
 
 /** Options past this index enter together, so a long catalog finishes its cascade promptly. */
@@ -43,14 +44,6 @@ interface Row { conn: Conn; option: PickerOption }
  *  field it covers (`floor`); `lift`, how far it stands above the console; `keyX`/`keyW`, the key it came from. */
 interface Frame { left: number; right: number; bottom: number; floor: number; lift: number; keyX: number; keyW: number }
 
-/** The console the picker sits in, if it sits in the composer. */
-function consoleParts(root: HTMLElement | null) {
-  const form = root?.closest('.ws2-c2');
-  const frame = form?.querySelector<HTMLElement>('.ws2-console');
-  const bar = form?.querySelector<HTMLElement>('.ws2-bar');
-  return frame && bar ? { frame, bar } : null;
-}
-
 const CURRENT = '\u0000current';
 /** A connection's tile in the strip, with its gap. */
 const TILE = 38;
@@ -58,8 +51,8 @@ const TILE = 38;
 const GEAR = gearOutline(8, 4.4);
 
 /**
- * The model deck (v0.2 design session 12-09; U: the old picker was poor to use). Three parts, the way the tools that
- * do this well lay it out (T3 Code's provider rail, Codex's level slider at the foot, a command palette's keys):
+ * The model deck (v0.2 design session 12-09; U: the old picker was poor to use). Two parts, the way the tools that
+ * do this well lay it out (T3 Code's provider rail, a command palette's keys):
  *
  * - a strip under the search with every connection, its browsed one named at the strip's end: the one in use is
  *   dotted, a browsed one is underlined by a sliding tab, one without its key keeps a quiet key on its tile and says so
