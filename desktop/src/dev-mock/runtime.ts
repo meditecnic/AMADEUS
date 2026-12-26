@@ -434,7 +434,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       if (method === 'GET') {
         const query = url.searchParams.get('query')?.trim().toLowerCase();
         if (!query) {
-          return ok(rows.filter(row => sealed.get(row.id) !== 'delete').sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned)).map(summary));
+          const owner = JSON.stringify([url.searchParams.get('session_id'), url.searchParams.get('worldline')]);
+          const selected = state(name, client).selectedConversations.get(owner);
+          return ok(rows.filter(row => sealed.get(row.id) !== 'delete').sort((a, b) => Number(b.is_pinned) - Number(a.is_pinned))
+            .map(row => ({ ...summary(row), is_selected: row.id === selected })));
         }
         return ok(rows.flatMap(row => {
           if (sealed.has(row.id)) return [];
@@ -1245,6 +1248,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           conversation.model_id = selectedModel;
           currentRows().unshift(conversation);
           conversationId = conversation.id;
+          state(name, client).selectedConversations.set(selectionKey(worldline), conversationId);
         }
         if (sendId !== null && (conversation.messages.some((row) => row.turn_id === sendId)
           || [...lanes.values()].some((lane) => lane.some((item) => item.id === sendId)))) {

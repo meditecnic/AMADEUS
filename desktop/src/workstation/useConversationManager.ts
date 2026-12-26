@@ -224,6 +224,9 @@ export function useConversationManager({
   const [initialSynced, setInitialSynced] = useState(false);
 
   const conversationRequestRef = useRef(0);
+  /** The conversation left last time has been opened again, once per run. */
+  const returnedRef = useRef(false);
+  const openRef = useRef<((conversation: ConversationSummary) => Promise<boolean>) | null>(null);
   const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
   const pendingConversationRef = useRef<ConversationEntry | null>(null);
   const conversationEpochRef = useRef(0);
@@ -308,6 +311,12 @@ export function useConversationManager({
     setActiveConversationId(null);
     setConversationOpenError(null);
     void loadConversations()
+      .then((rows) => {
+        if (cancelled || returnedRef.current) return;
+        returnedRef.current = true;
+        const left = rows.find((row) => row.is_selected);
+        if (left && !pendingConversationRef.current) void openRef.current?.(left);
+      })
       .catch((error) => {
         console.warn('Conversation synchronization failed:', error);
       })
@@ -533,6 +542,8 @@ export function useConversationManager({
       return false;
     }
   };
+
+  openRef.current = selectConversation;
 
   const createConversation = async (
     identityMode: IdentityMode = bridgeRef.current.defaultIdentityMode,
