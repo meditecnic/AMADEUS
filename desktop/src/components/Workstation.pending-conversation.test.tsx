@@ -526,6 +526,108 @@ it('keeps composer and model menu enabled while auto-reopening the last conversa
   expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
 });
 
+it('abandons in-flight auto-reopen history fetch when user sends on the blank page', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  const input = screen.getByLabelText('输入消息');
+  fireEvent.change(input, { target: { value: '先聊新的' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await flush(20);
+
+  expect(latest().chats).toContainEqual({ content: '先聊新的', conversationId: null });
+  expect(screen.getByText('先聊新的')).toBeInTheDocument();
+
+  releaseHistory();
+  await flush(50);
+
+  expect(latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(false);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByText('先聊新的')).toBeInTheDocument();
+  expect(active()).not.toBe('old');
+
+  act(() => {
+    latest().emit({ type: 'turn.started', conversation_id: 'created-1', turn_id: 't1', generation: 1 });
+  });
+  await flush(20);
+  expect(active()).not.toBe('old');
+  expect(screen.getByText('先聊新的')).toBeInTheDocument();
+});
+
+it('creates a new conversation instead of sending into the old one when user sends while auto-reopen switch ACK is in flight', async () => {
+  FakeWebSocket.autoSwitch = false;
+  rows = [oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  const firstSocket = latest();
+  expect(firstSocket.sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(true);
+
+  const input = screen.getByLabelText('输入消息');
+  fireEvent.change(input, { target: { value: '不等旧对话直接发' } });
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await flush(20);
+
+  // Late ACK for the abandoned background auto-reopen arrives.
+  act(() => switchAck(firstSocket));
+  if (latest().readyState === 0) await act(async () => latest().open());
+  await flush(50);
+  if (latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')) {
+    act(() => switchAck(latest()));
+    await flush(20);
+  }
+
+  const allChats = FakeWebSocket.instances.flatMap((ws) => ws.chats);
+  expect(allChats.some((c) => c.conversationId === 'old')).toBe(false);
+  expect(postCount).toBe(1);
+  expect(allChats).toContainEqual({ content: '不等旧对话直接发', conversationId: 'new' });
+  expect(active()).toBe('new');
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByText('不等旧对话直接发')).toBeInTheDocument();
+});
+
+it('preserves blank-page draft if late auto-reopen ACK arrives while user is typing, then sends to a new conversation', async () => {
+  FakeWebSocket.autoSwitch = false;
+  rows = [oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  const firstSocket = latest();
+  expect(firstSocket.sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(true);
+
+  const input = screen.getByLabelText('输入消息');
+  fireEvent.change(input, { target: { value: '写到一半的草稿' } });
+  act(() => switchAck(firstSocket));
+  await flush(20);
+
+  expect(active()).not.toBe('old');
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(input).toHaveValue('写到一半的草稿');
+
+  fireEvent.keyDown(input, { key: 'Enter' });
+  await flush(20);
+  if (latest().readyState === 0) await act(async () => latest().open());
+  await flush(50);
+  if (latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')) {
+    act(() => switchAck(latest()));
+    await flush(20);
+  }
+
+  const allChats = FakeWebSocket.instances.flatMap((ws) => ws.chats);
+  expect(allChats.some((c) => c.conversationId === 'old')).toBe(false);
+  expect(postCount).toBe(1);
+  expect(allChats).toContainEqual({ content: '写到一半的草稿', conversationId: 'new' });
+  expect(active()).toBe('new');
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByText('写到一半的草稿')).toBeInTheDocument();
+});
+
 it('restores the saved user line when the queued reply runs in the foreground', async () => {
   rows = [oldRow, newRow];
   await startOld(false);
