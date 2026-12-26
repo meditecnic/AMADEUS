@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from pipeline_patch import pipeline_patch
+from subtitles import late_subtitles
 from app import models
 from app.services.chat_sessions import sessions
 
@@ -31,8 +32,10 @@ def _send_turn(ws, content: str) -> list[dict]:
     while True:
         frame = ws.receive_json()
         frames.append(frame)
-        if frame["type"] in {"turn.completed", "error"}:
+        if frame["type"] == "error":
             return frames
+        if frame["type"] == "turn.completed":
+            return [*frames, *late_subtitles(frames, ws.receive_json)]
 
 
 def _create_conv(client, session_id: str, worldline: str = "steins_gate") -> str:

@@ -37,6 +37,7 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from pipeline_patch import patch_pipeline
+from subtitles import late_subtitles
 from app.domain.segments import AudioErrorCode, SegmentPipeline
 from app.main import app
 from app.services.tts_queue import TTSServiceError
@@ -570,8 +571,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         # status(done), turn.completed.
         _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "你好红莉栖"})
         turn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
-        if not any(f["type"] == "segment.translated" for f in turn_frames):
-            turn_frames += _recv_until(ws, "/ws/chat", {"segment.translated"})
+        turn_frames += late_subtitles(turn_frames, lambda: _ws_recv(ws, "/ws/chat"))
         turn_types = {f["type"] for f in turn_frames}
         assert {"turn.started", "segment.ready", "segment.translated", "segment.audio", "turn.completed"}.issubset(turn_types)
         assert any(f["type"] == "status" and f["state"] == "thinking" for f in turn_frames)
@@ -583,6 +583,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         drawn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
         assert any(f["type"] == "turn.sheets" for f in drawn_frames)
         assert [sheet["text"] for sheet in drawn_frames[-1]["sheets"]] == ["- 一"]
+        late_subtitles(drawn_frames, lambda: _ws_recv(ws, "/ws/chat"))
 
         # Stage 2 chat.send fields: another conversation, or unknown attachments.
         for extra, code in (
