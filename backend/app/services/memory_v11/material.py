@@ -2,7 +2,7 @@
 
 MATERIAL_DIARY_STANDIN = "（相手が渡した資料や読んだページについて話した。資料の中身はここには残さない。）"
 # What a reply leaves beside it when it may carry words that are not hers: the pages she read, or old lines of
-# that sort she had in front of her.
+# that sort she had in front of her or looked up again.
 BORROWED_KINDS = ("sources", "recalled")
 
 

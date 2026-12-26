@@ -9,9 +9,9 @@ installed **next to** the real app. This branch is the common start for such exp
 | `her.json`, `table.json`, `live.json`, `chatgpt.json` | Name and identifier of each copy |
 | `spend.py` | The limit on what an experiment may spend at DeepSeek. Every real request goes through it |
 | `world.py` | Makes a library that holds years of use, or a written past as it stands on any day of it, in seconds |
-| `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form |
+| `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form. A past with `asks` says what has to be found again; `everyday.json` is two months of other talk |
 | `one/` | Small pasts to find again among two months of other talk, each with a line that goes on with it and one that only shares a word. `find.py` counts how often she finds the right one, and nothing where there is nothing |
-| `story.py` | Follows that story through the product and prints which parts of it she still has |
+| `story.py` | Follows these stories through the product and prints which parts of them she still has. A new file in `past/` is followed too |
 | `probe.py` | Finds out in at most 15 requests what the ChatGPT plan accepts; `--fake` rehearses it for free |
 | `thirty.py` | Thirty rounds with her on the ChatGPT plan, with a restart and an hour in between; `--fake` rehearses it for free |
 | `plan.py` | Shows how many requests were made on the ChatGPT plan |

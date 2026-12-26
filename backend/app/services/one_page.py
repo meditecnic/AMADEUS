@@ -230,7 +230,7 @@ async def _passages(
         )).fetchall())
     finally:
         await history.close()
-    known = [index for index, row in enumerate(rows) if row["vector"] and old_chats._kept(row, limits)]
+    known = [index for index, row in enumerate(rows) if row["vector"] and old_chats._open(row, limits)]
     if not known:
         return [], lambda _: []
     asked = np.asarray(await memory_service.embedder.encode_query(words), dtype=np.float32)
@@ -412,7 +412,7 @@ async def _read(scope: MemoryScope, exchanges: Sequence[Exchange]) -> dict[Excha
             rows = [*rows[:1], *takewhile(lambda row: row["role"] == "assistant", rows[1:])]
             said = [_Said(str(row["role"]), text, _subtitle(row), limits.handed.get(int(row["id"]), ""),
                           old_chats._borrowed(row, limits))
-                    for row in rows if old_chats._kept(row, limits) and (text := old_chats._said(row, ()))]
+                    for row in rows if old_chats._open(row, limits) and (text := old_chats._said(row, ()))]
             if said and said[0].role == "user":
                 told[exchange] = said
     finally:
