@@ -1502,16 +1502,27 @@ async def drop_deleted_memories(session) -> None:
         supplement = MemorySupplement(
             serialize_ranked_result(previous=supplement.result, kept_items=offered)) if offered else None
     summaries = await still_there([inputs.working_summary] if inputs.working_summary else [], str, summary)
+    learned = await facts(inputs.learned_facts)
+    familiarity = (
+        await _self_familiarity(
+            session,
+            [*(resident.facts if resident is not None else ()), *learned],
+            user_message=inputs.current_user_message,
+        )
+        if scope.identity_mode == "self"
+        else inputs.familiarity
+    )
     kept = replace(
         inputs,
         working_summary=summaries[0] if summaries else "",
+        familiarity=familiarity,
         resident_profile=resident,
         memory_supplement=supplement,
         episodic=await still_there(inputs.episodic, lambda item: (item.id, item.content), experiences),
         # Listed anew: without the newest one, the next says how it ended.
         earlier_talks=await _earlier_talks(
             scope, getattr(session, "conversation_id", None)) if inputs.earlier_talks else [],
-        learned_facts=await facts(inputs.learned_facts),
+        learned_facts=learned,
         diaries=await still_there(inputs.diaries, lambda diary: (diary.diary_id, diary.body_ja), diaries),
     )
     if kept != inputs:
