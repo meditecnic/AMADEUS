@@ -494,7 +494,7 @@ describe('pre-start turn cancel', () => {
     act(() => socket.emit(started('t-post', 'A')));
     act(() => socket.emit({
       type: 'segment.ready', conversation_id: 'A', turn_id: 't-post', generation: 1,
-      segment_id: 0, ja: '途中まで話した。', zh: '说到一半。', emotion: 'neutral',
+      segment_id: 0, ja: '途中まで話した。', emotion: 'neutral',
     }));
     act(() => { h.result.current.cancelTurn(); });
     act(() => socket.emit(ending('turn.history_saved', 't-post', 'A')));

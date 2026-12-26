@@ -91,7 +91,7 @@ function save(rect: Rect, max: boolean) {
 
 const near = (a: number, b: number) => Math.abs(a - b) < SNAP;
 
-export function useSheetWindow(ref: React.RefObject<HTMLElement | null>) {
+export function useSheetWindow(ref: React.RefObject<HTMLElement | null>, keep = KEEP) {
   const [rect, setRect] = useState<Rect | null>(null);
   const [max, setMax] = useState(false);
   const [moving, setMoving] = useState<'drag' | 'resize' | null>(null);
@@ -124,7 +124,8 @@ export function useSheetWindow(ref: React.RefObject<HTMLElement | null>) {
 
   // At its own height the window is never taller than it is where it opens, short of her latest lines and the
   // composer; moved lower, it keeps that height (and may overlap the composer, as you put it there).
-  const limit = layout.current ? Math.max(MIN_H, layout.current.composer - layout.current.head - 2 * GAP - KEEP) : undefined;
+  const tall = layout.current ? layout.current.composer - layout.current.head - 2 * GAP : 0;
+  const limit = layout.current ? Math.max(MIN_H, tall - Math.max(KEEP, Math.min(keep, tall * .28))) : undefined;
 
   const shown: Rect | null = rect && max && layout.current ? maximal(layout.current) : rect;
 

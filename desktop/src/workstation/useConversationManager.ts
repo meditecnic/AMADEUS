@@ -155,6 +155,7 @@ export interface ConversationManagerController {
   loadConversations: () => Promise<ConversationSummary[]>;
   scheduleConversationRefresh: () => void;
   abandonConversationEntry: (reconnectToSource?: boolean) => number;
+  stayHere: () => void;
   acceptConversationEntry: (details: {
     conversationId?: string | null;
     worldline?: Worldline;
@@ -224,6 +225,11 @@ export function useConversationManager({
   const [initialSynced, setInitialSynced] = useState(false);
 
   const conversationRequestRef = useRef(0);
+  /** The conversation left last time has been opened again, once per run. */
+  const returnedRef = useRef(false);
+  const openRef = useRef<((conversation: ConversationSummary) => Promise<boolean>) | null>(null);
+  /** Which entry is that opening, while it is under way. */
+  const returningEpochRef = useRef<number | null>(null);
   const [pendingConversation, setPendingConversation] = useState<ConversationEntry | null>(null);
   const pendingConversationRef = useRef<ConversationEntry | null>(null);
   const conversationEpochRef = useRef(0);
@@ -308,6 +314,17 @@ export function useConversationManager({
     setActiveConversationId(null);
     setConversationOpenError(null);
     void loadConversations()
+      .then((rows) => {
+        if (cancelled || returnedRef.current) return;
+        returnedRef.current = true;
+        const left = rows.find((row) => row.is_selected);
+        if (!left || pendingConversationRef.current || activeConversationIdRef.current || !openRef.current) return;
+        const opened = openRef.current(left);
+        const epoch = returningEpochRef.current = conversationEpochRef.current;
+        void opened.finally(() => {
+          if (returningEpochRef.current === epoch) returningEpochRef.current = null;
+        });
+      })
       .catch((error) => {
         console.warn('Conversation synchronization failed:', error);
       })
@@ -361,6 +378,14 @@ export function useConversationManager({
     )));
   }, []);
 
+  /** The person has begun something on the blank page: the conversation left last time no longer comes over it. */
+  const stayHere = useCallback(() => {
+    returnedRef.current = true;
+    const returning = returningEpochRef.current;
+    returningEpochRef.current = null;
+    if (returning !== null && returning === conversationEpochRef.current) abandonConversationEntry();
+  }, [abandonConversationEntry]);
+
   const acceptConversationEntry = useCallback(({
     conversationId,
     worldline: confirmedWorldline,
@@ -397,7 +422,7 @@ export function useConversationManager({
     return true;
   }, [bridgeRef, latestWorldlineRef]);
 
-  const beginConversationEntry = () => {
+  const beginConversationEntry = (busy = true) => {
     const target = pendingConversationRef.current;
     const epoch = abandonConversationEntry(false);
     const { status, sessionState } = bridgeRef.current;
@@ -405,7 +430,7 @@ export function useConversationManager({
       setConversationReconnectEpoch(epoch);
     }
     setConversationOpenError(null);
-    setConversationBusy(true);
+    if (busy) setConversationBusy(true);
     return epoch;
   };
 
@@ -475,7 +500,7 @@ export function useConversationManager({
     void fetchMessageIds(conversationId, reconcile);
   }, [fetchMessageIds]);
 
-  const selectConversation = async (conversation: ConversationSummary, force = false) => {
+  const selectConversation = async (conversation: ConversationSummary, force = false, background = false) => {
     if (relocating) return false;
     if (!force && conversation.id === pendingConversationRef.current?.conversationId) return false;
     if (!force && conversation.id === activeConversationId) {
@@ -483,7 +508,7 @@ export function useConversationManager({
       return false;
     }
     if (conversationBusy && !pendingConversationRef.current) return false;
-    const epoch = beginConversationEntry();
+    const epoch = beginConversationEntry(!background);
     let failedStatus: number | null = null;
     try {
       const isCurrent = () => workstationMountedRef.current && epoch === conversationEpochRef.current
@@ -516,6 +541,7 @@ export function useConversationManager({
             ...(row.memory_failure ? { memoryFailure: row.memory_failure } : {}),
             ...(row.attachments?.length ? { attachments: row.attachments } : {}),
             ...(row.role === 'assistant' && row.sheets?.length ? { sheets: row.sheets } : {}),
+            ...(row.showed ? { showed: row.showed } : {}),
             ...(row.ending ? { ending: row.ending } : {}),
             streaming: false,
           };
@@ -533,6 +559,8 @@ export function useConversationManager({
       return false;
     }
   };
+
+  openRef.current = (conversation) => selectConversation(conversation, false, true);
 
   const createConversation = async (
     identityMode: IdentityMode = bridgeRef.current.defaultIdentityMode,
@@ -809,6 +837,7 @@ export function useConversationManager({
     loadConversations,
     scheduleConversationRefresh,
     abandonConversationEntry,
+    stayHere,
     acceptConversationEntry,
     markActiveConversation,
     selectConversationRow,

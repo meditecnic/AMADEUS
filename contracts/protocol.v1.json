@@ -231,6 +231,18 @@
         "retryable": { "type": "boolean" }
       }
     },
+    "trial_options": {
+      "type": "object",
+      "description": "Trial branch only: the switches of the complete trial copy. available is false everywhere else, and nothing can be changed there.",
+      "required": ["available", "persona", "old_talk", "pacing"],
+      "properties": {
+        "available": { "type": "boolean" },
+        "persona": { "type": "string", "enum": ["grounded", "usual"] },
+        "old_talk": { "type": "boolean" },
+        "pacing": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "reply_ending": {
       "type": "object",
       "description": "Why a reply is not whole, or why there is none. A reply that finished has no ending. The client says it in words and offers what to do next; she never does.",
@@ -238,10 +250,21 @@
       "properties": {
         "reason": {
           "type": "string",
-          "enum": ["stopped", "interrupted", "length", "cut", "timeout", "unreachable", "no_key", "key_rejected", "balance", "rate_limited", "too_long", "refused", "no_images", "model_missing", "provider_down", "provider_error", "attachment", "empty", "failed"],
-          "description": "stopped: turn.cancel. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app."
+          "enum": ["stopped", "cut_in", "interrupted", "length", "cut", "timeout", "unreachable", "no_key", "key_rejected", "balance", "rate_limited", "too_long", "refused", "no_images", "model_missing", "provider_down", "provider_error", "attachment", "empty", "failed", "sign_in_again", "plan_limit", "plan_refused"],
+          "description": "stopped: turn.cancel. cut_in: the person sent their next line before she was through; the client says nothing about it. interrupted: the app was closed, lost its connection or changed settings mid-reply. length: the model reached its output limit. cut: the provider's stream broke off. timeout, unreachable, provider_down: no answer in time, no connection, a 5xx. no_key, key_rejected, balance, rate_limited, too_long, refused, no_images, model_missing: what the provider turned down. provider_error: a refusal nobody here recognises; detail has its words. attachment: a file could not be sent; detail says why. empty: the provider answered with nothing. failed: a fault in the app. sign_in_again: the ChatGPT sign-in is over. plan_limit: the usage limit of the ChatGPT plan, or the one set for this app there, is reached. plan_refused: ChatGPT does not let this account use its plan here."
         },
         "detail": { "type": "string", "minLength": 1, "description": "The provider's own words, shortened, without keys or URL parameters." }
+      },
+      "additionalProperties": false
+    },
+    "reply_cut": {
+      "type": "object",
+      "description": "How far a reply had got for the person when they broke into it. Only the client knows what it had let out, so it says; the rest was never said and does not come back.",
+      "required": ["turn_id"],
+      "properties": {
+        "turn_id": { "type": "string", "minLength": 1, "description": "The reply they broke into, still running or already completed." },
+        "said": { "type": "integer", "minimum": 0, "description": "Sentences on the screen, from the first on. Absent: every sentence sent as segment.ready." },
+        "heard": { "type": "integer", "minimum": 0, "description": "Sentences her voice had got through, the one she is just finishing included. Absent: she had no voice." }
       },
       "additionalProperties": false
     },
@@ -266,6 +289,19 @@
         "sheets": {
           "type": "array",
           "items": { "$ref": "#/definitions/sheet" }
+        },
+        "showed": {
+          "type": "array",
+          "description": "Working sheets that went along with this message of the person, and the moves she learned of by it.",
+          "items": {
+            "type": "object",
+            "required": ["estimate_id", "moves"],
+            "properties": {
+              "estimate_id": { "type": "string", "minLength": 1 },
+              "moves": { "type": "array", "items": { "type": "integer" } }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false
@@ -396,6 +432,26 @@
         "configuration_version": { "type": ["string", "null"] },
         "catalog_id": { "type": ["string", "null"] },
         "visible_models": { "type": ["array", "null"], "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "chatgpt_account": {
+      "type": "object",
+      "description": "The ChatGPT account whose plan pays for the provider `chatgpt`. No token, code or authorization address is ever in it.",
+      "required": ["state", "email", "known", "problem"],
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["signed_out", "waiting", "connected", "sign_in_again"],
+          "description": "waiting: the sign-in page is open in the browser. sign_in_again: the account is still chosen, but ChatGPT ended the sign-in."
+        },
+        "email": { "type": ["string", "null"], "description": "Names the account to the person: the one in use, or the last one." },
+        "known": { "type": "boolean", "description": "There is a last account, and signing in without `another` goes back to it." },
+        "problem": {
+          "type": ["string", "null"],
+          "enum": [null, "denied", "plan_not_allowed", "timeout", "different_account", "browser", "unreachable", "rejected", "clock", "storage", "ended", "not_revoked"],
+          "description": "What went wrong last. denied: the person said no. plan_not_allowed: signed in, but without leave to use the plan. timeout: nobody answered on the page. different_account: another account than the last one came back. browser: no browser opened. unreachable: OpenAI could not be reached. rejected: its answer did not pass the checks. clock: the clock of this computer is wrong. storage: the sign-in could not be stored or read. ended: the sign-in was ended by ChatGPT. not_revoked: signed out here, but ChatGPT did not confirm it."
+        }
       },
       "additionalProperties": false
     },
@@ -573,11 +629,173 @@
       },
       "additionalProperties": false
     },
+    "sheet_estimate": {
+      "type": "object",
+      "description": "What a reply did to a working sheet: which of the sheet's moves came with it. The sheet itself is in GET /api/conversations/{conversation_id}/estimates.",
+      "required": ["id", "no", "title", "kind", "estimate_id", "moves"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "estimate" },
+        "estimate_id": { "type": "string", "minLength": 1 },
+        "moves": { "type": "array", "items": { "type": "integer" } }
+      },
+      "additionalProperties": false
+    },
     "sheet": {
       "oneOf": [
         { "$ref": "#/definitions/sheet_text" },
-        { "$ref": "#/definitions/sheet_sources" }
+        { "$ref": "#/definitions/sheet_sources" },
+        { "$ref": "#/definitions/sheet_estimate" }
       ]
+    },
+    "estimate_line": {
+      "type": "object",
+      "description": "One figure. value null: still empty. by is whose figure value is, other the other's where the two disagree.",
+      "required": ["name", "unit", "value", "by", "measured", "other"],
+      "properties": {
+        "name": { "type": "string" },
+        "unit": { "type": "string" },
+        "value": { "type": ["number", "null"] },
+        "by": { "type": ["string", "null"], "enum": ["you", "her", null] },
+        "measured": { "type": "boolean" },
+        "other": { "type": ["number", "null"] }
+      },
+      "additionalProperties": false
+    },
+    "estimate_by": {
+      "type": "object",
+      "description": "On the person's figures and on hers.",
+      "properties": {
+        "you": { "type": "number" },
+        "her": { "type": "number" }
+      },
+      "additionalProperties": false
+    },
+    "estimate_nearer": {
+      "type": "object",
+      "properties": {
+        "you": { "type": "string", "enum": ["you", "her", "even"] },
+        "her": { "type": "string", "enum": ["you", "her", "even"] }
+      },
+      "additionalProperties": false
+    },
+    "estimate": {
+      "type": "object",
+      "description": "A working sheet as the person may see it. Until their own guess is locked, her number, the lines and the result are left out; her_guess_down says that she has laid hers. untold are the person's moves she has not been shown; held: the next message leaves them out. A result that cannot be worked out has stopped with the reason and no numbers; waiting: only because a line is still empty.",
+      "required": ["id", "no", "question", "unit", "formula", "lines", "offer", "guess", "her_guess_down", "void", "result", "trail", "undo", "untold", "held"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 1 },
+        "question": { "type": "string" },
+        "unit": { "type": "string" },
+        "formula": { "type": "string" },
+        "lines": { "type": "array", "items": { "$ref": "#/definitions/estimate_line" } },
+        "offer": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "description": "Another way of working it out that she proposes, with the lines it adds.",
+              "required": ["answer", "lines"],
+              "properties": {
+                "answer": { "type": "string" },
+                "lines": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": ["name", "unit", "value"],
+                    "properties": {
+                      "name": { "type": "string" },
+                      "unit": { "type": "string" },
+                      "value": { "type": ["number", "null"] }
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          ]
+        },
+        "guess": {
+          "type": "object",
+          "required": ["you", "her"],
+          "properties": {
+            "you": { "type": ["number", "null"] },
+            "her": { "type": ["number", "null"] }
+          },
+          "additionalProperties": false
+        },
+        "her_guess_down": { "type": "boolean" },
+        "void": { "type": "boolean" },
+        "result": {
+          "type": "object",
+          "required": ["answer", "nearer", "stopped", "waiting"],
+          "properties": {
+            "answer": { "$ref": "#/definitions/estimate_by" },
+            "nearer": { "$ref": "#/definitions/estimate_nearer" },
+            "stopped": { "type": ["string", "null"] },
+            "waiting": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "trail": {
+          "type": "array",
+          "description": "Every move that holds, in order, with what the sheet came to after it. at names the move.",
+          "items": {
+            "type": "object",
+            "required": ["at", "by", "act", "name", "from", "to", "answer"],
+            "properties": {
+              "at": { "type": "integer" },
+              "by": { "type": "string", "enum": ["you", "her"] },
+              "act": { "type": "string", "enum": ["open", "bring", "guess", "frame", "set", "measure", "agree", "offer", "accept", "decline", "void"] },
+              "name": { "type": ["string", "null"] },
+              "from": { "type": ["number", "null"] },
+              "to": { "type": ["number", "null"] },
+              "answer": { "$ref": "#/definitions/estimate_by" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "undo": { "type": ["integer", "null"], "description": "The move an undo would take back." },
+        "untold": { "type": "array", "items": { "type": "integer" } },
+        "held": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "estimate_desk": {
+      "type": "object",
+      "description": "The conversation's working sheets by number; those of the person's other conversations in the same world line and identity, newest first; and how many settled bets each has won over all of them, a sheet taken along counting once.",
+      "required": ["estimates", "shelf", "score"],
+      "properties": {
+        "estimates": { "type": "array", "items": { "$ref": "#/definitions/estimate" } },
+        "shelf": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["conversation_id", "estimate_id", "question", "at"],
+            "properties": {
+              "conversation_id": { "type": "string", "minLength": 1 },
+              "estimate_id": { "type": "string", "minLength": 1 },
+              "question": { "type": "string" },
+              "at": { "type": "integer" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "score": {
+          "type": "object",
+          "required": ["you", "her"],
+          "properties": {
+            "you": { "type": "integer", "minimum": 0 },
+            "her": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
     },
     "capability_entry": {
       "type": "object",
@@ -718,6 +936,18 @@
       },
       "additionalProperties": false
     },
+    "plan_usage": {
+      "type": "object",
+      "description": "Requests sent on a ChatGPT plan for one purpose. A plan has no price per token and says nowhere how much of it is left, so there is neither here.",
+      "required": ["purpose", "calls", "input_tokens", "output_tokens"],
+      "properties": {
+        "purpose": { "type": "string", "enum": ["chat", "translation", "memory", "title", "diary", "compression", "other"] },
+        "calls": { "type": "integer", "minimum": 1 },
+        "input_tokens": { "type": ["integer", "null"], "minimum": 0 },
+        "output_tokens": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
     "saved_voice": {
       "type": "object",
       "required": [
@@ -797,7 +1027,7 @@
   },
   "websockets": {
     "/ws/chat": {
-      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. A chat.send with conversation_id goes to that conversation of the session, on screen or not (worldline names its worldline, by default the current one); a conversation that is gone is send_conversation_not_found. A send without conversation_id uses the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message), otherwise send_conversation_mismatch. It uses that target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled ends a task stopped or failed before its message was stored, including tasks that never started, and its reason says whether the text may be offered again; a task stopped or failed after its message was stored ends with turn.history_saved{ending} once the sentences already sent as segment.ready are stored as the reply, with that ending and an empty content when there were none (if they still cannot be stored after a few attempts, an error{code: \"turn_failed\"} precedes the turn.history_saved); a reply the provider broke off after some words is finished with them and ends with turn.completed{ending}. No error frame accompanies either: error is for a turn whose message was not stored, a task whose message write had an unknown outcome is settled by reading its stored rows, and a turn.completed the connection did not receive because the task left the foreground is replaced by turn.history_saved. A turn started in the foreground may continue sending segment.audio with its original identifiers across conversation switches on this connection and worldline until another send or voice.stop. turn.cancel and voice.stop act only on this connection's confirmed target; once that is no longer the foreground (for example after an HTTP worldline switch) they change nothing and answer error{code: \"turn_scope_mismatch\", recoverable: true}, and the client must be confirmed again. chat.send.voice_preview_id names a transcript /ws/voice sent on the same session_id (stt.final.preview_id); the text sent is whatever is in content, edited or not, and the preview's speech emotion is applied once, when that turn starts. An unknown or already used preview id is ignored and the message is sent as typed text. /ws/voice only transcribes: it never starts a turn and never changes emotion, the chat foreground or the durable selection.",
+      "notes": "Each v2 chat.send is settled exactly once, in receive order: turn.accepted (queued is the real per-box value; false means accepted and starting now, drafts included; conversation_id is where the message lands) or one error whose code is a chat_send_rejection_code. chat_send_rejection_code values are used only for chat.send settlement; configuration, turn, runtime, auth and frame errors never use them. A chat.send with conversation_id goes to that conversation of the session, on screen or not (worldline names its worldline, by default the current one); a conversation that is gone is send_conversation_not_found. A send without conversation_id uses the conversation this connection last had confirmed (session.ready, conversation.switched, worldline.switched, or the turn.accepted of a draft's first message), otherwise send_conversation_mismatch. It uses that target only while it is still valid; after any conversation.switch_error or worldline.switch_error the connection must be confirmed again (or name the conversation) before a send without conversation_id is accepted. Every accepted task ends with exactly one of turn.completed, turn.history_saved or turn.cancelled (matched by turn_id) while the accepting connection still owns the session; turn.cancelled ends a task stopped or failed before its message was stored, including tasks that never started, and its reason says whether the text may be offered again; a task stopped or failed after its message was stored ends with turn.history_saved{ending} once the sentences already sent as segment.ready are stored as the reply, with that ending and an empty content when there were none (if they still cannot be stored after a few attempts, an error{code: \"turn_failed\"} precedes the turn.history_saved); a reply the provider broke off after some words is finished with them and ends with turn.completed{ending}. No error frame accompanies either: error is for a turn whose message was not stored, a task whose message write had an unknown outcome is settled by reading its stored rows, and a turn.completed the connection did not receive because the task left the foreground is replaced by turn.history_saved. A chat.send with cut breaks into the reply it names, in the same conversation: once the line is accepted that reply sends no further segment, is stored up to where the client said, and ends before the new turn starts, with turn.history_saved{ending: cut_in} when words were left; a refused line breaks into nothing. queued does not count a reply that was broken into. A reply that is already complete is cut the same way in its stored row, without a frame. Without cut a line waits its turn. turn.cancel with cut stops only the reply it names. What was left unsaid goes to the model with the person's next line. A turn started in the foreground may continue sending segment.audio with its original identifiers across conversation switches on this connection and worldline until another send or voice.stop. turn.cancel and voice.stop act only on this connection's confirmed target; once that is no longer the foreground (for example after an HTTP worldline switch) they change nothing and answer error{code: \"turn_scope_mismatch\", recoverable: true}, and the client must be confirmed again. chat.send.voice_preview_id names a transcript /ws/voice sent on the same session_id (stt.final.preview_id); the text sent is whatever is in content, edited or not, and the preview's speech emotion is applied once, when that turn starts. An unknown or already used preview id is ignored and the message is sent as typed text. /ws/voice only transcribes: it never starts a turn and never changes emotion, the chat foreground or the durable selection.",
       "query_params": {
         "session_id": { "type": "string", "required": false, "default": "default" }
       },
@@ -859,6 +1089,13 @@
                 "content": { "type": "string", "const": "" },
                 "attachment_ids": { "type": "array", "minItems": 1 }
               }
+            },
+            {
+              "required": ["show_sheets"],
+              "properties": {
+                "content": { "type": "string", "const": "" },
+                "show_sheets": { "type": "boolean", "const": true }
+              }
             }
           ],
           "properties": {
@@ -871,6 +1108,8 @@
               "items": { "type": "string", "minLength": 1 }
             },
             "voice_preview_id": { "type": "string", "minLength": 1 },
+            "cut": { "$ref": "#/definitions/reply_cut" },
+            "show_sheets": { "type": "boolean", "description": "The person shows her what they did to a working sheet, without a word if content is empty. Their moves go along with any message that is not told to leave them out; this only allows the empty one." },
             "send_id": { "type": "string", "minLength": 1, "description": "The client's own id for this line, up to 80 letters, digits and hyphens; it becomes the turn's id. Sent again with the same id after a lost connection, a line that is already in the conversation is accepted with `repeated` and not said twice." }
           },
           "additionalProperties": false
@@ -880,7 +1119,8 @@
           "type": "object",
           "required": ["type"],
           "properties": {
-            "type": { "type": "string", "const": "turn.cancel" }
+            "type": { "type": "string", "const": "turn.cancel" },
+            "cut": { "$ref": "#/definitions/reply_cut" }
           },
           "additionalProperties": false
         },
@@ -1157,7 +1397,6 @@
             "generation",
             "segment_id",
             "ja",
-            "zh",
             "emotion"
           ],
           "properties": {
@@ -1167,8 +1406,22 @@
             "generation": { "type": "integer", "minimum": 1 },
             "segment_id": { "type": "integer", "minimum": 0 },
             "ja": { "type": "string" },
+            "emotion": { "$ref": "#/definitions/emotion" }
+          },
+          "additionalProperties": false
+        },
+        "segment.translated": {
+          "tier": "v2",
+          "type": "object",
+          "description": "The subtitle of a sentence sent as segment.ready. Nothing waits for it: it can come after later sentences, after the sentence's audio and after turn.completed. One comes for every sentence, with an empty zh and translation_error when there is none, but none after the person stopped the reply.",
+          "required": ["type", "conversation_id", "turn_id", "generation", "segment_id", "zh"],
+          "properties": {
+            "type": { "type": "string", "const": "segment.translated" },
+            "conversation_id": { "type": "string", "minLength": 1 },
+            "turn_id": { "type": "string", "minLength": 1 },
+            "generation": { "type": "integer", "minimum": 1 },
+            "segment_id": { "type": "integer", "minimum": 0 },
             "zh": { "type": "string" },
-            "emotion": { "$ref": "#/definitions/emotion" },
             "translation_error": { "$ref": "#/definitions/translation_error_code" }
           },
           "additionalProperties": false
@@ -1304,7 +1557,7 @@
             "conversation_id": { "type": "string", "minLength": 1 },
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 1 },
-            "sheets": { "type": "array", "items": { "$ref": "#/definitions/sheet_text" } }
+            "sheets": { "type": "array", "items": { "oneOf": [{ "$ref": "#/definitions/sheet_text" }, { "$ref": "#/definitions/sheet_estimate" }] } }
           },
           "additionalProperties": false
         },
@@ -1994,6 +2247,7 @@
                 "range",
                 "tz",
                 "groups",
+                "plan",
                 "totals_by_currency",
                 "unreported_calls",
                 "unpriced_models"
@@ -2005,6 +2259,11 @@
                 "groups": {
                   "type": "array",
                   "items": { "$ref": "#/definitions/usage_group" }
+                },
+                "plan": {
+                  "type": "array",
+                  "description": "What went out on a ChatGPT plan, by purpose. These requests are left out of groups and of every estimate.",
+                  "items": { "$ref": "#/definitions/plan_usage" }
                 },
                 "totals_by_currency": { "type": "object" },
                 "unreported_calls": { "type": "integer", "minimum": 0 },
@@ -2703,6 +2962,61 @@
         },
         "error_statuses": [401, 402, 409, 422, 429, 502, 504]
       },
+      "GET /api/providers/chatgpt/account": {
+        "method": "GET",
+        "path": "/api/providers/chatgpt/account",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/chatgpt_account" }
+          }
+        }
+      },
+      "POST /api/providers/chatgpt/sign-in": {
+        "notes": "Opens the sign-in page of OpenAI in the browser of this computer and answers at once with state waiting; the result is read from GET account. A second call replaces the attempt before it. 409 already_signed_in: sign out first.",
+        "method": "POST",
+        "path": "/api/providers/chatgpt/sign-in",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "another": { "type": "boolean", "description": "Not the last account." }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/chatgpt_account" }
+          }
+        },
+        "error_statuses": [409, 422]
+      },
+      "DELETE /api/providers/chatgpt/sign-in": {
+        "notes": "Stops waiting for the browser.",
+        "method": "DELETE",
+        "path": "/api/providers/chatgpt/sign-in",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/chatgpt_account" }
+          }
+        }
+      },
+      "DELETE /api/providers/chatgpt/account": {
+        "notes": "Signs out: what runs on the plan stops, the sign-in is revoked at OpenAI and removed from this computer. problem not_revoked: removed here, not confirmed there.",
+        "method": "DELETE",
+        "path": "/api/providers/chatgpt/account",
+        "frontend_used": true,
+        "responses": {
+          "200": {
+            "content_type": "application/json",
+            "schema": { "$ref": "#/definitions/chatgpt_account" }
+          }
+        }
+      },
       "POST /api/providers/custom-profiles": {
         "method": "POST",
         "path": "/api/providers/custom-profiles",
@@ -2841,7 +3155,7 @@
             }
           }
         },
-        "error_statuses": [404, 422]
+        "error_statuses": [404, 409, 422]
       },
       "DELETE /api/providers/{provider_id}/credentials": {
         "method": "DELETE",
@@ -2861,7 +3175,7 @@
             }
           }
         },
-        "error_statuses": [404]
+        "error_statuses": [404, 409]
       },
       "POST /api/providers/model-catalog/refresh": {
         "method": "POST",
@@ -3818,6 +4132,76 @@
         "error_statuses": [404],
         "error_codes": ["conversation_not_found", "attachment_missing"]
       },
+      "GET /api/conversations/{conversation_id}/estimates": {
+        "method": "GET",
+        "path": "/api/conversations/{conversation_id}/estimates",
+        "frontend_used": true,
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "responses": {
+          "200": { "content_type": "application/json", "schema": { "$ref": "#/definitions/estimate_desk" } }
+        },
+        "error_statuses": [404],
+        "error_codes": ["conversation_not_found"]
+      },
+      "POST /api/conversations/{conversation_id}/estimates": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/estimates",
+        "frontend_used": true,
+        "notes": "Opens a sheet with only a question on it, or takes one along from another conversation with everything that was done to it; the original stays where it is.",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "question": { "type": "string", "minLength": 1 },
+            "from": {
+              "type": "object",
+              "required": ["conversation_id", "estimate_id"],
+              "properties": {
+                "conversation_id": { "type": "string", "minLength": 1 },
+                "estimate_id": { "type": "string", "minLength": 1 }
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "201": { "content_type": "application/json", "schema": { "$ref": "#/definitions/estimate" } }
+        },
+        "error_statuses": [404, 409, 422],
+        "error_codes": ["conversation_not_found", "estimate_not_found", "conversation_erasure_pending", "move_refused"]
+      },
+      "POST /api/conversations/{conversation_id}/estimates/{estimate_id}/moves": {
+        "method": "POST",
+        "path": "/api/conversations/{conversation_id}/estimates/{estimate_id}/moves",
+        "frontend_used": true,
+        "notes": "One move of the person; it reaches no model. A guess cannot be changed once it is laid. hold leaves the moves she has not been shown out of the next message, until another move or show.",
+        "query": {
+          "session_id": { "type": "string", "required": true },
+          "worldline": { "$ref": "#/definitions/worldline", "required": false }
+        },
+        "request_body": {
+          "type": "object",
+          "required": ["act"],
+          "properties": {
+            "act": { "type": "string", "enum": ["guess", "set", "measure", "agree", "accept", "decline", "void", "undo", "hold", "show"] },
+            "name": { "type": "string", "minLength": 1 },
+            "value": { "type": "number" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": { "content_type": "application/json", "schema": { "$ref": "#/definitions/estimate" } }
+        },
+        "error_statuses": [404, 409, 422],
+        "error_codes": ["conversation_not_found", "estimate_not_found", "conversation_erasure_pending", "move_refused"]
+      },
       "POST /api/conversations/{conversation_id}/regenerate": {
         "method": "POST",
         "path": "/api/conversations/{conversation_id}/regenerate",
@@ -3938,6 +4322,33 @@
         },
         "error_statuses": [409],
         "error_codes": ["voice_model_ready"]
+      },
+      "GET /api/trial/options": {
+        "method": "GET",
+        "path": "/api/trial/options",
+        "frontend_used": true,
+        "responses": {
+          "200": { "content_type": "application/json", "schema": { "$ref": "#/definitions/trial_options" } }
+        }
+      },
+      "PATCH /api/trial/options": {
+        "method": "PATCH",
+        "path": "/api/trial/options",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "persona": { "type": "string", "enum": ["grounded", "usual"] },
+            "old_talk": { "type": "boolean" },
+            "pacing": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": { "content_type": "application/json", "schema": { "$ref": "#/definitions/trial_options" } }
+        },
+        "error_statuses": [404, 422],
+        "error_codes": ["not_a_trial_copy"]
       },
       "GET /api/voice/output": {
         "method": "GET",

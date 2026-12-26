@@ -11,6 +11,7 @@ import {
   loadStoredIdentityMode,
   loadStoredSelfName,
   normalizeIdentityMode,
+  persistIdentityMode,
   type IdentityMode,
 } from './SettingsModal';
 import { HistorySidebar } from './HistorySidebar';
@@ -58,6 +59,13 @@ import {
   type WorkstationComposerHandle,
 } from '../workstation/composer/WorkstationComposer';
 import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
+import { AskTogether } from '../workstation/working/AskTogether';
+import { useEstimates } from '../workstation/working/useEstimates';
+import { GoingAlong, Table, type AtTheTable } from '../workstation/working/WorkingSlip';
+import { WorkingSheet } from '../workstation/working/WorkingSheet';
+import type { Estimate } from '../workstation/working/estimate';
+import type { DeskSheet, WorkingPage } from '../workstation/stage2/types';
+import '../workstation/working/working.css';
 import { SheetDesk } from '../workstation/sheets/SheetDesk';
 import '../workstation/sheets/sheets.css';
 import { SIGNAL_MS } from '../workstation/shiftFaults';
@@ -65,6 +73,7 @@ import { ShiftSignal } from '../workstation/ShiftSignal';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { wsTransition } from '../workstation/motionTokens';
+import { useTrialOptions } from '../workstation/trialOptions';
 import { MotionConfig } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
 import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstation/WorkstationDialogs';
@@ -168,11 +177,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     (cb) => assetPackMod.subscribeAssetPack?.(cb) ?? (() => {}),
     () => assetPackMod.getAssetPackRevision?.() ?? 0,
   );
-  const packInstalled = (
-    assetPackMod.hasAssetPack
-      ? assetPackMod.hasAssetPack()
-      : Boolean(assetPackMod.packAsset?.('assets/images/kurisu_normal1.png'))
-  ) && assetPackRevision >= 0;
   const [assetPackError, setAssetPackError] = useState<string | null>(null);
   const [assetPackInfo, setAssetPackInfo] = useState<{ text: string } | null>(null);
   const [sessionId] = useState(getOrCreateAmadeusSessionId);
@@ -267,7 +271,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
     code: string;
   } | null>(null);
   const [menuSection, setMenuSection] = useState<MenuSection>('worldline');
+  const trial = useTrialOptions(!locked);
   const playback = useWorkstationPlayback({
+    paced: trial.pacing,
     locked,
     relocating,
     worldline,
@@ -288,6 +294,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const [shiftConfirm, setShiftConfirm] = useState<'steins_gate' | 'beta' | null>(null);
   // The plug at the end of the header is reached for out of curiosity too: it asks before it lets go.
   const [unplugAsk, setUnplugAsk] = useState(false);
+  /** The microphone is open. */
+  const [hearing, setHearing] = useState(false);
   const [leftOut, setLeftOut] = useState<LeftOut | null>(null);
   const wsRootRef = useRef<HTMLDivElement>(null);
   // Tips and menus portal into the root so they carry the worldline palette (state, so portals re-render once it exists).
@@ -435,6 +443,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     openConnectionsAt,
     openConnectionRow,
     onConversationRuntimeCommitted: conv.updateConversationRuntime,
+    onPicked: conv.stayHere,
   });
   const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
   const initialSynced = conv.initialSynced && providerRuntime.initialSynced && searchSettings.initialSynced;
@@ -482,6 +491,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     applyTruncate,
     switchConversation,
     switchWorldline,
+    voiceReached,
   } = useAmadeusWS({
     enabled: !locked,
     sessionId,
@@ -499,8 +509,13 @@ export const Workstation: React.FC<WorkstationProps> = ({
     getAuthRuntime: providerRuntime.getAuthRuntime,
     onAudioChunk: playback.enqueueAudioChunk,
     onAudioDegraded: playback.handleAudioDegraded,
+    voiceOf: playback.voiceOf,
+    voiceBusy: playback.voiceBusy,
+    paced: trial.pacing,
+    onSendSettled: playback.settleSentence,
     onTurnStarted: (conversationId) => {
-      playback.stopAllPlayback();
+      playback.stopReplay();
+      playback.settleSentence(true);
       if (conversationId) {
         if (!activeConversationIdRef.current) {
           const draftScope = `${latestWorldlineRef.current}:draft`;
@@ -637,6 +652,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
       composerHandleRef.current?.stashUnsent(`${line}:${conversationId}`, content);
     },
     onLocalSend: (id) => transcriptRef.current?.markLocalSend(id),
+    goingAlong: () => estimatesRef.current.filter((row) => row.untold.length && !row.held)
+      .map((row) => ({ estimate_id: row.id, moves: row.untold })),
     onLeftOut: setLeftOut,
   });
   // isThinking drops at the first sentence; the turn itself (and its lock) lasts until it ends.
@@ -672,7 +689,21 @@ export const Workstation: React.FC<WorkstationProps> = ({
     credentialConfigured: providerRuntime.credentialConfigured,
     sessionState,
   });
-  const conversationSheets = visibleMessages.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind !== 'sources');
+  // She may have written on a sheet whenever a reply brings moves or ends, and a line taken back takes them off again.
+  const herMoves = messages.reduce((count, msg) => count + (msg.sheets ?? []).reduce((sum, sheet) => sum + (sheet.kind === 'estimate' ? sheet.moves.length : 0), 0), 0);
+  const table = useEstimates({
+    sessionId, worldline, conversationId: locked ? null : activeConversationId,
+    beat: `${turnActive}:${herMoves}:${messages.length}`,
+    onFailed: () => pushMessageNotice({ kind: 'error', text: '这一笔没写上，请再试一次。' }),
+  });
+  const estimatesRef = useRef<Estimate[]>([]);
+  estimatesRef.current = table.desk.estimates;
+  const pageOf = (estimate: Estimate): WorkingPage => ({ kind: 'estimate', id: estimate.id, no: estimate.no, title: estimate.question, estimate });
+  const [asking, setAsking] = useState(false);
+  const conversationSheets: DeskSheet[] = [
+    ...visibleMessages.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind === 'text'),
+    ...table.desk.estimates.map(pageOf),
+  ].sort((a, b) => a.no - b.no);
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
   // Between automatic attempts the socket is closed but the app is still trying; once they run out only the user can.
@@ -700,6 +731,30 @@ export const Workstation: React.FC<WorkstationProps> = ({
       setGlitchState('none');
     }, duration);
   }, []);
+
+  const speakingTurnId = playback.speakingSource?.turnId;
+  useEffect(() => {
+    if (speakingTurnId && playback.speakingId !== null) voiceReached(speakingTurnId, playback.speakingId);
+  }, [playback.speakingId, speakingTurnId, voiceReached]);
+
+  const { stayHere } = conv;
+  const hear = useCallback((on: boolean) => {
+    setHearing(on);
+    if (on) stayHere();
+  }, [stayHere]);
+  /** Before the first line: a conversation keeps its identity, so another one means another blank page. */
+  const speakAs = (mode: IdentityMode) => {
+    if (mode === activeIdentityMode || relocating) return;
+    stayHere();
+    setDefaultIdentityMode(mode);
+    persistIdentityMode(mode);
+    updateConfig({ identityMode: mode });
+    if (!activeConversationId) return;
+    void conv.createConversation(mode, {
+      reuseEmpty: true,
+      onCreated: (id) => composerHandleRef.current?.markMaterializing(`${worldline}:${activeConversationId}`, `${worldline}:${id}`),
+    });
+  };
 
   const speakingConversationId = playback.speakingSource?.conversationId ?? pendingSpeech?.conversationId ?? playback.replayStatus?.conversationId;
   convBridgeRef.current = {
@@ -779,8 +834,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const handleCancelTurn = () => {
     transcriptRef.current?.clearLocalSend();
     transcriptRef.current?.cancelPendingScroll();
-    playback.stopAllPlayback();
     cancelTurn();
+    playback.stopAllPlayback();
   };
 
   const startShift = (to: 'steins_gate' | 'beta') => {
@@ -837,7 +892,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const elsewhere = speakingId
     ? { title: speakingRow?.title, onGo: () => { if (speakingRow && !relocating) void conv.selectConversation(speakingRow); } }
     : null;
-  const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : online ? 'listening' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
+  const presence = isThinking ? 'thinking' : playback.isPlaying ? 'speaking' : isSynthesizing ? 'voicing' : hearing ? 'listening' : online ? 'idle' : sessionConnecting || reconnecting ? 'connecting' : 'offline';
   /** The sheet's own reading of the link: down (nothing is coming back) stamps the sheet and stops its clock. */
   const linkState = online ? 'up'
     : sessionConnecting || reconnecting ? 'connecting'
@@ -848,7 +903,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const saying = () => {
     if (isThinking || !(turnActive || playback.isPlaying || isSynthesizing)) return '';
     const latest = visibleMessages.find((msg) => msg.id === lastAssistantId);
-    return (latest?.segments ?? []).map((segment) => segment.zh).join('') || latest?.translation || latest?.content || '';
+    const sentences = latest?.segments ?? [];
+    return sentences.map((segment) => segment.zh).join('') || latest?.translation
+      || (sentences.some((segment) => segment.subtitle === 'coming') ? '' : latest?.content || '');
   };
   const activeConversationTurns = activeConversationId ? conversationTurns?.[activeConversationId] : undefined;
   const queuedTurns = activeConversationTurns?.queued ?? [];
@@ -859,8 +916,11 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const replyRunning = turnActive || isSynthesizing || Boolean(activeConversationTurns?.running);
   const typingBlocked = status !== 'READY' || sessionState === 'rejected' || sessionState === 'unknown'
     || conv.conversationBusy || conv.conversationReconnectEpoch !== null || providerRuntime.providerGone || relocating;
-  const submitBlocked = Boolean(regenerating) || typingBlocked || replyRunning || queuedTurns.length > 0;
-  const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice);
+  const submitBlocked = Boolean(regenerating) || typingBlocked || queuedTurns.length > 0
+    // The first line of a blank page has no conversation yet that a second one could go to.
+    || (replyRunning && !activeConversationId);
+  const speakingHere = playback.speakingSource !== null && playback.speakingSource.conversationId === activeConversationId;
+  const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice || speakingHere);
   const desk = useSheetDesk({
     sheets: conversationSheets,
     regions: () => [
@@ -871,6 +931,42 @@ export const Workstation: React.FC<WorkstationProps> = ({
     replyStoppable: stopMode,
     blocked: isSettingsOpen || isMemoryOpen,
   });
+  const showSheet = (estimate: Estimate) => {
+    const send = () => {
+      playback.stopAllPlayback();
+      if (sendChat('', undefined, undefined, { showSheets: true })) transcriptRef.current?.scrollToLatest();
+      else pushMessageNotice({ kind: 'error', text: '现在给不了她看，请稍后再试。' });
+    };
+    if (estimate.held) void table.move(estimate.id, { act: 'show' }).then((moved) => { if (moved) send(); });
+    else send();
+  };
+  const askTogether = async (question: string) => {
+    if (!activeConversationIdRef.current) {
+      const made = await conv.createConversation(defaultIdentityMode, { reuseEmpty: true });
+      if (made.status !== 'created' || !await made.entered) return;
+    }
+    const opened = await table.open(question, activeConversationIdRef.current);
+    if (!opened) return;
+    setAsking(false);
+    desk.pin(pageOf(opened));
+    showSheet(opened);
+  };
+  const atTheTable: AtTheTable = {
+    estimates: table.desk.estimates, pinnedId: desk.sheet?.id, canPin: desk.canPin, busy: table.busy, canShow: !submitBlocked,
+    pin: (estimate, from) => {
+      setAsking(false);
+      desk.pin(pageOf(estimate), from);
+      // You go on talking under it, from where the talk is now.
+      if (desk.sheet?.id !== estimate.id) transcriptRef.current?.scrollToLatest();
+    },
+    move: (id, move) => {
+      void table.move(id, move).then((moved) => {
+        // Both numbers are up: from here on the sheet is what you work at.
+        if (moved && move.act === 'guess' && desk.canPin && desk.sheet?.id !== id) desk.pin(pageOf(moved));
+      });
+    },
+    show: showSheet,
+  };
   const truncate = useMessageTruncate({
     sessionId,
     relocating,
@@ -1016,8 +1112,16 @@ export const Workstation: React.FC<WorkstationProps> = ({
         titleNo={conv.activeConversationNo ? conversationNo(conv.activeConversationNo) : undefined}
         sheets={conversationSheets}
         canPinSheet={desk.canPin}
-        onJumpSheet={(sheet) => transcriptRef.current?.jumpToSheet(sheet.id)}
-        onPinSheet={(sheet) => desk.pin(sheet)}
+        onJumpSheet={(sheet) => {
+          // One you opened yourself has no slip in the log until she has laid it out.
+          if (sheet.kind === 'estimate' && !document.querySelector(`.ws2-transcript [data-sheet-id="${CSS.escape(sheet.id)}"]`)) desk.pin(sheet);
+          else transcriptRef.current?.jumpToSheet(sheet.id);
+        }}
+        onPinSheet={(sheet) => { setAsking(false); desk.pin(sheet); }}
+        shelf={table.desk.shelf}
+        score={table.desk.score}
+        onAskSheet={() => { desk.close(false); setAsking(true); }}
+        onBringSheet={(row) => { void table.bring(row).then((brought) => { if (brought) atTheTable.pin(brought); }); }}
         memoryOpen={isMemoryOpen}
         relocating={relocating}
         onMemory={() => {
@@ -1106,6 +1210,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
       />
 
       <section className="ws2-talk" inert={isSettingsOpen || isMemoryOpen}>
+        <Table.Provider value={atTheTable}>
         <TranscriptPane
           ref={transcriptRef}
           worldline={worldline}
@@ -1174,10 +1279,12 @@ export const Workstation: React.FC<WorkstationProps> = ({
           retryCount={retryCount}
           retryMax={retry?.max ?? 5}
           needsApiKey={providerRuntime.needsApiKey}
+          activeProviderId={providerRuntime.activeProviderId}
           activeProviderLabel={providerRuntime.activeProvider?.display_name || serviceName(providerRuntime.activeProviderId)}
           onOpenConnections={openConnectionsAt}
           onReconnect={reconnect}
         />
+        </Table.Provider>
 
         <WorkstationNotices
           isSettingsOpen={isSettingsOpen}
@@ -1204,6 +1311,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           restoreFailure={restoreFailure}
           onOpenData={() => openMenu('data')}
         />
+        {!turnActive && <GoingAlong estimates={table.desk.estimates} onLeave={(estimate) => { void table.move(estimate.id, { act: 'hold' }); }} />}
         <WorkstationComposer
           ref={composerHandleRef}
           worldline={worldline}
@@ -1220,6 +1328,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
           latestWorldlineRef={latestWorldlineRef}
           conversationBusy={conv.conversationBusy}
           defaultIdentityMode={defaultIdentityMode}
+          speaker={sessionUsable && !replyRunning && visibleMessages.length === 0 && queuedTurns.length === 0
+            ? { mode: conv.conversationBusy ? defaultIdentityMode : activeIdentityMode, selfName, onChange: speakAs } : null}
+          onHearing={hear}
+          onBegun={stayHere}
           providerRuntime={providerRuntime}
           searchReady={Boolean(searchSettings.pool && routeLookup(searchSettings.pool).kind !== 'none')}
           typingBlocked={typingBlocked}
@@ -1228,8 +1340,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           stopMode={stopMode}
           isPlaying={playback.isPlaying}
           hasActiveOrPendingPlayback={playback.hasActiveOrPendingPlayback}
-          stopPlayerOnly={playback.stopAllPlayback}
-          stopVoice={stopVoice}
+          finishSentence={playback.finishSentence}
           playSendSfx={() => playback.playSfx('send')}
           canSendChat={canSendChat}
           sendChat={sendChat}
@@ -1266,8 +1377,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onVoiceVolume={playback.setVoiceVolume}
         onToggleMute={playback.toggleVoiceMute}
         onScopeStop={() => { playback.playSfx('ui'); handleStopVoice(); }}
-        packInstalled={packInstalled}
-        onInstallPack={() => openMenu('character')}
         saying={isSettingsOpen ? saying() : ''}
       />
 
@@ -1279,7 +1388,20 @@ export const Workstation: React.FC<WorkstationProps> = ({
           closing={desk.closing}
           onSelect={desk.select}
           onClose={() => desk.close()}
+          working={desk.sheet.kind === 'estimate' && desk.sheet.estimate ? (
+            <WorkingSheet
+              key={desk.sheet.id}
+              estimate={desk.sheet.estimate}
+              busy={table.busy}
+              canShow={!submitBlocked}
+              onMove={(move) => { if (desk.sheet) void table.move(desk.sheet.id, move); }}
+              onShow={() => { if (desk.sheet?.kind === 'estimate' && desk.sheet.estimate) showSheet(desk.sheet.estimate); }}
+            />
+          ) : null}
         />
+      )}
+      {asking && !isSettingsOpen && !isMemoryOpen && (
+        <AskTogether ready={!submitBlocked} onAsk={askTogether} onClose={() => { setAsking(false); composerHandleRef.current?.fieldElement()?.focus({ preventScroll: true }); }} />
       )}
 
       <WorkstationToasts

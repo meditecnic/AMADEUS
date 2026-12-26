@@ -555,6 +555,70 @@ def test_a_line_sent_again_after_a_lost_connection_is_in_the_conversation_once(e
     assert [text for role, text in env.history(b) if role == "user"] == ["一度だけの質問"]
 
 
+@pytest.mark.parametrize("started", [True, False])
+def test_implicit_history_send_id_deduplicates_after_reconnect(env, started):
+    a = env.conv()
+    again = {"type": "chat.send", "content": "暗黙の質問", "send_id": "implicit-line-1"}
+    with ExitStack() as outer:
+        with ExitStack() as stack:
+            lost = env.chat(stack)
+            auth(lost, a)
+            held = env.provider.hold("先の質問" if not started else "暗黙の質問")
+            if not started:
+                send(lost, "先の質問")
+                assert held.started.wait(WAIT)
+            lost.send(again)
+            accepted = lost.expect("turn.accepted", conversation_id=a)
+            assert accepted["task_id"] == "implicit-line-1"
+            if started:
+                assert held.started.wait(WAIT)
+        chat = env.chat(outer)
+        auth(chat, a)
+        chat.send(again)
+        settled = chat.expect("turn.accepted", conversation_id=a)
+        assert settled["task_id"] == "implicit-line-1"
+        assert settled.get("repeated", False) is started
+        if not started:
+            chat.expect("turn.completed", conversation_id=a)
+    history = env.history(a)
+    assert [text for role, text in history if role == "user" and text == "暗黙の質問"] == ["暗黙の質問"]
+    if started:
+        assert len([role for role, _text in history if role == "assistant"]) <= 1
+    else:
+        assert [text for role, text in history if role == "user"] == ["先の質問", "暗黙の質問"]
+        assert len([role for role, _text in history if role == "assistant"]) <= 2
+
+
+@pytest.mark.parametrize("reconnect_mode", ["history", "draft"])
+def test_draft_send_id_deduplicates_after_reconnect(env, reconnect_mode):
+    before = {row["id"] for row in env.listing()}
+    again = {"type": "chat.send", "content": "草稿の質問", "send_id": "draft-line-1"}
+    with ExitStack() as outer:
+        with ExitStack() as stack:
+            lost = env.chat(stack)
+            auth(lost)
+            held = env.provider.hold("草稿の質問")
+            lost.send(again)
+            accepted = lost.expect("turn.accepted")
+            cid = accepted["conversation_id"]
+            assert accepted["task_id"] == "draft-line-1"
+            assert held.started.wait(WAIT)
+        chat = env.chat(outer)
+        auth(chat, cid if reconnect_mode == "history" else None)
+        chat.send(again)
+        settled = chat.expect("turn.accepted", conversation_id=cid)
+        assert settled["task_id"] == "draft-line-1"
+        assert settled.get("repeated", False) is True
+        follow_up = send(chat, "続きの質問")
+        assert follow_up["type"] == "turn.accepted"
+        assert follow_up["conversation_id"] == cid
+        chat.expect("turn.completed", conversation_id=cid)
+    assert [row["id"] for row in env.listing() if row["id"] not in before] == [cid]
+    history = env.history(cid)
+    assert [text for role, text in history if role == "user"] == ["草稿の質問", "続きの質問"]
+    assert len([role for role, _text in history if role == "assistant"]) <= 2
+
+
 def test_a6_completion_ends_the_task_accepted_before_a_failed_switch(env):
     b, c = env.conv(), env.conv()
     with ExitStack() as stack:

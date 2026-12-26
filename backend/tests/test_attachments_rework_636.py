@@ -166,8 +166,7 @@ def test_rule2_no_history_image_for_a_text_only_model(
                 "worldline": "steins_gate",
                 "conversation_id": conv_img,
             })
-            updated = ws.receive_json()
-            assert updated["type"] == "session.runtime_updated"
+            _ws_recv_until(ws, {"session.runtime_updated"})
 
             ws.send_json({
                 "type": "chat.send",

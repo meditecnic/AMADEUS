@@ -99,7 +99,7 @@ describe('useAmadeusWS', () => {
       { id: 4, role: 'user', turn_id: 'new', content: 'new question' },
       { id: 5, role: 'assistant', turn_id: 'new', content: '新しい。' },
     ];
-    act(() => socket.emit({ type: 'segment.ready', conversation_id, turn_id: 'new', generation: 3, segment_id: 0, ja: '新しい。', zh: '' }));
+    act(() => socket.emit({ type: 'segment.ready', conversation_id, turn_id: 'new', generation: 3, segment_id: 0, ja: '新しい。' }));
     act(() => socket.emit({ type: 'turn.completed', conversation_id, turn_id: 'new', generation: 3 }));
     act(() => h.result.current.hydrateMessageIds!(allRows));
     act(() => h.result.current.hydrateMessageIds!(stoppedRows));
@@ -127,7 +127,7 @@ describe('useAmadeusWS', () => {
     act(() => result.current.sendChat('one question'));
     act(() => socket.emit({ type: 'turn.accepted', task_id: turn.turn_id, queued: false, conversation_id: turn.conversation_id, worldline: 'steins_gate' }));
     act(() => socket.emit({ type: 'turn.started', ...turn }));
-    act(() => socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '答え。', zh: '' }));
+    act(() => socket.emit({ type: 'segment.ready', ...turn, segment_id: 0, ja: '答え。' }));
     act(() => socket.emit({ type: 'turn.completed', ...turn }));
     act(() => result.current.hydrateMessageIds!([
       { id: 1, role: 'user', turn_id: turn.turn_id, content: 'one question' },
@@ -526,7 +526,7 @@ describe('useAmadeusWS', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 4 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 4,
-        segment_id: 0, ja: '旧世界线', zh: 'old', emotion: 'neutral',
+        segment_id: 0, ja: '旧世界线', emotion: 'neutral',
       });
       result.current.switchWorldline('beta');
     });
@@ -543,7 +543,7 @@ describe('useAmadeusWS', () => {
     act(() => {
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 4,
-        segment_id: 1, ja: '迟到', zh: 'late', emotion: 'neutral',
+        segment_id: 1, ja: '迟到', emotion: 'neutral',
       });
     });
     expect(result.current.messages).toEqual([]);
@@ -565,7 +565,7 @@ describe('useAmadeusWS', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 2 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 2,
-        segment_id: 0, ja: '旧世界线。', zh: '旧世界线。', emotion: 'neutral',
+        segment_id: 0, ja: '旧世界线。', emotion: 'neutral',
       });
     });
     const beforeSwitch = result.current.messages.map((message) => ({
@@ -619,7 +619,7 @@ describe('useAmadeusWS', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 1,
-        segment_id: 0, ja: 'SG。', zh: 'SG。', emotion: 'neutral',
+        segment_id: 0, ja: 'SG。', emotion: 'neutral',
       });
       result.current.switchWorldline('beta');
     });
@@ -699,7 +699,7 @@ describe('useAmadeusWS', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c1', turn_id: 't1', generation: 2 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c1', turn_id: 't1', generation: 2,
-        segment_id: 0, ja: '元の世界線。', zh: '原来的世界线。', emotion: 'happy',
+        segment_id: 0, ja: '元の世界線。', emotion: 'happy',
       });
     });
     const beforeSwitch = result.current.messages.map((m) => ({ id: m.id, role: m.role, content: m.content }));
@@ -741,7 +741,7 @@ describe('useAmadeusWS', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c1', turn_id: 't1', generation: 2 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c1', turn_id: 't1', generation: 2,
-        segment_id: 0, ja: '元の会話。', zh: '原来的对话。', emotion: 'tsundere',
+        segment_id: 0, ja: '元の会話。', emotion: 'tsundere',
       });
     });
     const beforeSwitch = result.current.messages.map((m) => ({ id: m.id, role: m.role, content: m.content }));
@@ -781,7 +781,7 @@ describe('useAmadeusWS', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't1', generation: 1 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't1', generation: 1,
-        segment_id: 0, ja: '第一批。', zh: '第一批。', emotion: 'neutral',
+        segment_id: 0, ja: '第一批。', emotion: 'neutral',
       });
       result.current.switchWorldline('beta');
     });
@@ -885,9 +885,11 @@ describe('useAmadeusWS', () => {
     act(() => {
       socket.emit({ type: 'turn.accepted', task_id: 't', queued: false, conversation_id: 'c', worldline: 'steins_gate' });
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 4 });
-      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 4, segment_id: 1, ja: '二。', zh: '二。', emotion: 'neutral' });
-      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 4, segment_id: 0, ja: '一。', zh: '一。', emotion: 'neutral' });
-      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 3, segment_id: 2, ja: '迟到', zh: '迟到', emotion: 'neutral' });
+      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 4, segment_id: 1, ja: '二。', emotion: 'neutral' });
+      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 4, segment_id: 0, ja: '一。', emotion: 'neutral' });
+      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 3, segment_id: 2, ja: '迟到', emotion: 'neutral' });
+      socket.emit({ type: 'segment.translated', conversation_id: 'c', turn_id: 't', generation: 4, segment_id: 1, zh: '二。' });
+      socket.emit({ type: 'segment.translated', conversation_id: 'c', turn_id: 't', generation: 4, segment_id: 0, zh: '一。' });
     });
 
     const assistant = result.current.messages.find((message) => message.role === 'assistant' && message.turnId === 't');
@@ -998,7 +1000,6 @@ describe('useAmadeusWS', () => {
         generation: 4,
         segment_id: 0,
         ja: '全文。',
-        zh: '',
         translation_error: 'translation_timeout',
       });
       socket.emit({
@@ -1041,7 +1042,6 @@ describe('useAmadeusWS', () => {
         generation: 1,
         segment_id: 0,
         ja: '日本語',
-        zh: '',
       });
     });
 
@@ -1087,7 +1087,7 @@ describe('useAmadeusWS', () => {
       socket.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
       result.current.sendChat('hello');
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
-      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 1, segment_id: 0, ja: '文', zh: '' });
+      socket.emit({ type: 'segment.ready', conversation_id: 'c', turn_id: 't', generation: 1, segment_id: 0, ja: '文' });
     });
     expect(result.current.isTurnActive).toBe(true);
     act(() => end(socket));
@@ -1186,7 +1186,6 @@ describe('useAmadeusWS', () => {
         generation: 1,
         segment_id: 0,
         ja: '第一句',
-        zh: '第一句',
       });
       result.current.stopVoice();
       socket.emit({
@@ -1196,7 +1195,6 @@ describe('useAmadeusWS', () => {
         generation: 1,
         segment_id: 1,
         ja: '第二句',
-        zh: '第二句',
       });
     });
 
@@ -1417,6 +1415,29 @@ describe('useAmadeusWS', () => {
       second.emit({ type: 'error', message: '模型不可用', recoverable: false });
     });
     await expect(queuedBeforeReject).resolves.toMatchObject({ ok: false, code: 'unauthenticated' });
+    unmount();
+  });
+
+  it('tries the connection picked meanwhile when the session is turned down for the one used before, also over a new socket', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const tried = (socket: FakeWebSocket) => socket.sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === 'auth' && frame.runtime_update);
+    const turnDown = (socket: FakeWebSocket) => socket.emit({ type: 'error', message: '缺失 deepseek API Key。', recoverable: false });
+    const first = FakeWebSocket.instances[0];
+    act(() => { first.onopen?.(); });
+    const picked = result.current.setRuntime({ providerId: 'custom', model: 'local-model', reasoningEffort: null });
+    act(() => { turnDown(first); });
+    expect(tried(first).map((frame) => frame.runtime_update.provider_id)).toEqual(['custom']);
+
+    // The page reconnects before that is answered: the choice goes along.
+    act(() => { result.current.reconnect(); });
+    const second = FakeWebSocket.instances[1];
+    act(() => { second.onopen?.(); turnDown(second); });
+    expect(tried(second).map((frame) => frame.runtime_update.provider_id)).toEqual(['custom']);
+    act(() => {
+      second.emit({ type: 'session.ready', conversation_mode: 'draft', worldline: 'steins_gate', provider_id: 'custom', model: 'local-model', reasoning_effort: null });
+    });
+    await expect(picked).resolves.toMatchObject({ ok: true, providerId: 'custom', model: 'local-model' });
     unmount();
   });
 

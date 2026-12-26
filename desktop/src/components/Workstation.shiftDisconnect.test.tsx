@@ -199,8 +199,15 @@ class FakeWebSocket {
           generation: 4,
           segment_id: 0,
           ja: '了解。',
-          zh: '收到，继续。',
           emotion: 'neutral',
+        });
+        this.emit({
+          type: 'segment.translated',
+          conversation_id: targetId,
+          turn_id: 'task-1',
+          generation: 4,
+          segment_id: 0,
+          zh: '收到，继续。',
         });
         this.emit({
           type: 'turn.completed',

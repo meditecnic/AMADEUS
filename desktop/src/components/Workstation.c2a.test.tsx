@@ -41,7 +41,7 @@ vi.mock('./AvatarViewer', () => ({
 }));
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({
-  BilingualMessage: ({ fallbackJa }: { fallbackJa: string }) => <span>{fallbackJa}</span>,
+  BilingualMessage: ({ fallbackJa, tail }: { fallbackJa: string; tail?: React.ReactNode }) => <span>{fallbackJa}{tail}</span>,
 }));
 vi.mock('./ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
 vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
@@ -1120,13 +1120,12 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
         generation: 1,
         segment_id: 0,
         ja: 'テスト',
-        zh: '测试',
       });
     });
     await flush(20);
 
     expect(input).toBeEnabled();
-    expect(screen.getByText('正在合成语音…')).toBeInTheDocument();
+    expect(screen.getByText('准备语音')).toBeInTheDocument();
     fireEvent.change(input, { target: { value: '草稿中起草下一句' } });
     expect(input.value).toBe('草稿中起草下一句');
 
@@ -1165,7 +1164,6 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
         generation: 2,
         segment_id: 0,
         ja: 'おはよう',
-        zh: '早上好',
       });
     });
     await flush(20);
@@ -1177,8 +1175,9 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
     expect(screen.queryByRole('button', { name: '停止本轮' })).toBeNull();
     expect(screen.getByRole('button', { name: '停止本句' })).toBeInTheDocument();
 
-    // Draft while replying.
+    // Something written: the key would send it into her reply. Esc is still the way to stop her.
     fireEvent.change(input, { target: { value: '保留这句草稿' } });
+    expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
 
     // Esc while IME is composing (isComposing or keyCode 229) must NOT cancel the turn (on textarea or window).
     const sentBeforeEsc = socket.sent.length;
@@ -1199,6 +1198,7 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(socket.sent.slice(sentBeforeEsc).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
     expect(input.value).toBe('保留这句草稿');
+    fireEvent.change(input, { target: { value: '' } });
 
     // Background running notice (`showRunningNotice`): keeps「她还在回复。」, removes duplicate 停止本轮, SendKey stops it.
     act(() => {
@@ -1334,7 +1334,7 @@ describe('[400] v0.1.1 C2a: per-conversation drafts (B04) and pin rollback (B06)
     });
     await flush(20);
     fireEvent.change(input(), { target: { value: '刚输入的新草稿' } });
-    fireEvent.click(screen.getByRole('button', { name: '停止回复（Esc）' }));
+    fireEvent.keyDown(window, { key: 'Escape' });
     act(() => {
       socket.emit({ type: 'turn.cancelled', turn_id: 'pre-stop-2', conversation_id: 'conv-b', generation: 2, reason: 'stopped' });
       socket.emit({ type: 'status', dsk: 'idle', state: 'cancelled', tts: 'idle' });
@@ -1713,11 +1713,12 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
       socket.emit({ type: 'turn.started', conversation_id: 'conv-a', turn_id: 't-race', generation: 2 });
     });
     await flush(20);
-    fireEvent.change(input, { target: { value: '还没写完的半句' } });
 
     const btn = screen.getByRole('button', { name: '停止回复（Esc）' });
     const sentBefore = socket.sent.length;
     fireEvent.mouseDown(btn);
+    // Words can land in the field during the press: speech that was just recognised.
+    fireEvent.change(input, { target: { value: '还没写完的半句' } });
 
     // Reply completes before the user releases the mouse button -> button flips to Send while staying type="button".
     act(() => {
@@ -1775,7 +1776,7 @@ describe('[411] rework 1: runtime/connection alignment, worldline effort, pin se
 });
 
 describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATCH stay scope- and socket-aligned', () => {
-  it('G (direct Stop): mouse click, Enter (including autorepeat), Space, and touch tap on Stop with a draft send turn.cancel and never submit the draft', async () => {
+  it('G (direct Stop): mouse click, Enter (including autorepeat), Space, and touch tap on Stop send turn.cancel and never submit words that land during the press', async () => {
     await mountReady();
     await openHistory('conv-a');
     const socket = latest();
@@ -1788,9 +1789,11 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
       await flush(20);
     };
 
-    // 1. Mouse click directly on Stop with half-typed draft.
+    const draft = '鼠标点停止时的半句草稿';
+    const write = (value: string) => fireEvent.change(input, { target: { value } });
+
+    // 1. Mouse click directly on Stop.
     await triggerReply('t-mouse');
-    fireEvent.change(input, { target: { value: '鼠标点停止时的半句草稿' } });
     const stopBtn = screen.getByRole('button', { name: '停止回复（Esc）' });
     expect(stopBtn).toHaveAttribute('type', 'button');
     const beforeMouse = socket.sent.length;
@@ -1802,15 +1805,16 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     await flush(30);
     expect(socket.sent.slice(beforeMouse).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
     expect(socket.sent.slice(beforeMouse).filter((f) => f.type === 'chat.send')).toHaveLength(0);
-    expect(input.value).toBe('鼠标点停止时的半句草稿');
     expect(stopBtn).toHaveAttribute('type', 'button');
 
     // 2. Focused Stop button + Enter (and held autorepeat) -> cancels once, never submits draft.
+    write('');
     await triggerReply('t-enter');
     stopBtn.focus();
     const beforeEnter = socket.sent.length;
     fireEvent.keyDown(stopBtn, { key: 'Enter', repeat: false });
     fireEvent.click(stopBtn);
+    write(draft);
     // Held Enter autorepeat arriving after Stop flipped to Send must be prevented and not submit.
     const repeatEnter = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true });
     stopBtn.dispatchEvent(repeatEnter);
@@ -1818,10 +1822,11 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     await flush(30);
     expect(socket.sent.slice(beforeEnter).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
     expect(socket.sent.slice(beforeEnter).filter((f) => f.type === 'chat.send')).toHaveLength(0);
-    expect(input.value).toBe('鼠标点停止时的半句草稿');
+    expect(input.value).toBe(draft);
     expect(stopBtn).toHaveAttribute('type', 'button');
 
     // 3. Focused Stop button + Space -> cancels once, never submits draft.
+    write('');
     await triggerReply('t-space');
     stopBtn.focus();
     const beforeSpace = socket.sent.length;
@@ -1831,9 +1836,9 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     await flush(30);
     expect(socket.sent.slice(beforeSpace).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
     expect(socket.sent.slice(beforeSpace).filter((f) => f.type === 'chat.send')).toHaveLength(0);
-    expect(input.value).toBe('鼠标点停止时的半句草稿');
 
     // 4. Touch tap directly on Stop -> cancels once, never submits draft.
+    write('');
     await triggerReply('t-touch');
     const beforeTouch = socket.sent.length;
     fireEvent.pointerDown(stopBtn, { pointerType: 'touch' });
@@ -1844,7 +1849,6 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     await flush(30);
     expect(socket.sent.slice(beforeTouch).filter((f) => f.type === 'turn.cancel')).toHaveLength(1);
     expect(socket.sent.slice(beforeTouch).filter((f) => f.type === 'chat.send')).toHaveLength(0);
-    expect(input.value).toBe('鼠标点停止时的半句草稿');
   });
 
   it('G (touch & Space cross-state): late compat mousedown after touch pointerdown or Space key-repeat across turn.completed never submits draft', async () => {
@@ -1858,10 +1862,10 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
       socket.emit({ type: 'turn.started', conversation_id: 'conv-a', turn_id: 't-touch-race', generation: 2 });
     });
     await flush(20);
-    fireEvent.change(input, { target: { value: '触屏还没写完' } });
     const btn = screen.getByRole('button', { name: '停止回复（Esc）' });
     const beforeTouchRace = socket.sent.length;
     fireEvent.pointerDown(btn, { pointerType: 'touch' });
+    fireEvent.change(input, { target: { value: '触屏还没写完' } });
 
     act(() => {
       socket.emit({ type: 'turn.completed', conversation_id: 'conv-a', turn_id: 't-touch-race', generation: 2 });
@@ -1880,6 +1884,7 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     expect(input.value).toBe('触屏还没写完');
 
     // 2. Space hold cross-state with autorepeat: keydown(' ') in Stop -> turn.completed -> repeat keydown(' ') -> keyup -> click.
+    fireEvent.change(input, { target: { value: '' } });
     act(() => {
       socket.emit({ type: 'turn.started', conversation_id: 'conv-a', turn_id: 't-space-race', generation: 2 });
     });
@@ -1887,6 +1892,7 @@ describe('[420] rework 2: stop-key never submits draft; reconnect & offline PATC
     btn.focus();
     const beforeSpaceRace = socket.sent.length;
     fireEvent.keyDown(btn, { key: ' ', repeat: false });
+    fireEvent.change(input, { target: { value: '触屏还没写完' } });
     act(() => {
       socket.emit({ type: 'turn.completed', conversation_id: 'conv-a', turn_id: 't-space-race', generation: 2 });
     });
@@ -2281,7 +2287,7 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const chat = latest();
     act(() => {
       chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
-      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる' });
     });
     await flush(20);
     expect(screen.getByRole('button', { name: '停止回复（Esc）' })).toBeInTheDocument();
@@ -2427,7 +2433,7 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const chat = latest();
     act(() => {
       chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
-      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる' });
     });
     await flush(20);
     await act(async () => { fireEvent.click(mic()); });
@@ -2454,7 +2460,7 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const chat = latest();
     act(() => {
       chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
-      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる' });
     });
     await flush(20);
     await act(async () => { fireEvent.click(mic()); });
@@ -2508,7 +2514,7 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     const chat = latest();
     act(() => {
       chat.emit({ type: 'turn.started', turn_id: 'turn-1', generation: 1, conversation_id: 'conv-a' });
-      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる', zh: '还在说' });
+      chat.emit({ type: 'segment.ready', turn_id: 'turn-1', generation: 1, segment_id: 0, ja: 'まだ話してる' });
     });
     await flush(20);
     await act(async () => { fireEvent.click(mic()); });

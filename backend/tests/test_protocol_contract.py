@@ -36,7 +36,9 @@ from fastapi.testclient import TestClient
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
+from chatgpt_server import OpenAI
 from pipeline_patch import patch_pipeline
+from subtitles import late_subtitles
 from app.domain.segments import AudioErrorCode, SegmentPipeline
 from app.main import app
 from app.services.tts_queue import TTSServiceError
@@ -177,8 +179,8 @@ class _StubDeepSeek:
     async def translate_to_zh(self, text, **kwargs):
         self.translation_calls += 1
         if self.fail_first_translation and self.translation_calls == 1:
-            # ValueError is non-retryable in SegmentPipeline so segment.ready
-            # emits translation_error and post-turn repair runs immediately.
+            # ValueError is non-retryable in SegmentPipeline so segment.translated
+            # carries translation_error and post-turn repair runs immediately.
             raise ValueError("stubbed non-retryable translation failure")
         return "我、我才不是在担心你呢。"
 
@@ -566,11 +568,13 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         _ws_send(ws, "/ws/chat", {"type": "config_update", "reasoning_effort": "high"})
         assert _ws_recv(ws, "/ws/chat")["type"] == "config_applied"
 
-        # Full v2 chat turn -> turn.started, status(thinking), segment.ready, segment.audio, status(done), turn.completed.
+        # Full v2 chat turn -> turn.started, status(thinking), segment.ready, segment.translated, segment.audio,
+        # status(done), turn.completed.
         _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": "你好红莉栖"})
         turn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
+        turn_frames += late_subtitles(turn_frames, lambda: _ws_recv(ws, "/ws/chat"))
         turn_types = {f["type"] for f in turn_frames}
-        assert {"turn.started", "segment.ready", "segment.audio", "turn.completed"}.issubset(turn_types)
+        assert {"turn.started", "segment.ready", "segment.translated", "segment.audio", "turn.completed"}.issubset(turn_types)
         assert any(f["type"] == "status" and f["state"] == "thinking" for f in turn_frames)
         assert any(f["type"] == "status" and f["state"] == "done" for f in turn_frames)
         conv_id = next(f["conversation_id"] for f in turn_frames if f["type"] == "turn.started")
@@ -580,6 +584,7 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         drawn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
         assert any(f["type"] == "turn.sheets" for f in drawn_frames)
         assert [sheet["text"] for sheet in drawn_frames[-1]["sheets"]] == ["- 一"]
+        late_subtitles(drawn_frames, lambda: _ws_recv(ws, "/ws/chat"))
 
         # Stage 2 chat.send fields: another conversation, or unknown attachments.
         for extra, code in (
@@ -653,12 +658,12 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
             withdraw_state = _recv_until(ws, "/ws/chat", {"conversation.turn_state"})[-1]
             assert accepted["task_id"] not in withdraw_state["queued"]
 
-            # Release turn 1 -> segment.ready (with translation_error), segment.audio_error,
+            # Release turn 1 -> segment.ready, segment.translated (with translation_error), segment.audio_error,
             # turn.completed, followed by background turn.translation_repaired.
             stub_ds_q.release.set()
             done_frames = _recv_until(ws, "/ws/chat", {"turn.translation_repaired"})
             assert any(f["type"] == "segment.audio_error" and f["reason"] == "service_unavailable" for f in done_frames)
-            assert any(f["type"] == "segment.ready" and f.get("translation_error") == "translation_unavailable" for f in done_frames)
+            assert any(f["type"] == "segment.translated" and f.get("translation_error") == "translation_unavailable" for f in done_frames)
             assert any(f["type"] == "turn.completed" for f in done_frames)
             repaired = next(f for f in done_frames if f["type"] == "turn.translation_repaired")
             assert repaired["content"] == "我、我才不是在担心你呢。"
@@ -1190,6 +1195,19 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     assert r.status_code == 200
     _assert_http(r, "DELETE", "/api/providers/{provider_id}/credentials", observed_http)
 
+    OpenAI(person="walks_away").install(monkeypatch)
+    sign_in_body = {"another": False}
+    validate_http_request("POST", "/api/providers/chatgpt/sign-in", sign_in_body)
+    for method, path, body, state in (
+        ("GET", "/api/providers/chatgpt/account", None, "signed_out"),
+        ("POST", "/api/providers/chatgpt/sign-in", sign_in_body, "waiting"),
+        ("DELETE", "/api/providers/chatgpt/sign-in", None, "signed_out"),
+        ("DELETE", "/api/providers/chatgpt/account", None, "signed_out"),
+    ):
+        r = app_client.request(method, path, json=body)
+        assert r.status_code == 200 and r.json()["state"] == state, r.text
+        _assert_http(r, method, path, observed_http)
+
     profile_body = {
         "display_name": "Contract Local Profile",
         "base_url": "http://127.0.0.1:11434/v1",
@@ -1299,6 +1317,13 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     monkeypatch.setattr(tts_manager, "emotion_ref_map", {})
     monkeypatch.setattr(tts_manager, "synthesize_async", AsyncMock(return_value=b"RIFF....WAVE"))
     monkeypatch.setattr("app.services.voice_output.sidecar_supervisor.check", AsyncMock(return_value=None))
+    r = app_client.get("/api/trial/options")
+    _assert_http(r, "GET", "/api/trial/options", observed_http)
+    monkeypatch.setenv("AMADEUS_TRIAL", "whole")
+    r = app_client.patch("/api/trial/options", json={"pacing": False})
+    assert r.status_code == 200
+    _assert_http(r, "PATCH", "/api/trial/options", observed_http)
+    monkeypatch.delenv("AMADEUS_TRIAL")
     r = app_client.get("/api/voice/output")
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/voice/output", observed_http)
@@ -1474,6 +1499,19 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     r = app_client.post("/api/diagnostics/bundle")
     assert r.status_code == 200
     _assert_http(r, "POST", "/api/diagnostics/bundle", observed_http)
+
+    # 5.7b Working sheets.
+    desk_scope = {"session_id": "contract-estimates", "worldline": "steins_gate"}
+    desk_id = app_client.post("/api/conversations", json={"session_id": "contract-estimates"}).json()["id"]
+    desk_path = "/api/conversations/{conversation_id}/estimates"
+    asked = {"question": "一共走过多少路"}
+    validate_http_request("POST", desk_path, asked)
+    opened = _assert_http(app_client.post(f"/api/conversations/{desk_id}/estimates", params=desk_scope, json=asked), "POST", desk_path, observed_http)
+    held_back = {"act": "hold"}
+    validate_http_request("POST", desk_path + "/{estimate_id}/moves", held_back)
+    r = app_client.post(f"/api/conversations/{desk_id}/estimates/{opened['id']}/moves", params=desk_scope, json=held_back)
+    _assert_http(r, "POST", desk_path + "/{estimate_id}/moves", observed_http)
+    _assert_http(app_client.get(f"/api/conversations/{desk_id}/estimates", params=desk_scope), "GET", desk_path, observed_http)
 
     # 5.8 All 21 Memory endpoints (chart, status, facts CRUD+details+presentation, experiences CRUD+details+presentation,
     #     topics CRUD, diaries list+delete, observations list+confirm+ignore, jobs retry)

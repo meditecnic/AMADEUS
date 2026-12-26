@@ -9,14 +9,14 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "backend"))
 
-TRIALS = [json.loads((REPO / "trial" / f"{name}.json").read_text(encoding="utf-8")) for name in ("her", "table", "live", "chatgpt")]
+TRIALS = [json.loads((REPO / "trial" / f"{name}.json").read_text(encoding="utf-8")) for name in ("her", "table", "live", "chatgpt", "whole")]
 
 
 def test_every_trial_copy_has_its_own_identity():
     real = json.loads((REPO / "desktop/src-tauri/tauri.conf.json").read_text(encoding="utf-8"))
     for key in ("identifier", "productName"):
         names = [real[key], *(trial[key] for trial in TRIALS)]
-        assert len(set(names)) == len(names) == 5
+        assert len(set(names)) == len(names) == 6
     assert all(trial["identifier"].startswith("com.amadeus.trial.") for trial in TRIALS)
 
 

@@ -1,6 +1,7 @@
 """Trial branch only, never for main: how many requests may be made on a person's ChatGPT plan, all together.
 
-Every POST to api.openai.com counts, whoever makes it: her words, subtitles, memory, titles, a retry. It is written down
+Every POST to api.openai.com that is not paid for with an API key of the person counts, whoever makes it: her words,
+subtitles, memory, titles, a retry. It is written down
 before it leaves, so neither a crash nor a failure takes it back. At the limit nothing leaves this computer; the caller
 gets a 429 as from a service whose allowance is used up. Scripts, the installed copy and every library on this computer
 share one count, which lies outside the data directory. A count that cannot be read stops everything.
@@ -61,6 +62,8 @@ def take(count: int = 1) -> dict | None:
 
 def refusal(request: httpx.Request) -> httpx.Response | None:
     if request.url.host != HOST or request.method != "POST":
+        return None
+    if request.headers.get("authorization", "").startswith("Bearer sk-"):
         return None
     try:
         if take():

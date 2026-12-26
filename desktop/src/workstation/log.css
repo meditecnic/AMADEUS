@@ -138,7 +138,6 @@
   .ws2-thinking-mark :is(.gear, .orbit) { stroke-dashoffset: 0; }
   .ws2-thinking-mark .tracer { stroke-dashoffset: 62; }
 }
-.ws2-voicing { margin-top: 6px; font-size: 12px; letter-spacing: .1em; color: var(--ws-ink-3); }
 .ws2-actions { display: flex; gap: 6px; margin-top: 10px; }
 
 /* Low-key per-message menu trigger: hidden until hover/focus-within or open; stays in tab order. */

@@ -33,6 +33,7 @@ import type { TruncateTarget } from '../MessageMenu';
 import type { LineEdit } from '../useMessageTruncate';
 import { Composer, type ComposerPreview } from './Composer';
 import { RestingButterfly } from './RestingButterfly';
+import { Speaker, type SpeakerProps } from './Speaker';
 import { keepPreviews } from './sentPreviews';
 import { needsEyes, sentItem, toSentAttachment, uploadedItem, useComposerTray, type TrayItem } from './tray';
 import { editScopeOf, useDraftStore } from './useDraftStore';
@@ -94,6 +95,12 @@ export interface WorkstationComposerProps {
   latestWorldlineRef: MutableRefObject<'steins_gate' | 'beta'>;
   conversationBusy: boolean;
   defaultIdentityMode: IdentityMode;
+  /** Who the first line will be from; null once there is one. */
+  speaker: SpeakerProps | null;
+  /** The microphone is open, or not any more. */
+  onHearing: (on: boolean) => void;
+  /** There is something in the box: words or a file. */
+  onBegun: () => void;
   providerRuntime: ProviderRuntimeController;
   /** Some search service would take a look-up now. */
   searchReady: boolean;
@@ -103,8 +110,7 @@ export interface WorkstationComposerProps {
   stopMode: boolean;
   isPlaying: boolean;
   hasActiveOrPendingPlayback: () => boolean;
-  stopPlayerOnly: () => void;
-  stopVoice: () => void;
+  finishSentence: () => void;
   playSendSfx: () => void;
   canSendChat?: UseAmadeusWSReturn['canSendChat'];
   sendChat: UseAmadeusWSReturn['sendChat'];
@@ -144,6 +150,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       latestWorldlineRef,
       conversationBusy,
       defaultIdentityMode,
+      speaker,
+      onHearing,
+      onBegun,
       providerRuntime,
       searchReady,
       typingBlocked,
@@ -152,8 +161,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       stopMode,
       isPlaying,
       hasActiveOrPendingPlayback,
-      stopPlayerOnly,
-      stopVoice,
+      finishSentence,
       playSendSfx,
       canSendChat,
       sendChat,
@@ -269,6 +277,8 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const seesImages = capabilities.usable('vision');
 
     const trayItems = tray.items;
+    const begun = draft.inputText !== '' || trayItems.length > 0;
+    useEffect(() => { if (begun) onBegun(); }, [begun, onBegun]);
     const trayBlind = !seesImages && trayItems.some(needsEyes);
     const visionHint = capabilities.hint('vision');
 
@@ -282,7 +292,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     const sendKeyPressRef = useRef<{ mode: 'send' | 'stop'; source: 'pointer' | 'mouse' | 'key' } | null>(null);
     // A changed line is always taken, so that it can be told what it is waiting for.
     const held = opening !== null || (editing ? typingBlocked : submitBlocked);
-    const sendKeyDisabled = stopMode
+    // With something written the key sends it, also into her reply; Esc stops her either way.
+    const stopKey = stopMode && (held || (!draft.inputText.trim() && !trayItems.length));
+    const sendKeyDisabled = stopKey
       ? relocating
       : (held || trayHeld || (!draft.inputText.trim() && !trayItems.length));
 
@@ -509,10 +521,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     };
 
     const announceSend = () => {
-      if (isPlaying || hasActiveOrPendingPlayback()) {
-        stopPlayerOnly();
-        stopVoice();
-      }
+      if (isPlaying || hasActiveOrPendingPlayback()) finishSentence();
       playSendSfx();
     };
 
@@ -525,7 +534,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       pushMessageNotice({
         kind: 'info',
         text: opening ? '这段对话还在打开，稍等再按一次。'
-          : stopMode ? '她还在回复。等她说完再发，或按 Esc 停下。' : '上一条还没处理完，稍等再按一次。',
+          : '上一条还没处理完，稍等再按一次。',
       });
     };
 
@@ -609,6 +618,8 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
     return (
       <Composer
         onEdge={perched && !opening && !editing && <RestingButterfly away={draft.inputText !== ''} />}
+        speaker={speaker && !opening && !editing && <Speaker {...speaker} />}
+        onHearing={onHearing}
         worldline={worldline}
         onSubmit={handleSend}
         preview={composerPreview}
@@ -622,7 +633,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
               rows={2}
               value={draft.inputText}
               onChange={(e) => {
-                if (!stopMode) draft.windRef.current += 1;
+                if (!stopKey) draft.windRef.current += 1;
                 draft.setInputText(e.target.value);
                 hearKeystroke();
               }}
@@ -651,19 +662,19 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
           </TextFieldMenu>
         )}
         sendKey={(
-          <Tip label={stopMode ? '停止回复（Esc）' : undefined} side="top">
+          <Tip label={stopKey ? '停止回复（Esc）' : undefined} side="top">
             <button
               ref={sendKeyRef}
               type="button"
-              className={`ws2-send${stopMode ? ' is-stop' : ''}`}
+              className={`ws2-send${stopKey ? ' is-stop' : ''}`}
               disabled={sendKeyDisabled}
-              aria-label={stopMode ? '停止回复（Esc）' : '发送'}
+              aria-label={stopKey ? '停止回复（Esc）' : '发送'}
               onPointerDown={() => {
-                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'pointer' };
+                sendKeyPressRef.current = { mode: stopKey ? 'stop' : 'send', source: 'pointer' };
               }}
               onMouseDown={() => {
                 if (sendKeyPressRef.current?.source === 'pointer') return;
-                sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'mouse' };
+                sendKeyPressRef.current = { mode: stopKey ? 'stop' : 'send', source: 'mouse' };
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -671,7 +682,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
                     e.preventDefault();
                     return;
                   }
-                  sendKeyPressRef.current = { mode: stopMode ? 'stop' : 'send', source: 'key' };
+                  sendKeyPressRef.current = { mode: stopKey ? 'stop' : 'send', source: 'key' };
                 }
               }}
               onPointerCancel={() => { sendKeyPressRef.current = null; }}
@@ -679,7 +690,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
               onClick={(e) => {
                 const pressedMode = sendKeyPressRef.current?.mode ?? null;
                 sendKeyPressRef.current = null;
-                const currentMode = stopMode ? 'stop' : 'send';
+                const currentMode = stopKey ? 'stop' : 'send';
                 if (pressedMode !== null && pressedMode !== currentMode) {
                   e.preventDefault();
                   return;
@@ -695,7 +706,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
                 worldline={worldline}
                 wound={draft.windRef.current}
                 length={[...draft.inputText].length}
-                mode={stopMode ? 'stop' : 'send'}
+                mode={stopKey ? 'stop' : 'send'}
               />
             </button>
           </Tip>

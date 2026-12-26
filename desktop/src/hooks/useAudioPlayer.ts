@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { voiceLevel } from '../workstation/voiceEnvelope';
+import { fallsSilentAt } from './breath';
 
 const VOICE_VOLUME_STORAGE_KEY = 'amadeus_pc_voice_volume';
 
@@ -16,8 +17,11 @@ const readPersistedVoiceVolume = () => {
   }
 };
 
-type PlaybackCallbacks = { onEnded?: () => void; onSettled?: () => void };
+/** `silence`: how many ms the segment still takes, unheard, after its sound. */
+type PlaybackCallbacks = { onEnded?: () => void; onSettled?: () => void; silence?: () => number };
 type DecodedSegment = PlaybackCallbacks & { buffer: AudioBuffer | null };
+
+const TRAIL_OFF_S = 0.25;
 
 export class AudioPlayerManager {
   public ctx: AudioContext | null = null;
@@ -30,6 +34,10 @@ export class AudioPlayerManager {
   private decodeSequence = 0;
   private encodedBacklog: Array<PlaybackCallbacks & { base64Data: string }> = [];
   private isPlaying = false;
+  private holding = false;
+  private startedAt = 0;
+  /** Lets the segment being played trail off before its end. */
+  private trailing: GainNode | null = null;
   private onVolumeCallback: ((vol: number) => void) | null = null;
   private onPlayStateChange: ((isPlaying: boolean) => void) | null = null;
   private onDecodeError: ((err: any) => void) | null = null;
@@ -58,8 +66,8 @@ export class AudioPlayerManager {
 
     this.gainNode.gain.setValueAtTime(this.isMuted ? 0 : this.voiceVolume, this.ctx.currentTime);
     const backlog = this.encodedBacklog.splice(0);
-    backlog.forEach(({ base64Data, onEnded, onSettled }) => {
-      void this.playBase64(base64Data, onEnded, onSettled);
+    backlog.forEach(({ base64Data, onEnded, onSettled, silence }) => {
+      void this.playBase64(base64Data, onEnded, onSettled, silence);
     });
     return true;
   }
@@ -130,9 +138,9 @@ export class AudioPlayerManager {
   }
 
   /** onSettled runs after the segment plays or is skipped, in queue order. */
-  async playBase64(base64Data: string, onEnded?: () => void, onSettled?: () => void) {
+  async playBase64(base64Data: string, onEnded?: () => void, onSettled?: () => void, silence?: () => number) {
     if (!this.init() || !this.ctx || !this.analyser) {
-      this.encodedBacklog.push({ base64Data, onEnded, onSettled });
+      this.encodedBacklog.push({ base64Data, onEnded, onSettled, silence });
       if (this.encodedBacklog.length > 32) this.encodedBacklog.shift();
       return;
     }
@@ -158,7 +166,7 @@ export class AudioPlayerManager {
         return;
       }
 
-      this.decodedQueue.set(sequence, { buffer: audioBuffer, onEnded, onSettled });
+      this.decodedQueue.set(sequence, { buffer: audioBuffer, onEnded, onSettled, silence });
     } catch (err) {
       if (generation !== this.currentPlayId) return;
       if (this.onDecodeError) this.onDecodeError(err);
@@ -176,15 +184,66 @@ export class AudioPlayerManager {
         this.audioQueue.push(decoded);
       }
     }
-    if (!this.isPlaying && this.audioQueue.length > 0) {
+    if (!this.isPlaying && !this.holding && this.audioQueue.length > 0) {
       this.processQueue();
     }
   }
 
+  isSpeaking(): boolean {
+    return this.currentSource !== null;
+  }
+
+  /** The segment being played goes on to its next breath or trails off, unless its end is near or it is to be said
+   *  whole, and nothing comes after it until `resume` or `dropRest`. */
+  holdAfterCurrent(whole = false) {
+    this.holding = true;
+    if (whole) return;
+    const buffer = this.currentSource?.buffer;
+    if (!this.ctx || !buffer?.numberOfChannels) return;
+    const played = this.ctx.currentTime - this.startedAt;
+    const silent = fallsSilentAt(buffer.getChannelData(0), buffer.sampleRate, played);
+    if (silent === null) return;
+    const end = this.startedAt + silent;
+    this.trailing = this.ctx.createGain();
+    this.trailing.connect(this.analyser!);
+    this.trailing.gain.setValueAtTime(1, Math.max(this.ctx.currentTime, end - TRAIL_OFF_S));
+    this.trailing.gain.linearRampToValueAtTime(0, end);
+    this.currentSource!.disconnect();
+    this.currentSource!.connect(this.trailing);
+    this.currentSource!.stop(end);
+  }
+
+  /** The segment being played will not be heard to its end. */
+  breaksOff(): boolean {
+    return this.trailing !== null;
+  }
+
+  resume() {
+    this.holding = false;
+    if (this.trailing && this.ctx && this.currentSource?.buffer) {
+      this.trailing.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.trailing.gain.setValueAtTime(1, this.ctx.currentTime);
+      this.trailing = null;
+      this.currentSource.stop(this.startedAt + this.currentSource.buffer.duration + 1);
+    }
+    this.flushDecodedQueue();
+  }
+
+  /** Forgets everything but the segment being played; what comes next follows it. */
+  dropRest() {
+    this.holding = false;
+    this.currentPlayId++;
+    this.audioQueue = [];
+    this.decodedQueue.clear();
+    this.encodedBacklog = [];
+    this.decodeSequence = 0;
+    this.nextDecodeSequence = 0;
+  }
+
   private processQueue() {
     if (!this.ctx || !this.analyser) return;
-    while (this.audioQueue.length > 0) {
-      const { buffer, onEnded, onSettled } = this.audioQueue.shift()!;
+    while (!this.holding && this.audioQueue.length > 0) {
+      const { buffer, onEnded, onSettled, silence } = this.audioQueue.shift()!;
       if (!buffer) {
         onSettled?.();
         continue;
@@ -195,7 +254,7 @@ export class AudioPlayerManager {
         source.buffer = buffer;
         source.connect(this.analyser);
         const playingSource = source;
-        source.onended = () => {
+        const settle = () => {
           if (this.currentSource !== playingSource) return;
           this.currentSource = null;
           playingSource.disconnect();
@@ -206,7 +265,14 @@ export class AudioPlayerManager {
             this.processQueue();
           }
         };
+        source.onended = () => {
+          const ms = silence?.() ?? 0;
+          if (ms > 0 && !this.trailing) window.setTimeout(settle, ms);
+          else settle();
+        };
         source.start(0);
+        this.startedAt = this.ctx.currentTime;
+        this.trailing = null;
       } catch (err) {
         if (source) {
           source.onended = null;
@@ -263,6 +329,8 @@ export class AudioPlayerManager {
   }
 
   stopAll() {
+    this.holding = false;
+    this.trailing = null;
     this.currentPlayId++;
     if (this.currentSource) {
       this.currentSource.onended = null;

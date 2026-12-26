@@ -11,12 +11,13 @@ import {
 import { animate } from 'motion/react';
 import { useScrollPinning } from '../hooks/useScrollPinning';
 import type { Message, WSStatus } from '../hooks/useAmadeusWS';
-import { hasReply } from '../hooks/amadeusWS/transcript';
+import { cutBeforeAWord, hasReply } from '../hooks/amadeusWS/transcript';
 import type { MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
 import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
 import { SelectionCopyMenu } from './menus';
 import type { KeepState } from './keptVoices';
+import { accessWords } from './providerCatalog';
 import { TranscriptMessages, copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
 import { NoReplyLine, type EndingActions } from './ReplyEndNote';
@@ -52,9 +53,10 @@ export function filterVisibleMessages(
     sessionState: 'unknown' | 'ready' | 'rejected' | undefined;
   },
 ): Message[] {
+  const shown = presentationMessages.filter((message) => !cutBeforeAWord(message));
   return needsApiKey
-    ? presentationMessages.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
-    : presentationMessages.filter((message) => {
+    ? shown.filter((message) => !message.systemError || message.conversationEntryError || !/(API\s*Key|未认证|缺失\s*API)/i.test(message.content))
+    : shown.filter((message) => {
       if (!message.systemError || message.conversationEntryError) return true;
       const missing = /缺失\s*(\S+)\s*API\s*Key/i.exec(message.content);
       if (missing) return missing[1] === activeProviderId && (!credentialConfigured || sessionState === 'rejected');
@@ -134,6 +136,7 @@ export interface TranscriptPaneProps {
   retryCount: string;
   retryMax: number;
   needsApiKey: boolean;
+  activeProviderId: string;
   activeProviderLabel: string;
   onOpenConnections: (target: 'key' | 'list') => void;
   onReconnect: () => void;
@@ -195,6 +198,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     retryCount,
     retryMax,
     needsApiKey,
+    activeProviderId,
     activeProviderLabel,
     onOpenConnections,
     onReconnect,
@@ -347,7 +351,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
   const emptyStateMessage = reconnectStopMessage
     ? `> ${reconnectStopMessage}`
     : showSetupStatus
-      ? `> 还没有配置 ${activeProviderLabel} 的密钥，填写后即可连接。`
+      ? `> 「${activeProviderLabel}」${accessWords(activeProviderId).missing}，${accessWords(activeProviderId).act}后即可连接。`
       : sessionState === 'rejected'
         ? '> 会话未被接受，请检查连接与模型。'
         : reconnecting
@@ -383,6 +387,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
               usable={sessionUsable}
               connecting={sessionConnecting || reconnecting}
               needsApiKey={needsApiKey}
+              access={accessWords(activeProviderId).act}
               message={emptyStateMessage}
               canReconnect={reconnectStopped || linkLost}
               onOpenConnections={onOpenConnections}
@@ -435,7 +440,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                         act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
                         actDetail={msg.streaming ? activeQuery : null}
                         activityBusy={Boolean(msg.streaming && activityBusy)}
-                        voicing={Boolean(msg.streaming && isSynthesizing && !isThinking)}
                         canStopVoice={(msg.id === lastAssistantId && !showRunningNotice && isSynthesizing)
                           || (msg.id === speakingLine?.id && isPlaying && !replayStatus)}
                         endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}

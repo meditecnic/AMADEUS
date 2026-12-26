@@ -21,6 +21,14 @@ export interface PendingConversationTarget {
   model: string;
 }
 
+export interface VoiceProgress {
+  /** Sentences she has got through, and the same with the one she is just saying if she says it to its end. */
+  through: number;
+  finishing: number;
+  /** Something of it is still to be heard. */
+  left: boolean;
+}
+
 export type LeftOut = 'vision_degraded' | 'history_trimmed';
 
 export interface UseAmadeusWSParams {
@@ -42,6 +50,14 @@ export interface UseAmadeusWSParams {
   selfName?: string;
   onAudioChunk?: (sentenceId: number, base64Data: string, source?: { conversationId: string; turnId: string; ja?: string }) => void;
   onAudioDegraded?: (reason: string) => void;
+  /** How far her voice has got with this reply; null when nothing of it is spoken aloud. */
+  voiceOf?: (turnId: string) => VoiceProgress | null;
+  /** She is heard at this moment, whatever it is she says. */
+  voiceBusy?: () => boolean;
+  /** Her sentences appear at the speed they are read or heard, not as the network brings them. */
+  paced?: boolean;
+  /** The line on screen was taken or refused. */
+  onSendSettled?: (accepted: boolean) => void;
   onSessionReady?: (details: {
     conversationMode?: 'draft' | 'history';
     conversationId?: string | null;
@@ -87,6 +103,8 @@ export interface UseAmadeusWSParams {
   onUnsent?: (unsent: { worldline: string; conversationId: string; content: string }) => void;
   /** Decorative cue after this client actually writes chat.send, never on history/ACK. */
   onLocalSend?: (messageId: string) => void;
+  /** Working sheets whose untold moves go along with the line being sent now. */
+  goingAlong?: () => Showed[];
   /** Something of the conversation did not go to the model this time. */
   onLeftOut?: (what: LeftOut) => void;
   /** Backend-normalized config after config_update (e.g. reasoning_effort aliases). */
@@ -103,6 +121,17 @@ export interface UseAmadeusWSParams {
 
 export type WSStatus = 'CONNECTING' | 'READY' | 'ERROR' | 'CLOSED';
 
+export interface Sentence {
+  id: number;
+  ja: string;
+  zh: string;
+  translationError?: string;
+  /** Its Chinese is on the way, or never comes because the person stopped her. */
+  subtitle?: 'coming' | 'never';
+  /** Its Chinese came after the sentence, also when the reply was over by then. */
+  late?: boolean;
+}
+
 export interface Message {
   id: string;
   /** Persistent history DB primary key. */
@@ -113,7 +142,7 @@ export interface Message {
   translationScope?: 'turn';
   emotion?: Emotion;
   turnId?: string;
-  segments?: Array<{ id: number; ja: string; zh: string; translationError?: string }>;
+  segments?: Sentence[];
   streaming?: boolean;
   systemError?: boolean;
   /** Local failed-entry notice: keep it visible after rolling back to another provider. */
@@ -127,6 +156,8 @@ export interface Message {
   attachments?: SentAttachment[];
   /** What she handed over with this reply (turn.completed, or the saved history): the sources of a lookup, … */
   sheets?: Sheet[];
+  /** Working sheets that went along with this line of yours, and what she learned of them by it. */
+  showed?: Showed[];
   /** Lookups this reply asked for that could not run, by what you could do about it (status `reason`). */
   lookupMissed?: LookupMiss[];
   /** Why this reply is not whole, or, without any words, why there is none. */
@@ -148,6 +179,8 @@ export interface LineElsewhere extends LeavingLine {
   onRejected: (away: boolean) => void;
 }
 
+export interface Showed { estimate_id: string; moves: number[] }
+
 export interface LookupMiss {
   tool: string;
   reason: string;
@@ -161,6 +194,7 @@ export interface HistoryMessageRow {
   content: string;
   translation?: string | null;
   sheets?: Sheet[];
+  showed?: Showed[];
   attachments?: AttachmentRecord[];
   ending?: ReplyEnding;
 }
@@ -236,6 +270,8 @@ export interface UseAmadeusWSReturn {
       attachmentIds?: readonly string[]; attachments?: SentAttachment[]; voicePreviewId?: string | null;
       /** The line `showLine` already shows. */
       lineId?: string;
+      /** Shows her the working sheets; the line may then be empty. */
+      showSheets?: boolean;
     },
   ) => boolean;
   /** Shows a line in its conversation before it can go out, while its files are still on the way. */
@@ -273,6 +309,8 @@ export interface UseAmadeusWSReturn {
     requestEpoch?: number,
     reasoningEffort?: string | null,
   ) => boolean;
+  /** Her voice has begun this sentence. */
+  voiceReached: (turnId: string, sentenceId: number) => void;
   switchWorldline: (
     worldline: Worldline,
     requestId?: string,

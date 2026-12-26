@@ -80,10 +80,14 @@ def fake_runtime(monkeypatch, tmp_path):
             embedding[0, :2] = [3, 4]
             return [embedding]
 
+    class SessionOptions:
+        def add_session_config_entry(self, name, value):
+            pass
+
     tokenizer = Tokenizer()
     monkeypatch.setitem(sys.modules, "tokenizers", SimpleNamespace(Tokenizer=Tokenizer))
     monkeypatch.setitem(
-        sys.modules, "onnxruntime", SimpleNamespace(InferenceSession=Session, SessionOptions=SimpleNamespace)
+        sys.modules, "onnxruntime", SimpleNamespace(InferenceSession=Session, SessionOptions=SessionOptions)
     )
     (tmp_path / "onnx").mkdir()
     (tmp_path / "onnx/model.onnx").write_bytes(b"fake model")

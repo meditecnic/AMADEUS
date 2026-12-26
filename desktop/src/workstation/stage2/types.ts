@@ -4,12 +4,17 @@
  */
 
 import type { SheetSources, SheetText } from '../../protocol.generated';
+import type { Estimate } from '../working/estimate';
 import type { SheetCut } from '../composer/attachmentApi';
 
 export type { Sheet, SourceItem } from '../../protocol.generated';
 
 /** A page: Markdown, or your own words copied to the letter, which are shown as they are and never parsed. */
 export type TextSheet = SheetText;
+
+/** A working sheet among the drawn ones: what its window, its slip and the list of sheets need to know of it. */
+export interface WorkingPage { kind: 'estimate'; id: string; no: number; title: string; estimate: Estimate | null }
+export type DeskSheet = TextSheet | WorkingPage;
 
 /** Sources are numbered apart from her sheets. `via` names the service when it is not the conversation's own
  *  (「经 DeepSeek」); `untrusted` web text is shown to you, never taken as an instruction or kept as memory. */

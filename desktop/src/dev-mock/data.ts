@@ -307,6 +307,13 @@ const USAGE: Array<{ provider_id: string; model_id: string; calls: number; input
   { provider_id: 'openai-compatible', model_id: 'local-model', calls: 37, input: null, output: null, cached: null, pricing: null },
 ];
 
+const PLAN_USAGE = [
+  { purpose: 'chat', calls: 64, input: 812_400, output: 21_930 },
+  { purpose: 'translation', calls: 61, input: 48_120, output: 15_204 },
+  { purpose: 'memory', calls: 22, input: 96_310, output: 9_480 },
+  { purpose: 'title', calls: 5, input: 2_140, output: 96 },
+];
+
 function usage(range: string, tz: number) {
   const scale = range === 'all' ? 3.4 : range === 'conversation' ? 0.12 : 1;
   const totals: Record<string, number> = {};
@@ -328,6 +335,10 @@ function usage(range: string, tz: number) {
   });
   return {
     estimate: true, range, tz, groups, totals_by_currency: totals,
+    plan: PLAN_USAGE.map(({ purpose, calls, input, output }) => ({
+      purpose, calls: Math.max(1, Math.round(calls * scale)),
+      input_tokens: Math.round(input * scale), output_tokens: Math.round(output * scale),
+    })),
     unreported_calls: groups.reduce((sum, g) => sum + g.unreported_calls, 0),
     unpriced_models: groups.filter((g) => g.pricing === null).map(({ provider_id, model_id }) => ({ provider_id, model_id })),
   };

@@ -6,6 +6,7 @@ import base64
 import contextlib
 import ctypes
 from ctypes import wintypes
+import importlib.util
 import ipaddress
 import json
 import os
@@ -14,11 +15,12 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from urllib.parse import urlsplit
 
-from smoke_frozen import fake_service, process_snapshot, update_children, verify_listeners, write_json
+from smoke_frozen import fake_service, process_snapshot, update_children, verify_listeners, wait_ready, write_json
 from bundle_support import digest, sanitized_build_environment
 
 IDENTIFIER = os.environ.get("SMOKE_IDENTIFIER", "com.amadeus.desktop")
@@ -456,6 +458,65 @@ def backend_pids() -> set[int]:
     return {pid for pid, (_, name) in process_snapshot().items() if name.lower() == "amadeus-backend.exe"}
 
 
+def installed_sign_in(install: Path, timeout: float) -> None:
+    """The installed backend reads a sign-in that this Windows user sealed, also after being killed, and seals it itself.
+
+    The record has no tokens, so there is nothing that could be sent anywhere.
+    """
+    # Alone: the package around it would need everything the backend needs.
+    spec = importlib.util.spec_from_file_location("sealed_file", Path(__file__).resolve().parents[2] / "backend/app/security/sealed_file.py")
+    sealed_file = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sealed_file)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as place:
+        root = Path(place)
+        record = root / "data/auth/chatgpt.bin"
+        record.parent.mkdir(parents=True)
+        store = sealed_file.SealedFile(lambda: record)
+        with store.locked():
+            store.write({"host_id": "urn:uuid:00000000-0000-4000-8000-000000000000", "client_id": "oaiapp_smoke",
+                         "subject": "user-smoke", "email": "smoke@example.invalid", "declined": False,
+                         "connection": "chatgpt-smoke", "since": None, "tokens": None, "leaving": None})
+        token = "smoke-local-token"
+        env = {**sanitized_build_environment(), "AMADEUS_LOCAL_API_TOKEN": token, "AMADEUS_DATA_DIR": str(root / "data"),
+               "AMADEUS_TRIAL": IDENTIFIER.rsplit(".", 1)[1], "BACKEND_PORT": "0"}
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        def ask(method: str, *, kill: bool) -> dict:
+            log = root / f"{method}.log"
+            with log.open("wb") as output:
+                process = subprocess.Popen([str(install / "backend/amadeus-backend.exe")], env=env, stdin=subprocess.PIPE,
+                                           stdout=output, stderr=subprocess.STDOUT)
+                try:
+                    port = wait_ready(process, log, set(), timeout)
+                    request = urllib.request.Request(f"http://127.0.0.1:{port}/api/providers/chatgpt/account", method=method,
+                                                     headers={"Authorization": f"Bearer {token}"})
+                    with opener.open(request, timeout=30) as response:
+                        answer = json.load(response)
+                    if not kill:
+                        process.stdin.close()
+                        process.wait(timeout=30)
+                    return answer
+                finally:
+                    subprocess.run(["taskkill.exe", "/PID", str(process.pid), "/T", "/F"],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+                    process.wait(timeout=15)
+
+        known = {"email": "smoke@example.invalid", "known": True}
+        for _ in range(2):
+            found = ask("GET", kill=True)
+            require(found == {**known, "state": "sign_in_again", "problem": "ended"}, "The installed backend did not read the sealed sign-in")
+        before = record.read_bytes()
+        found = ask("DELETE", kill=False)
+        require(found == {**known, "state": "signed_out", "problem": None}, "The installed backend did not sign out")
+        after = record.read_bytes()
+        with store.locked():
+            kept = store.read()
+        require(after != before and kept["connection"] is None and kept["client_id"] == "oaiapp_smoke",
+                "The installed backend did not store the sign-out")
+        require(not any(word in raw for raw in (before, after) for word in (b"smoke", b"oaiapp", b"urn:uuid")),
+                "The sign-in can be read without this Windows user")
+
+
 def exercise(
     installer: Path,
     root: Path,
@@ -734,6 +795,9 @@ def exercise(
             subprocess.run(["taskkill.exe", "/PID", str(pid), "/T", "/F"],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
         save_backend_logs(logs, root)
+    if IDENTIFIER == "com.amadeus.trial.chatgpt":
+        installed_sign_in(install, timeout)
+        print("INSTALL_STEP the installed backend reads and writes the sealed ChatGPT sign-in", flush=True)
     installed_backend_logs(data, identity_root)
     result["desktop_logs_outside_data"] = True
     retained = {p.relative_to(data).as_posix(): digest(p) for p in data.rglob("*") if p.is_file()}

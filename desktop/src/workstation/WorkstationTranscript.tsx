@@ -14,6 +14,7 @@ import { ReplyEndNote, type EndingActions } from './ReplyEndNote';
 import { SheetSlip } from './sheets/SheetSlip';
 import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
+import { ShowedWith, WorkingSlip } from './working/WorkingSlip';
 import type { KeepState } from './keptVoices';
 import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
 import { VoiceMarks } from './VoiceMarks';
@@ -35,7 +36,7 @@ export function contentHasJapaneseKana(text: string): boolean {
 /** An empty conversation. Once she can be spoken to, SG has an invitation chalked on the sheet, and β a butterfly on the
  *  composer's edge (RestingButterfly) and no words. Before that both say what is missing. */
 export function EmptyNote({
-  worldline, kind, setupPending, usable, connecting, needsApiKey, message, canReconnect,
+  worldline, kind, setupPending, usable, connecting, needsApiKey, access, message, canReconnect,
   onOpenConnections, onReconnect,
 }: {
   worldline: Worldline;
@@ -44,6 +45,8 @@ export function EmptyNote({
   usable: boolean;
   connecting: boolean;
   needsApiKey: boolean;
+  /** What gives the connection its access: 填写密钥, or 登录. */
+  access: string;
   message: string;
   canReconnect: boolean;
   onOpenConnections: (at: 'key' | 'list') => void;
@@ -57,7 +60,7 @@ export function EmptyNote({
       {needsApiKey && (
         <div className="ws2-empty-actions">
           <button type="button" className="ws2-empty-action" onClick={() => onOpenConnections('key')}>
-            填写密钥
+            {access}
           </button>
           <button type="button" className="ws2-empty-action is-quiet" onClick={() => onOpenConnections('list')}>
             换一个接入
@@ -167,7 +170,7 @@ export const UserLine = memo(function UserLine({
         onTruncateRequest={onTruncateRequest}
       />
       <SentExtras extras={extras} thumbnailScope={thumbnailScope} />
-      {!onlyAttachments(message.content, extras) && (
+      {!onlyAttachments(message.content, extras) && !(message.showed && !message.content) && (
         <p
           className="ws2-user-text"
           {...(contentHasJapaneseKana(message.content) ? { lang: 'ja' as const } : {})}
@@ -175,6 +178,7 @@ export const UserLine = memo(function UserLine({
           {message.content}
         </p>
       )}
+      <ShowedWith showed={message.showed} />
       {message.memoryFailure && thumbnailScope && <MemoryRetry failure={message.memoryFailure} scope={thumbnailScope} />}
       <RecordedMarks messageId={message.id} changes={message.memoryRecorded} onOpen={onOpenMemory} />
     </article>
@@ -183,7 +187,7 @@ export const UserLine = memo(function UserLine({
 
 export const KurisuLine = memo(function KurisuLine({
   message, lineNumber, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
-  act, actDetail, activityBusy, voicing, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
+  act, actDetail, activityBusy, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory, keep, voiceOn, onKeep, speakingJa,
 }: {
   message: Message;
@@ -202,7 +206,6 @@ export const KurisuLine = memo(function KurisuLine({
   act: Act | null;
   actDetail?: string | null;
   activityBusy: boolean;
-  voicing: boolean;
   canStopVoice: boolean;
   endingActions?: EndingActions;
   onPin: (sheet: TextSheet, from: HTMLElement) => void;
@@ -221,7 +224,8 @@ export const KurisuLine = memo(function KurisuLine({
   speakingJa?: string;
 }) {
   const ownReplay = replay?.messageId === message.id ? replay : null;
-  const marked = Boolean(message.dbId && !message.streaming && (voiceOn || keep !== 'open' || ownReplay));
+  const stored = Boolean(message.dbId && !message.streaming);
+  const marked = canStopVoice || (stored && (voiceOn || keep !== 'open' || Boolean(ownReplay)));
   return (
     <article className={`ws2-line ws2-line-kurisu${arriving ? ' ws2-arrive' : ''}`} data-message-id={message.id}>
       <header data-line-number={lineNumber}>
@@ -254,6 +258,7 @@ export const KurisuLine = memo(function KurisuLine({
           <VoiceMarks
             replay={ownReplay}
             speaking={canStopVoice}
+            stored={stored}
             keep={keep}
             disabled={disabled}
             onKeep={() => onKeep(message)}
@@ -270,24 +275,16 @@ export const KurisuLine = memo(function KurisuLine({
           canPin={canPin}
           onPin={onPin}
         />
-      ) : null))}
+      ) : sheet.kind === 'estimate' ? <WorkingSlip key={sheet.id} sheet={sheet} /> : null))}
       <SourcesNote sheets={sheets.filter((sheet) => sheet.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
-      {message.ending && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
+      {message.ending && message.ending.reason !== 'cut_in' && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
       {!message.streaming && message.memoryRefs ? (
         <ReferencedMarks messageId={message.id} refs={message.memoryRefs} onOpen={onOpenMemory} />
       ) : null}
       {act && (
         <div className="ws2-thinking" aria-busy={activityBusy}>
           <ActStatus act={act} detail={actDetail} worldline={worldline} testId="activity-operation-label" />
-        </div>
-      )}
-      {voicing && (
-        <div className="ws2-voicing">正在合成语音…</div>
-      )}
-      {canStopVoice && !marked && (
-        <div className="ws2-actions is-latest" role="group" aria-label="Current response controls">
-          <button type="button" onClick={onStopVoice}>停止本句</button>
         </div>
       )}
     </article>

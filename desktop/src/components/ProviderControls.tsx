@@ -87,7 +87,7 @@ export interface ProviderMetadata {
 
 /** The one exception the model key may carry beside it: no key yet, or the last connection test failed. */
 export interface ModelAlert {
-  label: '填写密钥' | '连接异常';
+  label: '填写密钥' | '登录' | '连接异常';
   /** Read out with the button and shown as its tip: what is wrong and where the button goes. */
   description: string;
   onClick: () => void;

@@ -37,7 +37,7 @@ export function focusConnectionRow(providerId: string, focus: 'key' | 'row') {
     }
     if (main.getAttribute('aria-expanded') !== 'true') flushSync(() => main.click());
     const keyAction = Array.from(row.querySelectorAll<HTMLButtonElement>('.detail button'))
-      .find((button) => button.textContent === '填写' || button.textContent === '更换');
+      .find((button) => ['填写', '更换', '登录', '重新登录'].includes(button.textContent ?? ''));
     scrollIntoMenuBody(focus === 'key' && keyAction ? keyAction : main);
   };
   window.setTimeout(attempt, 100);

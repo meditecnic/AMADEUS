@@ -60,6 +60,7 @@ const EXPECTED_DEV_MOCK_WS_S2C = new Set([
   'conversation.turn_state',
   'turn.started',
   'segment.ready',
+  'segment.translated',
   'turn.completed',
   'turn.cancelled',
   'turn.history_saved',
@@ -338,6 +339,13 @@ function exerciseScenario(
     validateRequest: true,
   });
   callRest('DELETE', '/api/providers/{provider_id}/credentials', '/api/providers/gemini/credentials');
+  callRest('POST', '/api/providers/chatgpt/sign-in', '/api/providers/chatgpt/sign-in', {
+    body: { another: false },
+    validateRequest: true,
+  });
+  callRest('GET', '/api/providers/chatgpt/account', '/api/providers/chatgpt/account');
+  callRest('DELETE', '/api/providers/chatgpt/sign-in', '/api/providers/chatgpt/sign-in');
+  callRest('DELETE', '/api/providers/chatgpt/account', '/api/providers/chatgpt/account');
   const customProfRes = callRest('POST', '/api/providers/custom-profiles', '/api/providers/custom-profiles', {
     body: {
       display_name: 'Mock Moonshot',
@@ -381,6 +389,8 @@ function exerciseScenario(
     validateRequest: true,
   });
   callRest('POST', '/api/voice/input/model/download', '/api/voice/input/model/download');
+  callRest('GET', '/api/trial/options', '/api/trial/options');
+  callRest('PATCH', '/api/trial/options', '/api/trial/options', { body: { pacing: false }, validateRequest: true });
   callRest('GET', '/api/voice/output', '/api/voice/output');
   callRest('POST', '/api/voice/output/import', '/api/voice/output/import', {
     body: { source_path: 'D:\\kurisu-voice' },
@@ -459,6 +469,14 @@ function exerciseScenario(
       expect(regenerate(last).status).toBe(409);
       socket.close();
     }
+    const estimates = `/api/conversations/${sampleConvId}/estimates`;
+    const laid = callRest('POST', '/api/conversations/{conversation_id}/estimates', `${estimates}?${convQuery}`,
+      { body: { question: '一栋楼里有几把伞' }, validateRequest: true }).body as { id: string };
+    const move = (act: string) => callRest('POST', '/api/conversations/{conversation_id}/estimates/{estimate_id}/moves',
+      `${estimates}/${laid.id}/moves?${convQuery}`, { body: { act }, validateRequest: true });
+    expect(move('hold').body).toMatchObject({ held: true });
+    expect(move('undo')).toMatchObject({ status: 422, body: { detail: { code: 'move_refused' } } });
+    callRest('GET', '/api/conversations/{conversation_id}/estimates', `${estimates}?${convQuery}`);
     const attachmentsPath = `/api/conversations/${sampleConvId}/attachments`;
     const uploaded = callRest(
       'POST',
@@ -1101,9 +1119,9 @@ describe('an explicit lookup in dev-mock, as the backend answers it', () => {
   });
 });
 
-describe('dev-mock 30-scenario contract validation against contracts/protocol.v1.json', () => {
-  it('covers exactly 30 dev-mock scenarios', () => {
-    expect(ALL_SCENARIO_NAMES).toHaveLength(30);
+describe('dev-mock 33-scenario contract validation against contracts/protocol.v1.json', () => {
+  it('covers exactly 33 dev-mock scenarios', () => {
+    expect(ALL_SCENARIO_NAMES).toHaveLength(33);
   });
 
   it.each(ALL_SCENARIO_NAMES)('scenario %s produces contract-valid /ws/chat frames and /api/* responses', (scenarioName) => {
@@ -1111,7 +1129,7 @@ describe('dev-mock 30-scenario contract validation against contracts/protocol.v1
     expect(frames.length).toBeGreaterThan(0);
   });
 
-  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 30 scenarios', () => {
+  it('achieves complete 2xx HTTP endpoint (69/70) and /ws/chat frame coverage across all 31 scenarios', () => {
     const observedHttpSuccess = new Set<string>();
     const observedWsS2c = new Set<string>();
     for (const name of ALL_SCENARIO_NAMES) {

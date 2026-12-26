@@ -35,7 +35,7 @@ import uuid
 import httpx
 
 HERE = Path(__file__).resolve().parent
-LIMITS = {"her": 50.0, "table": 15.0, "live": 0.0, "chatgpt": 0.0}  # yuan
+LIMITS = {"her": 50.0, "table": 15.0, "live": 0.0, "chatgpt": 0.0, "whole": 5.0}  # yuan
 HOST = "api.deepseek.com"
 YUAN = 7.25  # per US dollar, a little above the rate
 # Peak US dollars per million tokens: fresh input, cached input, output. Half of it off peak. Checked 2026-12-25.

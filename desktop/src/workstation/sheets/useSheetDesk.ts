@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { TextSheet } from '../stage2/types';
+import type { DeskSheet } from '../stage2/types';
 
 /*
  * Which sheet is out in its window, and the keys around it: Esc puts it away (unless you are stopping her reply from
@@ -24,7 +24,7 @@ function useWide() {
 }
 
 export function useSheetDesk({ sheets, regions, replyStoppable, blocked }: {
-  sheets: TextSheet[];
+  sheets: DeskSheet[];
   /** The places F6 steps between, in order. */
   regions: () => Array<HTMLElement | null>;
   /** Esc in the composer stops her reply first. */
@@ -63,7 +63,7 @@ export function useSheetDesk({ sheets, regions, replyStoppable, blocked }: {
   }, []);
   useEffect(() => () => window.clearTimeout(closeTimer.current), []);
 
-  const pin = useCallback((next: TextSheet, from?: HTMLElement | null) => {
+  const pin = useCallback((next: DeskSheet, from?: HTMLElement | null) => {
     if (deskId === next.id && from) {
       close();
       return;
@@ -129,5 +129,5 @@ export function useSheetDesk({ sheets, regions, replyStoppable, blocked }: {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [blocked, deskId, replyStoppable, close]);
 
-  return { sheet, closing, canPin, pin, close, select: (next: TextSheet) => setDeskId(next.id) };
+  return { sheet, closing, canPin, pin, close, select: (next: DeskSheet) => setDeskId(next.id) };
 }

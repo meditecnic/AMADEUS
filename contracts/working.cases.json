@@ -1,0 +1,27 @@
+{
+  "about": "What a working sheet comes to. backend/app/domain/working.py and desktop/src/workstation/working/working.ts both answer these alike.",
+  "cases": [
+    { "name": "units convert and cancel", "formula": "一天几杯 * 一杯用多少豆子 * 一年喝几天", "unit": "公斤", "lines": { "一天几杯": [2, "杯/天"], "一杯用多少豆子": [10, "克/杯"], "一年喝几天": [300, "天"] }, "answer": 6 },
+    { "name": "nobody writes 365", "formula": "每天 × 多久", "unit": "天", "lines": { "每天": [3, "小时/天"], "多久": [1, "年"] }, "answer": 45.65625 },
+    { "name": "longest name first", "formula": "杯数 / 杯", "unit": "倍", "lines": { "杯": [2, "升"], "杯数": [500, "毫升"] }, "answer": 0.25 },
+    { "name": "brackets and sums", "formula": "（长 + 宽）* 2 ÷ 步子", "unit": "步", "lines": { "长": [40, "米"], "宽": [2000, "厘米"], "步子": [60, "厘米/步"] }, "answer": 200 },
+    { "name": "ten thousands", "formula": "人口 * 比例 / 每人管", "unit": "人", "lines": { "人口": [2400, "万人"], "比例": [5, "%"], "每人管": [1200, "倍"] }, "answer": 1000 },
+    { "name": "power over time is energy", "formula": "功率 * 时长", "unit": "度", "lines": { "功率": [1500, "瓦"], "时长": [2, "小时"] }, "answer": 3 },
+    { "name": "raised units", "formula": "底 * 高 * 密度", "unit": "公斤", "lines": { "底": [2, "米²"], "高": [10, "厘米"], "密度": [1, "公斤/升"] }, "answer": 200 },
+    { "name": "round things", "formula": "π * 半径 * 半径", "unit": "平方厘米", "lines": { "半径": [1, "厘米"] }, "answer": 3.141592653589793 },
+    { "name": "a line nobody wrote", "formula": "杯数 * 克数", "unit": "克", "lines": { "杯数": [2, "杯"] }, "stopped": "没有「克数」这一行" },
+    { "name": "units that do not cancel", "formula": "杯数 * 豆子", "unit": "公斤", "lines": { "杯数": [2, "杯/天"], "豆子": [10, "克/杯"] }, "stopped": "单位对不上：算出来是「克/秒」，要的是「克」" },
+    { "name": "adding unlike things", "formula": "a + b", "unit": "米", "lines": { "a": [2, "米"], "b": [1, "秒"] }, "stopped": "「米」和「秒」不能相加减" },
+    { "name": "division by zero", "formula": "a / b", "unit": "倍", "lines": { "a": [2, "米"], "b": [0, "米"] }, "stopped": "除以零了" },
+    { "name": "less than nothing", "formula": "a - b", "unit": "米", "lines": { "a": [2, "米"], "b": [3, "米"] }, "stopped": "算出来不是一个正数" },
+    { "name": "an empty line waits", "formula": "a * 2", "unit": "米", "lines": { "a": [null, "米"] }, "stopped": "「a」还空着", "waiting": true },
+    { "name": "half a bracket", "formula": "(a + a", "unit": "米", "lines": { "a": [2, "米"] }, "stopped": "算式少了半个括号" },
+    { "name": "cut short", "formula": "a *", "unit": "米", "lines": { "a": [2, "米"] }, "stopped": "算式没写完" },
+    { "name": "two things side by side", "formula": "a a", "unit": "米", "lines": { "a": [2, "米"] }, "stopped": "算式里有连不上的地方" }
+  ],
+  "nearer": [
+    { "you": 9, "her": 12, "answer": 10.8, "is": "her" },
+    { "you": 9, "her": 12, "answer": 9, "is": "you" },
+    { "you": 50, "her": 200, "answer": 100, "is": "even" }
+  ]
+}

@@ -8,8 +8,10 @@ from uuid import uuid4
 import pytest
 
 from pipeline_patch import patch_pipeline
+from subtitles import read_with_subtitles
 from app.services.provider_runtime import deepseek_service
 from app.services.search import search_service
+from app.services.tts_queue import tts_manager
 from app.services.turn_pipeline.translation import repair_turn_translation
 from app import models
 from app.routers import chat_ws
@@ -41,10 +43,10 @@ def fake_providers(monkeypatch):
     monkeypatch.setattr(jobs, "enqueue_memory_job", AsyncMock())
 
 
-def authenticate(ws):
+def authenticate(ws, voice=False):
     ws.send_json({
         "type": "auth", "client": "desktop",
-        "conversation_mode": "draft", "enable_tts": False,
+        "conversation_mode": "draft", "enable_tts": voice,
     })
     assert ws.receive_json()["type"] == "session.ready"
 
@@ -82,15 +84,18 @@ def test_normal_turn_frames_match_main(app_client, fake_providers):
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
         authenticate(ws)
         ws.send_json({"type": "chat.send", "content": "おはよう"})
-        frames = receive_turn(ws)
+        frames = read_with_subtitles(ws)
         identity = {key: frames[1][key] for key in ("conversation_id", "turn_id", "generation")}
-        assert frames == [
+        assert [frame for frame in frames if frame["type"] == "segment.translated"] == [
+            {"type": "segment.translated", **identity, "segment_id": 0, "zh": TRANSLATION},
+        ]
+        assert [frame for frame in frames if frame["type"] != "segment.translated"] == [
             {"type": "turn.accepted", "task_id": frames[0]["task_id"], "queued": False,
              "conversation_id": identity["conversation_id"], "worldline": "steins_gate"},
             {"type": "turn.started", **identity},
             {"type": "status", "dsk": "thinking", "state": "thinking", "tts": "idle"},
             {"type": "segment.ready", **identity, "segment_id": 0,
-             "ja": REPLY, "zh": TRANSLATION, "emotion": "neutral"},
+             "ja": REPLY, "emotion": "neutral"},
             {"type": "segment.audio_error", **identity, "segment_id": 0,
              "reason": "user_disabled", "emotion": "neutral"},
             {"type": "status", "dsk": "idle", "state": "done", "tts": "idle"},
@@ -237,11 +242,11 @@ def test_deadline_cancels_unpublished_pipeline_work(app_client, fake_providers, 
     cancelled = []
 
     async def two_sentences(**kwargs):
-        yield {"content": f"[EMO:neutral] {REPLY}後から翻訳する文章です。", "tool_calls": None}
+        yield {"content": f"[EMO:neutral] {REPLY}後から声が付く文章です。", "tool_calls": None}
 
-    async def translate(text, **kwargs):
+    async def synthesize(self, text, *_args, **_options):
         if text == REPLY:
-            return TRANSLATION
+            return b"voice"
         try:
             await asyncio.Event().wait()
         finally:
@@ -249,14 +254,15 @@ def test_deadline_cancels_unpublished_pipeline_work(app_client, fake_providers, 
 
     patch_pipeline(monkeypatch, "TURN_TIMEOUT_SECONDS", 0.5)
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(two_sentences))
-    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", staticmethod(translate))
+    monkeypatch.setattr(type(tts_manager), "synthesize_async", synthesize)
     with app_client.websocket_connect(f"/ws/chat?session_id={uuid4()}") as ws:
-        authenticate(ws)
+        authenticate(ws, voice=True)
         ws.send_json({"type": "chat.send", "content": "おはよう"})
         frames = receive_turn(ws)
-        assert how_it_ended(frames) == TIMED_OUT
-        assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [REPLY]
-        assert cancelled == ["後から翻訳する文章です。"]
+        # All her words are there, so nothing is missing but the voice.
+        assert how_it_ended(frames) == ("turn.history_saved", None)
+        assert [f["segment_id"] for f in frames if f["type"] == "segment.audio"] == [0]
+        assert cancelled == ["後から声が付く文章です。"]
         # Read through a subsequent server response to expose any late old segments.
         ws.send_json({"type": "unknown"})
         assert ws.receive_json()["type"] == "error"
@@ -322,10 +328,10 @@ def test_guard_retries_share_one_deadline(app_client, fake_providers, monkeypatc
 def test_disconnect_during_slow_pipeline_cancel_persists_abort(
     app_client, fake_providers, monkeypatch,
 ):
-    translation_started = threading.Event()
-    translation_cancelled = threading.Event()
+    voice_started = threading.Event()
+    voice_cancelled = threading.Event()
     abort_saved = threading.Event()
-    release_translation = asyncio.Event()
+    release_voice = asyncio.Event()
     original_save = models.save_message
 
     async def observe_save(session_id, role, content, *args, **kwargs):
@@ -338,31 +344,31 @@ def test_disconnect_during_slow_pipeline_cancel_persists_abort(
         yield {"content": f"[EMO:neutral] {REPLY}次の文章です。", "tool_calls": None}
         await asyncio.Event().wait()
 
-    async def slow_cancel_translation(text, **kwargs):
-        translation_started.set()
+    async def slow_cancel_voice(*_args, **_options):
+        voice_started.set()
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
-            translation_cancelled.set()
-            await release_translation.wait()
+            voice_cancelled.set()
+            await release_voice.wait()
             raise
 
     monkeypatch.setattr(models, "save_message", observe_save)
     monkeypatch.setattr(type(deepseek_service), "get_chat_stream", staticmethod(streaming_reply))
-    monkeypatch.setattr(type(deepseek_service), "translate_to_zh", staticmethod(slow_cancel_translation))
+    monkeypatch.setattr(type(tts_manager), "synthesize_async", slow_cancel_voice)
     session_id = str(uuid4())
     # Starlette may propagate its cancelled WebSocket scope on context exit.
     with suppress(FutureCancelledError), app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
-        authenticate(ws)
+        authenticate(ws, voice=True)
         ws.send_json({"type": "chat.send", "content": "おはよう"})
         try:
-            assert translation_started.wait(2)
+            assert voice_started.wait(2)
             session = chat_sessions.sessions[session_id]
             ws.close()
-            assert translation_cancelled.wait(2)
+            assert voice_cancelled.wait(2)
             assert abort_saved.wait(2), "abort must persist while pipeline cleanup is blocked"
         finally:
-            app_client.portal.call(release_translation.set)
+            app_client.portal.call(release_voice.set)
     history = app_client.get(
         f"/api/conversations/{session.conversation_id}/messages",
         params={"session_id": session_id},

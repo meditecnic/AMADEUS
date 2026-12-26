@@ -37,6 +37,29 @@ test.describe('chat', () => {
     await expect(app.composer()).toHaveValue('');
   });
 
+  test('streaming: her sentence is there before its Chinese and keeps its place when that comes; after Stop none comes', async ({ page, app }) => {
+    await app.enter('streaming');
+    // One sentence, a long pause, and Chinese that takes its time.
+    await app.send('第一句 [MOCK_PAUSE] [MOCK_LATE_ZH]');
+    const words = page.getByText('接続は安定しているわ。', { exact: true });
+    await expect(words).toBeVisible();
+    await expect(page.getByText('连接很稳定。', { exact: true })).toHaveCount(0);
+    // The line settles in once; from there on nothing moves it.
+    await page.waitForTimeout(1_000);
+    const before = await words.boundingBox();
+    await expect(page.getByText('连接很稳定。', { exact: true })).toBeVisible();
+    expect(await words.boundingBox()).toEqual(before);
+    await page.keyboard.press('Escape');
+
+    await app.send('第二句 [MOCK_PAUSE] [MOCK_LATE_ZH]');
+    await expect(words).toHaveCount(2);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('note')).toHaveCount(2);
+    await page.waitForTimeout(4_500);
+    await expect(page.getByText('连接很稳定。', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('未译')).toHaveCount(0);
+  });
+
   test('streaming: a reply cut off at the length limit says so, still does after a restart, and goes on when asked', async ({ page, app }) => {
     await app.enter('streaming');
     await app.send('讲得长一点 [MOCK_LIMIT]');
@@ -85,12 +108,12 @@ test.describe('chat', () => {
   test('slice: the thinking pause shows before a four-sentence reply', async ({ page, app }) => {
     await app.enter('slice');
     await app.send('继续');
-    const presence = page.getByRole('status').filter({ hasText: /^(思考中|聆听中)$/ });
-    await expect(presence).toHaveText('思考中');
+    const thinking = page.getByRole('status').filter({ hasText: /^思考中$/ });
+    await expect(thinking).toHaveCount(1);
     const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
     await expect(reply).toContainText('……空调又停了？');
     await expect(reply).toContainText('感冒了我也不会照顾你。');
-    await expect(presence).toHaveText('聆听中');
+    await expect(thinking).toHaveCount(0);
   });
 
   test('empty: an empty library still sends from the draft and lists the new session', async ({ page, app }) => {
@@ -176,14 +199,103 @@ test.describe('chat', () => {
     await expect(page.getByRole('heading', { name: '连接' })).toBeVisible();
   });
 
-  test('streaming: Enter while she replies keeps the line and says what it waits for', async ({ page, app }) => {
+  test('streaming: a line sent into her reply ends it where she was, and she answers the line', async ({ page, app }) => {
     await app.enter('streaming');
-    await app.send('第一句');
+    await app.send('第一句 [MOCK_PAUSE]');
+    const first = page.getByRole('article').filter({ hasText: 'KURISU' }).first();
+    await expect(first).toContainText('连接很稳定。');
+    await app.cutIn('第二句');
+    await expect(app.composer()).toHaveValue('');
+    await expect(app.line('第二句')).toHaveCount(1);
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText(REPLY_ZH, { timeout: 5_000 });
+    // Nothing of the first reply comes after all, and nothing calls it unfinished: the person's line says why.
+    await expect(first).not.toContainText(SECOND_ZH);
+    await expect(page.getByRole('note')).toHaveCount(0);
+
+    // It is the same after a restart.
+    await app.enter('streaming');
+    await app.session('新会话').click();
+    await expect(first).toContainText('连接很稳定。');
+    await expect(first).not.toContainText(SECOND_ZH);
+    await expect(app.line('第二句')).toHaveCount(1);
+    await expect(page.getByRole('note')).toHaveCount(0);
+  });
+
+  test('streaming: a line sent before she has said a word leaves no empty reply behind', async ({ page, app }) => {
+    await app.enter('streaming');
+    await app.send('第一句 [MOCK_SLOW]');
     await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toBeVisible();
-    await app.composer().fill('第二句');
-    await app.composer().press('Enter');
-    await expect(page.getByText('她还在回复。等她说完再发，或按 Esc 停下。')).toBeVisible();
-    await expect(app.composer()).toHaveValue('第二句');
+    await app.cutIn('第二句');
+    await expect(page.getByRole('article').filter({ hasText: REPLY_ZH })).toHaveCount(1);
+    await expect(app.line('第一句')).toHaveCount(1);
+    await expect(page.getByRole('article').filter({ hasText: 'KURISU' })).toHaveCount(1);
+  });
+
+  for (const how of ['a line', 'Esc'] as const) {
+    test(`streaming: a reply that came all at once is broken into by ${how} where she had got to, for good`, async ({ page, app }) => {
+      await app.enter('streaming');
+      await app.cutIn('一口气说完 [MOCK_BURST]');
+      if (how === 'a line') await app.composer().fill('等一下');
+      const [first, second] = ['接続は安定しているわ。', 'まず、観測したことを一つずつ記録しましょう。'];
+      const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).first();
+      await expect(reply).toContainText(first);
+      // The rest is here already and not said yet.
+      await expect(reply).not.toContainText(second);
+      if (how === 'a line') await app.composer().press('Enter');
+      else await page.keyboard.press('Escape');
+      await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toHaveCount(0);
+      if (how === 'a line') await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText(REPLY_ZH);
+      await page.waitForTimeout(1500);
+      await expect(reply).toContainText(first);
+      await expect(reply).not.toContainText(second);
+
+      await app.enter('streaming');
+      await app.session('新会话').click();
+      await expect(reply).toContainText(first);
+      await expect(reply).not.toContainText(second);
+    });
+  }
+
+  test('spoken-aloud: broken into, she trails off before she answers, and the rest of it is never heard', async ({ page, app }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('amadeus_pc_enable_tts', 'true');
+      // Every segment of her voice, by how long it is and when it was left off.
+      const heard: Array<{ seconds: number; from: number; to?: number }> = [];
+      Object.assign(window, { heard });
+      const start = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function play(...args) {
+        const seconds = this.buffer?.duration ?? 0;
+        if (seconds > 0.5) {
+          const part = { seconds, from: performance.now(), to: undefined as number | undefined };
+          heard.push(part);
+          this.addEventListener('ended', () => { part.to = performance.now(); });
+        }
+        return start.apply(this, args);
+      };
+    });
+    const heard = () => page.evaluate(() => (window as unknown as { heard: Array<{ seconds: number; from: number; to?: number }> }).heard);
+    await app.enter('spoken-aloud');
+    const until = (count: number) => page.waitForFunction((n) => (window as unknown as { heard: unknown[] }).heard.length >= n, count);
+    await app.send('第一句');
+    await until(1);
+    await app.cutIn('第二句');
+    const cut = await page.evaluate(() => performance.now());
+    await until(2);
+    const [first, second] = await heard();
+    // Not on the instant, and not for long; what follows is the first sentence of the new reply, not the second of the old.
+    expect(first.to! - cut).toBeGreaterThan(200);
+    expect(first.to! - cut).toBeLessThan(1700);
+    expect(second.from).toBeGreaterThan(first.to! - 50);
+    expect(second.seconds).toBeCloseTo(first.seconds, 1);
+
+    // Esc is at once, also when only her voice is left.
+    await until(4);
+    await expect(page.getByRole('article').filter({ hasText: REPLY_ZH })).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('button', { name: '停止回复（Esc）' })).toHaveCount(0);
+    await expect.poll(async () => (await heard())[3].to).toBeTruthy();
+    const last = (await heard())[3];
+    expect(last.to! - last.from).toBeLessThan(last.seconds * 1000 - 300);
   });
 
   test('error: a failed session list offers a retry, and a failed send shows a recoverable error', async ({ page, app, console }) => {

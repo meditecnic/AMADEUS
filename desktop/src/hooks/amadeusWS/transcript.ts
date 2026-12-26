@@ -1,7 +1,7 @@
 import { ALLOWED_EMOTIONS, parseLeadingEmotion, stripHistoryEmotionTags } from '../../workstation/emotion';
-import type { ChatSegmentReady, ReplyEnding } from '../../protocol.generated';
-import type { Sheet, TextSheet } from '../../workstation/stage2/types';
-import type { HistoryMessageRow, LookupMiss, Message } from './types';
+import type { ChatSegmentReady, ChatSegmentTranslated, ReplyEnding } from '../../protocol.generated';
+import type { Sheet } from '../../workstation/stage2/types';
+import type { HistoryMessageRow, LookupMiss, Message, Sentence } from './types';
 
 /** How the transcript changes as frames arrive. Each step takes the current list and returns the next one. */
 
@@ -9,12 +9,22 @@ export const ABORT_NOTICE = '这一问中断了，没有收到回复。请再发
 
 /** Over: a sheet she had not finished writing goes with it. */
 function settled(message: Message): Message {
-  const sheets = message.sheets?.filter((sheet) => sheet.kind === 'sources' || !sheet.drawing);
+  const sheets = message.sheets?.filter((sheet) => sheet.kind !== 'text' || !sheet.drawing);
   return { ...message, streaming: false, ...(message.sheets ? { sheets: sheets?.length ? sheets : undefined } : {}) };
 }
 
+/** No subtitle comes any more: `never` after a stop, when a missing one needs no word; otherwise it is missing. */
+export function withoutSubtitles(message: Message, subtitle?: 'never'): Message {
+  if (!message.segments?.some((segment) => segment.subtitle === 'coming')) return message;
+  return {
+    ...message,
+    segments: message.segments.map((segment) => (segment.subtitle === 'coming' ? { ...segment, subtitle } : segment)),
+  };
+}
+
+/** The connection is gone, and with it whatever was still to come. */
 export function settleStreaming(messages: Message[]): Message[] {
-  return messages.map((message) => (message.streaming ? settled(message) : message));
+  return messages.map((message) => withoutSubtitles(message.streaming ? settled(message) : message));
 }
 
 export function settleMessage(messages: Message[], id: string): Message[] {
@@ -22,7 +32,7 @@ export function settleMessage(messages: Message[], id: string): Message[] {
 }
 
 /** turn.sheets: every sheet of the running reply as far as it is drawn, in place of the frame before. */
-export function withDrawnSheets(messages: Message[], id: string, sheets: TextSheet[]): Message[] {
+export function withDrawnSheets(messages: Message[], id: string, sheets: Sheet[]): Message[] {
   return messages.map((message) => (message.id === id ? { ...message, sheets } : message));
 }
 
@@ -38,7 +48,18 @@ export function withHandover(messages: Message[], id: string, sheets: Sheet[], m
 /** The reply of this turn is over, and `ending` says why when it is not whole. */
 export function withEnding(messages: Message[], turnId: string, ending: ReplyEnding | undefined): Message[] {
   return messages.map((message) => (message.role === 'assistant' && message.turnId === turnId
-    ? { ...settled(message), ending } : message));
+    ? { ...(ending?.reason === 'stopped' ? withoutSubtitles(settled(message), 'never') : settled(message)), ending } : message));
+}
+
+/** The next line broke into this reply: it ends with the sentences on the screen. */
+export function withCutIn(messages: Message[], turnId: string): Message[] {
+  return messages.map((message) => (message.role === 'assistant' && message.turnId === turnId && message.streaming
+    ? { ...settled(message), ending: { reason: 'cut_in' as const } } : message));
+}
+
+/** Broken into before a word of it came: there is nothing to show, and nothing went wrong. */
+export function cutBeforeAWord(message: Message): boolean {
+  return message.ending?.reason === 'cut_in' && !hasReply(message);
 }
 
 export function hasReply(message: Message): boolean {
@@ -108,12 +129,7 @@ export function withSegment(messages: Message[], replyId: string, frame: ChatSeg
     if (message.id !== replyId) return message;
     const segments = [...(message.segments || [])];
     const index = segments.findIndex((segment) => segment.id === frame.segment_id);
-    const nextSegment = {
-      id: frame.segment_id,
-      ja: frame.ja || '',
-      zh: frame.zh || '',
-      translationError: frame.translation_error || undefined,
-    };
+    const nextSegment: Sentence = { id: frame.segment_id, ja: frame.ja || '', zh: '', subtitle: 'coming' };
     if (index >= 0) segments[index] = nextSegment;
     else segments.push(nextSegment);
     segments.sort((a, b) => a.id - b.id);
@@ -126,6 +142,17 @@ export function withSegment(messages: Message[], replyId: string, frame: ChatSeg
         ? frame.emotion
         : message.emotion,
     };
+  });
+}
+
+/** segment.translated: the subtitle goes to its sentence, whatever has been said or sent since. */
+export function withSubtitle(messages: Message[], frame: ChatSegmentTranslated): Message[] {
+  return messages.map((message) => {
+    if (message.role !== 'assistant' || message.turnId !== frame.turn_id
+      || !message.segments?.some((segment) => segment.id === frame.segment_id && segment.subtitle === 'coming')) return message;
+    const segments = message.segments.map((segment) => (segment.id === frame.segment_id
+      ? { id: segment.id, ja: segment.ja, zh: frame.zh, translationError: frame.translation_error, late: true } : segment));
+    return { ...message, segments, translation: segments.map((segment) => segment.zh).join('') };
   });
 }
 
@@ -162,6 +189,11 @@ export function withHistoryIds(
     const key = row.role + ':' + row.turn_id;
     byTurnAndRole.set(key, byTurnAndRole.has(key) ? null : row);
   }
+  // The connection was lost before every subtitle was there; the saved row may have got them since.
+  const complete = (message: Message, row: HistoryMessageRow): Message => (
+    row.translation && row.translation !== message.translation
+      && message.segments?.some((segment) => !segment.zh && !segment.subtitle)
+      ? { ...message, translation: row.translation, segments: undefined } : message);
   let changed = false;
   let emotionFrom: Message[] | null = null;
   let next = messages.map((message) => {
@@ -172,8 +204,9 @@ export function withHistoryIds(
     const content = message.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content;
     const sheets = !message.sheets && row.sheets?.length ? { sheets: row.sheets } : {};
     const attachments = row.attachments?.length ? row.attachments : message.attachments;
+    const showed = row.showed ? { showed: row.showed } : {};
     if (message.content === content) {
-      return { ...message, dbId: row.id, ending: row.ending, ...sheets, ...(attachments ? { attachments } : {}) };
+      return { ...complete(message, row), dbId: row.id, ending: row.ending, ...sheets, ...showed, ...(attachments ? { attachments } : {}) };
     }
     return {
       ...message,
@@ -184,6 +217,7 @@ export function withHistoryIds(
       segments: undefined,
       emotion: message.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
       ...sheets,
+      ...showed,
       ...(attachments ? { attachments } : {}),
     };
   });
@@ -196,7 +230,7 @@ export function withHistoryIds(
       const existing = known && known.ending !== row.ending ? { ...known, ending: row.ending } : known;
       const failure = row.memory_failure ? { memoryFailure: row.memory_failure } : {};
       durable.push(existing
-        ? { ...existing, memoryFailure: row.memory_failure, ...(row.attachments?.length ? { attachments: row.attachments } : {}) }
+        ? { ...complete(existing, row), memoryFailure: row.memory_failure, ...(row.attachments?.length ? { attachments: row.attachments } : {}) }
         : {
           ...failure,
           id: `history_${row.id}`,
@@ -208,6 +242,7 @@ export function withHistoryIds(
           emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
           ...(row.attachments?.length ? { attachments: row.attachments } : {}),
           ...(row.sheets?.length ? { sheets: row.sheets } : {}),
+          ...(row.showed ? { showed: row.showed } : {}),
           ...(row.ending ? { ending: row.ending } : {}),
         });
       byId.delete(row.id);

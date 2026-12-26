@@ -34,6 +34,9 @@ import updateBroken from './scenarios/update-broken.json';
 import loginPasscodeUnreadable from './scenarios/login-passcode-unreadable.json';
 import rollback from './scenarios/rollback.json';
 import drafting from './scenarios/drafting.json';
+import spokenAloud from './scenarios/spoken-aloud.json';
+import together from './scenarios/together.json';
+import trial from './scenarios/trial.json';
 import { draftingModels } from './drafting-fixture';
 
 export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' | 'authError' | 'conversations' | 'memory'> & {
@@ -55,9 +58,19 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   pauseAfterFirstTrigger?: string;
   pauseAfterFirstMs?: number;
   /** A line containing this delays `turn.started` by `startDelayMs` so pre-start `turn.cancel` can be exercised. */
+  /** How long after a sentence its subtitle comes, and how long for a line with the trigger. */
+  subtitleDelayMs: number;
+  /** A trial copy: its switches are there. */
+  trial?: boolean;
+  /** A line containing this gets its whole reply in one go, the way a model writes it. */
+  burstTrigger?: string;
+  lateSubtitleTrigger?: string;
+  lateSubtitleMs?: number;
   startDelayTrigger?: string;
   startDelayMs?: number;
   replayDurationSec?: number;
+  /** With her voice on, each sentence is followed after this many milliseconds by a tone as long as saying it takes. */
+  fakeVoiceMs?: number;
   authError: string | null;
   /** The data routes' state: backups, a corrupt store, a failed restore. */
   data?: DataSeed;
@@ -65,6 +78,8 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   update?: { version?: string; date?: string; notes?: string; fail?: string; size?: number };
   /** Her replies are picked from the words of your line and bring sheets (drafting.ts). */
   drafting?: boolean;
+  /** She plays along on working sheets (estimates.ts). */
+  together?: boolean;
   erasureStuck?: boolean;
 };
 /** In every scenario a line containing `trigger` gets only the first `sentences` of the reply; `ending` says why. */
@@ -81,7 +96,7 @@ type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
 export const scenarios: Record<string, Scenario> = Object.fromEntries(
   [streaming, loginSuccess, loginFailure, sessionList, memory, memoryNew, memoryLarge, memoryHuge, memoryMid, memoryLoading, memoryUnavailable,
     memoryError, empty, error, offline, shiftFailure, shiftSlow, erasureStuck, workstationLong, readyDelay, transportClose, slice, loginPasscode,
-    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting]
+    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting, spokenAloud, together, trial]
     .map((override: Override) => [override.name!, {
       ...streaming, ...override,
       login: { ...streaming.login, ...override.login },

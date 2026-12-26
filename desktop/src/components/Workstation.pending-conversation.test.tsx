@@ -9,7 +9,7 @@ import { chooseConnection } from '../test/modelDeck';
 const playback = vi.hoisted(() => ({ playing: false }));
 vi.mock('../hooks/useAudioPlayer', () => ({
   useAudioPlayer: () => ({ currentVolume: 0, isPlaying: playback.playing }),
-  audioPlayer: { init: vi.fn(), playBase64: vi.fn(), stopAll: vi.fn() },
+  audioPlayer: { init: vi.fn(), playBase64: vi.fn(), stopAll: vi.fn(), holdAfterCurrent: vi.fn(), dropRest: vi.fn(), resume: vi.fn() },
 }));
 vi.mock('../services/AudioService', () => ({
   audioService: {
@@ -454,6 +454,143 @@ it('[613] P2-3: a withdrawn queued message that ends as failed is handed back on
   expect(screen.getByLabelText('输入消息')).toHaveValue('撤回这句\n\n已有草稿');
 });
 
+it('opens the conversation that was left last time, once', async () => {
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(300);
+  if (latest().readyState === 0) await act(async () => latest().open());
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+
+  // Going on from there is the person's business: a refreshed list does not turn the page back.
+  await clickHistory('new');
+  expect(active()).toBe('new');
+  await flush(600);
+  expect(active()).toBe('new');
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+});
+
+it.each(['its lines are fetched', 'the backend switches to it'])(
+  'leaves what the person has begun alone while the conversation left last time opens: %s', async (while_) => {
+    let releaseHistory!: () => void;
+    heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+    FakeWebSocket.autoSwitch = false;
+    rows = [newRow, oldRow];
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await act(async () => latest().open());
+    await flush(20);
+    if (while_ === 'the backend switches to it') {
+      releaseHistory();
+      await flush(20);
+      expect(latest().sent.some((f) => f.type === 'conversation.switch')).toBe(true);
+    }
+
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '今天好累' } });
+    releaseHistory();
+    await flush(20);
+    const switching = latest();
+    act(() => { if (switching.sent.some((f) => f.type === 'conversation.switch')) switchAck(); });
+    await flush(300);
+    if (latest().readyState === 0) await act(async () => latest().open());
+    await flush(20);
+
+    expect(screen.queryByText('旧对话内容')).toBeNull();
+    expect(screen.getByLabelText('输入消息')).toHaveValue('今天好累');
+    fireEvent.keyDown(screen.getByLabelText('输入消息'), { key: 'Enter' });
+    await flush(20);
+    expect(FakeWebSocket.instances.flatMap((socket) => socket.chats)).toEqual([{ content: '今天好累', conversationId: null }]);
+    expect(screen.getByText('今天好累')).toBeInTheDocument();
+    expect(screen.queryByText('旧对话内容')).toBeNull();
+  });
+
+it('keeps the blank page for the one who picks whose line it will be while the last conversation opens', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  releaseHistory();
+  await flush(300);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByRole('radio', { name: '自己' })).toBeChecked();
+});
+
+it('keeps the connection picked while the last conversation opens', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+  fireEvent.click(screen.getByRole('button', { name: '模型' }));
+  chooseConnection(/Local/, 'local-model');
+  await flush(20);
+  const asked = FakeWebSocket.instances.flatMap((socket) => socket.sent).filter((f) => f.type === 'session.set_runtime');
+  expect(asked.map((f) => [f.provider_id, f.conversation_id ?? null])).toEqual([['local', null]]);
+  releaseHistory();
+  await flush(300);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(FakeWebSocket.instances.flatMap((socket) => socket.sent).some((f) => f.type === 'conversation.switch')).toBe(false);
+});
+
+it('starts on a fresh page when nothing was left open', async () => {
+  rows = [{ ...oldRow, is_selected: false }, newRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(300);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(screen.getByRole('radio', { name: 'OKABE' })).toBeChecked();
+});
+
+it('keeps composer and model menu enabled while auto-reopening the last conversation, but busy on explicit switch', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  FakeWebSocket.autoSwitch = false;
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+
+  // While auto-reopen is fetching history, composer and model menu stay enabled and usable.
+  const modelButton = screen.getByRole('button', { name: '模型' });
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  fireEvent.click(modelButton);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(modelButton);
+
+  // While auto-reopen is awaiting the switch ACK, composer and model menu still stay enabled.
+  releaseHistory();
+  await flush(20);
+  expect(latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'old')).toBe(true);
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  fireEvent.click(modelButton);
+  expect(screen.getByRole('listbox', { name: '模型' })).toBeInTheDocument();
+  fireEvent.click(modelButton);
+
+  act(() => switchAck());
+  expect(active()).toBe('old');
+  expect(screen.getByText('旧对话内容')).toBeInTheDocument();
+
+  // Explicit user-initiated switching still marks the model menu busy and blocks sending until ACK.
+  await clickHistory('new');
+  expect(latest().sent.some((f) => f.type === 'conversation.switch' && f.conversation_id === 'new')).toBe(true);
+  expect(modelButton).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '切换中' } });
+  expect(screen.getByRole('button', { name: '发送' })).toBeDisabled();
+  act(() => switchAck());
+  await flush();
+  expect(active()).toBe('new');
+  expect(screen.getByLabelText('输入消息')).toBeEnabled();
+  expect(modelButton).toBeEnabled();
+  expect(screen.getByRole('button', { name: '发送' })).toBeEnabled();
+});
+
 it('restores the saved user line when the queued reply runs in the foreground', async () => {
   rows = [oldRow, newRow];
   await startOld(false);
@@ -472,10 +609,10 @@ it('restores the saved user line when the queued reply runs in the foreground', 
     latest().emit({ type: 'conversation.turn_state', conversation_id: 'new', running: true, queued: [] });
     latest().emit({ type: 'turn.started', conversation_id: 'new', turn_id: 'queued-id', generation: 2 });
     latest().emit({ type: 'segment.ready', conversation_id: 'new', turn_id: 'queued-id', generation: 2,
-      segment_id: 0, ja: '今は返事できるわ。', zh: '现在可以回了。', emotion: 'neutral' });
+      segment_id: 0, ja: '今は返事できるわ。', emotion: 'neutral' });
     latest().emit({ type: 'turn.completed', conversation_id: 'new', turn_id: 'queued-id', generation: 2 });
   });
-  await flush(100);
+  await flush(800);
   expect(screen.getAllByText('排队后开始这句')).toHaveLength(1);
   expect(screen.getAllByText('今は返事できるわ。')).toHaveLength(1);
 });
@@ -508,7 +645,7 @@ it.each([false, true])('reconciles a full reply after returning, completion befo
     latest().emit({ type: 'conversation.turn_state', conversation_id: 'old', running: true, queued: [] });
     latest().emit({ type: 'turn.started', conversation_id: 'old', turn_id: 'returning', generation: 2 });
     latest().emit({ type: 'segment.ready', conversation_id: 'old', turn_id: 'returning', generation: 2,
-      segment_id: 0, ja: '一部分。', zh: '一部分。', emotion: 'neutral' });
+      segment_id: 0, ja: '一部分。', emotion: 'neutral' });
   });
   await clickHistory('new');
   wireHistory.set('old', [{ id: 14, role: 'user', turn_id: 'returning', content: '在旧对话继续问' }]);
@@ -668,6 +805,7 @@ it('does not remember a history target when its HTTP history request returns 404
 });
 
 it.each([false, true])('self mode waits for confirmation before its first line (socket drops after POST=%s)', async dropAfterPost => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
   await act(async () => latest().open());
@@ -995,24 +1133,25 @@ it('PR16 followup 2: a send that cannot go out neither stops voice nor plays the
   expect(sentTypes(socket)).not.toContain('voice.stop');
   expect(sentTypes(socket)).not.toContain('chat.send');
   expect(audioPlayer.stopAll).not.toHaveBeenCalled();
+  expect(audioPlayer.holdAfterCurrent).not.toHaveBeenCalled();
   expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
   expect(screen.getByLabelText('输入消息')).toHaveValue('发不出去');
 });
 
-it('PR16 followup 2: a send that goes out still sends voice.stop before chat.send', async () => {
+it('PR16 followup 2: a send that goes out lets her end the sentence she is on', async () => {
   playback.playing = true;
   await startOld(false); const socket = latest();
   vi.mocked(audioPlayer.stopAll).mockClear(); vi.mocked(audioService.playSFX).mockClear();
   sendLine('能发出去');
-  const types = sentTypes(socket);
-  expect(types).toContain('voice.stop');
-  expect(types.indexOf('voice.stop')).toBeLessThan(types.indexOf('chat.send'));
-  expect(audioPlayer.stopAll).toHaveBeenCalled();
+  expect(sentTypes(socket)).not.toContain('voice.stop');
+  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
+  expect(audioPlayer.holdAfterCurrent).toHaveBeenCalledTimes(1);
   expect(audioService.playSFX).toHaveBeenCalledWith(SEND_CUE, expect.anything());
   expect(socket.chats).toEqual([{ content: '能发出去', conversationId: 'old' }]);
 });
 
-it('PR16 followup 2: self mode decides after the conversation is created, then stops voice before sending', async () => {
+it('PR16 followup 2: self mode decides after the conversation is created, then lets her end her sentence before sending', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1022,28 +1161,24 @@ it('PR16 followup 2: self mode decides after the conversation is created, then s
   FakeWebSocket.autoReady = false; FakeWebSocket.autoSwitch = false;
   const socket = latest();
   const writes = vi.spyOn(socket, 'send');
-  vi.mocked(audioPlayer.stopAll).mockClear();
+  vi.mocked(audioPlayer.holdAfterCurrent).mockClear();
   vi.mocked(audioService.playSFX).mockClear();
   sendLine('self 第一行');
   await flush(300);
-  // The new conversation is not confirmed yet: nothing may have stopped voice or played the cue.
-  expect(audioPlayer.stopAll).not.toHaveBeenCalled();
+  // The new conversation is not confirmed yet: nothing may have held her voice or played the cue.
+  expect(audioPlayer.holdAfterCurrent).not.toHaveBeenCalled();
   expect(FakeWebSocket.instances.flatMap(sentTypes)).not.toContain('voice.stop');
   expect(audioService.playSFX).not.toHaveBeenCalledWith(SEND_CUE, expect.anything());
   await act(async () => { switchAck(); });
-  const types = sentTypes(latest());
-  expect(audioPlayer.stopAll).toHaveBeenCalledTimes(1);
-  expect(types).toContain('voice.stop');
-  expect(types.indexOf('voice.stop')).toBeLessThan(types.indexOf('chat.send'));
+  expect(audioPlayer.holdAfterCurrent).toHaveBeenCalledTimes(1);
   expect(latest().chats).toEqual([{ content: 'self 第一行', conversationId: 'new' }]);
   expect(audioService.playSFX).toHaveBeenCalledWith(SEND_CUE, expect.anything());
   expect(writes.mock.calls.map(([frame]) => JSON.parse(frame).type))
-    .toEqual(['conversation.switch', 'voice.stop', 'chat.send']);
-  const stopOrder = vi.mocked(audioPlayer.stopAll).mock.invocationCallOrder[0];
+    .toEqual(['conversation.switch', 'chat.send']);
+  const holdOrder = vi.mocked(audioPlayer.holdAfterCurrent).mock.invocationCallOrder[0];
   const cueOrder = vi.mocked(audioService.playSFX).mock.invocationCallOrder[0];
-  expect(stopOrder).toBeLessThan(writes.mock.invocationCallOrder[1]);
-  expect(writes.mock.invocationCallOrder[1]).toBeLessThan(cueOrder);
-  expect(cueOrder).toBeLessThan(writes.mock.invocationCallOrder[2]);
+  expect(holdOrder).toBeLessThan(cueOrder);
+  expect(cueOrder).toBeLessThan(writes.mock.invocationCallOrder[1]);
 });
 
 const openErrorToast = () => screen.queryByTestId('conversation-open-error-toast');
@@ -1218,6 +1353,7 @@ it('dispatch67 item 1: a failed DELETE does not cancel the pending HTTP entry', 
 });
 
 it('a self first line whose transport closes after confirmation waits on screen and keeps playback', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
@@ -1270,6 +1406,7 @@ it('history entry keeps playback when its HTTP response stages the target', asyn
 });
 
 it('the self new-conversation button keeps playback before confirmation', async () => {
+  rows = [{ ...oldRow, is_selected: false }];
   localStorage.setItem('amadeus_pc_identity_mode', 'self');
   playback.playing = true;
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);

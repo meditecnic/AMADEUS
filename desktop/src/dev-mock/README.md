@@ -45,6 +45,9 @@ arrays replace the base; `login` and `shift` merge individual fields.
 | `ready-delay` | Open transport waits 2500ms before `session.ready`; input and empty-state copy reflect pending readiness |
 | `transport-close` | Ready after 400ms, then a real WS close (1012) after 3500ms; repeats after reconnect, independent of turn cancellation |
 | `drafting` | The composer (attachments, voice, thinking, model) and the drafting sheets. SG 「图纸样张」 and β 「β 图纸样张」 carry seeded sheets; three models that take different things |
+| `spoken-aloud` | Her voice as soft tones, each as long as its sentence would take to say, half a second behind the text (switch 语音 on in the settings) |
+| `trial` | The complete trial copy: 新人格, 接上旧事 and 说话节奏 are switches in 角色与对话 |
+| `together` | Working sheets, starting blank. 「来估一估」 makes her lay one out; she stands by her figures, gives in when told 「你错了」, and proposes a formula at 「换个算法」 |
 
 In `drafting` her reply is picked from your line (`drafting.ts`): ask for code, a table, a formula or a flowchart, ask
 her to look something up, or attach a file, and a sheet comes with it; casual lines bring none. Attachments, models and
@@ -65,7 +68,10 @@ transport close active. Browser journeys/build/full tests remain the final M4
 integration gate, not a claim from engineering fixture checks.
 
 Sentence `delayMs` values are waits **after the preceding sentence** (or after
-`turn.started` for the first). `completionDelayMs` follows the final pair.
+`turn.started` for the first). `completionDelayMs` follows the final sentence, and a sentence's subtitle comes
+`subtitleDelayMs` (700 ms) after it, the last one after `turn.completed`. A line containing `lateSubtitleTrigger`
+(`[MOCK_LATE_ZH]`) gets its subtitles after `lateSubtitleMs` (4s). One containing `burstTrigger` (`[MOCK_BURST]`)
+gets its whole reply in one go, the way a model writes it.
 `shift.delayMs` is independent of animation timing, allowing M3 to test waiting
 and rollback. A line containing `slowReplyTrigger` (`[MOCK_SLOW]` by default)
 waits `slowReplyMs` (10s) before its first sentence, so a reply is reliably still
@@ -106,11 +112,11 @@ Direct REST/WS tooling can pass `?scenario=<name>` or these cookies.
 - WS handles **`/ws/chat?session_id=...`** (the real hook URL) and `/ws` on the
   **same Vite HTTP server, port 1420**. HMR upgrades use Vite's listener.
 - Protocol v2: `auth` → `session.ready`, draft materialization on `chat.send`,
-  `turn.started` → timed `segment.ready` pairs → `turn.completed`.
+  `turn.started` → timed `segment.ready`, each followed by `segment.translated` → `turn.completed`.
   `turn.cancel`, history/worldline switches and socket close clear pending
   timers. Correlated request IDs and generation IDs are preserved. Heartbeat
   `ping` is accepted silently (matching `/ws/chat` in `contracts/protocol.v1.json`).
-  No audio frames are generated.
+  Audio frames come only in `spoken-aloud`, as tones made on the spot.
 - Memory marks: some turns also get `memory.referenced` (just before
   `turn.completed`) and `memory.recorded` (1.5 s after it), with ids from the
   `memory` chart of the turn's worldline plus one id the chart does not have

@@ -69,7 +69,7 @@ describe('SystemMenu (T27 / T28 keep-alive & title drafting)', () => {
               estimated_cost: 0.42,
             },
           ],
-          totals_by_currency: { CNY: 0.42 },
+          plan: [], totals_by_currency: { CNY: 0.42 },
           unreported_calls: 0,
           unpriced_models: [],
         });
@@ -239,7 +239,7 @@ describe('UsagePanel keep-alive invalidation (rework 1 #1)', () => {
               estimated_cost: 9.87,
             },
           ],
-          totals_by_currency: { CNY: 9.87 },
+          plan: [], totals_by_currency: { CNY: 9.87 },
           unreported_calls: 0,
           unpriced_models: [],
         });
@@ -265,7 +265,7 @@ describe('UsagePanel keep-alive invalidation (rework 1 #1)', () => {
             estimated_cost: 1.11,
           },
         ],
-        totals_by_currency: { CNY: 1.11 },
+        plan: [], totals_by_currency: { CNY: 1.11 },
         unreported_calls: 0,
         unpriced_models: [],
       });

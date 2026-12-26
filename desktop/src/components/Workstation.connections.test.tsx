@@ -1102,7 +1102,7 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
               estimated_cost: 3.88,
             },
           ],
-          totals_by_currency: { CNY: 3.88 },
+          plan: [], totals_by_currency: { CNY: 3.88 },
           unreported_calls: 0,
           unpriced_models: [],
         });
@@ -1194,7 +1194,7 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
                 estimated_cost: 6.66,
               },
             ],
-            totals_by_currency: { CNY: 6.66 },
+            plan: [], totals_by_currency: { CNY: 6.66 },
             unreported_calls: 0,
             unpriced_models: [],
           });
@@ -1217,7 +1217,7 @@ describe('Workstation data relocation restart lock across panels (Fix #6)', () =
               estimated_cost: 0.55,
             },
           ],
-          totals_by_currency: { CNY: 0.55 },
+          plan: [], totals_by_currency: { CNY: 0.55 },
           unreported_calls: 0,
           unpriced_models: [],
         });
@@ -1718,7 +1718,7 @@ describe('Workstation first-run key save reconnection ([358])', () => {
           range: 'month',
           tz: -300,
           groups: [],
-          totals_by_currency: { CNY: 1.25 },
+          plan: [], totals_by_currency: { CNY: 1.25 },
           unreported_calls: 0,
           unpriced_models: [],
         });

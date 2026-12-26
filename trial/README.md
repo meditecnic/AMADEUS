@@ -6,11 +6,14 @@ installed **next to** the real app. This branch is the common start for such exp
 | File | What it is for |
 |---|---|
 | `which` | The copy this branch builds: `her`, `table`, `live` or `chatgpt`. Set it in the first commit: the budget follows from it, and `live` has none |
-| `her.json`, `table.json`, `live.json`, `chatgpt.json` | Name and identifier of each copy |
+| `her.json`, `table.json`, `live.json`, `chatgpt.json`, `whole.json` | Name and identifier of each copy. `whole` holds everything worth trying at once; its switches are in 角色与对话 |
 | `spend.py` | The limit on what an experiment may spend at DeepSeek. Every real request goes through it |
 | `world.py` | Makes a library that holds years of use, or a written past as it stands on any day of it, in seconds |
-| `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form |
-| `story.py` | Follows that story through the product and prints which parts of it she still has |
+| `past/` | Written pasts. `photo.json` and `photo-held.json` are one small story with two endings, and show the form. A past with `asks` says what has to be found again; `everyday.json` is two months of other talk |
+| `one/` | Small pasts to find again among two months of other talk, each with a line that goes on with it and one that only shares a word. `find.py` counts how often she finds the right one, and nothing where there is nothing |
+| `story.py` | Follows these stories through the product and prints which parts of them she still has. A new file in `past/` is followed too |
+| `probe.py` | Finds out in at most 15 requests what the ChatGPT plan accepts; `--fake` rehearses it for free |
+| `thirty.py` | Thirty rounds with her on the ChatGPT plan, with a restart and an hour in between; `--fake` rehearses it for free |
 | `plan.py` | Shows how many requests were made on the ChatGPT plan |
 | `talk.py` | Says something to her on any library without the app, with a played or the real model |
 
@@ -60,6 +63,19 @@ gone with the next one, stored nowhere. Write by hand what she should have on he
 memory would be worth before building any of it. `--script` gives every line its own page or none, so the same talk can
 be had with and without; `/page FILE` does it by hand.
 
+## The page she finds by herself
+
+She looks for one on every line (`backend/app/services/one_page.py`); `talk.py` shows it after the answer, `--no-page` goes without.
+
+```bash
+python trial/one/find.py /tmp/first first --build                          # twelve small pasts in two months of other talk, free
+python trial/talk.py /tmp/first --new --real --max-tokens 16000            # try a `today` or a `trap` of trial/one/first.json
+python trial/spend.py run trial/one/find.py /tmp/first first --times 3     # count, without answers
+```
+
+A path in place of `first` takes a file of your own in the same form. `--quiet trial/one/same-kind-first.json` asks about other things of the same kind. The first run on a
+library reads all of it with the local embedder, some 30 ms an exchange.
+
 ## The ChatGPT plan
 
 This branch lets at most 200 requests go to the plan, all together (`backend/app/services/trial_requests.py`). Every POST
@@ -71,6 +87,22 @@ limit the caller gets a 429 with the code `trial_request_limit`. Scripts and the
   WebSocket is not seen. After the first request, look whether the count moved.
 - `python trial/plan.py` prints the count by purpose. `AMADEUS_TRIAL_REQUESTS=15` lowers the
   limit for one run.
+
+`python trial/probe.py` is the first thing to run after signing in, on the Windows computer of the person, with the
+sign-in of the installed copy. It carries its own limit of 15, makes the person set the weekly cap to 10% and look at the
+credits before anything but one shortest request leaves, and writes what it found to
+`%LOCALAPPDATA%\amadeus-trial-probe.json`, without tokens, addresses or the account. Started again, it goes on where it stopped.
+
+`python trial/thirty.py` comes after that. It starts the backend of this checkout on a library of its own and talks thirty
+rounds: eight looks back at old talks, two interruptions, one killed and restarted backend, one hour that ends the first
+token. It counts to 180 with everything sent before. A subtitle is one request for each sentence or few, so how far 180
+go depends on how much she says: everything but the plain talk of the last rounds is over by round 24. What it found lies in
+`%LOCALAPPDATA%\amadeus-trial-thirty\result.json`, also when it stopped earlier; start it again to go on.
+## The table
+
+A fresh `table` copy opens with three working sheets left half way (`backend/app/services/trial_table.json`, played with the real
+model): one waits for your guess, one hangs on two figures, on one she proposes another way. 图纸 → 出一道题，一起估 begins an empty
+one. In a development backend, `AMADEUS_TRIAL=table` with a new data directory does the same.
 
 ## Libraries
 

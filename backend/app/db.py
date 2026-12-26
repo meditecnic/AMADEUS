@@ -256,6 +256,7 @@ CREATE TABLE IF NOT EXISTS messages (
     turn_id TEXT,
     revision INTEGER NOT NULL DEFAULT 0,
     ending TEXT,
+    cut TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, id);
@@ -365,6 +366,40 @@ CREATE TABLE IF NOT EXISTS message_sheets (
 );
 CREATE INDEX IF NOT EXISTS idx_message_sheets_message ON message_sheets(message_id);
 CREATE INDEX IF NOT EXISTS idx_message_sheets_conversation ON message_sheets(conversation_id, no);
+-- What an exchange is about, as numbers: a line of the person with the reply it got. It goes with either of them, and when
+-- the words of one change: a reply that was broken into, or a subtitle that came later.
+CREATE TABLE IF NOT EXISTS exchange_vectors (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    reply_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    vector BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_exchange_vectors_reply ON exchange_vectors(reply_id);
+CREATE TRIGGER IF NOT EXISTS exchange_vectors_outdated
+AFTER UPDATE OF content, translation ON messages BEGIN
+  DELETE FROM exchange_vectors WHERE message_id=new.id OR reply_id=new.id;
+END;
+-- What the person did to a working sheet. `told_in` is the message it went out with; until then she does not know of it,
+-- and once that message is erased she no longer does.
+CREATE TABLE IF NOT EXISTS estimate_moves (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    estimate_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    no INTEGER NOT NULL CHECK(no >= 1),
+    payload TEXT NOT NULL,
+    held INTEGER NOT NULL DEFAULT 0,
+    told_in INTEGER REFERENCES messages(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_estimate_moves_conversation ON estimate_moves(conversation_id, estimate_id);
+CREATE INDEX IF NOT EXISTS idx_estimate_moves_told ON estimate_moves(told_in);
+-- How the sheets lay when a message was sent, in the words she read then. Never rewritten.
+CREATE TABLE IF NOT EXISTS estimate_notes (
+    message_id INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    seen TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_estimate_notes_conversation ON estimate_notes(conversation_id);
 """
 
 ERASURE_REQUEST_DDL = """
@@ -974,7 +1009,8 @@ def _is_current_schema_ready(
                 and _column_exists(connection, "memory_summaries", "through_message_id")
                 and _column_exists(connection, "staged_replies", "image_ids")
                 and _column_exists(connection, "staged_replies", "ending")
-                and _column_exists(connection, "messages", "ending"))
+                and _column_exists(connection, "messages", "ending")
+                and _column_exists(connection, "messages", "cut"))
     if kind == "control":
         return all(
             _column_exists(connection, "model_usage", column) for column in MODEL_USAGE_V18_COLUMNS
@@ -1215,6 +1251,8 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
         for table in ("messages", "staged_replies"):
             if kind == "history" and not _column_exists(connection, table, "ending"):
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN ending TEXT")
+        if kind == "history" and not _column_exists(connection, "messages", "cut"):
+            connection.execute("ALTER TABLE messages ADD COLUMN cut TEXT")
         if kind == "control":
             _ensure_provider_selector_admission(connection)
         if kind == "memory":

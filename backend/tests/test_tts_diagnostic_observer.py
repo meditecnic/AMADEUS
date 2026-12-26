@@ -113,7 +113,8 @@ async def test_observer_failure_does_not_change_turn_events_or_escape():
     observer = DiagnosticTTSObserver(runtime)
     emitted = await _pipeline(observer)
     await _settle(runtime)
-    assert [event["type"] for event in emitted] == [
+    # The subtitle comes when it is ready, before or after the voice.
+    assert [event["type"] for event in emitted if event["type"] != "segment.translated"] == [
         "turn.started",
         "segment.ready",
         "segment.audio",

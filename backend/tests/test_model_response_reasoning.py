@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from pipeline_patch import patch_pipeline
+from subtitles import read_with_subtitles, subtitles
 from app.routers import chat_ws
 from app.services import tts_queue
 from app.services.deepseek import DeepSeekService
@@ -122,7 +123,7 @@ def _whole_turn(app_client, monkeypatch, chunks, *, model=None, subtitle=TRANSLA
         ws.send_json({"type": "auth", "client": "desktop", "enable_tts": True})
         assert ws.receive_json()["type"] == "session.ready"
         ws.send_json({"type": "chat.send", "content": "こんにちは"})
-        frames = list(_turn_frames(ws, "turn.completed"))
+        frames = read_with_subtitles(ws)
     conversation_id = next(f["conversation_id"] for f in frames if f["type"] == "turn.started")
     result = app_client.get(f"/api/conversations/{conversation_id}/messages", params={"session_id": session_id})
     assert result.status_code == 200
@@ -132,9 +133,8 @@ def _whole_turn(app_client, monkeypatch, chunks, *, model=None, subtitle=TRANSLA
 
 
 def _one_answer(frames, spoken, history, expected):
-    assert frames[-1]["type"] == "turn.completed"
-    segments = [f for f in frames if f["type"] == "segment.ready"]
-    assert [(f["ja"], f["zh"]) for f in segments] == [(expected, TRANSLATION)]
+    assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [expected]
+    assert subtitles(frames) == [TRANSLATION]
     assert spoken == [expected]
     assert history == [f"[EMO:neutral] {expected}"]
 
@@ -184,8 +184,7 @@ def test_chat_frames_drop_reasoning_when_the_template_omits_the_opener(app_clien
 @pytest.mark.timeout(12)
 def test_chat_frames_keep_the_answer_when_thinking_quotes_the_closer(app_client, monkeypatch):
     chunks = [f"{PRIVATE} 終了の例は </think> よ。", f"</think>[EMO:neutral] {REPLY}"]
-    frames, spoken, history = _whole_turn(app_client, monkeypatch, chunks, model=MINIMAX)
-    assert frames[-1]["type"] == "turn.completed"
+    _, spoken, history = _whole_turn(app_client, monkeypatch, chunks, model=MINIMAX)
     assert spoken == [f"よ。</think> {REPLY}"]
     assert history == [f"[EMO:neutral] よ。</think> {REPLY}"]
 
@@ -196,7 +195,6 @@ SENTENCES = ["実験は成功したわ。", "次の実験も進めるわ。", "�
 @pytest.mark.timeout(12)
 def test_chat_turn_without_an_emotion_tag_keeps_every_sentence(app_client, monkeypatch):
     frames, spoken, history = _whole_turn(app_client, monkeypatch, SENTENCES)
-    assert frames[-1]["type"] == "turn.completed"
     assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == SENTENCES
     assert spoken == SENTENCES
     assert history == ["[EMO:neutral] " + "".join(SENTENCES)]
@@ -216,7 +214,6 @@ def test_chat_turn_without_an_emotion_tag_keeps_every_sentence(app_client, monke
 )
 def test_chat_turn_keeps_text_that_quotes_the_closer(app_client, monkeypatch, chunks, expected):
     frames, spoken, history = _whole_turn(app_client, monkeypatch, chunks)
-    assert frames[-1]["type"] == "turn.completed"
     assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [expected]
     assert spoken == [expected]
     assert history == [f"[EMO:neutral] {expected}"]

@@ -1,0 +1,7 @@
+{
+  "name": "together",
+  "extends": "streaming",
+  "description": "Working sheets: asked to guess she lays one out, and answers from a script to what you write on it (estimates.ts).",
+  "together": true,
+  "conversations": []
+}

@@ -4,7 +4,9 @@ from typing import Any
 
 from app import models
 from app.domain.subtitle_glossary_rewrite import apply_subtitle_glossary_rewrites
+from app.services.conversation_admission import conversation_admission
 from app.services.provider_registry import ProviderSnapshot, ProviderTask
+from app.services.reply_cut import LastReply
 from app.services.turn_pipeline.session_state import SessionState, TurnSendQueue
 
 
@@ -110,6 +112,37 @@ async def translate_with_provider(
     if not raw:
         return raw
     return apply_subtitle_glossary_rewrites(raw, source=text)
+
+
+async def finish_subtitles(
+    session: SessionState,
+    reply: LastReply,
+    *,
+    conversation_id: str,
+    worldline: str,
+    stored: str,
+    repair: Callable[[], Awaitable[object]] | None = None,
+) -> None:
+    """The reply is stored; the subtitles that were still on their way are added to it when they are there.
+
+    The person may have broken into it by then: it gets those of the sentences she had said.
+    """
+    pipeline, message_id = reply.pipeline, reply.message_id
+    if pipeline is None or message_id is None:
+        return
+    try:
+        await pipeline.translated()
+    except asyncio.CancelledError:
+        pipeline.drop_subtitles()
+        raise
+    async with conversation_admission(worldline, session.session_id, conversation_id):
+        _, text = reply.words(reply.cut)
+        if text and (text != stored or reply.cut is not None):
+            await models.update_message_translation(
+                message_id, session.session_id, conversation_id, text, worldline=worldline, cut_short=True,
+            )
+    if repair is not None and reply.cut is None and pipeline.has_translation_errors:
+        await repair()
 
 
 async def repair_turn_translation(

@@ -1,5 +1,6 @@
 import pytest
 
+from app.services.conversation_erasure import request_erasure
 from app.services.memory import memory_service
 from app.services.memory_v11.contracts import MemoryValidationError
 from test_memory_v11_api import (
@@ -20,6 +21,21 @@ def candidate():
         ref="o1", display_text="喜欢 Dr.pepper", source_message_id=9001, confidence=0.4,
     )], operations=[{"op": "CREATE", "observation_ref": "o1", "fact_text": "喜欢 Dr.pepper"}], source_message_id=9001)
     return _db_rows("SELECT observation_id FROM memory_observations WHERE session_id='confirm'")[0]["observation_id"]
+
+
+def says_otherwise(fact, operation, version):
+    _reconciler_apply(session_id="confirm", observations=[_s3d2_obs(
+        ref="o2", display_text="不喜欢 Dr.pepper", source_message_id=9002,
+    )], operations=[{"op": operation, "observation_ref": "o2", "target_fact_id": fact["fact_id"],
+                     "expected_version": version, "fact_text": "不喜欢 Dr.pepper"}], source_message_id=9002,
+        candidate_allowlist=(fact["fact_id"],))
+
+
+def erase_source(client, source=9001, *, forget):
+    async def erase():
+        return await request_erasure(session_id="confirm", identity_mode="self", worldline="steins_gate",
+                                     conversation_id=f"conv-s3d2-{source}", action="delete", forget_long_term=forget)
+    client.portal.call(erase)
 
 
 def test_confirmation_returns_ledger_card_and_keeps_provenance(isolated_client):
@@ -65,29 +81,43 @@ def test_embedding_unavailable_leaves_candidate_retryable(isolated_client, monke
 
 
 @pytest.mark.parametrize("operation", ["REFINE", "SUPERSEDE"])
-def test_automatic_extraction_cannot_overwrite_user_confirmed_fact(isolated_client, operation):
-    oid = candidate()
-    fact = confirm(isolated_client, oid).json()
-    with pytest.raises(MemoryValidationError) as error:
-        _reconciler_apply(session_id="confirm", observations=[_s3d2_obs(
-        ref="o2", display_text="不喜欢 Dr.pepper", source_message_id=9002,
-    )], operations=[{"op": operation, "observation_ref": "o2", "target_fact_id": fact["fact_id"],
-                    "expected_version": 1, "fact_text": "不喜欢 Dr.pepper"}], source_message_id=9002,
-        candidate_allowlist=(fact["fact_id"],))
-    assert error.value.code == "user_fact_protected"
+def test_what_they_say_later_changes_a_confirmed_fact(isolated_client, operation):
+    fact = confirm(isolated_client, candidate()).json()
+    says_otherwise(fact, operation, 1)
     row = isolated_client.get("/api/memory/facts", params=SCOPE).json()["facts"][0]
-    assert row["display_text"] == "喜欢 Dr.pepper" and row["active_version"] == 1
+    assert row["display_text"] == "不喜欢 Dr.pepper" and row["active_version"] == 2
+    # It still tells that it was once confirmed.
+    details = isolated_client.get(f"/api/memory/facts/{fact['fact_id']}/details", params=SCOPE).json()
+    assert [version["display_text"] for version in details["versions"]] == ["喜欢 Dr.pepper", "不喜欢 Dr.pepper"]
+
+
+@pytest.mark.parametrize("operation", ["REFINE", "SUPERSEDE"])
+def test_words_they_wrote_themselves_stay_as_written(isolated_client, operation):
+    fact = confirm(isolated_client, candidate()).json()
+    edited = isolated_client.patch(f"/api/memory/facts/{fact['fact_id']}", params=SCOPE,
+                                   json={"expected_version": 1, "display_text": "只喝冰的 Dr.pepper"})
+    assert edited.status_code == 200, edited.text
+    with pytest.raises(MemoryValidationError) as error:
+        says_otherwise(fact, operation, 2)
+    assert error.value.code == "user_fact_protected"
+    assert isolated_client.get("/api/memory/facts", params=SCOPE).json()["facts"][0]["display_text"] == "只喝冰的 Dr.pepper"
+
+
+@pytest.mark.parametrize("confirmed_talk_first", [False, True])
+def test_forgetting_the_talk_that_changed_it_brings_back_what_was_confirmed(isolated_client, confirmed_talk_first):
+    fact = confirm(isolated_client, candidate()).json()
+    if confirmed_talk_first:
+        erase_source(isolated_client, forget=True)
+    says_otherwise(fact, "SUPERSEDE", 1)
+    erase_source(isolated_client, 9002, forget=True)
+    [row] = isolated_client.get("/api/memory/facts", params=SCOPE).json()["facts"]
+    assert row["display_text"] == "喜欢 Dr.pepper" and row["source"] == "user_confirm"
 
 
 @pytest.mark.parametrize("forget", [False, True])
 def test_erasure_preserves_confirmed_fact_and_removes_source(isolated_client, forget):
-    from app.services.conversation_erasure import request_erasure
-    oid = candidate()
-    fact = confirm(isolated_client, oid).json()
-    async def erase():
-        return await request_erasure(session_id="confirm", identity_mode="self", worldline="steins_gate",
-            conversation_id="conv-s3d2-9001", action="delete", forget_long_term=forget)
-    isolated_client.portal.call(erase)
+    fact = confirm(isolated_client, candidate()).json()
+    erase_source(isolated_client, forget=forget)
     rows = isolated_client.get("/api/memory/facts", params=SCOPE).json()["facts"]
     assert [row["fact_id"] for row in rows] == [fact["fact_id"]]
     details = isolated_client.get(f"/api/memory/facts/{fact['fact_id']}/details", params=SCOPE).json()

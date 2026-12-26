@@ -204,7 +204,8 @@ describe('dev mock protocol', () => {
     vi.runAllTimers();
     const frames = send.mock.calls.map(([frame]) => frame);
     expect(frames.filter(frame => frame.type === 'segment.ready')).toHaveLength(30);
-    expect(frames.at(-1).type).toBe('turn.completed');
+    expect(frames.filter(frame => frame.type === 'segment.translated')).toHaveLength(30);
+    expect(frames.filter(frame => frame.type === 'turn.completed')).toHaveLength(1);
     expect(frames.some(frame => frame.type.includes('audio'))).toBe(false);
     const list = mock.rest(url(`/api/conversations${scope}&scenario=workstation-long`), 'GET').body;
     expect(list).toEqual(expect.arrayContaining([expect.objectContaining({ id: frames[1].conversation_id, model_id: 'mock-research-03' })]));
@@ -230,7 +231,26 @@ describe('dev mock protocol', () => {
     send.mockClear();
     socket.receive({ type: 'chat.send', content: 'same conversation', conversation_id: current });
     vi.runAllTimers();
-    expect(frames().at(-1)).toEqual(expect.objectContaining({ type: 'turn.completed', conversation_id: current }));
+    expect(frames()).toContainEqual(expect.objectContaining({ type: 'turn.completed', conversation_id: current }));
+    socket.close();
+  });
+
+  it('sends no subtitle once a reply is stopped, and still keeps it with the stored one', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat?session_id=test-session'), frame => frames.push(frame));
+    socket.receive({ type: 'auth', worldline: 'steins_gate' });
+    socket.receive({ type: 'chat.send', content: 'stop me' });
+    const [first] = scenarios.streaming.dialogue.sentences;
+    vi.advanceTimersByTime(first.delayMs);
+    expect(frames.at(-1)?.type).toBe('segment.ready');
+    socket.receive({ type: 'turn.cancel' });
+    vi.runAllTimers();
+    expect(frames.some(frame => frame.type === 'segment.translated')).toBe(false);
+    const conversation = frames.find(frame => frame.type === 'turn.started')!.conversation_id;
+    expect((mock.rest(url(`/api/conversations/${conversation}/messages${scope}`), 'GET').body as unknown[]).at(-1))
+      .toMatchObject({ content: first.ja, translation: first.zh, ending: { reason: 'stopped' } });
     socket.close();
   });
 
@@ -290,10 +310,11 @@ describe('dev mock protocol', () => {
     vi.advanceTimersByTime(firstDelay - 1);
     expect(frames).toHaveLength(3);
     vi.advanceTimersByTime(1);
-    expect(frames[3]).toMatchObject({ type: 'segment.ready', segment_id: 0, ja: expect.any(String), zh: expect.any(String) });
+    expect(frames[3]).toMatchObject({ type: 'segment.ready', segment_id: 0, ja: expect.any(String) });
     vi.runAllTimers();
     expect(frames.map(frame => frame.type)).toEqual([
-      'session.ready', 'turn.accepted', 'turn.started', ...scenarios.streaming.dialogue.sentences.map(() => 'segment.ready'), 'turn.completed',
+      'session.ready', 'turn.accepted', 'turn.started', 'segment.ready', 'segment.translated', 'segment.ready', 'segment.translated',
+      'segment.ready', 'turn.completed', 'segment.translated',
     ]);
     const turn = frames[2];
     expect(frames.slice(3).every(frame => frame.turn_id === turn.turn_id && frame.generation === turn.generation)).toBe(true);
@@ -331,7 +352,7 @@ describe('dev mock protocol', () => {
       expect(frames.slice(-2).map(frame => frame.type)).toEqual(['memory.referenced', 'turn.completed']);
       expect(frames.at(-2)).toMatchObject({ conversation_id: turn.conversation_id, turn_id: turn.turn_id, generation: turn.generation });
       vi.advanceTimersByTime(1499);
-      expect(frames.at(-1)?.type).toBe('turn.completed');
+      expect(frames.at(-1)?.type).toBe('segment.translated');
       vi.advanceTimersByTime(1);
       expect(frames.at(-1)).toMatchObject({ type: 'memory.recorded', conversation_id: turn.conversation_id, turn_id: turn.turn_id });
       socket.close();
@@ -853,5 +874,115 @@ describe('599 send settlement and task endings in the mock', () => {
     const history = mock.rest(url(`/api/conversations/${accepted.conversation_id}/messages${scope}`), 'GET').body as unknown[];
     expect(history).toEqual([]);
     socket.close();
+  });
+
+  it('never interrupts or truncates again when a cut-in send_id is resent with cut', () => {
+    vi.useFakeTimers();
+    const mock = createMockRuntime();
+    const frames: Record<string, unknown>[] = [];
+    const socket = mock.connect(url('/ws/chat?session_id=test-session&scenario=streaming'), (frame) => frames.push(frame));
+    const sentences = scenarios.streaming.dialogue.sentences;
+    const fullText = sentences.map((sentence) => sentence.ja).join('');
+
+    socket.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'draft' });
+    socket.receive({ type: 'chat.send', content: 'first line' });
+    const firstTurnId = String(frames.find((frame) => frame.type === 'turn.accepted')!.task_id);
+    const cid = String(frames.find((frame) => frame.type === 'turn.accepted')!.conversation_id);
+    vi.advanceTimersByTime(sentences[0].delayMs + sentences[1].delayMs);
+
+    // Case A: Cut in with u-cut-1, then resend u-cut-1 while reply B is still running.
+    socket.receive({
+      type: 'chat.send', content: 'cut in once', conversation_id: cid, send_id: 'u-cut-1',
+      cut: { turn_id: firstTurnId, said: 1 },
+    });
+    vi.advanceTimersByTime(sentences[0].delayMs);
+    expect(frames.some((frame) => frame.type === 'segment.ready' && frame.turn_id === 'u-cut-1')).toBe(true);
+
+    socket.receive({
+      type: 'chat.send', content: 'cut in once', conversation_id: cid, send_id: 'u-cut-1',
+      cut: { turn_id: firstTurnId, said: 1 },
+    });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'turn.accepted', task_id: 'u-cut-1', conversation_id: cid, queued: false, repeated: true,
+    });
+
+    socket.receive({
+      type: 'chat.send', content: 'cut in once', conversation_id: cid, send_id: 'u-cut-1',
+      cut: { turn_id: 'u-cut-1', said: 1 },
+    });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'turn.accepted', task_id: 'u-cut-1', conversation_id: cid, queued: false, repeated: true,
+    });
+
+    vi.runAllTimers();
+    const replyBEnds = frames.filter((frame) => frame.turn_id === 'u-cut-1'
+      && ['turn.completed', 'turn.history_saved', 'turn.cancelled'].includes(String(frame.type)));
+    expect(replyBEnds.map((frame) => frame.type)).toEqual(['turn.completed']);
+
+    const historyAfterA = mock.rest(url(`/api/conversations/${cid}/messages${scope}`), 'GET').body as Array<{
+      role: string; content: string; ending?: { reason: string };
+    }>;
+    expect(historyAfterA.map((row) => [row.role, row.content, row.ending?.reason ?? null])).toEqual([
+      ['user', 'first line', null],
+      ['assistant', sentences[0].ja, 'cut_in'],
+      ['user', 'cut in once', null],
+      ['assistant', fullText, null],
+    ]);
+
+    // Case B: Resending u-cut-1 with cut targeting the already stored reply B must not truncate it.
+    socket.receive({
+      type: 'chat.send', content: 'cut in once', conversation_id: cid, send_id: 'u-cut-1',
+      cut: { turn_id: 'u-cut-1', said: 1 },
+    });
+    expect(frames.at(-1)).toMatchObject({
+      type: 'turn.accepted', task_id: 'u-cut-1', conversation_id: cid, queued: false, repeated: true,
+    });
+    vi.runAllTimers();
+    const historyAfterB = mock.rest(url(`/api/conversations/${cid}/messages${scope}`), 'GET').body as Array<{
+      role: string; content: string; ending?: { reason: string };
+    }>;
+    expect(historyAfterB.map((row) => [row.role, row.content, row.ending?.reason ?? null])).toEqual([
+      ['user', 'first line', null],
+      ['assistant', sentences[0].ja, 'cut_in'],
+      ['user', 'cut in once', null],
+      ['assistant', fullText, null],
+    ]);
+    socket.close();
+
+    // Case C: Disconnect mid-cut-in, reconnect, and resend the cut-in send_id with cut.
+    const frames1: Record<string, unknown>[] = [];
+    const sock1 = mock.connect(url('/ws/chat?session_id=reconnect-cut&scenario=streaming'), (frame) => frames1.push(frame));
+    sock1.receive({ type: 'auth', worldline: 'steins_gate', conversation_mode: 'draft' });
+    sock1.receive({ type: 'chat.send', content: 'before drop' });
+    const turnA = String(frames1.find((frame) => frame.type === 'turn.accepted')!.task_id);
+    const cid2 = String(frames1.find((frame) => frame.type === 'turn.accepted')!.conversation_id);
+    vi.advanceTimersByTime(sentences[0].delayMs + sentences[1].delayMs);
+    sock1.receive({
+      type: 'chat.send', content: 'cut before drop', conversation_id: cid2, send_id: 'u-cut-drop',
+      cut: { turn_id: turnA, said: 1 },
+    });
+    vi.advanceTimersByTime(sentences[0].delayMs);
+    sock1.close();
+
+    const frames2: Record<string, unknown>[] = [];
+    const sock2 = mock.connect(url('/ws/chat?session_id=reconnect-cut&scenario=streaming'), (frame) => frames2.push(frame));
+    sock2.receive({ type: 'auth', worldline: 'steins_gate', conversation_id: cid2 });
+    sock2.receive({
+      type: 'chat.send', content: 'cut before drop', conversation_id: cid2, send_id: 'u-cut-drop',
+      cut: { turn_id: turnA, said: 0 },
+    });
+    expect(frames2.at(-1)).toMatchObject({
+      type: 'turn.accepted', task_id: 'u-cut-drop', conversation_id: cid2, queued: false, repeated: true,
+    });
+    const historyAfterC = mock.rest(
+      url(`/api/conversations/${cid2}/messages?session_id=reconnect-cut&worldline=steins_gate`),
+      'GET',
+    ).body as Array<{ role: string; content: string; ending?: { reason: string } }>;
+    expect(historyAfterC.map((row) => [row.role, row.content, row.ending?.reason ?? null])).toEqual([
+      ['user', 'before drop', null],
+      ['assistant', sentences[0].ja, 'cut_in'],
+      ['user', 'cut before drop', null],
+    ]);
+    sock2.close();
   });
 });

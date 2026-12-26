@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
-import type { TextSheet } from './stage2/types';
+import type { DeskSheet } from './stage2/types';
+import type { Desk, ShelfRow } from './working/estimate';
 import { DraftWord } from './DraftWord';
 import { DIVERGENCE, Nixie, WORLDLINE_NAME, type TubeState } from './Nixie';
 import { SheetIndex } from './sheets/SheetDesk';
@@ -24,6 +25,10 @@ export function WorkstationHeader({
   canPinSheet,
   onJumpSheet,
   onPinSheet,
+  shelf,
+  score,
+  onAskSheet,
+  onBringSheet,
   memoryOpen,
   relocating,
   onMemory,
@@ -53,10 +58,14 @@ export function WorkstationHeader({
   sideToggleRef: RefObject<HTMLButtonElement | null>;
   title: string | undefined;
   titleNo: string | undefined;
-  sheets: TextSheet[];
+  sheets: DeskSheet[];
   canPinSheet: boolean;
-  onJumpSheet: (sheet: TextSheet) => void;
-  onPinSheet: (sheet: TextSheet) => void;
+  onJumpSheet: (sheet: DeskSheet) => void;
+  onPinSheet: (sheet: DeskSheet) => void;
+  shelf: ShelfRow[];
+  score: Desk['score'];
+  onAskSheet: () => void;
+  onBringSheet: (row: ShelfRow) => void;
   memoryOpen: boolean;
   relocating: boolean;
   onMemory: () => void;
@@ -110,14 +119,20 @@ export function WorkstationHeader({
           <>
             {titleNo ? <span className="no">{titleNo}</span> : null}
             <span className="t">{title}</span>
+          </>
+        ) : null}
+        {menuOpen ? null : (
             <SheetIndex
               sheets={sheets}
               canPin={canPinSheet}
               onJump={onJumpSheet}
               onPin={onPinSheet}
+              shelf={shelf}
+              score={score}
+              onAsk={onAskSheet}
+              onBring={onBringSheet}
             />
-          </>
-        ) : null}
+        )}
       </span>
 
       <div className="ws2-top-right">

@@ -22,6 +22,7 @@ from app.routers import chat_ws
 from app.services import search as search_module
 from app.services import session_manager
 from app.services.search import search_service
+from subtitles import subtitles
 
 SECRET_TEXT = "private detail that must not reach the log"
 
@@ -184,9 +185,12 @@ async def test_failing_observers_are_logged_and_never_break_the_turn(caplog):
     emitted: list = []
     observer = _ExplodingObserver()
     with caplog.at_level(logging.WARNING, logger="app.domain.segments"):
-        await _pipeline(observer, emitted).run([Segment(0, "これはテストです。")])
+        pipeline = _pipeline(observer, emitted)
+        await pipeline.run([Segment(0, "これはテストです。")])
+        await pipeline.translated()
 
-    assert [event["type"] for event in emitted] == [
+    assert len(subtitles(emitted)) == 1
+    assert [event["type"] for event in emitted if event["type"] != "segment.translated"] == [
         "turn.started",
         "segment.ready",
         "segment.audio",

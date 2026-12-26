@@ -7,6 +7,8 @@ from app.db import DEFAULT_IDENTITY_MODE
 # Header of the per-request reply reminder that chat appends after the last
 # user message. It is never persisted; adapters find it by this header.
 TAIL_REMINDER_HEADER = "【今の時刻と前回から】"
+# In the trial her note can end with who she is instead of beginning with the hour.
+TRIAL_PERSONA_HEADER = "【いまの私】"
 SEARCH_EXECUTED_HEADER = "【今回のネット検索：実施（検索語："
 # What a provider needs back, unchanged, on the message whose tool calls are being answered.
 REPLAY_FIELDS = ("reasoning_content", "reasoning", "reasoning_details", "response_items", "gemini_parts")
@@ -39,7 +41,7 @@ def is_tail_reminder(message) -> bool:
         isinstance(message, dict)
         and message.get("role") == "system"
         and isinstance(message.get("content"), str)
-        and message["content"].startswith(TAIL_REMINDER_HEADER)
+        and (message["content"].startswith(TAIL_REMINDER_HEADER) or TRIAL_PERSONA_HEADER in message["content"])
     )
 
 
