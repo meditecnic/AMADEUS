@@ -35,7 +35,7 @@ export function contentHasJapaneseKana(text: string): boolean {
 /** An empty conversation. Once she can be spoken to, SG has an invitation chalked on the sheet, and β a butterfly on the
  *  composer's edge (RestingButterfly) and no words. Before that both say what is missing. */
 export function EmptyNote({
-  worldline, kind, setupPending, usable, connecting, needsApiKey, message, canReconnect,
+  worldline, kind, setupPending, usable, connecting, needsApiKey, access, message, canReconnect,
   onOpenConnections, onReconnect,
 }: {
   worldline: Worldline;
@@ -44,6 +44,8 @@ export function EmptyNote({
   usable: boolean;
   connecting: boolean;
   needsApiKey: boolean;
+  /** What gives the connection its access: 填写密钥, or 登录. */
+  access: string;
   message: string;
   canReconnect: boolean;
   onOpenConnections: (at: 'key' | 'list') => void;
@@ -57,7 +59,7 @@ export function EmptyNote({
       {needsApiKey && (
         <div className="ws2-empty-actions">
           <button type="button" className="ws2-empty-action" onClick={() => onOpenConnections('key')}>
-            填写密钥
+            {access}
           </button>
           <button type="button" className="ws2-empty-action is-quiet" onClick={() => onOpenConnections('list')}>
             换一个接入

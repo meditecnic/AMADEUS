@@ -288,6 +288,8 @@ def copy_and_switch(raw: str) -> dict:
         os.replace(staging, target)
         staging, published = None, True
         atomic_json(file, {"path": str(target), "previous_path": str(source), "moved_at": moved_at})
+        # Its refresh token is spent the first time the copy is used; the one left behind would end that sign-in.
+        (source / "auth" / "chatgpt.bin").unlink(missing_ok=True)
         return {"restart_required": True, "path": str(target)}
     except Exception as exc:
         try:

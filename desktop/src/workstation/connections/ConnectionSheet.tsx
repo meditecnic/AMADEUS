@@ -6,7 +6,7 @@ import { focusableTarget } from '../focusHandoff';
 import { useFocusTrap } from '../useFocusTrap';
 
 export interface ConnectionConfirmRequest {
-  kind: 'remove' | 'clear';
+  kind: 'remove' | 'clear' | 'sign_out';
   row: ProviderMetadata;
   active: boolean;
   run: (moveTo?: ModelChoice) => Promise<boolean>;

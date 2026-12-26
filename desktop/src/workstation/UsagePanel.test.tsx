@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { UsagePanel } from './UsagePanel';
@@ -19,7 +19,7 @@ describe('UsagePanel', () => {
   it('shows the free-pool and paid rows of one model and purpose side by side', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       estimate: true, range: 'month', tz: 0, groups: [group('free_pool', 3), group('paid', 5)],
-      totals_by_currency: {}, unreported_calls: 0, unpriced_models: ['gemini/gemini-flash'],
+      plan: [], totals_by_currency: {}, unreported_calls: 0, unpriced_models: ['gemini/gemini-flash'],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
     const errors = vi.spyOn(console, 'error');
 
@@ -50,7 +50,7 @@ describe('UsagePanel', () => {
         pricing: null,
         estimated_cost: null,
       }],
-      totals_by_currency: {},
+      plan: [], totals_by_currency: {},
       unreported_calls: 0,
       unpriced_models: [{ provider_id: 'deepseek', model_id: 'deepseek-ocr' }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
@@ -73,7 +73,7 @@ describe('UsagePanel', () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       estimate: true, range: 'all', tz: 0,
       groups: [asr('deepseek-asr', 12.5, { currency: 'CNY', per_second: 0.002 }, 0.025), asr('deepseek-asr-unpriced', 95, null, null)],
-      totals_by_currency: { CNY: 0.025 }, unreported_calls: 0,
+      plan: [], totals_by_currency: { CNY: 0.025 }, unreported_calls: 0,
       unpriced_models: [{ provider_id: 'deepseek', model_id: 'deepseek-asr-unpriced' }],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
 
@@ -100,7 +100,7 @@ describe('UsagePanel', () => {
         asr('deepseek-asr-token-only', { currency: 'CNY', input: 2, output: 8, cached_input: 0.5 }),
         asr('deepseek-asr-bad-rate', { currency: 'CNY', per_second: 'free' }),
       ],
-      totals_by_currency: {}, unreported_calls: 0, unpriced_models: [],
+      plan: [], totals_by_currency: {}, unreported_calls: 0, unpriced_models: [],
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
 
     render(<UsagePanel conversationId={null} providerName={() => 'DeepSeek'} />);
@@ -110,5 +110,24 @@ describe('UsagePanel', () => {
       expect(row.textContent).toContain('无价格');
       expect(row.textContent).not.toContain('未估算');
     }
+  });
+
+  it('counts a ChatGPT plan by purpose, without a price, and says that what is left is not known', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      estimate: true, range: 'month', tz: 0, groups: [],
+      plan: [{ purpose: 'chat', calls: 12, input_tokens: 34_000, output_tokens: 900 }, { purpose: 'translation', calls: 11, input_tokens: null, output_tokens: null }],
+      totals_by_currency: {}, unreported_calls: 0, unpriced_models: [],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } })));
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+
+    render(<UsagePanel conversationId={null} providerName={() => 'ChatGPT'} />);
+
+    const plan = await screen.findByRole('region', { name: 'ChatGPT 套餐' });
+    expect(within(plan).getByRole('row', { name: '她的话 12 34.0K 900' })).toBeVisible();
+    expect(within(plan).getByRole('row', { name: '字幕 11 — —' })).toBeVisible();
+    expect(plan).toHaveTextContent('看不到套餐还剩多少');
+    expect(document.body).not.toHaveTextContent(/估算|无价格|没有调用/);
+    fireEvent.click(within(plan).getByRole('button', { name: '管理用量' }));
+    expect(open).toHaveBeenCalledWith('https://chatgpt.com/settings/usage', '_blank', expect.anything());
   });
 });

@@ -1,17 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import { Choice } from './Choice';
+import { PLAN_USAGE_URL } from './connections/chatgpt';
 import { errorText } from './DataPanel';
-import { usageReport, type Pricing, type UsagePurpose, type UsageReport } from './dataApi';
+import { usageReport, type PlanUsage, type Pricing, type UsagePurpose, type UsageReport } from './dataApi';
+import { openExternal } from './shell';
 import { useSystemMenuRefreshKey } from './SystemMenu';
 
 /*
  * 06 用量: calls and tokens per model over a month, this conversation or all time, and what they would cost at the
  * catalogue's prices. An estimate, never a bill: totals stay in their own currencies, and calls a provider did not
- * report, or models without a price, are counted out loud rather than guessed.
+ * report, or models without a price, are counted out loud rather than guessed. A ChatGPT plan is counted by purpose
+ * and never priced.
  */
 
 type Range = UsageReport['range'];
 const PURPOSE: Partial<Record<UsagePurpose, string>> = { background: '后台', search: '搜索', fetch: '读网页', ocr: '识字', asr: '语音识别' };
+const PLAN_PURPOSE: Record<PlanUsage['purpose'], string> = {
+  chat: '她的话', translation: '字幕', memory: '记忆', title: '标题', diary: '手记', compression: '整理旧对话', other: '其他',
+};
 const CURRENCY: Record<string, string> = { CNY: '¥', USD: '$', EUR: '€' };
 const money = (currency: string, amount: number) => {
   const value = amount.toFixed(amount > 0 && amount < 0.01 ? 4 : 2);
@@ -94,6 +100,7 @@ export function UsagePanel({
   }, [activeRange, scopeConversationId, relocating, refreshKey]);
 
   const totals = report ? Object.entries(report.totals_by_currency) : [];
+  const planOnly = Boolean(report && report.plan.length > 0 && report.groups.length === 0);
   const calls = report?.groups.reduce((sum, group) => sum + group.calls, 0) ?? 0;
   return (
     <div className={`ws2-usage${loading ? ' is-loading' : ''}`} aria-busy={loading || undefined}>
@@ -106,22 +113,26 @@ export function UsagePanel({
         ]} />
       </div>
 
-      {/* The estimate, large, with its terms right under it. */}
-      <div className="ws2-usage-sum">
-        <span className="lbl">估算花费</span>
-        <span className="amt">
-          {report && totals.length ? totals.map(([currency, amount], index) => (
-            <span key={currency}>{index ? <i className="plus">+</i> : null}{money(currency, amount)}</span>
-          )) : <span className="none">{loading ? '…' : '—'}</span>}
-        </span>
-        <span className="calls">{report ? `${calls} 次调用` : ''}</span>
-      </div>
-      <p className="ws2-m-note ws2-usage-terms">按模型参考价估算，以服务商账单为准。</p>
+      {/* The estimate, large, with its terms right under it. Someone who only uses a plan pays nothing per call. */}
+      {planOnly ? null : (
+        <>
+          <div className="ws2-usage-sum">
+            <span className="lbl">估算花费</span>
+            <span className="amt">
+              {report && totals.length ? totals.map(([currency, amount], index) => (
+                <span key={currency}>{index ? <i className="plus">+</i> : null}{money(currency, amount)}</span>
+              )) : <span className="none">{loading ? '…' : '—'}</span>}
+            </span>
+            <span className="calls">{report ? `${calls} 次调用` : ''}</span>
+          </div>
+          <p className="ws2-m-note ws2-usage-terms">按模型参考价估算，以服务商账单为准。</p>
+        </>
+      )}
 
       {relocating ? (
         <p className="ws2-m-note is-bad" role="status" data-testid="usage-relocating-note">数据已迁移至新位置，重启后才能查看用量。</p>
       ) : error ? <p className="ws2-m-note is-bad" role="alert">{error}</p> : null}
-      {report && report.groups.length === 0 ? <p className="ws2-m-note">{activeRange === 'conversation' ? '这个会话还没有调用。' : '这段时间没有调用。'}</p> : null}
+      {report && report.groups.length === 0 && !planOnly ? <p className="ws2-m-note">{activeRange === 'conversation' ? '这个会话还没有调用。' : '这段时间没有调用。'}</p> : null}
       {report && report.groups.length > 0 ? (
         <table className="ws2-usage-table">
           <thead>
@@ -163,6 +174,29 @@ export function UsagePanel({
             <li>{report.unpriced_models.map((row) => row.model_id).join('、')} 在目录里没有价格，只记调用次数。</li>
           ) : null}
         </ul>
+      ) : null}
+
+      {report && report.plan.length > 0 ? (
+        <section className="ws2-usage-plan" aria-labelledby="ws2-usage-plan">
+          <div className="head">
+            <h3 id="ws2-usage-plan">ChatGPT 套餐</h3>
+            <button type="button" className="ws2-m-link" onClick={() => { void openExternal(PLAN_USAGE_URL).catch(() => undefined); }}>管理用量</button>
+          </div>
+          <table className="ws2-usage-table">
+            <thead><tr><th scope="col">用途</th><th scope="col">调用</th><th scope="col">输入</th><th scope="col">输出</th></tr></thead>
+            <tbody>
+              {report.plan.map((row) => (
+                <tr key={row.purpose}>
+                  <th scope="row">{PLAN_PURPOSE[row.purpose]}</th>
+                  <td>{row.calls}</td>
+                  <td>{count(row.input_tokens)}</td>
+                  <td>{count(row.output_tokens)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="ws2-m-note">这里看不到套餐还剩多少。</p>
+        </section>
       ) : null}
     </div>
   );

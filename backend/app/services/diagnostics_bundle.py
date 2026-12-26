@@ -14,7 +14,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from app import db
 from app.security import local_transport
 from app.security.key_shapes import KEY_SHAPES
-from app.services import backups, credentials, data_location, data_startup, foreground
+from app.services import backups, chatgpt_account, credentials, data_location, data_startup, foreground
 from app.services.provider_runtime import provider_registry
 from app.services.search import SEARCH_CREDENTIAL_BY_PROVIDER, search_service
 
@@ -57,6 +57,7 @@ def _secrets() -> list[str]:
     values += [search_service.configured_key(p) for p in SEARCH_CREDENTIAL_BY_PROVIDER]
     values += [os.environ.get(name, "") for name in _PROVIDER_ENV_KEYS]
     values.append(local_transport.LOCAL_API_TOKEN.decode("utf-8"))
+    values += chatgpt_account.chatgpt_account.secrets()
     return sorted({s for s in values if s}, key=len, reverse=True)
 
 

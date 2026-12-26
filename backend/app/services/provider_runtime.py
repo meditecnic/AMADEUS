@@ -8,6 +8,8 @@ import re
 import uuid
 from urllib.parse import urlsplit, urlunsplit
 
+from app.services.chatgpt_account import chatgpt_account
+from app.services.chatgpt_plan import ChatGPTPlanAdapter
 from app.services.deepseek import DeepSeekService
 from app.services.model_catalog import is_user_custom_provider, model_catalog, supports_custom_reasoning
 from app.services.provider_adapters import (
@@ -372,6 +374,19 @@ provider_registry.register(
         ),
     ),
     openai_adapter,
+)
+
+chatgpt_adapter = ChatGPTPlanAdapter(
+    account=chatgpt_account, message_builder=deepseek_service.build_persona_messages,
+)
+provider_registry.register(
+    ProviderDefinition(
+        id="chatgpt",
+        display_name="ChatGPT",
+        default_model="",  # The first model that the account lists.
+        capabilities=provider_registry.entry("openai")[0].capabilities,
+    ),
+    chatgpt_adapter,
 )
 
 gemini_adapter = GeminiAdapter(message_builder=deepseek_service.build_persona_messages)

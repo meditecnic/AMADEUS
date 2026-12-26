@@ -36,7 +36,7 @@ export function runtimeErrorText(code: string, ctx: RuntimeErrorContext, message
     case 'provider_busy':
       return `当前正在回复，暂时不能切换服务商，这段对话仍在使用 ${ctx.currentProvider}。`;
     case 'missing_credential':
-      return `「${ctx.targetProvider}」还没有配置密钥，已保留原配置。`;
+      return `「${ctx.targetProvider}」还没有配置密钥或登录，已保留原配置。`;
     case 'model_unavailable':
       return ctx.kind === 'model'
         ? `「${ctx.target}」现在用不了，${kept}换一个模型试试。`
@@ -66,7 +66,7 @@ const SESSION_ERRORS: Record<string, string> = {
   invalid_worldline: '这段对话不在当前世界线上，请从会话列表重新打开。',
   // These two leave you in the conversation you came from: say so, and point at what opens the other one.
   model_unavailable: '这段对话用的模型现在用不了，没能打开它，仍停在原来的对话。先到「系统 → 02 连接」测一下它的连接，再回来打开。',
-  missing_credential: '这段对话用的连接还没有密钥，没能打开它，仍停在原来的对话。先到「系统 → 02 连接」填写密钥，再回来打开。',
+  missing_credential: '这段对话用的连接还没有密钥或登录，没能打开它，仍停在原来的对话。先到「系统 → 02 连接」补上，再回来打开。',
 };
 
 /** A conversation that could not be opened or kept in sync. `known` is false for a code without its own sentence;
@@ -113,7 +113,7 @@ const ENDINGS: Record<ReplyEnding['reason'], string> = {
   cut: '服务商那边中途断了',
   timeout: '服务商太久没有回应，稍后再试，或换一个模型',
   unreachable: '连不上服务商，请检查网络或代理',
-  no_key: '这个连接还没有填密钥',
+  no_key: '这个连接还没有填密钥或登录',
   key_rejected: '服务商不认这个密钥，请换一个',
   balance: '服务商账户余额不足，充值后再试，或换一个连接',
   rate_limited: '服务商嫌请求太频繁，等一会儿再试',
@@ -126,6 +126,9 @@ const ENDINGS: Record<ReplyEnding['reason'], string> = {
   attachment: '附件没能读出来',
   empty: '模型没有给出能用的内容，再试一次，或换一个模型',
   failed: '应用内部出错了，再试一次',
+  sign_in_again: 'ChatGPT 的登录失效了，请重新登录',
+  plan_limit: 'ChatGPT 套餐的用量到上限了',
+  plan_refused: 'ChatGPT 没有放行：这个账号、套餐或地区现在不能这样用',
 };
 
 function endingCause({ reason, detail }: ReplyEnding): { cause: string; detail?: string } {
