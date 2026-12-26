@@ -544,3 +544,20 @@ test.describe('look and motion in the real browser', () => {
     });
   }
 });
+
+for (const worldline of ['steins_gate', 'beta'] as const) {
+  test(`workstation-long: what cannot be undone stays red under the pointer and the keys (${worldline})`, async ({ page, app }) => {
+    await app.enter('workstation-long', { worldline });
+    await page.getByRole('navigation', { name: '会话' }).getByRole('article').first().click({ button: 'right' });
+    const act = page.getByRole('menuitem', { name: /^删除 / });
+    const ink = () => act.evaluate((el) => getComputedStyle(el).color);
+    const rest = await ink();
+    await page.keyboard.press('End');
+    await expect(act).toBeFocused();
+    expect(await ink()).toBe(rest);
+    await page.getByRole('menuitem', { name: /^重命名 / }).hover();
+    await act.hover();
+    await expect(act).toBeFocused();
+    expect(await ink()).toBe(rest);
+  });
+}

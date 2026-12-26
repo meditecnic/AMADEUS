@@ -74,9 +74,8 @@
   font-family: var(--ws-serif-cjk); font-size: 13px; letter-spacing: .14em; color: var(--ws-ink-2);
 }
 .ws2 .ws2-menu-item[data-disabled] { color: var(--ws-ink-3); opacity: .5; }
-/* what cannot be undone is written in red, and pointed at in red */
+/* what cannot be undone is written in red, and pointed at in red (danger.state.css) */
 .ws2 .ws2-menu-item.danger { color: var(--ws-danger-ink); }
-.ws2 .ws2-menu-item.danger[data-highlighted] { color: var(--ws-danger-ink); background-color: color-mix(in srgb, var(--ws-danger-ink) 9%, transparent); }
 .ws2 .ws2-menu-item.danger::before { background: var(--ws-danger-ink); }
 .ws2 .ws2-menu-key { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3); }
 .ws2 .ws2-menu-item[data-highlighted] .ws2-menu-key { color: var(--ws-ink-2); }

@@ -1,0 +1,6 @@
+/* What cannot be undone stays red however it is pointed at, reached by the keys or held. These rules lie in the layer
+ * above every surface's own look (vite-plugin-css-layers.ts), so no shared highlight can take the red away. */
+.ws2 :is(.ws2-menu-item, .ws2-dialog-confirm, .ws2-m-btn, .ws2-m-link):is(.danger, .is-danger):is(:hover, :focus-visible, :active, [data-highlighted]):not(:disabled, [data-disabled]) {
+  color: var(--ws-danger-ink);
+}
+.ws2 .ws2-menu-item.danger[data-highlighted] { background-color: color-mix(in srgb, var(--ws-danger-ink) 9%, transparent); }

@@ -28,6 +28,7 @@ import "./workstation/sheet.css";
 import "./workstation/log.css";
 // Menus, the model picker, selects and confirm dialogs: slips laid on the sheet.
 import "./workstation/slips.css";
+import "./workstation/danger.state.css";
 // The system page: an index of its sections and a ruled form for each.
 import "./workstation/system.css";
 // Loaded at the end of the workstation layer stack so its input focus overrides the workstation styles.
