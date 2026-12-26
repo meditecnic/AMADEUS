@@ -212,7 +212,7 @@ async def delete_fact(
             await db.execute("BEGIN IMMEDIATE")
         row = await (
             await db.execute(
-                """SELECT state, active_version FROM stable_facts
+                """SELECT state, active_version, topic_id FROM stable_facts
                     WHERE fact_id=? AND session_id=? AND identity_mode=?""",
                 (fid, session, mode),
             )
@@ -350,6 +350,34 @@ async def delete_fact(
              WHERE fact_id=? AND session_id=? AND identity_mode=?""",
             (now, now, fid, session, mode),
         )
+        old_topic_id = row["topic_id"]
+        if old_topic_id is not None:
+            orphaned = await (
+                await db.execute(
+                    """SELECT 1 FROM memory_topics t
+                        WHERE t.topic_id=? AND t.session_id=? AND t.identity_mode=?
+                          AND t.user_retained=0
+                          AND NOT EXISTS (
+                              SELECT 1 FROM stable_facts f
+                               WHERE f.topic_id=t.topic_id
+                                 AND f.session_id=t.session_id
+                                 AND f.identity_mode=t.identity_mode
+                          )""",
+                    (old_topic_id, session, mode),
+                )
+            ).fetchone()
+            if orphaned is not None:
+                topic_scope = (old_topic_id, session, mode)
+                await db.execute(
+                    """DELETE FROM memory_topic_aliases
+                        WHERE topic_id=? AND session_id=? AND identity_mode=?""",
+                    topic_scope,
+                )
+                await db.execute(
+                    """DELETE FROM memory_topics
+                        WHERE topic_id=? AND session_id=? AND identity_mode=?""",
+                    topic_scope,
+                )
         talks = await (await db.execute(
             """SELECT DISTINCT conversation_id FROM memory_deleted_sources
                 WHERE fact_id=? AND session_id=? AND identity_mode=?""", (fid, session, mode),

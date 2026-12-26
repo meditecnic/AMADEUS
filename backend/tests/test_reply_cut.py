@@ -5,6 +5,7 @@ The provider is faked at the HTTP level, so the turn runs through the real adapt
 
 import asyncio
 import json
+import threading
 import time
 from uuid import uuid4
 
@@ -307,3 +308,159 @@ def test_a_stop_right_after_the_line_takes_the_line_back_too(chat, provider):
     assert "うん、聞いてる。" not in "".join(row["content"] for row in chat.rows())
     chat.ask("ごめん、続けて")
     assert last_words(provider).endswith("ごめん、続けて")
+
+
+def test_resent_cut_in_send_id_does_not_interrupt_active_reply(app_client, provider, monkeypatch):
+    reply_b = ["了解、映画にしよう。", "何時の回がいい？"]
+    whole_b = [words(f"[EMO:happy] {reply_b[0]}"), words(reply_b[1]), finish("stop"), "[DONE]"]
+    b_speaking = threading.Event()
+    release_b = threading.Event()
+
+    async def speak(_self, text, *_args, **_options):
+        if reply_b[0] in text:
+            b_speaking.set()
+            await asyncio.to_thread(release_b.wait, 10)
+        return wav()
+
+    monkeypatch.setattr(type(tts_manager), "synthesize_async", speak)
+    provider.scripts = [spoken(HANG), whole_b]
+    session_id = str(uuid4())
+    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws:
+        chat = Chat(app_client, ws, session_id, voice=True)
+        chat.send("今日は何しよう")
+        running_a = two_sentences(chat)
+
+        ws.send_json({
+            "type": "chat.send", "content": "やっぱり映画がいい", "conversation_id": chat.conversation_id,
+            "send_id": "u-cut-1", "cut": {"turn_id": running_a, "said": 1},
+        })
+        assert b_speaking.wait(10)
+
+        for cut in ({"turn_id": running_a, "said": 1}, {"turn_id": "u-cut-1", "said": 1}):
+            ws.send_json({
+                "type": "chat.send", "content": "やっぱり映画がいい", "conversation_id": chat.conversation_id,
+                "send_id": "u-cut-1", "cut": cut,
+            })
+
+        frames = []
+        accepted = []
+        while len(accepted) < 3:
+            frame = ws.receive_json()
+            frames.append(frame)
+            if frame["type"] == "turn.accepted":
+                accepted.append(frame)
+
+        assert accepted[0]["task_id"] == "u-cut-1" and not accepted[0].get("repeated")
+        for dup in accepted[1:]:
+            assert dup["task_id"] == "u-cut-1"
+            assert dup["queued"] is False
+            assert dup["repeated"] is True
+
+        release_b.set()
+        while not any(f["type"] in ENDS and f.get("turn_id") == "u-cut-1" for f in frames):
+            frames.append(ws.receive_json())
+
+        b_ends = [f for f in frames if f["type"] in ENDS and f.get("turn_id") == "u-cut-1"]
+        assert [f["type"] for f in b_ends] == ["turn.completed"]
+        assert any(f["type"] == "segment.audio" and f.get("turn_id") == "u-cut-1" for f in frames)
+        assert lines(chat) == [
+            ("user", "今日は何しよう", None),
+            ("assistant", f"[EMO:happy] {SAID[0]}", "cut_in"),
+            ("user", "やっぱり映画がいい", None),
+            ("assistant", f"[EMO:happy] {''.join(reply_b)}", None),
+        ]
+
+
+def test_resent_cut_in_send_id_does_not_truncate_stored_reply(chat, provider):
+    provider.scripts = [spoken(HANG), WHOLE, WHOLE]
+    chat.send("今日は何しよう")
+    running_a = two_sentences(chat)
+
+    chat.ws.send_json({
+        "type": "chat.send", "content": "やっぱり映画がいい", "conversation_id": chat.conversation_id,
+        "send_id": "u-cut-1", "cut": {"turn_id": running_a, "said": 1},
+    })
+    frames = []
+    while not frames or not (frames[-1]["type"] in ENDS and frames[-1].get("turn_id") == "u-cut-1"):
+        frames += chat.until(*ENDS, "error")
+        assert frames[-1]["type"] != "error", frames[-1]
+
+    later_turn = chat.ask("何時から？")[-1]["turn_id"]
+    for cut in ({"turn_id": later_turn, "said": 1}, {"turn_id": "u-cut-1", "said": 1}, {"turn_id": running_a, "said": 0}):
+        chat.ws.send_json({
+            "type": "chat.send", "content": "やっぱり映画がいい", "conversation_id": chat.conversation_id,
+            "send_id": "u-cut-1", "cut": cut,
+        })
+        dup = chat.until("turn.accepted")[-1]
+        assert dup["task_id"] == "u-cut-1"
+        assert dup["queued"] is False
+        assert dup["repeated"] is True
+
+    assert lines(chat) == [
+        ("user", "今日は何しよう", None),
+        ("assistant", f"[EMO:happy] {SAID[0]}", "cut_in"),
+        ("user", "やっぱり映画がいい", None),
+        ("assistant", f"[EMO:happy] {''.join(SAID)}", None),
+        ("user", "何時から？", None),
+        ("assistant", f"[EMO:happy] {''.join(SAID)}", None),
+    ]
+
+
+@pytest.mark.parametrize("replace_open", [False, True])
+def test_reconnect_resent_cut_in_send_id_after_mid_turn_disconnect(app_client, provider, replace_open):
+    reply_b = ["了解、映画にしよう。", "何時の回がいい？"]
+    provider.scripts = [spoken(HANG), [words(f"[EMO:happy] {reply_b[0]}"), HANG], ANSWER]
+    session_id = str(uuid4())
+
+    def reconnect_and_verify(cid, running_a):
+        with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws2:
+            ws2.send_json({
+                "type": "auth", "client": "desktop", "conversation_mode": "history", "conversation_id": cid,
+            })
+            assert ws2.receive_json()["type"] == "session.ready"
+            for cut in ({"turn_id": running_a, "said": 0}, {"turn_id": "u-cut-1", "said": 0}):
+                ws2.send_json({
+                    "type": "chat.send", "content": "やっぱり映画がいい", "conversation_id": cid,
+                    "send_id": "u-cut-1", "cut": cut,
+                })
+                dup = ws2.receive_json()
+                assert dup["type"] == "turn.accepted"
+                assert dup["task_id"] == "u-cut-1"
+                assert dup["queued"] is False
+                assert dup["repeated"] is True
+
+            ws2.send_json({"type": "chat.send", "content": "戻ったよ", "conversation_id": cid})
+            while True:
+                frame = ws2.receive_json()
+                if frame["type"] in ENDS:
+                    assert frame["type"] == "turn.completed"
+                    break
+
+    with app_client.websocket_connect(f"/ws/chat?session_id={session_id}") as ws1:
+        chat1 = Chat(app_client, ws1, session_id)
+        chat1.send("今日は何しよう")
+        running_a = two_sentences(chat1)
+        cid = chat1.conversation_id
+        ws1.send_json({
+            "type": "chat.send", "content": "やっぱり映画がいい", "conversation_id": cid,
+            "send_id": "u-cut-1", "cut": {"turn_id": running_a, "said": 1},
+        })
+        while True:
+            frame = ws1.receive_json()
+            if frame["type"] == "segment.ready" and frame.get("turn_id") == "u-cut-1":
+                break
+        if replace_open:
+            reconnect_and_verify(cid, running_a)
+
+    if not replace_open:
+        reconnect_and_verify(cid, running_a)
+
+    rows = app_client.get(f"/api/conversations/{cid}/messages", params={"session_id": session_id}).json()
+    assert [(row["role"], row["content"], (row.get("ending") or {}).get("reason")) for row in rows] == [
+        ("user", "今日は何しよう", None),
+        ("assistant", f"[EMO:happy] {SAID[0]}", "cut_in"),
+        ("user", "やっぱり映画がいい", None),
+        ("assistant", f"[EMO:happy] {reply_b[0]}", "interrupted"),
+        ("user", "戻ったよ", None),
+        ("assistant", "[EMO:neutral] うん、聞いてる。", None),
+    ]
