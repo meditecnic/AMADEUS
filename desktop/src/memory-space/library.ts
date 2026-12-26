@@ -134,7 +134,7 @@ export function sittingsOf(talk: Talk, lines: readonly Line[] | undefined): Sitt
   for (const line of lines) {
     const open = out[out.length - 1];
     if (open && line.at - open.until < SILENCE_MS) { open.until = Math.max(open.until, line.at); open.lines = (open.lines ?? 0) + 1; }
-    else out.push({ key: `${talk.id}:${line.id}`, talkId: talk.id, at: line.at, until: line.at, lines: 1 });
+    else out.push({ key: `${talk.id}:${out.length}`, talkId: talk.id, at: line.at, until: line.at, lines: 1 });
   }
   return out;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { listKeptVoices, removeKeptVoice, type KeptVoice } from '../workstation/keptVoices';
-import { hm, ymd } from './chartFormat';
+import { hm, md } from './chartFormat';
 import { parseMs } from './chartTime';
 import type { ChartScope } from './fetchChart';
 import { readShapes, shapeKey, type VoiceShape } from './voiceShape';
@@ -41,7 +41,7 @@ function Wave({ shape, trace, heard }: { shape: VoiceShape | null | undefined; t
 
 type Shelf = { key: string; voices: KeptVoice[] | null };
 
-export function VoicesView({ scope, scopeKey, shown, player, canGo, onGoToLine }: {
+export function VoicesView({ scope, scopeKey, shown, player, canGo, onGoToLine, onPoint, onDropped }: {
   scope: ChartScope;
   scopeKey: string;
   shown: boolean;
@@ -49,6 +49,9 @@ export function VoicesView({ scope, scopeKey, shown, player, canGo, onGoToLine }
   /** The conversation it was said in is still there. */
   canGo?: (voice: KeptVoice) => boolean;
   onGoToLine?: (voice: KeptVoice) => void;
+  /** The line the pointer or the keyboard is on. */
+  onPoint?: (voice: KeptVoice | null) => void;
+  onDropped?: (voice: KeptVoice) => void;
 }) {
   const { sessionId, worldline, identityMode } = scope;
   const [shelf, setShelf] = useState<Shelf | null>(null);
@@ -97,6 +100,7 @@ export function VoicesView({ scope, scopeKey, shown, player, canGo, onGoToLine }
     }
     // The row folds shut (VoicesView.css), then leaves the list; focus goes to its neighbour.
     setLeaving(voice.id);
+    onDropped?.(voice);
     window.setTimeout(() => {
       const voices = listed?.filter((item) => item.id !== voice.id) ?? [];
       const at = listed?.findIndex((item) => item.id === voice.id) ?? 0;
@@ -129,6 +133,7 @@ export function VoicesView({ scope, scopeKey, shown, player, canGo, onGoToLine }
       </div>
     );
   }
+  const thisYear = new Date().getFullYear();
   return (
     <ul ref={listRef} className="v-list" aria-label="存下的语音">
       {listed.map((voice) => {
@@ -136,7 +141,8 @@ export function VoicesView({ scope, scopeKey, shown, player, canGo, onGoToLine }
         const spoken = parseMs(voice.spoken_at);
         return (
           <li key={voice.id} data-voice={voice.id} data-playing={mine || undefined} data-asking={asking === voice.id || undefined}
-            data-leaving={leaving === voice.id || undefined}>
+            data-leaving={leaving === voice.id || undefined}
+            onPointerEnter={() => onPoint?.(voice)} onPointerLeave={() => onPoint?.(null)} onFocus={() => onPoint?.(voice)} onBlur={() => onPoint?.(null)}>
             <div className="v-row">
               <button type="button" className="v-play" aria-label={mine ? '停止' : `听「${voice.ja}」`} aria-busy={mine && !player.heard} onClick={() => play(voice)}>
                 <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d={mine ? 'M4 4h6v6H4z' : 'M5 3.4 10.6 7 5 10.6z'} /></svg>
@@ -156,7 +162,10 @@ export function VoicesView({ scope, scopeKey, shown, player, canGo, onGoToLine }
                 </div>
               ) : (
                 <div className="v-from">
-                  <span>{voice.source === 'synthesized' ? '补合成 · ' : ''}{Number.isNaN(spoken) ? '' : `${ymd(spoken)} ${hm(spoken)}`}</span>
+                  <span>
+                    {Number.isNaN(spoken) ? null : <><b>{md(spoken)}</b><small>{new Date(spoken).getFullYear() === thisYear ? '' : `${new Date(spoken).getFullYear()} `}{hm(spoken)}</small></>}
+                    {voice.source === 'synthesized' ? <small>补合成</small> : null}
+                  </span>
                   {onGoToLine && canGo?.(voice)
                     ? <button type="button" className="v-go" title={voice.conversation_title} onClick={() => onGoToLine(voice)}>{voice.conversation_title}<span aria-hidden="true"> ↗</span></button>
                     : <span title={voice.conversation_title}>{voice.conversation_title}</span>}

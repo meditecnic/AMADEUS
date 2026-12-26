@@ -66,6 +66,8 @@ The words come first. The figure, notes, voices and search never hold up the pag
   sources of consecutive versions of one fact. Nearness in time is never offered as a source.
 - Records speak about "你" and stay in the check layer: behind the note count, in the archive, or alone when they have no
   line left. They are never set as her words.
+- Kept voices are a list on the page's own column: the ruler and the figure stay beside it with their days lit, and pointing
+  at a line points at its day.
 - A voice can be played where it was said if it was kept. Nothing is synthesised, and a missing file says so.
 - A kept line stays at the head of the page while other days go by, with a tick for every day between; on the figure the
   thread between the two is drawn in pencil. It is a visit's work and is not saved.

@@ -327,6 +327,8 @@ li[data-who='you'] .mp-marks { justify-content: flex-end; margin: 2px -4px -12px
   .mr-here { display: none; }
   .mr-look { left: 74px; width: 250px; padding: 9px 12px; border: 1px solid var(--m-line2); background: var(--ws-panel); }
   .m-side { border-image: linear-gradient(transparent 52px, var(--m-hair) 52px) 1; }
+  /* The words it would show are on the list already, and here it would lie over them. */
+  .memory-space[data-mode='voices'] .mr-look { display: none; }
   .m-page::before { top: 46px; }
 }
 @media (max-width: 760px) {

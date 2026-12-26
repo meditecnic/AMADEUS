@@ -57,6 +57,7 @@ export type MemorySpaceProps = {
 export type MemorySpaceControl = { requestClose: () => void };
 
 type Mode = 'near' | 'far' | 'archive' | 'voices';
+const voicePlace = (kept: KeptVoice): Place => ({ talkId: kept.conversation_id, at: parseMs(kept.spoken_at), lineId: kept.message_id });
 /** A place to come back to: what was on the sheet, and exactly where. */
 type Frame = { mode: Mode; place: Place | null; y: number | null; found: boolean; query: string; cursor: string | null; scroll: number; pile: Pile | null };
 type Pile = { label: string; hits: Hit[] };
@@ -558,7 +559,8 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   }, []);
 
   const read = chart?.key === scopeKey && state.status === 'ready';
-  const plan = useMemo(() => {
+  // Opening a talk to look at it leaves everything where it stood: only other contents make another figure.
+  const contents = useMemo(() => {
     if (!read) return null;
     const wrote = new Map<string, number[]>();
     for (const diary of diaries) wrote.set(diary.conversationId, [...(wrote.get(diary.conversationId) ?? []), parseMs(diary.writtenAt)]);
@@ -568,15 +570,21 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     });
     const marks = [...said, ...noted];
     const first = Math.min(...marks.map((mark) => mark.at), records?.origin_at ? parseMs(records.origin_at) || Infinity : Infinity);
-    return layout({ marks, topics: (records?.topics ?? []).map((row) => ({ id: row.id, label: row.label, at: parseMs(row.created_at) })), origin: Number.isFinite(first) ? first : null, today });
-  }, [read, sittings, diaries, noted, records, today]);
+    return JSON.stringify({
+      marks: marks.map(({ key, at, kind, pinned, topics }): Mark => ({ key, at, kind, pinned, topics })),
+      topics: (records?.topics ?? []).map((row) => ({ id: row.id, label: row.label, at: parseMs(row.created_at) })),
+      origin: Number.isFinite(first) ? first : null,
+    });
+  }, [read, sittings, diaries, noted, records]);
+  const plan = useMemo(() => (contents ? layout({ ...JSON.parse(contents) as Omit<Parameters<typeof layout>[0], 'today'>, today }) : null), [contents, today]);
 
   // While choosing, and from further back, the days on the list stand out; the page itself has only one day.
   const keyOf = useCallback((to: Place) => (to.record ? noteKey(to.record.kind, to.record.id) : sittingAt(sittings, to)?.key ?? null), [sittings]);
   const lit = useMemo(() => {
+    if (mode === 'voices') return new Set([...shelf.values()].map((kept) => keyOf(voicePlace(kept))).filter((key) => key !== null));
     const hits = pile?.hits ?? (words && settled && (choosing || inFar) ? settled.hits : null);
     return hits && new Set(hits.map((hit) => keyOf(hit.place)).filter((key) => key !== null));
-  }, [pile, words, settled, choosing, inFar, keyOf]);
+  }, [mode, shelf, pile, words, settled, choosing, inFar, keyOf]);
   const next = choosing ? results.find((hit) => hit.key === cursor) : null;
 
   const pointAt = (row: Sitting | null) => {
@@ -633,6 +641,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const hereAt = place?.record ? noted.find((row) => row.id === place.record?.id)?.at ?? null : sitting?.at ?? null;
   const hereKey = place?.record ? noteKey(place.record.kind, place.record.id) : sitting?.key ?? null;
   const stood = inFar && !pile;
+  const beside = reading || mode === 'voices';
   const seat = stood
     ? { x: size.side, y: HEADER, width: size.width - size.side, height: size.height - HEADER - FOOT }
     : { x: size.width - size.stage, y: HEADER + 20, width: size.stage - 24, height: size.height - HEADER - FOOT - 40 };
@@ -742,18 +751,18 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
         </div>
       </header>
 
-      <div className="m-figure" data-testid="memory-plate" data-shown={reading && state.status === 'ready' ? true : undefined} aria-hidden={!inFar || undefined}>
+      <div className="m-figure" data-testid="memory-plate" data-shown={beside && state.status === 'ready' ? true : undefined} aria-hidden={!inFar || undefined}>
         <Funnel width={size.width} height={size.height} seat={seat} far={stood} plan={plan} visit={scopeKey} here={hereKey} held={held?.sitting ?? null} kin={kin}
           hover={pointed?.key ?? hover ?? (next ? keyOf(next.place) : null)} lit={lit} worldline={worldline} reduced={reduced} onHover={hoverKey} onPick={pick} onTopic={openTopic} />
-        {!stood && reading && ready ? <button type="button" className="m-step" tabIndex={-1} aria-hidden="true" style={{ left: seat.x, top: seat.y, width: seat.width, height: seat.height }} onClick={() => { if (inFar) setPile(null); else show('far'); }} /> : null}
+        {!stood && beside && ready ? <button type="button" className="m-step" tabIndex={-1} aria-hidden="true" style={{ left: seat.x, top: seat.y, width: seat.width, height: seat.height }} onClick={() => { if (inFar) setPile(null); else show('far'); }} /> : null}
       </div>
 
-      <div className="m-side" data-shown={reading || undefined} inert={!reading}>
+      <div className="m-side" data-shown={beside || undefined} inert={!beside}>
         <Finder inputRef={inputRef} value={query} onChange={type} onClear={unsearch} onKey={onFindKey} />
         {sittings.length ? (
           <Rail sittings={sittings} today={today} height={railHeight} here={sitting} day={here?.line?.at ?? sitting?.at ?? today} held={held?.at ?? null} lit={lit} open
             pointed={pointed ? { sitting: pointed, lines: lookLines(pointed) } : null} reduced={reduced} onPoint={pointAt}
-            onGo={(row) => { setPointed(null); if (choosing || pile) { push(); setFoundOpen(false); setPile(null); } go(placeOf(row), { turn: hereAt !== null && row.at < hereAt ? -1 : 1 }); }} />
+            onGo={(row) => { setPointed(null); if (mode === 'voices') { push(); setMode('near'); } else if (choosing || pile) { push(); setFoundOpen(false); setPile(null); } go(placeOf(row), { turn: hereAt !== null && row.at < hereAt ? -1 : 1 }); }} />
         ) : null}
       </div>
 
@@ -828,7 +837,9 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
         <div className="m-pane is-voices" data-shown={mode === 'voices' || undefined} inert={mode !== 'voices'}>
           <VoicesView scope={scope} scopeKey={scopeKey} shown={mode === 'voices'} player={voice}
             canGo={(kept) => talks.some((row) => row.id === kept.conversation_id)}
-            onGoToLine={(kept) => { push(); setMode('near'); go({ talkId: kept.conversation_id, at: parseMs(kept.spoken_at), lineId: kept.message_id }); focusPage(); }} />
+            onGoToLine={(kept) => { push(); setMode('near'); go(voicePlace(kept)); focusPage(); }}
+            onPoint={(kept) => hoverKey(kept ? keyOf(voicePlace(kept)) : null)}
+            onDropped={(kept) => setVoices((now) => now && { ...now, map: new Map([...now.map].filter(([, item]) => item.id !== kept.id)) })} />
         </div>
       ) : null}
     </section>

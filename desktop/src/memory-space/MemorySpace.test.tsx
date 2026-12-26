@@ -366,6 +366,26 @@ describe('where things came from', () => {
     await onPage('先把观测到的事情逐一记下来吧。');
     expect(within(page()).queryByRole('button', { name: /^听/ })).toBeNull();
   });
+
+  it('the voices keep the days beside them; one that is deleted there is gone from its page too', async () => {
+    const shelf = serve();
+    const voice: KeptVoice = {
+      id: 'v1', conversation_id: 'cat', conversation_title: '小黑', message_id: shelf.lineId('cat', 1), worldline: 'steins_gate', identity_mode: 'okabe',
+      ja: '仮説から確認しましょう。', zh: '从假设开始确认吧。', spoken_at: '2026-10-25T14:12:20Z', saved_at: '2026-10-25T14:12:30Z', source: 'original',
+    };
+    serve({ voices: [voice], override: (_url, method) => (method === 'DELETE' ? new Response('{"ok":true}', { headers: { 'Content-Type': 'application/json' } }) : null) });
+    mount();
+    await within(page()).findByRole('button', { name: /^听/ });
+    fireEvent.click(screen.getByTestId('memory-tab-voices'));
+    const row = (await screen.findByRole('list', { name: '存下的语音' })).querySelector('li')!;
+    expect(screen.getByRole('slider')).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole('button', { name: '删掉这句语音' }));
+    fireEvent.click(within(row).getByRole('button', { name: '删掉' }));
+    await waitFor(() => expect(screen.queryByRole('list', { name: '存下的语音' })).toBeNull());
+    key('Escape');
+    await onPage('从假设开始确认吧。');
+    expect(within(page()).queryByRole('button', { name: /^听/ })).toBeNull();
+  });
 });
 
 describe('other scopes and other distances', () => {
