@@ -37,7 +37,7 @@ export function StageColumn({
   saying: string;
 }) {
   return (
-      <section className={`ws2-stage presence-${presence}`} inert={inert || undefined}>
+      <section className={`ws2-stage presence-${presence}`} data-surface="stage" inert={inert || undefined}>
         <div className="ws2-seam" aria-hidden="true" />
         {/* The link is down: the sheet's clock has stopped, and the sheet says so in red. */}
         {offline && (

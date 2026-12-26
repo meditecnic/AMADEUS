@@ -165,6 +165,7 @@ function SystemMenuBase({
       <div
         ref={menuRef}
         className={`ws2-sysmenu${open ? ' open' : ''}`}
+        data-surface="system"
         data-reduced-fade="transition"
         aria-hidden={!open}
         inert={!open}
