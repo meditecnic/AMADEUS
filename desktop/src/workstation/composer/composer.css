@@ -9,9 +9,11 @@
  * up half a step. Writing (the line itself holds the caret), SG draws it in chalk and closes its registration ticks
  * onto the corners; β powers its circuit, the feet's contacts lit. A key of the bar holding the focus rings itself and
  * leaves the frame be, so the keys are never shown writing when they are not; with the window away it falls back to
- * half a step, and lights again on return.
+ * half a step, and lights again on return. The model deck is the console's drawer, so its search keeps the frame lit.
  */
 @property --c2-edge { syntax: '<color>'; inherits: true; initial-value: transparent; }
+/* how far the model deck, the console's drawer, stands above it (ModelPicker sets it while the deck is open) */
+@property --c2-lift { syntax: '<length>'; inherits: true; initial-value: 0px; }
 
 .ws2 .ws2-composer.ws2-c2 {
   --c2-edge: var(--ws-line-2);
@@ -28,9 +30,13 @@
 
 /* ---------- the console's frame ---------- */
 
-.ws2 .ws2-c2 .ws2-console { grid-area: 1 / 1 / 4 / 3; position: relative; pointer-events: none; }
+/* The frame rises with the deck and holds it; it comes down as the deck goes back into the bar. */
+.ws2 .ws2-c2 .ws2-console {
+  grid-area: 1 / 1 / 4 / 3; position: relative; pointer-events: none; transition: --c2-lift var(--dur-quick) var(--ease-exit);
+}
+.ws2 .ws2-c2:has(.ws2-deck.is-drawer:not(.leaving)) .ws2-console { transition-duration: var(--dur-base); transition-timing-function: var(--ease-enter); }
 .ws2 .ws2-c2 .ws2-console::before {
-  content: ''; position: absolute; inset: 0;
+  content: ''; position: absolute; inset: 0; top: calc(-1 * var(--c2-lift));
   box-shadow: inset 0 0 0 1px var(--c2-edge);
   clip-path: polygon(11px 0, 100% 0, 100% 100%, 0 100%, 0 11px);
   background:
@@ -44,15 +50,15 @@
   transition: translate var(--dur-base) var(--ease-enter), border-color var(--dur-base) var(--ease-enter), opacity var(--dur-base) var(--ease-enter);
 }
 .ws2 .ws2-c2 .ws2-console .c.tl { display: none; }
-.ws2 .ws2-c2 .ws2-console .c.tr { top: -4px; right: -4px; border-width: 1px 1px 0 0; }
+.ws2 .ws2-c2 .ws2-console .c.tr { top: calc(-4px - var(--c2-lift)); right: -4px; border-width: 1px 1px 0 0; }
 .ws2 .ws2-c2 .ws2-console .c.bl { bottom: -4px; left: -4px; border-width: 0 0 1px 1px; }
 .ws2 .ws2-c2 .ws2-console .c.br { bottom: -4px; right: -4px; border-width: 0 1px 1px 0; }
-.ws2 .ws2-c2:hover, .ws2 .ws2-c2[data-away]:has(textarea.chat-input-field:focus) { --c2-edge: var(--c2-hover); }
-.ws2 .ws2-c2:not([data-away]):has(textarea.chat-input-field:focus) { --c2-edge: var(--c2-writing); }
-.ws2 .ws2-c2:not([data-away]):has(textarea.chat-input-field:focus) .ws2-console .c { opacity: 1; border-color: rgba(241, 239, 231, .82); }
-.ws2 .ws2-c2:not([data-away]):has(textarea.chat-input-field:focus) .ws2-console .c.tr { translate: -2px 2px; }
-.ws2 .ws2-c2:not([data-away]):has(textarea.chat-input-field:focus) .ws2-console .c.bl { translate: 2px -2px; }
-.ws2 .ws2-c2:not([data-away]):has(textarea.chat-input-field:focus) .ws2-console .c.br { translate: -2px -2px; }
+.ws2 .ws2-c2:hover, .ws2 .ws2-c2[data-away]:has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) { --c2-edge: var(--c2-hover); }
+.ws2 .ws2-c2:not([data-away]):has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) { --c2-edge: var(--c2-writing); }
+.ws2 .ws2-c2:not([data-away]):has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) .ws2-console .c { opacity: 1; border-color: rgba(241, 239, 231, .82); }
+.ws2 .ws2-c2:not([data-away]):has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) .ws2-console .c.tr { translate: -2px 2px; }
+.ws2 .ws2-c2:not([data-away]):has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) .ws2-console .c.bl { translate: 2px -2px; }
+.ws2 .ws2-c2:not([data-away]):has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) .ws2-console .c.br { translate: -2px -2px; }
 
 /* β: an ember double-ruled terminal box on dark metal, four circuit feet off its corners */
 .ws2[data-wl='beta'] .ws2-c2 { --c2-edge: rgba(var(--ws-accent-rgb), .42); --c2-hover: rgba(var(--ws-accent-rgb), .52); --c2-writing: rgba(var(--ws-accent-rgb), .64); }
@@ -71,26 +77,29 @@
   content: ''; position: absolute; top: -3px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(var(--ws-accent-rgb), .6); background: var(--ws-bg);
   transition: background-color var(--dur-base) var(--ease-enter), border-color var(--dur-base) var(--ease-enter), box-shadow var(--dur-base) var(--ease-enter);
 }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl { top: 9px; left: -16px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl { top: calc(9px - var(--c2-lift)); left: -16px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl::after { left: -6px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.bl { top: auto; bottom: 9px; left: -16px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.bl::after { left: -6px; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tr { top: 9px; right: -16px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tr { top: calc(9px - var(--c2-lift)); right: -16px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tr::after { right: -6px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.br { top: auto; bottom: 9px; right: -16px; }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.br::after { right: -6px; }
-.ws2[data-wl='beta'] .ws2-c2:not([data-away]):has(textarea.chat-input-field:focus) .ws2-console::before {
+.ws2[data-wl='beta'] .ws2-c2:not([data-away]):has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) .ws2-console::before {
   box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(var(--ws-accent-rgb), .22), 0 0 22px rgba(var(--ws-accent-rgb), .1);
 }
 /* the circuit live: its feet brighten, their contacts lit */
-.ws2[data-wl='beta'] .ws2-c2:not([data-away]):has(textarea.chat-input-field:focus) .ws2-console .c { background-color: rgba(var(--ws-accent-rgb), .82); }
-.ws2[data-wl='beta'] .ws2-c2:not([data-away]):has(textarea.chat-input-field:focus) .ws2-console .c::after {
+.ws2[data-wl='beta'] .ws2-c2:not([data-away]):has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) .ws2-console .c { background-color: rgba(var(--ws-accent-rgb), .82); }
+.ws2[data-wl='beta'] .ws2-c2:not([data-away]):has(:is(textarea.chat-input-field, .ws2-deck .ws2-picker-search):focus) .ws2-console .c::after {
   border-color: #ffb27c; background-color: rgb(var(--ws-accent-rgb)); box-shadow: 0 0 5px 1px rgba(var(--ws-accent-rgb), .7);
 }
 
 /* ---------- the text ---------- */
 
 .ws2 .ws2-c2 .ws2-field-box { grid-area: field; position: relative; min-width: 0; }
+/* under the model deck the line steps back, so the drawer rises over nothing half-cut; it is there again as it goes */
+.ws2 .ws2-c2 :is(.ws2-field-box, .ws2-tray) { transition: opacity var(--dur-quick) var(--ease-enter); }
+.ws2 .ws2-c2:has(.ws2-deck.is-drawer:not(.leaving)) :is(.ws2-field-box, .ws2-tray) { opacity: 0; transition-duration: var(--dur-instant); }
 .ws2 .ws2-c2 textarea.chat-input-field { padding-left: var(--c2-text-in); padding-right: 14px; }
 
 /* Send / stop: the sheet's own key, inside the console at the bar's right end, where the hand already is. */
@@ -149,6 +158,8 @@
 .ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; max-width: 100%; padding: 0 4px 0 5px; }
 .ws2 .ws2-c2 .ws2-model .provider-controls.is-compact .ws2-picker-trigger .ws2-pmark { display: none; }
 .ws2 .ws2-c2 .ws2-model .ws2-picker-pop { bottom: calc(100% + 12px); right: -4px; }
+/* its key stays lit while its drawer is out, as ＋ does while its menu is */
+.ws2 .ws2-c2 .ws2-model .ws2-picker.open .ws2-picker-trigger { background-color: rgba(255, 255, 255, .08); }
 
 /* ---------- the tray ---------- */
 
@@ -244,7 +255,7 @@
   .ws2 .ws2-c2 :is(.ws2-chip, .ws2-drop) { animation: ws2-chip-fade var(--dur-reduced-fade) ease-out backwards; }
   .ws2 .ws2-c2 .ws2-chip.is-again { animation: none; }
   .ws2 .ws2-c2 .ws2-chip-read::after { animation: none; }
-  .ws2 :is(.ws2-c2, .ws2-c2 .ws2-console::before, .ws2-c2 .ws2-console .c, .ws2-c2 .ws2-console .c::after) { transition: none; }
+  .ws2 :is(.ws2-c2, .ws2-c2 .ws2-console, .ws2-c2 .ws2-console::before, .ws2-c2 .ws2-console .c, .ws2-c2 .ws2-console .c::after, .ws2-c2 .ws2-field-box, .ws2-c2 .ws2-tray) { transition: none; }
 }
 @keyframes ws2-chip-fade { from { opacity: 0; } }
 

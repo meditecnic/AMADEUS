@@ -7,6 +7,7 @@ import { useWritingReturn } from './focusHandoff';
 import { Tip } from './Tip';
 import { AbilityGlyph } from './composer/glyphs';
 import { accessWords, isChatModel } from './providerCatalog';
+import { gearOutline } from './drafting';
 import './modelDeck.css';
 
 /** Options past this index enter together, so a long catalog finishes its cascade promptly. */
@@ -38,18 +39,37 @@ interface Conn {
   id: string; name: string; mark?: ReactNode; current: boolean; needsKey: boolean; locked: boolean; models: PickerOption[];
 }
 interface Row { conn: Conn; option: PickerOption }
+/** The deck as the console's drawer: its sides on the console's, its foot on the bar (`bottom`), at least as tall as the
+ *  field it covers (`floor`); `lift`, how far it stands above the console; `keyX`/`keyW`, the key it came from. */
+interface Frame { left: number; right: number; bottom: number; floor: number; lift: number; keyX: number; keyW: number }
+
+/** The console the picker sits in, if it sits in the composer. */
+function consoleParts(root: HTMLElement | null) {
+  const form = root?.closest('.ws2-c2');
+  const frame = form?.querySelector<HTMLElement>('.ws2-console');
+  const bar = form?.querySelector<HTMLElement>('.ws2-bar');
+  return frame && bar ? { frame, bar } : null;
+}
 
 const CURRENT = '\u0000current';
-const TILE = 44;
+/** A connection's tile in the strip, with its gap. */
+const TILE = 38;
+/** 「管理连接…」: a small wheel cut like the sheet's other gears (the 系统 dial, the send key's bezel). */
+const GEAR = gearOutline(8, 4.4);
 
 /**
  * The model deck (v0.2 design session 12-09; U: the old picker was poor to use). Three parts, the way the tools that
  * do this well lay it out (T3 Code's provider rail, Codex's level slider at the foot, a command palette's keys):
  *
- * - a rail down the left with every connection: the one in use is dotted, a browsed one is marked by a sliding tab,
- *   one without its key keeps a quiet key on its tile and says so only when you look at it;
- * - the search and one-line rows on the right, for the browsed connection, or for every connection while you type —
- *   a model of another connection is chosen in one step (connection and model together).
+ * - a strip under the search with every connection, its browsed one named at the strip's end: the one in use is
+ *   dotted, a browsed one is underlined by a sliding tab, one without its key keeps a quiet key on its tile and says so
+ *   only when you look at it; it runs across, as ← → walk it, and costs the list no height;
+ * - one-line rows under it, for the browsed connection, or for every connection while you type — a model of another
+ *   connection is chosen in one step (connection and model together).
+ *
+ * In the composer it is the console's own drawer: as wide as the console, laid over its field with its foot on the
+ * bar, the console's frame risen to hold it; the key it came from stays in sight under it, lit, and the panel never
+ * leaves the window.
  *
  * It says as little as it can ("ui要做到不言自明，小字有些太多了"): no key legend, no spec line; the request
  * ID and what a model can do are read out with its row and drawn as marks. Keys: type to search; ↑ ↓ move; ↵ choose;
@@ -102,6 +122,8 @@ export function ModelPicker({
   const bodyRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [glide, setGlide] = useState<{ top: number; height: number } | null>(null);
+  const deckRef = useRef<HTMLDivElement>(null);
+  const [frame, setFrame] = useState<Frame | null>(null);
   const listId = useId();
   const current = options.find((option) => option.value === value);
 
@@ -162,6 +184,41 @@ export function ModelPicker({
     return () => { document.removeEventListener('mousedown', onDown); window.removeEventListener('blur', onBlur); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  // In the composer the deck takes the console's width, stands on its bar and covers its field; the console's frame
+  // rises by what the deck stands above the field, so the drawer is held in it.
+  useLayoutEffect(() => {
+    if (!presence.shown) return undefined;
+    const measure = () => {
+      const root = rootRef.current;
+      const parts = consoleParts(root);
+      if (!root || !parts) { setFrame(null); return; }
+      const box = parts.frame.getBoundingClientRect();
+      const bar = parts.bar.getBoundingClientRect();
+      const key = triggerRef.current?.getBoundingClientRect();
+      const at = root.getBoundingClientRect();
+      const floor = Math.round(bar.top - box.top);
+      const next: Frame = {
+        left: box.left - at.left, right: at.right - box.right, bottom: at.bottom - bar.top, floor,
+        lift: Math.max(0, (deckRef.current?.offsetHeight ?? floor) - floor),
+        keyX: key ? key.left - box.left : 0, keyW: key?.width ?? 0,
+      };
+      setFrame((was) => (was && (Object.keys(next) as (keyof Frame)[]).every((k) => was[k] === next[k]) ? was : next));
+    };
+    measure();
+    const deck = deckRef.current;
+    const sized = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
+    if (deck) sized?.observe(deck);
+    window.addEventListener('resize', measure);
+    return () => { sized?.disconnect(); window.removeEventListener('resize', measure); };
+  }, [presence.shown]);
+  // The frame stays up while the deck is open and comes down as it goes.
+  useLayoutEffect(() => {
+    const el = consoleParts(rootRef.current)?.frame;
+    if (!el || !open || !frame) return undefined;
+    el.style.setProperty('--c2-lift', `${frame.lift}px`);
+    return () => { el.style.removeProperty('--c2-lift'); };
+  }, [open, frame]);
 
   // The highlight glides between rows, and the list scrolls only itself to keep it in view.
   useLayoutEffect(() => {
@@ -253,13 +310,18 @@ export function ModelPicker({
       </Tip>
       {presence.shown && (
         <div
+          ref={deckRef}
           tabIndex={-1}
-          className={`ws2-picker-pop ws2-deck${presence.leaving ? ' leaving' : ''}${typed ? '' : ' cascade'}${held ? ' is-held' : ''}${conns.length > 1 ? ' has-rail' : ''}`}
+          className={`ws2-picker-pop ws2-deck${presence.leaving ? ' leaving' : ''}${typed ? '' : ' cascade'}${held ? ' is-held' : ''}${frame ? ' is-drawer' : ''}`}
+          style={frame ? {
+            left: frame.left, right: frame.right, bottom: frame.bottom, width: 'auto', minHeight: frame.floor,
+            '--key-x': `${frame.keyX}px`, '--key-w': `${frame.keyW}px`,
+          } as CSSProperties : undefined}
           onKeyDown={onKeyDown}
           onKeyUp={(event) => { if (event.key === 'Control' || event.key === 'Meta') setHeld(false); }}
           inert={presence.leaving}
           aria-hidden={presence.leaving || undefined}
-          onAnimationEnd={(e) => { if (presence.leaving && e.animationName === 'ws2-pick-out') presence.done(); }}
+          onAnimationEnd={(e) => { if (presence.leaving && /^ws2-(pick|drawer)-out$/.test(e.animationName)) presence.done(); }}
         >
           <div className="ws2-picker-searchrow">
             <input
@@ -275,7 +337,7 @@ export function ModelPicker({
             {onManage && (
               <Tip label="管理连接…" side="top">
                 <button type="button" className="ws2-picker-refresh ws2-deck-gear" aria-label="管理连接…" onClick={() => { close('none'); onManage(); }}>
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" /></svg>
+                  <svg viewBox="-8 -8 16 16" aria-hidden="true"><path d={GEAR} /><circle r="1.9" /></svg>
                 </button>
               </Tip>
             )}
@@ -297,10 +359,10 @@ export function ModelPicker({
           {head}
           <div className="ws2-deck-main">
             {conns.length > 1 && (
-              <div className="ws2-deck-rail" role="group" aria-label="连接" style={{ '--tile': `${TILE}px` } as CSSProperties}>
-                <span className={`ws2-deck-tab${q ? ' is-off' : ''}`} aria-hidden="true" style={{ transform: `translateY(${browseIndex * TILE}px)` }} />
+              <div className="ws2-deck-rail" role="group" aria-label="连接">
+                <span className={`ws2-deck-tab${q ? ' is-off' : ''}`} aria-hidden="true" style={{ transform: `translateX(${browseIndex * TILE}px)` }} />
                 {conns.map((conn, i) => (
-                  <Tip key={conn.id} label={conn.name} side="left">
+                  <Tip key={conn.id} label={conn.name} side="top">
                     <button
                       type="button"
                       className={`ws2-deck-tile${conn.current ? ' is-current' : ''}${conn.needsKey ? ' needs-key' : ''}${conn.locked ? ' is-locked' : ''}`}
@@ -317,10 +379,16 @@ export function ModelPicker({
                     </button>
                   </Tip>
                 ))}
+                {!q && (
+                  <span className="ws2-deck-name" key={`n${browseId}`} data-dir={dir}>
+                    {browsed.name}
+                    {browsed.locked && <small className="ws2-deck-using is-locked">回复中暂不可切换</small>}
+                  </span>
+                )}
               </div>
             )}
             <div className="ws2-picker-body" ref={bodyRef}>
-              {!q && (
+              {!q && conns.length === 1 && (
                 <div className="ws2-picker-group" key={`h${browseId}`} data-dir={dir}>
                   {browsed.mark}{browsed.name}
                   {browsed.locked && <small className="ws2-deck-using is-locked">回复中暂不可切换</small>}

@@ -620,7 +620,7 @@ describe('Workstation provider runtime changes', () => {
     // Must not auto-switch draft provider to DeepSeek.
     expect(localStorage.getItem('amadeus_pc_provider')).toBe('custom:keep-me');
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    expect(document.querySelector('.ws2-picker-group')).toHaveTextContent('Keep Me（已停用/不可用）');
+    expect(screen.getByRole('group', { name: '连接' })).toHaveTextContent('Keep Me（已停用/不可用）');
     expect(screen.getByRole('option', { name: 'local-keep（不可用）' })).toHaveAttribute(
       'aria-disabled',
       'true',

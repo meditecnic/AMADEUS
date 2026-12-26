@@ -1044,7 +1044,7 @@ it.each(['removed', 'unavailable-model', 'missing-key'])(
     expect.soft(screen.getByRole('button', { name: '模型' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     if (kind !== 'missing-key') {
-      if (kind === 'removed') expect(document.querySelector('.ws2-picker-group')).toHaveTextContent('已停用/不可用');
+      if (kind === 'removed') expect(screen.getByRole('group', { name: '连接' })).toHaveTextContent('已停用/不可用');
       expect(screen.getByRole('option', { name: /gone-model.*不可用/ })).toHaveAttribute('aria-disabled', 'true');
     }
     chooseConnection(/Local/, 'local-model'); await flush(100);
