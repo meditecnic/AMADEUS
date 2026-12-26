@@ -17,7 +17,52 @@ const readPersistedVoiceVolume = () => {
 };
 
 type PlaybackCallbacks = { onStarted?: () => void; onEnded?: () => void; onSettled?: () => void };
-type DecodedSegment = PlaybackCallbacks & { buffer: AudioBuffer | null };
+type DecodedSegment = PlaybackCallbacks & { buffer: AudioBuffer | null; playbackDuration?: number };
+
+const TAIL_SILENCE_WINDOW_SECONDS = 0.01;
+const TAIL_SILENCE_KEEP_SECONDS = 0.06;
+const TAIL_SILENCE_THRESHOLD_DB = -34;
+
+function playbackDurationWithoutTailSilence(buffer: AudioBuffer): number {
+  if (!buffer.length || !buffer.sampleRate || !buffer.numberOfChannels) return buffer.duration;
+
+  const windowSize = Math.max(1, Math.floor(buffer.sampleRate * TAIL_SILENCE_WINDOW_SECONDS));
+  let peak = 0;
+  const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index));
+  for (const channel of channels) {
+    for (let index = 0; index < channel.length; index += 1) {
+      peak = Math.max(peak, Math.abs(channel[index]));
+    }
+  }
+  if (peak === 0) return buffer.duration;
+
+  const threshold = peak * 10 ** (TAIL_SILENCE_THRESHOLD_DB / 20);
+  let activeEndFrame = buffer.length;
+  for (let windowEnd = buffer.length; windowEnd > 0; windowEnd -= windowSize) {
+    const windowStart = Math.max(0, windowEnd - windowSize);
+    let active = false;
+    for (const channel of channels) {
+      for (let index = windowStart; index < windowEnd; index += 1) {
+        if (Math.abs(channel[index]) > threshold) {
+          active = true;
+          break;
+        }
+      }
+      if (active) break;
+    }
+    if (active) {
+      activeEndFrame = windowEnd;
+      break;
+    }
+    activeEndFrame = windowStart;
+  }
+
+  const keepFrames = Math.ceil(buffer.sampleRate * TAIL_SILENCE_KEEP_SECONDS);
+  return Math.max(
+    TAIL_SILENCE_KEEP_SECONDS,
+    Math.min(buffer.duration, (activeEndFrame + keepFrames) / buffer.sampleRate),
+  );
+}
 
 export class AudioPlayerManager {
   public ctx: AudioContext | null = null;
@@ -164,7 +209,13 @@ export class AudioPlayerManager {
         return;
       }
 
-      this.decodedQueue.set(sequence, { buffer: audioBuffer, onStarted, onEnded, onSettled });
+      this.decodedQueue.set(sequence, {
+        buffer: audioBuffer,
+        playbackDuration: playbackDurationWithoutTailSilence(audioBuffer),
+        onStarted,
+        onEnded,
+        onSettled,
+      });
     } catch (err) {
       if (generation !== this.currentPlayId) return;
       if (this.onDecodeError) this.onDecodeError(err);
@@ -215,7 +266,7 @@ export class AudioPlayerManager {
   private processQueue() {
     if (!this.ctx || !this.analyser) return;
     while (!this.holding && this.audioQueue.length > 0) {
-      const { buffer, onStarted, onEnded, onSettled } = this.audioQueue.shift()!;
+      const { buffer, playbackDuration, onStarted, onEnded, onSettled } = this.audioQueue.shift()!;
       if (!buffer) {
         onSettled?.();
         continue;
@@ -237,7 +288,11 @@ export class AudioPlayerManager {
             this.processQueue();
           }
         };
-        source.start(0);
+        const startAt = this.ctx.currentTime;
+        source.start(startAt);
+        if (playbackDuration !== undefined && playbackDuration < buffer.duration) {
+          source.stop(startAt + playbackDuration);
+        }
       } catch (err) {
         if (source) {
           source.onended = null;
