@@ -3,7 +3,7 @@
  * (contracts/protocol.v1.json, definitions `sheet` and `source_item`), and what you attached.
  */
 
-import type { SheetSources, SheetText } from '../../protocol.generated';
+import type { SheetBoard, SheetSources, SheetText } from '../../protocol.generated';
 import type { SheetCut } from '../composer/attachmentApi';
 
 export type { Sheet, SourceItem } from '../../protocol.generated';
@@ -14,6 +14,7 @@ export type TextSheet = SheetText;
 /** Sources are numbered apart from her sheets. `via` names the service when it is not the conversation's own
  *  (「经 DeepSeek」); `untrusted` web text is shown to you, never taken as an instruction or kept as memory. */
 export type SourcesSheet = SheetSources;
+export type BoardSheet = SheetBoard;
 
 export type AttachmentKind = 'image' | 'file' | 'paste';
 

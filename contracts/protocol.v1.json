@@ -584,10 +584,65 @@
       },
       "additionalProperties": false
     },
+    "board_step": {
+      "type": "object",
+      "required": ["id", "name", "minutes"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "minutes": { "type": ["integer", "null"], "minimum": 0, "maximum": 1440 },
+        "after": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "board_item": {
+      "type": "object",
+      "required": ["id", "name", "amount"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "amount": { "type": ["integer", "null"], "minimum": 0 },
+        "count": { "type": "integer", "minimum": 1 },
+        "fixed": { "type": "boolean" },
+        "outside": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "board_plan": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["time", "load"] },
+        "start": { "type": "integer", "minimum": 0 },
+        "deadline": { "type": "integer", "minimum": 0 },
+        "event": { "type": "string" },
+        "lead": { "type": "integer", "minimum": 0 },
+        "steps": { "type": "array", "items": { "$ref": "#/definitions/board_step" } },
+        "unit": { "type": "string", "enum": ["g", "ml", "fen"] },
+        "limit": { "type": "integer", "minimum": 0 },
+        "items": { "type": "array", "items": { "$ref": "#/definitions/board_item" } },
+        "people": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "sheet_board": {
+      "type": "object",
+      "description": "A verified, interactive set of conditions. The client computes results and never executes model code.",
+      "required": ["id", "no", "title", "kind", "plan"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "no": { "type": "integer", "minimum": 0 },
+        "title": { "type": "string" },
+        "kind": { "type": "string", "const": "board" },
+        "plan": { "$ref": "#/definitions/board_plan" }
+      },
+      "additionalProperties": false
+    },
     "sheet": {
       "oneOf": [
         { "$ref": "#/definitions/sheet_text" },
-        { "$ref": "#/definitions/sheet_sources" }
+        { "$ref": "#/definitions/sheet_sources" },
+        { "$ref": "#/definitions/sheet_board" }
       ]
     },
     "capability_entry": {
@@ -1330,7 +1385,7 @@
             "conversation_id": { "type": "string", "minLength": 1 },
             "turn_id": { "type": "string", "minLength": 1 },
             "generation": { "type": "integer", "minimum": 1 },
-            "sheets": { "type": "array", "items": { "$ref": "#/definitions/sheet_text" } }
+            "sheets": { "type": "array", "items": { "$ref": "#/definitions/sheet" } }
           },
           "additionalProperties": false
         },

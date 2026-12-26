@@ -120,7 +120,45 @@ export interface SheetText {
   drawing?: true;
 }
 
-export type Sheet = SheetText | SheetSources;
+export interface BoardStep {
+  id: string;
+  name: string;
+  minutes: number | null;
+  after?: string[];
+}
+
+export interface BoardItem {
+  id: string;
+  name: string;
+  amount: number | null;
+  count?: number;
+  fixed?: boolean;
+  outside?: boolean;
+}
+
+export interface BoardPlan {
+  kind: 'time' | 'load';
+  start?: number;
+  deadline?: number;
+  event?: string;
+  lead?: number;
+  steps?: BoardStep[];
+  unit?: 'g' | 'ml' | 'fen';
+  limit?: number;
+  items?: BoardItem[];
+  people?: number;
+}
+
+/** A verified, interactive set of conditions. The client computes results and never executes model code. */
+export interface SheetBoard {
+  id: string;
+  no: number;
+  title: string;
+  kind: 'board';
+  plan: BoardPlan;
+}
+
+export type Sheet = SheetText | SheetSources | SheetBoard;
 
 export interface ChatAuth {
   type: 'auth';
@@ -407,7 +445,7 @@ export interface ChatTurnSheets {
   conversation_id: string;
   turn_id: string;
   generation: number;
-  sheets: SheetText[];
+  sheets: Sheet[];
 }
 
 export interface ChatMemoryReferenced {

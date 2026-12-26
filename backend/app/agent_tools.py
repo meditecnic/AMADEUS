@@ -1,6 +1,8 @@
 # backend/app/agent_tools.py
 import re
 
+from app.services.board.model.facts import tool as board_tool
+
 RECALL_MEMORY_TOOL_NAME = "recall_memory"
 
 WEB_SEARCH_TOOL = {
@@ -53,6 +55,8 @@ WEB_FETCH_TOOL = {
 }
 
 DRAW_SHEET_TOOL_NAME = "draw_sheet"
+TRY_CONDITIONS_TOOL_NAME = "try_conditions"
+TRY_CONDITIONS_TOOL = board_tool()
 
 DRAW_SHEET_TOOL = {
     "type": "function",

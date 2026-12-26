@@ -8,16 +8,18 @@ type Drag = {
   children: ReactNode
   className?: string
   adjust: (delta: number) => Edit
-  slider?: { value: number; max: number; text: string; step: number; pixels: number }
+  slider?: { value: number; max: number; text: string; step: number; pixels: number; span?: number }
   included?: boolean
 }
 
 export function Gesture({ session, label, adjust, children, slider, included, className }: Drag) {
-  const origin = useRef<{ id: number; x: number; edit: Drag['adjust']; moved: boolean } | null>(null)
+  const origin = useRef<{ id: number; x: number; pixels: number; edit: Drag['adjust']; moved: boolean } | null>(null)
   function down(e: PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0 || !e.isPrimary || session.read().held) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    origin.current = { id: e.pointerId, x: e.clientX, edit: adjust, moved: false }
+    const width = e.currentTarget.querySelector('[data-scale]')?.getBoundingClientRect().width
+    const pixels = width && slider?.span ? width / slider.span : slider?.pixels ?? 1
+    origin.current = { id: e.pointerId, x: e.clientX, edit: adjust, pixels, moved: false }
     session.begin()
   }
   function move(e: PointerEvent<HTMLButtonElement>) {
@@ -26,7 +28,7 @@ export function Gesture({ session, label, adjust, children, slider, included, cl
     const dx = e.clientX - drag.x
     if (!drag.moved && Math.abs(dx) < 3) return
     drag.moved = true
-    session.move(drag.edit(slider ? Math.round(dx / slider.pixels) * slider.step : dx))
+    session.move(drag.edit(slider ? Math.round(dx / drag.pixels) * slider.step : dx))
   }
   function finish(cancel: boolean, id?: number) {
     const drag = origin.current

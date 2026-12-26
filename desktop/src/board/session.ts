@@ -39,6 +39,8 @@ function overlay(plan: Plan, edits: Edit[]): Plan | undefined {
 
 export interface View {
   plan?: Plan
+  complete?: boolean
+  scale?: number
   version: number
   ready: boolean
   held: boolean
@@ -95,7 +97,11 @@ export class BoardSession {
       return
     }
     if (frame.complete && (result?.kind === 'time' || result?.kind === 'load')) this.base = next
-    this.update({ plan: composed, ready: !!this.base, blocked: false })
+    const scale = result?.kind === 'time' && frame.complete
+      ? Math.ceil(Math.max(result.end - result.start, result.due - result.start, 12) * 1.2)
+      : undefined
+    this.update({ plan: composed, complete: frame.complete, ready: !!this.base, blocked: false,
+      scale: this.view.scale ?? scale })
   }
 
   begin() {

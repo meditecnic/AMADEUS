@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { MemoryFailure } from '../protocol.generated';
 import { retryFailedJob } from '../memory-space/archiveApi';
 import { BilingualMessage } from '../components/BilingualMessage';
@@ -17,8 +17,24 @@ import { SourcesNote } from './sheets/SourcesNote';
 import type { KeepState } from './keptVoices';
 import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
 import { VoiceMarks } from './VoiceMarks';
+import { Board } from '../board/Board';
+import { BoardSession, type Scope } from '../board/session';
+import type { Plan } from '../board/solve';
 
 type Worldline = 'steins_gate' | 'beta';
+
+function BoardSlip({ sheet, worldline }: { sheet: Extract<Sheet, { kind: 'board' }>; worldline: Worldline }) {
+  const [session] = useState(() => {
+    const scope: Scope = {
+      line: worldline, identity: 'self', conversation: 'transcript', generation: 1, turn: sheet.id,
+    };
+    return new BoardSession(scope, () => undefined);
+  });
+  useEffect(() => {
+    session.receive({ seq: 0, plan: sheet.plan as Plan, complete: true });
+  }, [session, sheet.id, sheet.plan]);
+  return <Board session={session} />;
+}
 
 /** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
 const EMPTY_INVITE = { steins_gate: '要聊点什么？', beta: '链路已接通' } as const;
@@ -262,7 +278,9 @@ export const KurisuLine = memo(function KurisuLine({
           />
         ) : null}
       />
-      {sheets.map((sheet) => (sheet.kind === 'text' ? (
+      {sheets.map((sheet) => (sheet.kind === 'board' ? (
+        <BoardSlip key={sheet.id} sheet={sheet} worldline={worldline} />
+      ) : sheet.kind === 'text' ? (
         <SheetSlip
           key={sheet.id}
           sheet={sheet}

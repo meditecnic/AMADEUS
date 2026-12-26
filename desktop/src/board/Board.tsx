@@ -11,7 +11,7 @@ const clamp = (n: number, max: number) => Math.min(max, Math.max(0, n))
 function Timeline({ trip, session }: { trip: Trip; session: BoardSession }) {
   const r = solve(trip)
   if (r.kind !== 'time') return null
-  const span = Math.max(15, r.end - r.start, r.due - r.start)
+  const span = Math.max(session.read().scale ?? 15, r.end - r.start, r.due - r.start)
   const pct = (n: number) => (100 * n / span) + '%'
   const due = clamp(r.due - r.start, span)
   return <>
@@ -26,10 +26,10 @@ function Timeline({ trip, session }: { trip: Trip; session: BoardSession }) {
     </div>
     <div className="hb-time">
       {r.spans.map(s => <Gesture key={s.id} session={session} className="hb-row" label={s.name}
-        slider={{ value: s.minutes, max: 1440, text: s.minutes + words.min, step: 1, pixels: 5 }}
+        slider={{ value: s.minutes, max: 1440, text: s.minutes + words.min, step: 1, pixels: 5, span }}
         adjust={d => ({ field: 'minutes', id: s.id, value: clamp(s.minutes + d, 1440) })}>
         <span>{s.name}</span>
-        <span className="hb-path" aria-hidden>
+        <span className="hb-path" data-scale="" aria-hidden>
           <i style={{ left: pct(s.from), width: pct(s.minutes) }} />
           <em style={{ left: pct(due) }} />
         </span>
@@ -47,7 +47,7 @@ function Inventory({ load, session }: { load: Load; session: BoardSession }) {
   if (r.kind !== 'load') return null
   const { unit, limit, items } = load
   const format = (n: number) => quantity(n, unit)
-  const extent = Math.max(1, limit, ...[items.reduce((sum, i) => sum + i.amount! * (i.count ?? 1), 0)])
+  const extent = Math.max(1, limit, items.reduce((sum, i) => sum + i.amount! * (i.count ?? 1), 0))
   const width = (n: number) => (n / extent * 100) + '%'
   const step = unit === 'fen' ? 100 : unit === 'ml' ? 10 : 50
   const groups = [...new Set(r.shares)]
@@ -88,12 +88,11 @@ export function Board({ session }: { session: BoardSession }) {
   const { plan, ready, held, changed, blocked } = view
   if (!plan) return null
   if (!ready) {
-    const r = solve(plan)
-    const error = r.kind === 'missing' || r.kind === 'invalid' || r.kind === 'conflict'
+    const facts = plan.kind === 'time'
+      ? [plan.start !== undefined && clock(plan.start), plan.event, clock(plan.deadline)].filter(Boolean).join('　')
+      : words.limit[plan.unit] + ' ' + quantity(plan.limit, plan.unit)
     return <div className="hb" role="status">
-      {blocked ? words.blocked : error && !view.stopped && r.kind !== 'conflict' ? summary(plan) :
-        plan.kind === 'time' ? [plan.start !== undefined && clock(plan.start), plan.event,
-          clock(plan.deadline)].filter(Boolean).join('　') : words.limit[plan.unit] + ' ' + quantity(plan.limit, plan.unit)}
+      {blocked ? words.blocked : view.complete ? summary(plan) : facts}
     </div>
   }
   return <div className="hb" data-held={held || undefined}>

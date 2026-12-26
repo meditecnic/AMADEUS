@@ -1,7 +1,7 @@
 import asyncio
 import time
 
-from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
+from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME, TRY_CONDITIONS_TOOL_NAME
 from app.models import user_message_times
 from app.services import attachments, sheets
 from app.services import turn_tool_orchestrator as orchestrator
@@ -275,6 +275,21 @@ class TurnRequests:
                 self.turn_record.recalls.append(result)
                 looking.result = ""
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
+        if name == TRY_CONDITIONS_TOOL_NAME:
+            from app.services.board.model.facts import read_call
+
+            said = "\n".join(_words(row.get("content")) for row in self.model_history if row.get("role") == "user")
+            plan = read_call(json.dumps(arguments or {}, ensure_ascii=False), said, final=True)
+            if plan is None:
+                return {"content": "条件没有通过核对。缺少原话里的数值或单位，先继续用口头方式回答。"}
+            self.turn.drawn.append({
+                "id": self.drawing.get(call["id"], {}).get("id") or sheets.new_id(),
+                "no": 0,
+                "title": "条件",
+                "kind": "board",
+                "plan": plan,
+            })
+            return {"content": json.dumps(plan, ensure_ascii=False, separators=(",", ":"))}
         if name == DRAW_SHEET_TOOL_NAME:
             return {"content": self.draw(call)}
         if name not in WEB_TOOL_NAMES:
