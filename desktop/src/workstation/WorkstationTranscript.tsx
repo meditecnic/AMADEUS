@@ -7,6 +7,7 @@ import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memor
 import { ActStatus, type Act } from './ActGlyph';
 import type { SentenceArrivals } from './arrivalMemory';
 import { ChalkNote } from './ChalkNote';
+import { EMPTY_INVITE } from './copy';
 import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/SentExtras';
 import { ErrorText } from './logParts';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
@@ -20,9 +21,6 @@ import { VoiceMarks } from './VoiceMarks';
 
 type Worldline = 'steins_gate' | 'beta';
 
-/** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
-const EMPTY_INVITE = { steins_gate: '要聊点什么？', beta: '链路已接通' } as const;
-
 /**
  * User message language tag: only when content includes real Japanese kana.
  * Hiragana / Katakana (incl. halfwidth). Han-only CJK (e.g. Chinese) must NOT
@@ -32,8 +30,9 @@ export function contentHasJapaneseKana(text: string): boolean {
   return /[぀-ゟ゠-ヿｦ-ﾝ]/.test(text);
 }
 
-/** An empty conversation. Once she can be spoken to, SG has an invitation chalked on the sheet, and β a butterfly on the
- *  composer's edge (RestingButterfly) and no words. Before that both say what is missing. */
+/** An empty conversation. Once she can be spoken to, SG has an invitation chalked on the sheet; β one line set where the
+ *  composer's text starts, its full stop an ember, above the butterfly on the composer's edge (RestingButterfly).
+ *  Before that both say what is missing. */
 export function EmptyNote({
   worldline, kind, setupPending, usable, connecting, needsApiKey, access, message, canReconnect,
   onOpenConnections, onReconnect,
@@ -85,7 +84,7 @@ export function EmptyNote({
   }
   return (
     <div className="ws2-empty">
-      {ready ? <h2 className="ws2-sr-only">{head}</h2> : (
+      {ready ? <EmberLine line={head} /> : (
         <div className={`ws2-empty-note ${kind}`}>
           <h2 className="ws2-empty-head">{head}</h2>
           <p className="ws2-empty-msg">{said}</p>
@@ -93,6 +92,17 @@ export function EmptyNote({
         </div>
       )}
     </div>
+  );
+}
+
+/** β's opening: the line, and its last mark lit as an ember. The mark stays a real full stop for reading and copying. */
+function EmberLine({ line }: { line: string }) {
+  const stop = line.endsWith('。') ? '。' : '';
+  return (
+    <h2 className="ws2-ember-line">
+      {stop ? line.slice(0, -1) : line}
+      {stop && <span className="stop">{stop}</span>}
+    </h2>
   );
 }
 

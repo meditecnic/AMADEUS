@@ -196,6 +196,27 @@
 }
 @keyframes ws2-chalk-draw { from { stroke-dashoffset: 1; stroke-opacity: 0; } 1% { stroke-opacity: 1; } }
 
+/* β: one line left on the terminal, set where the composer's text starts so the eye drops from it past the butterfly to
+   the caret. Warm grey in the plate's serif; its full stop is the ember the stage's attractor is traced by, at rest. */
+.ws2-empty > .ws2-ember-line {
+  align-self: end; justify-self: start; margin: 0 0 clamp(96px, 19vh, 176px) calc(var(--log-gutter) - var(--log-names) + 14px);
+  font: 400 28px/1.3 var(--ws-serif-cjk); letter-spacing: .16em; white-space: nowrap;
+  font-feature-settings: 'halt'; /* a CJK comma takes half its em, or it opens a hole in so short a line */
+  color: rgba(237, 230, 221, .62); text-shadow: 0 0 18px rgba(var(--ws-accent-rgb), .14);
+  animation: ds-appear .5s ease .1s backwards;
+}
+.ws2-ember-line .stop { position: relative; color: transparent; text-shadow: none; }
+.ws2-ember-line .stop::after {
+  content: ''; position: absolute; left: .02em; bottom: .3em; width: .2em; height: .2em; border-radius: 50%;
+  background: #ffb47e;
+  box-shadow: 0 0 .12em .03em rgba(255, 146, 86, .95), 0 0 .5em .14em rgba(var(--ws-accent-rgb), .42), 0 0 1.5em .5em rgba(var(--ws-accent-rgb), .12);
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* the ember kindles once the words are there */
+  .ws2-ember-line .stop::after { animation: ws2-ember-kindle 1.1s cubic-bezier(.3, 0, .2, 1) .45s backwards; }
+}
+@keyframes ws2-ember-kindle { from { opacity: 0; scale: .4; } 40% { opacity: 1; } }
+
 @media (prefers-reduced-motion: reduce) {
   .ws2 .ds-plate * { animation: none !important; stroke-dashoffset: 0 !important; }
 }
