@@ -178,11 +178,18 @@ def set_small_window(provider: Any, small: bool) -> None:
     (_SMALL_WINDOW.add if small else _SMALL_WINDOW.discard)(_model_key(provider))
 
 
-def turn_tools(provider: Any, *, web: bool, recall: bool, drawn: bool = False, play: bool = True, laid: bool = False) -> list | None:
-    """`drawn`: there is a page of hers to read again. `laid`: there is a working sheet to write on."""
+def turn_tools(
+    provider: Any, *, web: bool, recall: bool, drawn: bool = False, play: bool = True, laid: bool = False, today: str = "",
+) -> list | None:
+    """`drawn`: there is a page of hers to read again. `laid`: there is a working sheet to write on. `today`: she is not
+    told the day elsewhere, so the tools that ask for one say it."""
     if not provider_tool_capable(provider):
         return None
-    return [*([RECALL_MEMORY_TOOL] if recall else []), *([WEB_SEARCH_TOOL, WEB_FETCH_TOOL] if web else []),
+    def dated(tool: dict) -> dict:
+        function = tool["function"]
+        return {**tool, "function": {**function, "description": f"{function['description']} Today is {today}."}} if today else tool
+
+    return [*([dated(RECALL_MEMORY_TOOL)] if recall else []), *([dated(WEB_SEARCH_TOOL), WEB_FETCH_TOOL] if web else []),
             DRAW_SHEET_TOOL, *([READ_SHEET_TOOL] if drawn else []), *([OPEN_ESTIMATE_TOOL] if play or laid else []),
             *([CHANGE_ESTIMATE_TOOL] if laid else [])]
 

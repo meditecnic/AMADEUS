@@ -73,6 +73,7 @@ export function useWorkstationPlayback({
   activeConversationIdRef,
   flagIfRelocating,
   pushMessageNotice,
+  paced = true,
 }: {
   locked: boolean;
   relocating: boolean;
@@ -82,7 +83,11 @@ export function useWorkstationPlayback({
   activeConversationIdRef: MutableRefObject<string | null>;
   flagIfRelocating: (response: Response) => Promise<void>;
   pushMessageNotice: (notice: MessageNotice) => void;
+  /** She breathes between her sentences, and falls silent at a breath when broken into. */
+  paced?: boolean;
 }): WorkstationPlaybackController {
+  const pacedRef = useRef(paced);
+  pacedRef.current = paced;
   const [enableTts, setEnableTts] = useState(() => {
     try { return localStorage.getItem('amadeus_pc_enable_tts') === 'true'; } catch { return false; }
   });
@@ -199,7 +204,7 @@ export function useWorkstationPlayback({
 
   const finishSentence = useCallback(() => {
     if (replayAbortRef.current || replayPlayingRef.current) stopAllPlayback();
-    else audioPlayer.holdAfterCurrent?.();
+    else audioPlayer.holdAfterCurrent?.(!pacedRef.current);
   }, [stopAllPlayback]);
 
   const settleSentence = useCallback((taken: boolean) => {
@@ -253,7 +258,7 @@ export function useWorkstationPlayback({
       queue.shift();
       if (source) throughRef.current = { turnId: source.turnId, count: sentenceId + 1 };
       setSpeaking(queue[0] ?? null);
-    }, () => silenceBetween(queue[0]?.source?.ja, queue[1]?.source?.ja));
+    }, () => (pacedRef.current ? silenceBetween(queue[0]?.source?.ja, queue[1]?.source?.ja) : 0));
   }, []);
 
   const handleAudioDegraded = useCallback((reason: string) => {

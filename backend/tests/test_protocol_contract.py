@@ -1317,6 +1317,13 @@ def _exercise_http_main(app_client, tmp_path, monkeypatch, observed_http: set[st
     monkeypatch.setattr(tts_manager, "emotion_ref_map", {})
     monkeypatch.setattr(tts_manager, "synthesize_async", AsyncMock(return_value=b"RIFF....WAVE"))
     monkeypatch.setattr("app.services.voice_output.sidecar_supervisor.check", AsyncMock(return_value=None))
+    r = app_client.get("/api/trial/options")
+    _assert_http(r, "GET", "/api/trial/options", observed_http)
+    monkeypatch.setenv("AMADEUS_TRIAL", "whole")
+    r = app_client.patch("/api/trial/options", json={"pacing": False})
+    assert r.status_code == 200
+    _assert_http(r, "PATCH", "/api/trial/options", observed_http)
+    monkeypatch.delenv("AMADEUS_TRIAL")
     r = app_client.get("/api/voice/output")
     assert r.status_code == 200
     _assert_http(r, "GET", "/api/voice/output", observed_http)

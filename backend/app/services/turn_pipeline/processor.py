@@ -16,7 +16,7 @@ from app.domain.segments import (
     TurnIdentity,
     prepare_tts_text,
 )
-from app.services import one_page, sheets
+from app.services import one_page, sheets, trial_options
 from app.services.conversation_admission import conversation_admission
 from app.services.conversation_erasure import history_erasure_cursor
 from app.services.conversation_slots import registry
@@ -499,7 +499,8 @@ class TurnState:
         session.turn_compiled_prompt = None
         session.turn_page = ""
         if self.cut is None:
-            self.look_for_page()
+            if trial_options.current()["old_talk"]:
+                self.look_for_page()
             session.system_prompt = await compile_for_session(
                 session, user_msg, provider=self.turn_provider, with_files=bool(self.attachment_ids),
             )

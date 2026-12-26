@@ -14,6 +14,7 @@ from app.agent_tools import (
     tools_include_recall_memory,
     tools_offer,
 )
+from app.services import trial_persona
 from app.services.llm_interface import content_text, is_web_evidence
 from app.services.prompt_compiler import (
     _extract_persisted_ids,
@@ -102,6 +103,7 @@ def with_notes(session, current: list, tools: list | None, *, in_place: bool) ->
     if not in_place:
         return [*beside, *current, turn_tail_message(session, current, tools)]
     after = [turn_tail_message(session, current, tools, again=True)] if len(current) > 1 else []
+    after = [note for note in after if note["content"]]
     # With tools they are the notes of the first request; without, a lookup that was done for her is known at once.
     return [turn_tail_message(session, [] if tools else current, tools, before_words=True), *beside, *current, *after]
 
@@ -114,25 +116,35 @@ def turn_tail_message(
     results = [str(row.get("content")) for row in history if row.get("role") == "tool"]
     failed = any(result.startswith(LOOKUP_FAILED_HEADER) for result in results)
     drawn = any(result.startswith(DRAWN_HEADER) for result in results)
-    return {
-        "role": "system",
-        "content": render_tail_reminder(
-            identity_mode=inputs.identity_mode if inputs is not None else getattr(session, "identity_mode", None),
-            now_local=getattr(session, "turn_now_local", None),
-            previous_user_at=getattr(session, "turn_previous_user_at", None),
-            searched=any(is_web_evidence(row) for row in history),
-            can_look_up=tools_offer(tools, *WEB_TOOL_NAMES) and not failed,
-            can_draw=tools_offer(tools, DRAW_SHEET_TOOL_NAME) and not drawn,
-            supplement=compiled.supplement_text if compiled is not None and not again else "",
-            memories="" if again else _on_her_mind(compiled),
-            familiarity=inputs.familiarity if inputs is not None else None,
-            before_words=before_words,
-        ),
-    }
+    grounded = is_grounded(session)
+    note = render_tail_reminder(
+        identity_mode=inputs.identity_mode if inputs is not None else getattr(session, "identity_mode", None),
+        now_local=getattr(session, "turn_now_local", None),
+        previous_user_at=getattr(session, "turn_previous_user_at", None),
+        searched=any(is_web_evidence(row) for row in history),
+        can_look_up=tools_offer(tools, *WEB_TOOL_NAMES) and not failed,
+        can_draw=tools_offer(tools, DRAW_SHEET_TOOL_NAME) and not drawn,
+        supplement=compiled.supplement_text if compiled is not None and not again else "",
+        memories="" if again else _on_her_mind(compiled),
+        familiarity=inputs.familiarity if inputs is not None else None,
+        before_words=before_words,
+        without_clock=grounded,
+    )
+    if grounded and not again:
+        note = "\n\n".join(part for part in (note, trial_persona.NOW) if part)
+    return {"role": "system", "content": note}
+
+
+def is_grounded(session) -> bool:
+    """She is the one of the trial in this turn, and hears nothing of the hour."""
+    compiled = getattr(session, "turn_compiled_prompt", None)
+    return bool(compiled is not None and compiled.inputs is not None and compiled.inputs.grounded)
 
 
 def with_message_times(session, history: list) -> list:
     """Say in front of a user message when it was sent. The note never changes afterwards."""
+    if is_grounded(session):
+        return history
     times = getattr(session, "turn_message_times", None) or {}
     rows, previous = [], None
     for row in history:

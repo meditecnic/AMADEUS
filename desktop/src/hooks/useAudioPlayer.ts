@@ -193,10 +193,11 @@ export class AudioPlayerManager {
     return this.currentSource !== null;
   }
 
-  /** The segment being played goes on to its next breath or trails off, unless its end is near, and nothing comes
-   *  after it until `resume` or `dropRest`. */
-  holdAfterCurrent() {
+  /** The segment being played goes on to its next breath or trails off, unless its end is near or it is to be said
+   *  whole, and nothing comes after it until `resume` or `dropRest`. */
+  holdAfterCurrent(whole = false) {
     this.holding = true;
+    if (whole) return;
     const buffer = this.currentSource?.buffer;
     if (!this.ctx || !buffer?.numberOfChannels) return;
     const played = this.ctx.currentTime - this.startedAt;

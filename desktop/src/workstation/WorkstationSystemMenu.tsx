@@ -4,6 +4,7 @@ import { AssetPackGroup } from './AssetPackGroup';
 import { ConnectionsPanel } from './ConnectionsPanel';
 import { DataPanel, RelocationRestartBanner, type DataRelocationState } from './DataPanel';
 import { SoundChannel, SystemMenu, type MenuSection } from './SystemMenu';
+import { TrialGroup } from './TrialGroup';
 import { UsagePanel } from './UsagePanel';
 import { VoiceOutputGroup } from './VoiceOutputGroup';
 import { WorldlinePanel } from './WorldlinePanel';
@@ -107,6 +108,9 @@ export function WorkstationSystemMenu({
       </SystemMenu.Pane>
       <SystemMenu.Pane section="about">
         <AboutPanel {...about} />
+      </SystemMenu.Pane>
+      <SystemMenu.Pane section="character">
+        <TrialGroup />
       </SystemMenu.Pane>
       <div className="ws2-settings-host" hidden={section !== 'character'}>
         {settings}

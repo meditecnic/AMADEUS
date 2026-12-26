@@ -389,6 +389,8 @@ function exerciseScenario(
     validateRequest: true,
   });
   callRest('POST', '/api/voice/input/model/download', '/api/voice/input/model/download');
+  callRest('GET', '/api/trial/options', '/api/trial/options');
+  callRest('PATCH', '/api/trial/options', '/api/trial/options', { body: { pacing: false }, validateRequest: true });
   callRest('GET', '/api/voice/output', '/api/voice/output');
   callRest('POST', '/api/voice/output/import', '/api/voice/output/import', {
     body: { source_path: 'D:\\kurisu-voice' },
@@ -1117,9 +1119,9 @@ describe('an explicit lookup in dev-mock, as the backend answers it', () => {
   });
 });
 
-describe('dev-mock 31-scenario contract validation against contracts/protocol.v1.json', () => {
-  it('covers exactly 31 dev-mock scenarios', () => {
-    expect(ALL_SCENARIO_NAMES).toHaveLength(31);
+describe('dev-mock 33-scenario contract validation against contracts/protocol.v1.json', () => {
+  it('covers exactly 33 dev-mock scenarios', () => {
+    expect(ALL_SCENARIO_NAMES).toHaveLength(33);
   });
 
   it.each(ALL_SCENARIO_NAMES)('scenario %s produces contract-valid /ws/chat frames and /api/* responses', (scenarioName) => {

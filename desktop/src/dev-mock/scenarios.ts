@@ -36,6 +36,7 @@ import rollback from './scenarios/rollback.json';
 import drafting from './scenarios/drafting.json';
 import spokenAloud from './scenarios/spoken-aloud.json';
 import together from './scenarios/together.json';
+import trial from './scenarios/trial.json';
 import { draftingModels } from './drafting-fixture';
 
 export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' | 'authError' | 'conversations' | 'memory'> & {
@@ -59,6 +60,8 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   /** A line containing this delays `turn.started` by `startDelayMs` so pre-start `turn.cancel` can be exercised. */
   /** How long after a sentence its subtitle comes, and how long for a line with the trigger. */
   subtitleDelayMs: number;
+  /** A trial copy: its switches are there. */
+  trial?: boolean;
   /** A line containing this gets its whole reply in one go, the way a model writes it. */
   burstTrigger?: string;
   lateSubtitleTrigger?: string;
@@ -93,7 +96,7 @@ type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
 export const scenarios: Record<string, Scenario> = Object.fromEntries(
   [streaming, loginSuccess, loginFailure, sessionList, memory, memoryNew, memoryLarge, memoryHuge, memoryMid, memoryLoading, memoryUnavailable,
     memoryError, empty, error, offline, shiftFailure, shiftSlow, erasureStuck, workstationLong, readyDelay, transportClose, slice, loginPasscode,
-    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting, spokenAloud, together]
+    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting, spokenAloud, together, trial]
     .map((override: Override) => [override.name!, {
       ...streaming, ...override,
       login: { ...streaming.login, ...override.login },

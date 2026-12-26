@@ -73,6 +73,7 @@ import { ShiftSignal } from '../workstation/ShiftSignal';
 import { WorldlineShift } from '../workstation/WorldlineShift';
 import { scheduleShiftPrewarm } from '../workstation/shiftStage';
 import { wsTransition } from '../workstation/motionTokens';
+import { useTrialOptions } from '../workstation/trialOptions';
 import { MotionConfig } from 'motion/react';
 import { ForgetConversationModal } from './ForgetConversationModal';
 import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstation/WorkstationDialogs';
@@ -270,7 +271,9 @@ export const Workstation: React.FC<WorkstationProps> = ({
     code: string;
   } | null>(null);
   const [menuSection, setMenuSection] = useState<MenuSection>('worldline');
+  const trial = useTrialOptions(!locked);
   const playback = useWorkstationPlayback({
+    paced: trial.pacing,
     locked,
     relocating,
     worldline,
@@ -507,7 +510,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     onAudioDegraded: playback.handleAudioDegraded,
     voiceOf: playback.voiceOf,
     voiceBusy: playback.voiceBusy,
-    paced: true,
+    paced: trial.pacing,
     onSendSettled: playback.settleSentence,
     onTurnStarted: (conversationId) => {
       playback.stopReplay();

@@ -17,7 +17,7 @@ from app.services.turn_pipeline.attachments_context import (
     VISION_DEGRADED_NOTICE,
     build_attachment_history,
 )
-from app.services.turn_pipeline.model_request import PROVIDER_FAILURES, reply_broke_off
+from app.services.turn_pipeline.model_request import PROVIDER_FAILURES, is_grounded, reply_broke_off
 from app.services.turn_tool_orchestrator import effective_request_budget
 from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
@@ -156,6 +156,7 @@ class TurnRequests:
             drawn=await sheets.any_drawn(self.turn.turn_worldline, self.turn.conversation_id),
             play=effective_request_budget(self.provider)[0] >= ROOM_TO_PLAY,
             laid=bool(await estimates.on_desk(self.turn.turn_worldline, self.turn.conversation_id)),
+            today=f"{self.turn.session.turn_now_local:%Y-%m-%d (%A)}" if is_grounded(self.turn.session) else "",
         )
 
     async def note_offered(self, provider_id: str | None) -> None:

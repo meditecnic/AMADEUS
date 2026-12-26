@@ -231,6 +231,18 @@
         "retryable": { "type": "boolean" }
       }
     },
+    "trial_options": {
+      "type": "object",
+      "description": "Trial branch only: the switches of the complete trial copy. available is false everywhere else, and nothing can be changed there.",
+      "required": ["available", "persona", "old_talk", "pacing"],
+      "properties": {
+        "available": { "type": "boolean" },
+        "persona": { "type": "string", "enum": ["grounded", "usual"] },
+        "old_talk": { "type": "boolean" },
+        "pacing": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
     "reply_ending": {
       "type": "object",
       "description": "Why a reply is not whole, or why there is none. A reply that finished has no ending. The client says it in words and offers what to do next; she never does.",
@@ -4310,6 +4322,33 @@
         },
         "error_statuses": [409],
         "error_codes": ["voice_model_ready"]
+      },
+      "GET /api/trial/options": {
+        "method": "GET",
+        "path": "/api/trial/options",
+        "frontend_used": true,
+        "responses": {
+          "200": { "content_type": "application/json", "schema": { "$ref": "#/definitions/trial_options" } }
+        }
+      },
+      "PATCH /api/trial/options": {
+        "method": "PATCH",
+        "path": "/api/trial/options",
+        "frontend_used": true,
+        "request_body": {
+          "type": "object",
+          "properties": {
+            "persona": { "type": "string", "enum": ["grounded", "usual"] },
+            "old_talk": { "type": "boolean" },
+            "pacing": { "type": "boolean" }
+          },
+          "additionalProperties": false
+        },
+        "responses": {
+          "200": { "content_type": "application/json", "schema": { "$ref": "#/definitions/trial_options" } }
+        },
+        "error_statuses": [404, 422],
+        "error_codes": ["not_a_trial_copy"]
       },
       "GET /api/voice/output": {
         "method": "GET",

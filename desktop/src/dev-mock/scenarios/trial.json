@@ -1,0 +1,6 @@
+{
+  "name": "trial",
+  "extends": "streaming",
+  "description": "The complete trial copy: its three switches are in 角色与对话.",
+  "trial": true
+}

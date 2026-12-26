@@ -167,6 +167,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     drafting: ReturnType<typeof createDraftingStore>;
     estimates: ReturnType<typeof createEstimates>;
     voice: ReturnType<typeof createVoiceInput>;
+    trial: { available: boolean; persona: 'grounded' | 'usual'; old_talk: boolean; pacing: boolean };
   }>();
   const manifestFor = (current: { search: typeof searchSettings; voice: ReturnType<typeof createVoiceInput> }, providerId: string, modelId: string) => {
     const manifest = capabilityManifest(providerId, modelId, current.search);
@@ -199,6 +200,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         drafting: createDraftingStore(scenarios[name].drafting ? draftingSeed : {}),
         estimates: createEstimates(),
         voice: createVoiceInput(Date.now, options.voice),
+        trial: { available: Boolean(scenarios[name].trial), persona: scenarios[name].trial ? 'grounded' : 'usual', old_talk: true, pacing: true },
       };
       clients.set(key, current);
     }
@@ -346,6 +348,14 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       return ok(manifestFor(state(name, client), providerId, modelId));
     }
     const voice = state(name, client).voice;
+    if (path === '/api/trial/options') {
+      const options = state(name, client).trial;
+      if (method === 'PATCH') {
+        if (!options.available) return fail(404, 'not_a_trial_copy');
+        Object.assign(options, body);
+      }
+      return ok({ ...options });
+    }
     if (path === '/api/voice/output' && method === 'GET') return ok(voice.output.read());
     if (path === '/api/voice/output/import' && method === 'POST') {
       const result = voice.output.importFolder(String(body.source_path ?? ''));

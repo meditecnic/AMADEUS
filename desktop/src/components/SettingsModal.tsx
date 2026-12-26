@@ -28,12 +28,13 @@ export const firstWebSearchProvider = (order: readonly string[]): WebSearchProvi
 
 /** Q20-A / Q21: conversation identity mode. Never infer from nicknames. */
 export type IdentityMode = 'okabe' | 'self';
-/** Product default for new conversations (Q20-A). */
-export const DEFAULT_IDENTITY_MODE: IdentityMode = 'okabe';
+/** Product default for new conversations (Q20-A). In a trial copy one starts as oneself: that is whom its character
+ *  was written for. */
+export const DEFAULT_IDENTITY_MODE: IdentityMode = import.meta.env.VITE_AMADEUS_SESSION_ID ? 'self' : 'okabe';
 export const IDENTITY_MODE_STORAGE_KEY = 'amadeus_pc_identity_mode';
 
 export function normalizeIdentityMode(value: unknown): IdentityMode {
-  return value === 'self' ? 'self' : DEFAULT_IDENTITY_MODE;
+  return value === 'self' || value === 'okabe' ? value : DEFAULT_IDENTITY_MODE;
 }
 
 export function loadStoredIdentityMode(): IdentityMode {
@@ -320,7 +321,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="salieri-checkbox"
                 />
-                冈部（默认）
+                冈部{DEFAULT_IDENTITY_MODE === 'okabe' && '（默认）'}
               </label>
               <label className="checkbox-label identity-mode-option">
                 <input
@@ -335,7 +336,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   }}
                   className="salieri-checkbox"
                 />
-                自己
+                自己{DEFAULT_IDENTITY_MODE === 'self' && '（默认）'}
               </label>
             </div>
             <p className="setting-field-hint" data-testid="identity-memory-scope-hint">

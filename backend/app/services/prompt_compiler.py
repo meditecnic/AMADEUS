@@ -19,6 +19,7 @@ from app.services.llm_interface import TAIL_REMINDER_HEADER
 from app.services.memory import RetrievedMemory
 from app.services.persona_bible import persona_bible
 from app.services.soul_engine import EmotionVector, soul_engine
+from app.services import trial_persona
 
 logger = logging.getLogger(__name__)
 _ItemT = TypeVar("_ItemT")
@@ -215,6 +216,10 @@ def render_persona_examples(
     return "\n".join(lines)
 
 
+# What the character of the trial keeps of the guidance on hours and intervals: how to see someone off, and to answer in Japanese.
+_WITHOUT_THE_HOUR = persona_bible.guidance["interval"][persona_bible.guidance["interval"].index("気遣う時や見送る時"):]
+
+
 def _written(at: datetime) -> str:
     return f"{at:%Y-%m-%d} ({'月火水木金土日'[at.weekday()]}) {at:%H:%M}"
 
@@ -246,6 +251,7 @@ def render_tail_reminder(
     memories: str = "",
     familiarity: str | None = None,
     before_words: bool = False,
+    without_clock: bool = False,
 ) -> str:
     """What holds only now: the clock, what she just thought of, whether she has looked anything up yet.
 
@@ -274,7 +280,7 @@ def render_tail_reminder(
         else ""
     )
     return "\n".join(part for part in (
-        clock, memories,
+        "" if without_clock else clock, memories,
         "" if searched else SEARCH_NOT_RUN if not can_look_up else SEARCH_OPEN_HEADING if before_words else SEARCH_OPEN,
         "" if not can_draw else SHEET_OPEN_HEADING if before_words else SHEET_OPEN,
         supplement, register, "" if before_words else REPLY_FORMAT,
@@ -433,6 +439,8 @@ class PromptInputs:
     self_name: str = ""
     conversation_key: str = ""
     familiarity: str = "initial"
+    # The character of the trial (trial_persona.py) instead of the usual one.
+    grounded: bool = False
     local_year: int | None = None
     # v11 (dispatch 55): resident stable-fact profile and the optional per-turn
     # supplement. None renders exactly like an empty profile (no CORE FACTS).
@@ -554,10 +562,10 @@ class PromptCompiler:
 
         sections = {
             "identity": self._fit(inputs.base_identity, self.BUDGETS["identity"], keep_tail=False),
-            "persona": persona_bible.render_prompt(
+            "persona": (trial_persona.ABOUT if inputs.grounded else persona_bible.render_prompt(
                 inputs.worldline, identity_mode=mode, year=inputs.local_year,
                 familiarity=inputs.familiarity,
-            ) + "\n\n" + address,
+            )) + "\n\n" + address,
             "core": render_core(),
             "episodic": render_talks(),
             "diaries": self._render_whole_items(
@@ -569,9 +577,10 @@ class PromptCompiler:
                 if inputs.working_summary.strip() else ""
             ),
             "principles": (
-                persona_bible.guidance["interval"] + "\n\n" + persona_bible.guidance["search"]
+                (_WITHOUT_THE_HOUR if inputs.grounded else persona_bible.guidance["interval"])
+                + "\n\n" + persona_bible.guidance["search"]
             ),
-            "examples": render_persona_examples(
+            "examples": "" if inputs.grounded else render_persona_examples(
                 mode, worldline=inputs.worldline, familiarity=inputs.familiarity,
                 conversation_key=inputs.conversation_key, year=inputs.local_year,
             ),
@@ -1294,7 +1303,9 @@ async def _self_familiarity(
             await db.close()
     except Exception as exc:
         logger.warning("v11 prompt: familiarity history count failed (%s)", type(exc).__name__)
-    return "familiar" if (db_users + unsaved + extra) >= 6 else "initial"
+    # The character of the trial was written for people who know each other.
+    grounded = trial_persona.speaks(session.worldline, "self")
+    return "familiar" if grounded or (db_users + unsaved + extra) >= 6 else "initial"
 
 
 async def compile_for_session(
@@ -1393,6 +1404,7 @@ async def compile_for_session(
         self_name=_session_self_name(session),
         conversation_key=str(getattr(session, "conversation_id", None) or session.session_id),
         familiarity=familiarity,
+        grounded=trial_persona.speaks(session.worldline, mode),
         local_year=(turn_now or datetime.now()).year,
         resident_profile=page.resident,
         memory_supplement=supplement,

@@ -1429,7 +1429,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         try {
           const msg = JSON.parse(event.data) as ChatServerMessage;
           if (paramsRef.current.paced) pace.take(msg);
-          else dispatch(msg);
+          else {
+            pace.flush();
+            dispatch(msg);
+          }
       } catch (err) {
         console.error('Failed to parse WebSocket message payload:', err);
       }
