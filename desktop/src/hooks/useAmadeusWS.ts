@@ -250,6 +250,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     resolve: (result: SetRuntimeResult) => void;
   }>>([]);
   const recoverRuntimeRef = useRef<((patch: SetRuntimeRequest, resolve: (result: SetRuntimeResult) => void) => void) | null>(null);
+  /** The choice such a recovery is asking for, until it is answered. */
+  const recoveringRef = useRef<{ requestId: string; patch: SetRuntimeRequest } | null>(null);
   const sendRuntimeFrame = useCallback((
     ws: WebSocket,
     patch: SetRuntimeRequest,
@@ -272,6 +274,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     for (const [requestId, resolve] of pending) {
       resolve({ ok: false, requestId, code });
     }
+  }, []);
+  /** A session turned down (no key, say) may be turned down for what was used before: a choice waiting for it is tried first. */
+  const retryWithQueuedRuntime = useCallback(() => {
+    const last = queuedRuntimeRequestsRef.current[queuedRuntimeRequestsRef.current.length - 1];
+    if (!last?.patch.providerId || !recoverRuntimeRef.current) return;
+    queuedRuntimeRequestsRef.current.pop();
+    recoverRuntimeRef.current(last.patch, last.resolve);
   }, []);
   const rejectQueuedRuntimeRequests = useCallback((code: string) => {
     if (queuedRuntimeRequestsRef.current.length === 0) return;
@@ -444,6 +453,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         code: 'connection_closed',
       });
     }
+    const recovering = recoveringRef.current;
+    recoveringRef.current = null;
+    const unanswered = recovering && pendingRuntimeRequestsRef.current.get(recovering.requestId);
+    if (preserveUnsentRuntime && recovering && unanswered) {
+      pendingRuntimeRequestsRef.current.delete(recovering.requestId);
+      queuedRuntimeRequestsRef.current.push({ patch: recovering.patch, resolve: unanswered });
+    }
     rejectPendingRuntimeRequests('connection_closed');
     if (!preserveUnsentRuntime) rejectQueuedRuntimeRequests('socket_not_ready');
     setActiveTool(null);
@@ -530,6 +546,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         recoverRuntimeRef.current = (patch, resolve) => {
           const requestId = createRequestId('runtime');
           recoveryRequestId = requestId;
+          recoveringRef.current = { requestId, patch };
           pendingRuntimeRequestsRef.current.set(requestId, resolve);
           setSessionReady(false);
           try {
@@ -1354,6 +1371,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               rejectedAt = Date.now();
               sessionStateRef.current = 'rejected';
               setSessionState('rejected');
+              retryWithQueuedRuntime();
               rejectQueuedRuntimeRequests('unauthenticated');
               setRetry(null);
             }

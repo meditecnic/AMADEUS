@@ -1418,6 +1418,29 @@ describe('useAmadeusWS', () => {
     unmount();
   });
 
+  it('tries the connection picked meanwhile when the session is turned down for the one used before, also over a new socket', async () => {
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    const { result, unmount } = renderHook(() => useAmadeusWS(params));
+    const tried = (socket: FakeWebSocket) => socket.sent.map((raw) => JSON.parse(raw)).filter((frame) => frame.type === 'auth' && frame.runtime_update);
+    const turnDown = (socket: FakeWebSocket) => socket.emit({ type: 'error', message: '缺失 deepseek API Key。', recoverable: false });
+    const first = FakeWebSocket.instances[0];
+    act(() => { first.onopen?.(); });
+    const picked = result.current.setRuntime({ providerId: 'custom', model: 'local-model', reasoningEffort: null });
+    act(() => { turnDown(first); });
+    expect(tried(first).map((frame) => frame.runtime_update.provider_id)).toEqual(['custom']);
+
+    // The page reconnects before that is answered: the choice goes along.
+    act(() => { result.current.reconnect(); });
+    const second = FakeWebSocket.instances[1];
+    act(() => { second.onopen?.(); turnDown(second); });
+    expect(tried(second).map((frame) => frame.runtime_update.provider_id)).toEqual(['custom']);
+    act(() => {
+      second.emit({ type: 'session.ready', conversation_mode: 'draft', worldline: 'steins_gate', provider_id: 'custom', model: 'local-model', reasoning_effort: null });
+    });
+    await expect(picked).resolves.toMatchObject({ ok: true, providerId: 'custom', model: 'local-model' });
+    unmount();
+  });
+
   it('sends caller-supplied reasoning_effort on conversation.switch and worldline.switch and forwards ACK runtime fields', () => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     localStorage.setItem(`amadeus_pc_reasoning_effort_${params.providerId}_${params.model}`, 'low');

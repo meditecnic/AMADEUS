@@ -443,6 +443,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     openConnectionsAt,
     openConnectionRow,
     onConversationRuntimeCommitted: conv.updateConversationRuntime,
+    onPicked: conv.stayHere,
   });
   const searchSettings = useSearchSettings({ enabled: !locked, onRelocating: flagIfRelocating });
   const initialSynced = conv.initialSynced && providerRuntime.initialSynced && searchSettings.initialSynced;

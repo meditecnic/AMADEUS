@@ -135,6 +135,7 @@ export function useProviderRuntime({
   openConnectionsAt,
   openConnectionRow,
   onConversationRuntimeCommitted,
+  onPicked,
 }: {
   locked: boolean;
   relocating: boolean;
@@ -152,6 +153,8 @@ export function useProviderRuntime({
   openConnectionsAt: (target: 'key' | 'list') => void;
   openConnectionRow: (providerId: string, focus: 'key' | 'row') => void;
   onConversationRuntimeCommitted: (conversationId: string, providerId: string, model: string) => void;
+  /** The person has picked a connection, a model or a depth of thought. */
+  onPicked: () => void;
 }): ProviderRuntimeController {
   const [credentialChecked, setCredentialChecked] = useState(false);
   const [credentialStatus, setCredentialStatus] = useState<CredentialStatus>('checking');
@@ -558,6 +561,7 @@ export function useProviderRuntime({
   ): Promise<SetRuntimeResult | null> => {
     const setRuntime = wsBridgeRef.current.setRuntime;
     if (relocating || conversationBusy || !setRuntime) return null;
+    onPicked();
     const originConversationId = activeConversationIdRef.current;
     const originConversationEpoch = conversationEpochRef.current;
     const originWorldline = worldline;

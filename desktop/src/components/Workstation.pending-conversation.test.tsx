@@ -519,6 +519,24 @@ it('keeps the blank page for the one who picks whose line it will be while the l
   expect(screen.getByRole('radio', { name: '自己' })).toBeChecked();
 });
 
+it('keeps the connection picked while the last conversation opens', async () => {
+  let releaseHistory!: () => void;
+  heldHistory.set('old', new Promise<void>((resolve) => { releaseHistory = resolve; }));
+  rows = [newRow, oldRow];
+  render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+  await act(async () => latest().open());
+  await flush(20);
+  fireEvent.click(screen.getByRole('button', { name: '模型' }));
+  chooseConnection(/Local/, 'local-model');
+  await flush(20);
+  const asked = FakeWebSocket.instances.flatMap((socket) => socket.sent).filter((f) => f.type === 'session.set_runtime');
+  expect(asked.map((f) => [f.provider_id, f.conversation_id ?? null])).toEqual([['local', null]]);
+  releaseHistory();
+  await flush(300);
+  expect(screen.queryByText('旧对话内容')).toBeNull();
+  expect(FakeWebSocket.instances.flatMap((socket) => socket.sent).some((f) => f.type === 'conversation.switch')).toBe(false);
+});
+
 it('starts on a fresh page when nothing was left open', async () => {
   rows = [{ ...oldRow, is_selected: false }, newRow];
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
