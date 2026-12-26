@@ -315,7 +315,9 @@ export function useConversationManager({
         if (cancelled || returnedRef.current) return;
         returnedRef.current = true;
         const left = rows.find((row) => row.is_selected);
-        if (left && !pendingConversationRef.current) void openRef.current?.(left);
+        if (left && !pendingConversationRef.current && !activeConversationIdRef.current && bridgeRef.current.sessionState !== 'rejected') {
+          void openRef.current?.(left);
+        }
       })
       .catch((error) => {
         console.warn('Conversation synchronization failed:', error);
@@ -406,7 +408,7 @@ export function useConversationManager({
     return true;
   }, [bridgeRef, latestWorldlineRef]);
 
-  const beginConversationEntry = () => {
+  const beginConversationEntry = (busy = true) => {
     const target = pendingConversationRef.current;
     const epoch = abandonConversationEntry(false);
     const { status, sessionState } = bridgeRef.current;
@@ -414,7 +416,7 @@ export function useConversationManager({
       setConversationReconnectEpoch(epoch);
     }
     setConversationOpenError(null);
-    setConversationBusy(true);
+    if (busy) setConversationBusy(true);
     return epoch;
   };
 
@@ -484,15 +486,16 @@ export function useConversationManager({
     void fetchMessageIds(conversationId, reconcile);
   }, [fetchMessageIds]);
 
-  const selectConversation = async (conversation: ConversationSummary, force = false) => {
+  const selectConversation = async (conversation: ConversationSummary, force = false, quiet = false) => {
     if (relocating) return false;
+    if (quiet && bridgeRef.current.sessionState === 'rejected') return false;
     if (!force && conversation.id === pendingConversationRef.current?.conversationId) return false;
     if (!force && conversation.id === activeConversationId) {
       if (pendingConversationRef.current) abandonConversationEntry();
       return false;
     }
     if (conversationBusy && !pendingConversationRef.current) return false;
-    const epoch = beginConversationEntry();
+    const epoch = beginConversationEntry(!quiet);
     let failedStatus: number | null = null;
     try {
       const isCurrent = () => workstationMountedRef.current && epoch === conversationEpochRef.current
@@ -503,6 +506,7 @@ export function useConversationManager({
         () => setConversationOpenError('conversation_erasure_pending'),
       );
       if (!response || !isCurrent()) return false;
+      if (quiet && bridgeRef.current.sessionState === 'rejected') return false;
       setConversationOpenError(null);
       if (!response.ok) {
         failedStatus = response.status;
@@ -543,7 +547,7 @@ export function useConversationManager({
     }
   };
 
-  openRef.current = selectConversation;
+  openRef.current = (conversation) => selectConversation(conversation, false, true);
 
   const createConversation = async (
     identityMode: IdentityMode = bridgeRef.current.defaultIdentityMode,
