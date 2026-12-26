@@ -1,3 +1,4 @@
+import { publishSpeech } from './amadeusWS/speechEvents';
 import { SpeechCoordinator } from './amadeusWS/speechCoordinator';
 import { followSpeech, spokenPrefix, type SpeechWindow } from './amadeusWS/speechGate';
 import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
@@ -169,6 +170,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     cancelled?: true;
   } | null>(null);
   const speech = useRef<SpeechCoordinator | null>(null);
+  const speechSnapshot = useRef<Message | undefined>(undefined);
   const [speechWindow, setSpeechWindow] = useState<SpeechWindow | null>(null);
   const speechRef = useRef<{ turn_id: string; generation: number; conversation_id: string } | null>(null);
   const [pendingSpeech, setPendingSpeech] = useState<{ conversationId: string; turnId: string } | null>(null);
@@ -177,7 +179,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setPendingSpeech(null);
   }, []);
   const closeSpeech = useCallback((reason: string) => {
-    speech.current?.stop(reason);
+    const turn = speech.current;
+    const snapshot = speechSnapshot.current;
+    const cut = turn?.boundary(false);
+    if (turn && cut && (reason === 'connection_closed' || reason === 'scope_changed')) {
+      setMessages((previous) => previous.map((message) =>
+        message.role === 'assistant' && message.turnId === turn.scope.turnId
+          ? spokenPrefix(message, cut.said, snapshot) : message));
+    }
+    turn?.stop(reason);
     speech.current = null;
     clearSpeech();
   }, [clearSpeech]);
@@ -960,6 +970,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               && tasksRef.current.get(msg.turn_id)?.conversationId !== msg.conversation_id) break;
             const p = paramsRef.current;
             speech.current?.stop('finished');
+            speechSnapshot.current = undefined;
             speech.current = new SpeechCoordinator({
               turnId: msg.turn_id, generation: msg.generation, conversationId: msg.conversation_id || 'draft',
               worldline: p.worldline, identityMode: p.speechIdentity ?? p.identityMode ?? 'okabe',
@@ -968,7 +979,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               if (event.kind === 'turn.stopped') {
                 setPendingSpeech((pending) => pending?.turnId === event.turnId ? null : pending);
               }
-              paramsRef.current.onSpeechEvent?.(event);
+              publishSpeech(event);
             }, () => paramsRef.current.onStopSpeech?.());
             speechRef.current = msg;
             setPendingSpeech(null);
@@ -1005,7 +1016,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               msg.turn_id !== activeTurnIdRef.current ||
               msg.generation !== activeGenerationRef.current
             ) break;
-            if (!speech.current?.matches(msg) || !speech.current.generate(msg.segment_id)) break;
+            if (!speech.current?.matches(msg) || !speech.current.generate(msg.segment_id,
+              msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion) ? msg.emotion : undefined)) break;
             startWatchdog();
             setIsThinking(false);
             setIsSynthesizing(Boolean(paramsRef.current.enableTts) && !voiceStoppedRef.current);
@@ -1022,7 +1034,16 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (msg.conversation_id !== activeConversationIdRef.current || cutTurnsRef.current.has(msg.turn_id)) break;
             const turn = speech.current;
             if (turn?.scope.turnId === msg.turn_id && (!turn.matches(msg) || !turn.translate(msg.segment_id))) break;
-            setMessages((prev) => withSubtitle(prev, msg));
+            const snapshot = speechSnapshot.current;
+            if (snapshot?.turnId === msg.turn_id && snapshot.speechGeneration === msg.generation) {
+              speechSnapshot.current = withSubtitle([snapshot], msg)[0];
+            }
+            setMessages((prev) => withSubtitle(prev.map((message) =>
+              snapshot && snapshot.turnId === msg.turn_id && message.turnId === msg.turn_id
+                && message.role === 'assistant' && !message.segments && message.content === snapshot.content
+                && message.translation === snapshot.translation
+                ? { ...message, segments: snapshot.segments, speechGeneration: snapshot.speechGeneration }
+                : message), msg));
             break;
           }
 
@@ -1030,6 +1051,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             const turn = speech.current;
             if (!turn?.matches(msg) || !speechRef.current || voiceStoppedRef.current
               || !paramsRef.current.onAudioChunk || !msg.data) break;
+            if (speechSnapshot.current?.turnId === msg.turn_id) turn.generate(msg.segment_id);
             const source = turn.audio(msg.segment_id, msg.ja);
             if (!source) break;
             setPendingSpeech({ conversationId: msg.conversation_id, turnId: msg.turn_id });
@@ -1162,7 +1184,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'turn.history_saved':
             if (typeof msg.turn_id === 'string' && typeof msg.conversation_id === 'string') {
-              if (speech.current?.scope.turnId === msg.turn_id && !speech.current.matches(msg)) break;
+              if (speech.current?.scope.turnId === msg.turn_id) {
+                if (!speech.current.matches(msg)) break;
+                speech.current.finish();
+              }
               const replaced = finishReplacement(msg.conversation_id, msg.turn_id);
               endTask(msg.turn_id);
               if (msg.conversation_id === activeConversationIdRef.current) {
@@ -1429,8 +1454,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           if (taken) {
             cutTurnsRef.current.add(breaking.turnId);
             if (speech.current?.scope.turnId === breaking.turnId) closeSpeech('cut_in');
+            const snapshot = speechSnapshot.current;
             setMessages((prev) => withCutIn(prev.map((m) => m.role === 'assistant' && m.turnId === breaking.turnId
-              ? spokenPrefix(m, breaking.said ?? Infinity) : m), breaking.turnId));
+              ? spokenPrefix(m, breaking.said ?? Infinity, snapshot) : m), breaking.turnId));
           }
           receive(msg);
           if (pendingSendRef.current?.id === breaking.lineId) return;
@@ -1681,7 +1707,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   )), [leavingLines, params.conversationId, params.worldline]);
   const shownMessages = useMemo(() => (
     followSpeech(leavingHere.length ? [...messages, ...leavingHere.map(userLine)] : messages,
-      speechWindow, params.conversationId ?? speechWindow?.conversationId)
+      speechWindow, params.conversationId ?? speechWindow?.conversationId, speechSnapshot.current)
   ), [messages, leavingHere, speechWindow, params.conversationId]);
 
   const stopVoice = useCallback(() => {
@@ -1710,16 +1736,17 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
-    if (cancelledTurnId && speech.current) cutTurnsRef.current.add(cancelledTurnId);
+    const silenced = cancelledTurnId || cut?.turn_id;
+    if (silenced) cutTurnsRef.current.add(silenced);
     closeSpeech('stopped');
     voiceStoppedRef.current = true;
     // Keep partial content, but end streaming immediately so the bubble
     // never stays live when the ACK is ignored.
-    const silenced = cancelledTurnId || cut?.turn_id;
+    const snapshot = speechSnapshot.current;
     if (silenced) {
       setMessages((prev) => prev.map((message) =>
         message.role === 'assistant' && message.turnId === silenced
-          ? { ...withoutSubtitles(spokenPrefix(message, cut?.said ?? Infinity), 'never'), streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
+          ? { ...withoutSubtitles(spokenPrefix(message, cut?.said ?? Infinity, snapshot), 'never'), streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
           : message
       ));
     }
@@ -1862,6 +1889,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         requestEpoch,
       });
       return false;
+    }
+    const turn = speech.current;
+    if (turn && turn.scope.conversationId === activeConversationIdRef.current) {
+      const reply = messagesRef.current.find((m) => m.role === 'assistant' && m.turnId === turn.scope.turnId);
+      if (reply?.segments) speechSnapshot.current = reply;
     }
     const requestId = createRequestId('conversation-switch');
     clearWatchdog();
@@ -2019,7 +2051,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     activeTool,
     activeQuery,
     activeNotice,
-    emotion,
+    emotion: speechWindow?.conversationId === params.conversationId ? speechWindow?.emotion ?? emotion : emotion,
     conversationTurns,
     regenerate,
     regenerating: regenerating.includes(params.conversationId ?? ''),

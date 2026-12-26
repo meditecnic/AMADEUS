@@ -195,7 +195,9 @@ export function withHistoryIds(
   // The connection was lost before every subtitle was there; the saved row may have got them since.
   const complete = (message: Message, row: HistoryMessageRow): Message => (
     row.translation && row.translation !== message.translation
-      && message.segments?.some((segment) => !segment.zh && !segment.subtitle)
+      && (message.segments?.some((segment) => !segment.zh && !segment.subtitle)
+        || (!message.segments && message.role === 'assistant' && message.turnId && row.turn_id === message.turnId
+          && stripHistoryEmotionTags(row.content) === message.content && row.translation.startsWith(message.translation ?? '')))
       ? { ...message, translation: row.translation, segments: undefined } : message);
   let changed = false;
   let emotionFrom: Message[] | null = null;

@@ -1,4 +1,4 @@
-import type { SpeechSource, SpeechEvent } from './speechCoordinator';
+import type { SpeechSource } from './speechCoordinator';
 import type { MemoryChange, MemoryRefs } from '../../memory-space/chatMarkers';
 import type {
   ChatConversationTurnState,
@@ -53,7 +53,6 @@ export interface UseAmadeusWSParams {
   speechIdentity?: IdentityMode;
   voiceAudible?: boolean;
   onStopSpeech?: () => void;
-  onSpeechEvent?: (event: SpeechEvent) => void;
   onAudioDegraded?: (reason: string) => void;
   /** How far her voice has got with this reply; null when nothing of it is spoken aloud. */
   voiceOf?: (turnId: string) => VoiceProgress | null;

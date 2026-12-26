@@ -1,3 +1,4 @@
+import type { AmadeusEmotion } from '../../workstation/emotion';
 import type { ChatTurnStarted, IdentityMode, Worldline } from '../../protocol.generated';
 import type { SpeechWindow } from './speechGate';
 
@@ -13,12 +14,12 @@ export type SpeechEvent = SpeechScope & {
   version: 1;
   kind: 'turn.started' | 'segment.generated' | 'segment.visible' | 'subtitle.received' | 'subtitle.visible'
     | 'audio.ready' | 'audio.started' | 'audio.ended' | 'audio.failed' | 'turn.stop_requested'
-    | 'turn.stopped' | 'turn.interrupted' | 'turn.failed' | 'turn.saved' | 'turn.unsaved';
+    | 'turn.stopped' | 'turn.interrupted' | 'turn.failed';
   at: number;
   segmentId?: number;
   reason?: string;
-  messageId?: number;
-  voiceId?: string;
+  said?: number;
+  heard?: number;
 };
 
 export type SpeechSource = {
@@ -34,7 +35,8 @@ type Frame = Pick<ChatTurnStarted, 'turn_id' | 'generation' | 'conversation_id'>
 
 /** One turn owns the audio callbacks even when a different conversation is on screen. */
 export class SpeechCoordinator {
-  private generated = new Set<number>();
+  private generated = new Map<number, AmadeusEmotion | undefined>();
+  private emotion?: AmadeusEmotion;
   private subtitles = new Set<number>();
   private ready = new Set<number>();
   private failed = new Set<number>();
@@ -66,12 +68,13 @@ export class SpeechCoordinator {
   }
 
   private record(kind: SpeechEvent['kind'], segmentId?: number, reason?: string) {
-    this.publish({ version: 1, ...this.scope, kind, at: performance.now(), segmentId, reason });
+    const boundary = kind === 'turn.stop_requested' ? this.boundary(reason === 'cut_in') : undefined;
+    this.publish({ version: 1, ...this.scope, kind, at: performance.now(), segmentId, reason, ...boundary });
   }
 
-  generate(id: number) {
+  generate(id: number, emotion?: AmadeusEmotion) {
     if (this.closed || this.complete || this.generated.has(id)) return false;
-    this.generated.add(id);
+    this.generated.set(id, emotion);
     this.record('segment.generated', id);
     this.advance();
     return true;
@@ -102,7 +105,7 @@ export class SpeechCoordinator {
         this.advance();
       },
       onEnded: () => {
-        if (this.closed || !this.waiting.delete(id) || this.started !== id + 1) return;
+        if (this.started !== id + 1 || !this.waiting.delete(id)) return;
         this.ended = id + 1;
         this.playing = false;
         if (this.heard === id) this.heard++;
@@ -114,7 +117,7 @@ export class SpeechCoordinator {
   }
 
   fail(id: number, reason: string) {
-    if (this.closed || this.failed.has(id) || id < this.started) return;
+    if (this.closed || !this.voiced || this.failed.has(id) || id < this.started) return;
     this.waiting.delete(id);
     this.failed.add(id);
     this.record('audio.failed', id, reason);
@@ -123,7 +126,7 @@ export class SpeechCoordinator {
 
   finish() {
     this.complete = true;
-    for (const id of this.generated) {
+    for (const id of this.generated.keys()) {
       if (!this.ready.has(id) && !this.failed.has(id) && this.voiced) this.fail(id, 'missing_audio');
     }
     this.advance();
@@ -139,6 +142,7 @@ export class SpeechCoordinator {
     const before = this.count;
     while (this.generated.has(this.count) && (!this.voiced || this.count === 0
       || this.count < this.started || (this.failed.has(this.count) && !this.waiting.size))) {
+      this.emotion = this.generated.get(this.count) ?? this.emotion;
       this.record('segment.visible', this.count);
       if (this.subtitles.has(this.count)) this.record('subtitle.visible', this.count);
       this.count++;
@@ -147,7 +151,7 @@ export class SpeechCoordinator {
       this.show(null);
     } else if (before !== this.count || this.generated.size > this.count) {
       const { turnId, conversationId } = this.scope;
-      this.show(this.voiced ? { turnId, conversationId, count: this.count } : null);
+      this.show(this.voiced ? { turnId, conversationId, count: this.count, emotion: this.emotion } : null);
     }
     // Synthesis has its own server deadline. Only time out a queued clip that cannot start.
     if (!this.voiced || this.playing || !this.waiting.size) this.clearTimer();
@@ -177,7 +181,7 @@ export class SpeechCoordinator {
 
   textOnly(reason: string) {
     this.clearTimer();
-    if (this.closed || !this.voiced) return;
+    if (this.closed || !this.voiced || (this.complete && !this.waiting.size)) return;
     this.voiced = false;
     if (this.waiting.size) this.cancelAudio();
     this.waiting.clear();
@@ -188,10 +192,11 @@ export class SpeechCoordinator {
 
   stop(reason: string) {
     if (this.closed) return;
+    if (reason === 'stopped') this.record('turn.stop_requested', undefined, reason);
     this.closed = true;
     this.clearTimer();
     if (this.waiting.size && reason !== 'cut_in' && reason !== 'finished') this.cancelAudio();
-    if (reason === 'stopped') this.record('turn.stop_requested', undefined, reason);
+    if (reason !== 'cut_in') this.waiting.clear();
     if (reason !== 'finished') {
       this.record(reason === 'cut_in' ? 'turn.interrupted' : reason === 'failed' ? 'turn.failed' : 'turn.stopped',
         undefined, reason);

@@ -113,7 +113,7 @@ Direct REST/WS tooling can pass `?scenario=<name>` or these cookies.
   `turn.cancel`, history/worldline switches and socket close clear pending
   timers. Correlated request IDs and generation IDs are preserved. Heartbeat
   `ping` is accepted silently (matching `/ws/chat` in `contracts/protocol.v1.json`).
-  Audio frames come only in `spoken-aloud`, as tones made on the spot.
+  In `spoken-aloud` and `drafting`, enabling voice plays locally generated tones.
 - Memory marks: some turns also get `memory.referenced` (just before
   `turn.completed`) and `memory.recorded` (1.5 s after it), with ids from the
   `memory` chart of the turn's worldline plus one id the chart does not have

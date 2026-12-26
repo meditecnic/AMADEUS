@@ -1159,7 +1159,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           } : undefined}
           keepOf={(message) => (activeConversationId && message.dbId ? keptVoices.stateOf(activeConversationId, message.dbId) : 'open')}
           voiceOn={playback.enableTts}
-          onKeep={(message) => { if (activeConversationId && message.dbId) void keptVoices.toggle(activeConversationId, message.dbId); }}
+          onKeep={(message) => { if (activeConversationId && message.dbId) void keptVoices.toggle(activeConversationId, message.dbId, message); }}
           onReplay={(targetMsg) => { stopVoice(); void playback.replayMessage(targetMsg); }}
           onStopReplay={() => playback.stopReplay(true)}
           onStopVoice={handleStopVoice}

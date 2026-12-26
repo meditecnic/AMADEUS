@@ -3,6 +3,7 @@
   "extends": "streaming",
   "description": "The composer (attachments, voice, thinking, model) and the drafting sheets: replies picked from the words of your line, seeded sheets, and three models that take different things.",
   "drafting": true,
+  "fakeVoiceMs": 500,
   "conversations": [
     {
       "id": "drafting-sg",

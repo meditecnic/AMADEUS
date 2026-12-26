@@ -259,4 +259,25 @@ describe('a buffered reply', () => {
     expect(onAudioChunk).toHaveBeenCalledOnce();
     expect(hook.result.current.messages[1].segments).toHaveLength(2);
   });
+
+  it('does not reveal a buffered suffix or restart playback after a disconnect', () => {
+    const { next, reply, queue } = burst();
+    next();
+    act(() => { socket().close(); socket().onclose?.({ code: 1006 }); });
+    act(() => { queue[1].onEnded?.(); queue[2].onStarted?.(); });
+    expect(reply().content).toBe('天気がいいわね。');
+    expect(reply().streaming).toBe(false);
+  });
+
+  it('drops sound when a line is muted before it starts and never replays the backlog', () => {
+    const onAudioChunk = vi.fn();
+    const params = { ...base, enableTts: true, voiceAudible: false, onAudioChunk };
+    const { hook, first } = talking(params);
+    const audio = { type: 'segment.audio', ...of(first), data: 'AQ==', segment_id: 0 };
+    socket().emit(audio, sentence(first, 1, 'でも……ちょっと待って。'));
+    hook.rerender({ ...params, voiceAudible: true });
+    socket().emit({ ...audio, segment_id: 1 });
+    expect(onAudioChunk).not.toHaveBeenCalled();
+    expect(hook.result.current.messages[1].segments).toHaveLength(2);
+  });
 });
