@@ -20,7 +20,7 @@ from app.domain.emotion_tags import strip_emotion_tags
 from app.services.conversation_slots import registry
 from app.services.memory_v11.deleted_sources import forgotten_sources, with_replies
 from app.services.memory_v11.jobs import redact_user_text
-from app.services.memory_v11.material import said_with_material
+from app.services.memory_v11.material import BORROWED_KINDS, said_with_material
 from app.services.memory_v11.recall import MemoryScope
 
 MAX_WORDS = 16
@@ -87,6 +87,8 @@ class _Limits:
     sealed: set[str] = field(default_factory=set)
     forgotten: dict[str, set[int]] = field(default_factory=dict)
     material: dict[str, int] = field(default_factory=dict)
+    # The messages that came with something, and with what: a picture or a file.
+    handed: dict[int, str] = field(default_factory=dict)
 
 
 def parse(arguments: dict[str, Any]) -> Lookup:
@@ -247,19 +249,22 @@ async def _read_material(history: Any, scope: MemoryScope, limits: _Limits, conv
     # Old rows carry the file or the page inside the person's own message.
     inline = " OR ".join(["instr(content, ?)"] * len(markers))
     rows = await (await history.execute(
-        f"""SELECT conversation_id, MIN(message_id) AS start FROM (
-               SELECT conversation_id, message_id FROM attachments
-                WHERE session_id=? AND message_id IS NOT NULL
-                  AND (kind!='image' OR delivered IS NULL OR delivered!=0)
-               UNION ALL
-               SELECT conversation_id, message_id FROM message_sheets WHERE session_id=? AND kind='sources'
-               UNION ALL
-               SELECT conversation_id, id FROM messages
-                WHERE conversation_id IN (SELECT value FROM json_each(?)) AND role='user' AND ({inline})
-           ) GROUP BY conversation_id""",
+        f"""SELECT conversation_id, message_id, kind FROM attachments
+             WHERE session_id=? AND message_id IS NOT NULL AND (kind!='image' OR delivered IS NULL OR delivered!=0)
+            UNION ALL
+            SELECT conversation_id, MIN(message_id), '' FROM message_sheets
+             WHERE session_id=? AND kind IN {BORROWED_KINDS} GROUP BY conversation_id
+            UNION ALL
+            SELECT conversation_id, MIN(id), '' FROM messages
+             WHERE conversation_id IN (SELECT value FROM json_each(?)) AND role='user' AND ({inline})
+             GROUP BY conversation_id""",
         (scope.session_id, scope.session_id, json.dumps(sorted(set(conversations))), *markers),
     )).fetchall()
-    limits.material = {str(row["conversation_id"]): int(row["start"]) for row in rows}
+    for row in rows:
+        conversation, message = str(row["conversation_id"]), int(row["message_id"])
+        limits.material[conversation] = min(message, limits.material.get(conversation, message))
+        if row["kind"]:
+            limits.handed[message] = "picture" if row["kind"] == "image" else "file"
 
 
 async def _forget_replies(history: Any, limits: _Limits, conversations: set[str]) -> None:
@@ -295,11 +300,19 @@ async def _matching(
     )).fetchall())
 
 
+def _kept(row: Any, limits: _Limits) -> bool:
+    """Neither being erased nor forgotten."""
+    conversation = str(row["conversation_id"])
+    return conversation not in limits.sealed and int(row["id"]) not in limits.forgotten.get(conversation, ())
+
+
+def _borrowed(row: Any, limits: _Limits) -> bool:
+    """Her words may be those of a file, a picture or a page."""
+    return row["role"] == "assistant" and said_with_material(limits.material.get(str(row["conversation_id"])), int(row["id"]))
+
+
 def _open(row: Any, limits: _Limits) -> bool:
-    conversation, message = str(row["conversation_id"]), int(row["id"])
-    if conversation in limits.sealed or message in limits.forgotten.get(conversation, ()):
-        return False
-    return row["role"] == "user" or not said_with_material(limits.material.get(conversation), message)
+    return _kept(row, limits) and not _borrowed(row, limits)
 
 
 def _ranked(rows: list[Any], words: tuple[str, ...]) -> list[tuple[Any, tuple[str, ...]]]:
@@ -374,10 +387,12 @@ def _own_words(row: Any) -> str:
 
 
 def _line(row: Any, words: tuple[str, ...], limits: _Limits) -> str:
-    if not _open(row, limits):
-        conversation, message = str(row["conversation_id"]), int(row["id"])
-        borrowed = conversation not in limits.sealed and message not in limits.forgotten.get(conversation, ())
-        return LEFT_OUT if borrowed else ""
+    if not _kept(row, limits):
+        return ""
+    return LEFT_OUT if _borrowed(row, limits) else _said(row, words)
+
+
+def _said(row: Any, words: tuple[str, ...]) -> str:
     text, blocked = redact_user_text(_SPACE.sub(" ", _own_words(row)).strip())
     return "" if blocked else _shorten(text, words, MAX_LINE)
 

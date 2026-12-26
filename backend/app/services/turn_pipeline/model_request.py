@@ -97,11 +97,13 @@ def with_notes(session, current: list, tools: list | None, *, in_place: bool) ->
     Read in place, they stand before the user's words, which come last, and stay as they are while she
     looks things up; what the lookups changed follows their results. Other services get one note at the end.
     """
+    page = getattr(session, "turn_page", "")
+    beside = [{"role": "user", "content": page}] if page else []
     if not in_place:
-        return [*current, turn_tail_message(session, current, tools)]
+        return [*beside, *current, turn_tail_message(session, current, tools)]
     after = [turn_tail_message(session, current, tools, again=True)] if len(current) > 1 else []
     # With tools they are the notes of the first request; without, a lookup that was done for her is known at once.
-    return [turn_tail_message(session, [] if tools else current, tools, before_words=True), *current, *after]
+    return [turn_tail_message(session, [] if tools else current, tools, before_words=True), *beside, *current, *after]
 
 
 def turn_tail_message(

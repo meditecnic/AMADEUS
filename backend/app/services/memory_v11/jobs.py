@@ -1372,6 +1372,9 @@ async def process_due_jobs_once(
 
 
 async def _worker_loop(stop: asyncio.Event, owner: str) -> None:
+    from app.services.one_page import Indexer
+
+    index = Indexer()
     while not stop.is_set():
         try:
             # Never pass None as a silent no-op completion — default provider path
@@ -1382,8 +1385,9 @@ async def _worker_loop(stop: asyncio.Event, owner: str) -> None:
             )
         except Exception as exc:
             print(f"[MemoryV11] worker loop error: {type(exc).__name__}", flush=True)
+        more = await index.step()
         try:
-            await asyncio.wait_for(stop.wait(), timeout=2.0)
+            await asyncio.wait_for(stop.wait(), timeout=0.05 if more else 2.0)
         except asyncio.TimeoutError:
             pass
 
