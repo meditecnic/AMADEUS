@@ -68,7 +68,8 @@ integration gate, not a claim from engineering fixture checks.
 Sentence `delayMs` values are waits **after the preceding sentence** (or after
 `turn.started` for the first). `completionDelayMs` follows the final sentence, and a sentence's subtitle comes
 `subtitleDelayMs` (700 ms) after it, the last one after `turn.completed`. A line containing `lateSubtitleTrigger`
-(`[MOCK_LATE_ZH]`) gets its subtitles after `lateSubtitleMs` (4s).
+(`[MOCK_LATE_ZH]`) gets its subtitles after `lateSubtitleMs` (4s). One containing `burstTrigger` (`[MOCK_BURST]`)
+gets its whole reply in one go, the way a model writes it.
 `shift.delayMs` is independent of animation timing, allowing M3 to test waiting
 and rollback. A line containing `slowReplyTrigger` (`[MOCK_SLOW]` by default)
 waits `slowReplyMs` (10s) before its first sentence, so a reply is reliably still

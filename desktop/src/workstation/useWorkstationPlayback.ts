@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { apiFetch } from '../apiBase';
 import type { Message } from '../hooks/useAmadeusWS';
+import { silenceBetween } from '../hooks/amadeusWS/pace';
 import type { VoiceProgress } from '../hooks/amadeusWS/types';
 import { audioPlayer, useAudioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
@@ -52,6 +53,8 @@ export interface WorkstationPlaybackController {
   /** The line was taken, and what she had left to say is gone; or it was refused, and she goes on. */
   settleSentence: (taken: boolean) => void;
   voiceOf: (turnId: string) => VoiceProgress | null;
+  /** She is heard at this moment, whatever it is she says. */
+  voiceBusy: () => boolean;
   stopAllPlayback: () => void;
   fadeOutAndStop: (ms?: number) => void;
   hasActiveOrPendingPlayback: () => boolean;
@@ -216,8 +219,12 @@ export function useWorkstationPlayback({
     const through = throughRef.current.turnId === turnId ? throughRef.current.count : 0;
     if (!enableTts || voiceMuted || voiceVolume === 0 || (!waiting.length && !through)) return null;
     const playing = audioPlayer.isSpeaking?.() && speakingQueueRef.current[0] === waiting[0] ? waiting[0] : undefined;
-    return { through, finishing: playing ? playing.sentenceId + 1 : through, left: waiting.length > 0 };
+    const finishing = playing && !audioPlayer.breaksOff?.() ? playing.sentenceId + 1 : through;
+    return { through, finishing, left: waiting.length > 0 };
   }, [enableTts, voiceMuted, voiceVolume]);
+
+  const voiceBusy = useCallback(() => enableTts && !voiceMuted && voiceVolume > 0 && Boolean(audioPlayer.isSpeaking?.()),
+    [enableTts, voiceMuted, voiceVolume]);
 
   const setVoiceVolume = useCallback((value: number) => {
     const next = Math.max(0, Math.min(1, value));
@@ -246,7 +253,7 @@ export function useWorkstationPlayback({
       queue.shift();
       if (source) throughRef.current = { turnId: source.turnId, count: sentenceId + 1 };
       setSpeaking(queue[0] ?? null);
-    });
+    }, () => silenceBetween(queue[0]?.source?.ja, queue[1]?.source?.ja));
   }, []);
 
   const handleAudioDegraded = useCallback((reason: string) => {
@@ -394,6 +401,7 @@ export function useWorkstationPlayback({
     finishSentence,
     settleSentence,
     voiceOf,
+    voiceBusy,
     stopAllPlayback,
     fadeOutAndStop,
     hasActiveOrPendingPlayback,
