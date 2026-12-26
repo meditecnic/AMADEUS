@@ -94,6 +94,7 @@ V2PRO_GENERATION_PARAMS = {
     "speed_factor": 1.0,
     "repetition_penalty": 1.5,
     "text_split_method": "cut5",
+    "fragment_interval": 0.06,
     "batch_size": 1,
 }
 # With the calm neutral clip, short lines such as 「ええ。」 came out garbled or trailing at 0.6. Heard side by side, 0.3 is

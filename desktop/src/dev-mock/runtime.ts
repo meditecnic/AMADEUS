@@ -805,6 +805,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         content: turn.content,
         ...(boundAttachments.length ? { attachments: boundAttachments } : {}),
       });
+      const audible = !turn.hidden && enableTts;
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
       turn.said = [];
       turnOf.set(assistant, turn);
@@ -866,10 +867,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
             });
           });
         });
-        if (!scenario.fakeVoiceMs || !enableTts || original) return;
+        if (!scenario.fakeVoiceMs || !audible || original) return;
         voiced = Math.max(voiced, elapsed) + scenario.fakeVoiceMs;
         schedule(voiced, () => {
-          if (!running() || turn.hidden) return;
+          if (!running() || turn.worldline !== worldline) return;
           emit({ type: 'segment.audio', ...scope(turn), segment_id: segmentId, ja: sentence.ja, emotion: sentence.emotion, data: toneFor(sentence.ja) });
         });
       });
@@ -887,6 +888,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         turn.conversation.messages.push(assistant);
         turn.conversation.last_active_at = new Date().toISOString();
         if (turn.hidden || original) {
+          // A background reply is stored with its translation before history_saved is delivered.
+          for (const part of turn.said ?? []) part.subtitled = true;
+          retell(turn);
           emit({ type: 'turn.history_saved', ...scope(turn) });
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });

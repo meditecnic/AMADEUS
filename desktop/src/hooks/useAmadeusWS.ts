@@ -1,3 +1,5 @@
+import { SpeechCoordinator } from './amadeusWS/speechCoordinator';
+import { followSpeech, spokenPrefix, type SpeechWindow } from './amadeusWS/speechGate';
 import { apiFetch, wsUrl, wsProtocols } from '../apiBase';
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react';
 import type { Sheet } from '../workstation/stage2/types';
@@ -166,12 +168,28 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     onRejected?: () => void;
     cancelled?: true;
   } | null>(null);
+  const speech = useRef<SpeechCoordinator | null>(null);
+  const speechSnapshot = useRef<Message | undefined>(undefined);
+  const [speechWindow, setSpeechWindow] = useState<SpeechWindow | null>(null);
   const speechRef = useRef<{ turn_id: string; generation: number; conversation_id: string } | null>(null);
   const [pendingSpeech, setPendingSpeech] = useState<{ conversationId: string; turnId: string } | null>(null);
   const clearSpeech = useCallback(() => {
     speechRef.current = null;
     setPendingSpeech(null);
   }, []);
+  const closeSpeech = useCallback((reason: string) => {
+    const turn = speech.current;
+    const snapshot = speechSnapshot.current;
+    const cut = turn?.boundary(false);
+    if (turn && cut && (reason === 'connection_closed' || reason === 'scope_changed')) {
+      setMessages((previous) => previous.map((message) =>
+        message.role === 'assistant' && message.turnId === turn.scope.turnId
+          ? spokenPrefix(message, cut.said, snapshot) : message));
+    }
+    turn?.stop(reason);
+    speech.current = null;
+    clearSpeech();
+  }, [clearSpeech]);
   const activeTurnIdRef = useRef<string>('');
   const tasksRef = useRef(new Map<string, {
     conversationId: string; worldline: string; bubbleId: string; queued: boolean; started: boolean;
@@ -199,7 +217,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const watchedTaskRef = useRef('');
   /** A line that breaks into her reply is out and not settled: what arrives meanwhile waits, because whether it was
    *  still said depends on the answer. */
-  const breakingInRef = useRef<{ lineId: string; turnId: string; frames: ChatServerMessage[] } | null>(null);
+  const breakingInRef = useRef<{ lineId: string; turnId: string; said?: number; frames: ChatServerMessage[] } | null>(null);
   const cutTurnsRef = useRef(new Set<string>());
   const activeGenerationRef = useRef<number>(-1);
   const activeConversationIdRef = useRef<string | null>(params.conversationId || null);
@@ -309,13 +327,21 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   // Sync before paint so a late WS config_applied cannot observe stale
   // paramsRef/pending in the post-commit, pre-useEffect window.
   useLayoutEffect(() => {
+    const previous = paramsRef.current;
     paramsRef.current = params;
+    if (previous.worldline !== params.worldline || (previous.conversationId === params.conversationId
+      && previous.speechIdentity !== params.speechIdentity)) {
+      if (speech.current) cutTurnsRef.current.add(speech.current.scope.turnId);
+      closeSpeech('scope_changed');
+    } else if (!params.enableTts || params.voiceAudible === false) {
+      speech.current?.textOnly('disabled');
+    }
     const nextKey = `${params.providerId || ''}|${params.model}|${params.conversationId || ''}`;
     if (nextKey !== configContextKeyRef.current) {
       configContextKeyRef.current = nextKey;
       invalidatePendingConfigApplied();
     }
-  }, [params, invalidatePendingConfigApplied]);
+  }, [params, invalidatePendingConfigApplied, closeSpeech]);
 
   const heartbeatTimerRef = useRef<number | null>(null);
   const watchdogTimerRef = useRef<number | null>(null);
@@ -415,7 +441,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
-    clearSpeech();
+    closeSpeech('connection_closed');
     voiceStoppedRef.current = false;
     audioDegradedV2Ref.current = null;
     keepUnsettled();
@@ -462,7 +488,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setActiveTool(null);
     setActiveNotice(null);
     if (!pendingWorldline) setMessages(settleStreaming);
-  }, [clearSpeech, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, settleBlank]);
+  }, [closeSpeech, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, settleBlank]);
 
   const connect = useCallback(() => {
     if (!canConnectRef.current) return;
@@ -878,8 +904,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'turn.accepted': {
-            if (!msg.repeated) clearSpeech();
             const settled = unsettledRef.current.shift();
+            if (!msg.repeated && settled?.onScreen) closeSpeech('finished');
             if (settled?.onScreen) paramsRef.current.onSendSettled?.(true);
             const elsewhere = settled?.onScreen === false ? settled.line : null;
             if (elsewhere) hideLine(elsewhere.id);
@@ -984,6 +1010,22 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (pendingWorldlineSwitchRef.current || pendingBlankRef.current || cutTurnsRef.current.has(msg.turn_id)) break;
             if (paramsRef.current.pendingConversation
               && confirmedConversationEpochRef.current !== paramsRef.current.pendingConversation.requestEpoch) break;
+            if (speech.current?.matches(msg) || pendingConversationSwitchRef.current) break;
+            if (msg.conversation_id && activeConversationIdRef.current && msg.conversation_id !== activeConversationIdRef.current
+              && tasksRef.current.get(msg.turn_id)?.conversationId !== msg.conversation_id) break;
+            const p = paramsRef.current;
+            speech.current?.stop('finished');
+            speechSnapshot.current = undefined;
+            speech.current = new SpeechCoordinator({
+              turnId: msg.turn_id, generation: msg.generation, conversationId: msg.conversation_id || 'draft',
+              worldline: p.worldline, identityMode: p.speechIdentity ?? p.identityMode ?? 'okabe',
+            }, Boolean(p.enableTts && p.onAudioChunk && p.voiceAudible !== false), setSpeechWindow,
+            (event) => {
+              if (event.kind === 'turn.stopped') {
+                setPendingSpeech((pending) => pending?.turnId === event.turnId ? null : pending);
+              }
+              paramsRef.current.onSpeechEvent?.(event);
+            }, () => paramsRef.current.onStopSpeech?.());
             speechRef.current = msg;
             setPendingSpeech(null);
             const task = tasksRef.current.get(msg.turn_id);
@@ -1019,6 +1061,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               msg.turn_id !== activeTurnIdRef.current ||
               msg.generation !== activeGenerationRef.current
             ) break;
+            if (!speech.current?.matches(msg) || !speech.current.generate(msg.segment_id,
+              msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion) ? msg.emotion : undefined)) break;
             startWatchdog();
             setIsThinking(false);
             setIsSynthesizing(Boolean(paramsRef.current.enableTts) && !voiceStoppedRef.current);
@@ -1027,30 +1071,42 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)) {
               setEmotion(msg.emotion);
             }
-            setMessages((prev) => withSegment(prev, activeAssistantMessageId, msg));
+            setMessages((prev) => withSegment(prev, `assist_${msg.turn_id}`, msg));
             break;
           }
 
-          case 'segment.translated':
-            setMessages((prev) => withSubtitle(prev, msg));
-            break;
-
-          case 'segment.audio':
-            if (
-              msg.turn_id === speechRef.current?.turn_id &&
-              msg.generation === speechRef.current.generation &&
-              msg.conversation_id === speechRef.current.conversation_id &&
-              !voiceStoppedRef.current &&
-              paramsRef.current.onAudioChunk && msg.data
-            ) {
-              setPendingSpeech({ conversationId: msg.conversation_id, turnId: msg.turn_id });
-              paramsRef.current.onAudioChunk(msg.segment_id, msg.data, {
-                conversationId: msg.conversation_id, turnId: msg.turn_id, ja: msg.ja,
-              });
+          case 'segment.translated': {
+            if (msg.conversation_id !== activeConversationIdRef.current || cutTurnsRef.current.has(msg.turn_id)) break;
+            const turn = speech.current;
+            if (turn?.scope.turnId === msg.turn_id && (!turn.matches(msg) || !turn.translate(msg.segment_id))) break;
+            const snapshot = speechSnapshot.current;
+            if (snapshot?.turnId === msg.turn_id && snapshot.speechGeneration === msg.generation) {
+              speechSnapshot.current = withSubtitle([snapshot], msg)[0];
             }
+            setMessages((prev) => withSubtitle(prev.map((message) =>
+              snapshot && snapshot.turnId === msg.turn_id && message.turnId === msg.turn_id
+                && message.role === 'assistant' && !message.segments && message.content === snapshot.content
+                && message.translation === snapshot.translation
+                ? { ...message, segments: snapshot.segments, speechGeneration: snapshot.speechGeneration }
+                : message), msg));
             break;
+          }
+
+          case 'segment.audio': {
+            const turn = speech.current;
+            if (!turn?.matches(msg) || !speechRef.current || voiceStoppedRef.current
+              || !paramsRef.current.onAudioChunk || !msg.data) break;
+            if (speechSnapshot.current?.turnId === msg.turn_id) turn.generate(msg.segment_id);
+            const source = turn.audio(msg.segment_id, msg.ja);
+            if (!source) break;
+            setPendingSpeech({ conversationId: msg.conversation_id, turnId: msg.turn_id });
+            paramsRef.current.onAudioChunk(msg.segment_id, msg.data, source);
+            break;
+          }
 
           case 'segment.audio_error': {
+            if (!speech.current?.matches(msg)) break;
+            speech.current.fail(msg.segment_id, msg.reason);
             if (
               msg.turn_id === activeTurnIdRef.current &&
               msg.generation === activeGenerationRef.current &&
@@ -1095,7 +1151,9 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
 
           case 'turn.translation_repaired':
-            setMessages((prev) => withTurnTranslation(prev, `assist_${msg.turn_id}`, msg.content || ''));
+            if (msg.conversation_id !== activeConversationIdRef.current || cutTurnsRef.current.has(msg.turn_id)) break;
+            if (speech.current?.scope.turnId === msg.turn_id && !speech.current.matches(msg)) break;
+            setMessages((prev) => withTurnTranslation(prev, `assist_${msg.turn_id}`, msg.content || '', msg.generation));
             break;
 
           case 'memory.referenced': {
@@ -1133,6 +1191,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'turn.completed': {
+            if (speech.current?.scope.turnId === msg.turn_id) {
+              if (!speech.current.matches(msg)) break;
+              speech.current.finish();
+            }
             const task = endTask(msg.turn_id);
             if (
               msg.turn_id !== activeTurnIdRef.current ||
@@ -1167,6 +1229,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
           case 'turn.history_saved':
             if (typeof msg.turn_id === 'string' && typeof msg.conversation_id === 'string') {
+              if (speech.current?.scope.turnId === msg.turn_id) {
+                if (!speech.current.matches(msg)) break;
+                speech.current.finish();
+              }
               const replaced = finishReplacement(msg.conversation_id, msg.turn_id);
               endTask(msg.turn_id);
               if (msg.conversation_id === activeConversationIdRef.current) {
@@ -1190,6 +1256,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             break;
 
           case 'turn.cancelled': {
+            if (speech.current?.scope.turnId === msg.turn_id) {
+              if (msg.conversation_id && !speech.current.matches({ ...msg, conversation_id: msg.conversation_id })) break;
+              closeSpeech(msg.reason ?? 'stopped');
+            }
             const ending = msg.ending;
             if (msg.conversation_id !== null && finishReplacement(msg.conversation_id, msg.turn_id)
               && ending && msg.conversation_id === activeConversationIdRef.current) {
@@ -1432,11 +1502,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           const taken = msg.type === 'turn.accepted' && msg.task_id === breaking.lineId;
           if (taken) {
             cutTurnsRef.current.add(breaking.turnId);
-            setMessages((prev) => withCutIn(prev, breaking.turnId));
+            if (speech.current?.scope.turnId === breaking.turnId) closeSpeech('cut_in');
+            const snapshot = speechSnapshot.current;
+            setMessages((prev) => withCutIn(prev.map((m) => m.role === 'assistant' && m.turnId === breaking.turnId
+              ? spokenPrefix(m, breaking.said ?? Infinity, snapshot) : m), breaking.turnId));
           }
           receive(msg);
           if (pendingSendRef.current?.id === breaking.lineId) return;
           breakingInRef.current = null;
+          if (!taken) speech.current?.resume();
           // The state of her last turn is not the state of this one.
           breaking.frames.filter((frame) => !taken || frame.type !== 'status').forEach(receive);
       } catch (err) {
@@ -1446,7 +1520,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
 
     ws.onclose = (event) => {
       if (wsRef.current !== ws) return;
-      clearSpeech();
+      closeSpeech('connection_closed');
       setSessionReady(false);
       clearConversationTurns();
       const isTerminalClose = event?.code === 4401 || event?.code === 4403 || event?.code === 4409;
@@ -1570,7 +1644,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     };
     };
     openSocket();
-  }, [clearSpeech, disconnect, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, sendRuntimeFrame, settleBlank]);
+  }, [clearSpeech, closeSpeech, disconnect, rejectPendingRuntimeRequests, rejectQueuedRuntimeRequests, sendRuntimeFrame, settleBlank]);
 
   /** A deliberate reconnect (user action or a conversation change) starts a fresh set of attempts. */
   const reconnect = useCallback(() => {
@@ -1594,6 +1668,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
   const cutHere = useCallback((finishing: boolean): ReplyCut | undefined => {
     const running = runningTurnId();
     const turnId = running || activeTurnIdRef.current;
+    const current = speech.current;
+    if (current && current.scope.conversationId === activeConversationIdRef.current
+      && (!turnId || current.scope.turnId === turnId)) {
+      const boundary = current.boundary(finishing);
+      if (boundary) return { turn_id: current.scope.turnId, ...boundary };
+    }
     const voice = turnId ? paramsRef.current.voiceOf?.(turnId) ?? null : null;
     if (!running && !voice?.left) return undefined;
     const said = messagesRef.current.find((message) => message.role === 'assistant' && message.turnId === turnId)?.segments?.length;
@@ -1645,7 +1725,8 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       send_id: conversationId ? id : undefined,
       cut,
     });
-    if (cut) breakingInRef.current = { lineId: id, turnId: cut.turn_id, frames: [] };
+    if (cut && speech.current?.scope.turnId === cut.turn_id) speech.current.hold();
+    if (cut) breakingInRef.current = { lineId: id, turnId: cut.turn_id, said: cut.said, frames: [] };
     pendingSendRef.current = { id, content: text, onAccepted, onRejected };
     unsettledRef.current.push({
       onScreen: true,
@@ -1675,10 +1756,12 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     line.conversationId === params.conversationId && line.worldline === params.worldline
   )), [leavingLines, params.conversationId, params.worldline]);
   const shownMessages = useMemo(() => (
-    leavingHere.length ? [...messages, ...leavingHere.map(userLine)] : messages
-  ), [messages, leavingHere]);
+    followSpeech(leavingHere.length ? [...messages, ...leavingHere.map(userLine)] : messages,
+      speechWindow, params.conversationId ?? speechWindow?.conversationId, speechSnapshot.current)
+  ), [messages, leavingHere, speechWindow, params.conversationId]);
 
   const stopVoice = useCallback(() => {
+    speech.current?.textOnly('voice_stopped');
     clearSpeech();
     voiceStoppedRef.current = true;
     setIsSynthesizing(false);
@@ -1703,21 +1786,23 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setIsThinking(false);
     setIsTurnActive(false);
     setIsSynthesizing(false);
-    clearSpeech();
+    const silenced = cancelledTurnId || cut?.turn_id;
+    if (silenced) cutTurnsRef.current.add(silenced);
+    closeSpeech('stopped');
     voiceStoppedRef.current = true;
     // Keep partial content, but end streaming immediately so the bubble
     // never stays live when the ACK is ignored.
-    const silenced = cancelledTurnId || cut?.turn_id;
+    const snapshot = speechSnapshot.current;
     if (silenced) {
       setMessages((prev) => prev.map((message) =>
         message.role === 'assistant' && message.turnId === silenced
-          ? { ...withoutSubtitles(message, 'never'), streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
+          ? { ...withoutSubtitles(spokenPrefix(message, cut?.said ?? Infinity, snapshot), 'never'), streaming: false, ...(message.streaming && !hasReply(message) ? { ending: { reason: 'stopped' as const } } : {}) }
           : message
       ));
     }
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
     sendFrame(wsRef.current, { type: 'turn.cancel', cut });
-  }, [clearSpeech, cutHere]);
+  }, [closeSpeech, cutHere]);
 
   const updateConfig = useCallback((patch: Partial<Omit<UseAmadeusWSParams, 'onAudioChunk'>>) => {
     if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
@@ -1896,6 +1981,11 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       });
       return false;
     }
+    const turn = speech.current;
+    if (turn && turn.scope.conversationId === activeConversationIdRef.current) {
+      const reply = messagesRef.current.find((m) => m.role === 'assistant' && m.turnId === turn.scope.turnId);
+      if (reply?.segments) speechSnapshot.current = reply;
+    }
     const requestId = createRequestId('conversation-switch');
     clearWatchdog();
     clearConversationSwitchTimeout();
@@ -1989,7 +2079,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     activeTurnIdRef.current = '';
     activeGenerationRef.current = -1;
     activeConversationIdRef.current = null;
-    clearSpeech();
+    closeSpeech('worldline_changed');
     voiceStoppedRef.current = true;
     clearConversationSwitchTimeout();
     pendingConversationSwitchRef.current = null;
@@ -2025,7 +2115,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       reasoning_effort: reasoningEffort ?? null,
     });
     return true;
-  }, [clearSpeech, settleBlank]);
+  }, [closeSpeech, settleBlank]);
 
   // Connect on mount (or once enabled), disconnect on unmount. A workstation drawn ahead under the login terminal
   // stays disconnected until the login unlocks it.
@@ -2054,7 +2144,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     activeTool,
     activeQuery,
     activeNotice,
-    emotion,
+    emotion: speechWindow?.conversationId === params.conversationId ? speechWindow?.emotion ?? emotion : emotion,
     conversationTurns,
     regenerate,
     regenerating: regenerating.includes(params.conversationId ?? ''),

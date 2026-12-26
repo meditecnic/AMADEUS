@@ -162,3 +162,122 @@ it('takes back a line that is still on its way when she is stopped', () => {
   act(() => hook.result.current.cancelTurn());
   expect(socket().last).toEqual({ type: 'turn.cancel' });
 });
+
+describe('a buffered reply', () => {
+  function burst() {
+    const queue: Array<{ onStarted?: () => void; onEnded?: () => void; onSkipped?: () => void }> = [];
+    const h = talking({ enableTts: true, onAudioChunk: (_, __, source) => queue.push(source!) });
+    const frame = of(h.first);
+    const audio = (segment_id: number) => ({ ...frame, type: 'segment.audio', segment_id, data: 'AQ==' });
+    const sub = (segment_id: number, zh: string) => ({ ...frame, type: 'segment.translated', segment_id, zh });
+    socket().emit(sentence(h.first, 1, 'でも……ちょっと待って。'), sentence(h.first, 2, '傘は？'),
+      sub(1, '不过……等一下。'), sub(0, '天气不错。'), audio(0), audio(1), audio(2));
+    const next = () => act(() => {
+      queue[0].onStarted?.();
+      queue[0].onEnded?.();
+      queue[1].onStarted?.();
+    });
+    const reply = () => h.hook.result.current.messages[1];
+    return { ...h, queue, frame, audio, sub, next, reply };
+  }
+
+  it('A/D shows the first sentence at once, keeps early Chinese, and ignores duplicate audio', () => {
+    const { queue, frame, audio, sub, next, reply } = burst();
+    socket().emit(audio(1), { ...frame, type: 'turn.completed', segment_count: 3 });
+    expect(queue).toHaveLength(3);
+    expect(reply().translation).toBe('天气不错。');
+    expect(reply().segments).toHaveLength(1);
+    next();
+    expect(reply().translation).toBe('天气不错。不过……等一下。');
+    act(() => vi.advanceTimersByTime(5000));
+    expect(reply().segments).toHaveLength(2);
+    act(() => { queue[1].onEnded?.(); queue[2].onStarted?.(); queue[2].onEnded?.(); });
+    socket().emit({ ...sub(2, '错行'), generation: 9 }, { ...sub(2, ''), translation_error: 'translation_empty' });
+    expect(reply().segments?.[2]).toMatchObject({ ja: '傘は？', zh: '', translationError: 'translation_empty' });
+    expect(reply().streaming).toBe(false);
+    expect(queue).toHaveLength(3);
+  });
+  it('B stops in sentence two and keeps only the first complete sentence, even after generation ends', () => {
+    const { hook, frame, next, reply, queue, sub } = burst();
+    socket().emit({ ...frame, type: 'turn.completed', segment_count: 3 });
+    next();
+    act(() => hook.result.current.cancelTurn());
+    expect(socket().last.cut).toEqual({ turn_id: frame.turn_id, said: 1, heard: 1 });
+    act(() => queue[2].onStarted?.());
+    socket().emit(sub(2, '伞呢？'));
+    expect(reply()).toMatchObject({ content: '天気がいいわね。', translation: '天气不错。', streaming: false });
+  });
+  it('C finishes sentence two, holds the rest until acceptance and keeps the new line', () => {
+    const { next, say, frame, reply, queue, lines } = burst();
+    next();
+    const id = say('等一下，先看另一件事');
+    expect(socket().last.cut).toEqual({ turn_id: frame.turn_id, said: 2, heard: 2 });
+    act(() => queue[1].onEnded?.());
+    act(() => vi.advanceTimersByTime(2000));
+    socket().emit(accepted(id), { type: 'turn.started', ...of(id) });
+    expect(reply().segments).toHaveLength(2);
+    expect(lines()[2][1]).toBe('等一下，先看另一件事');
+  });
+  it('H leaves the sheet and memory on the same reply while the second sentence starts', () => {
+    const { frame, next, reply, queue } = burst();
+    const sheets = [{ kind: 'text', id: 'one', no: 1, title: '雨', text: '午後', original: false }];
+    socket().emit({ ...frame, type: 'turn.sheets', sheets }, { ...frame, type: 'memory.referenced', items: [
+      { kind: 'fact', id: 'rain', via: 'supplement', label: '傘', created_at: '2026-10-12T08:01:22.123456+00:00' },
+    ] });
+    expect(reply().sheets?.[0].id).toBe('one');
+    next();
+    expect(reply().sheets?.[0].id).toBe('one');
+    expect(reply().memoryRefs?.items[0].id).toBe('rain');
+    expect(reply().segments).toHaveLength(2);
+    expect(queue).toHaveLength(3);
+  });
+
+  it('F cancels queued sound on identity change and rejects the old subtitle and audio', () => {
+    const stop = vi.fn();
+    const onAudioChunk = vi.fn();
+    const params = { ...base, enableTts: true, onAudioChunk, onStopSpeech: stop, speechIdentity: 'self' as const };
+    const { hook, first } = talking(params);
+    const audio = { type: 'segment.audio', ...of(first), data: 'AQ==', segment_id: 0 };
+    socket().emit(audio);
+    hook.rerender({ ...params, speechIdentity: 'okabe' });
+    socket().emit({ ...audio, segment_id: 1 }, { ...of(first), type: 'segment.translated', segment_id: 0, zh: '错行' });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(onAudioChunk).toHaveBeenCalledOnce();
+    expect(hook.result.current.messages[1].translation).toBe('');
+  });
+
+  it('disabling voice drops queued and future sound without hiding the remaining text', () => {
+    const stop = vi.fn();
+    const onAudioChunk = vi.fn();
+    const params = { ...base, enableTts: true, onAudioChunk, onStopSpeech: stop };
+    const { hook, first } = talking(params);
+    const audio = { type: 'segment.audio', ...of(first), data: 'AQ==', segment_id: 0 };
+    socket().emit(audio, sentence(first, 1, 'でも……ちょっと待って。'));
+    hook.rerender({ ...params, enableTts: false });
+    socket().emit({ ...audio, segment_id: 1 });
+    expect(stop).toHaveBeenCalledOnce();
+    expect(onAudioChunk).toHaveBeenCalledOnce();
+    expect(hook.result.current.messages[1].segments).toHaveLength(2);
+  });
+
+  it('does not reveal a buffered suffix or restart playback after a disconnect', () => {
+    const { next, reply, queue } = burst();
+    next();
+    act(() => { socket().close(); socket().onclose?.({ code: 1006 }); });
+    act(() => { queue[1].onEnded?.(); queue[2].onStarted?.(); });
+    expect(reply().content).toBe('天気がいいわね。');
+    expect(reply().streaming).toBe(false);
+  });
+
+  it('drops sound when a line is muted before it starts and never replays the backlog', () => {
+    const onAudioChunk = vi.fn();
+    const params = { ...base, enableTts: true, voiceAudible: false, onAudioChunk };
+    const { hook, first } = talking(params);
+    const audio = { type: 'segment.audio', ...of(first), data: 'AQ==', segment_id: 0 };
+    socket().emit(audio, sentence(first, 1, 'でも……ちょっと待って。'));
+    hook.rerender({ ...params, voiceAudible: true });
+    socket().emit({ ...audio, segment_id: 1 });
+    expect(onAudioChunk).not.toHaveBeenCalled();
+    expect(hook.result.current.messages[1].segments).toHaveLength(2);
+  });
+});

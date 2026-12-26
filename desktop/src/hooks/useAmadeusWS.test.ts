@@ -1095,27 +1095,24 @@ describe('useAmadeusWS', () => {
     unmount();
   });
 
-  it('ends the active turn on a local cancel or a conversation / worldline switch', () => {
+  it.each(['cancel', 'conversation', 'worldline'])('ends the active turn on a local %s', (action) => {
     vi.stubGlobal('WebSocket', FakeWebSocket);
     const { result, unmount } = renderHook(() => useAmadeusWS({ ...params, enableTts: false }));
     const socket = FakeWebSocket.instances[0];
-    const start = () => act(() => {
-      socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 });
-    });
+    const start = { type: 'turn.started', conversation_id: 'c', turn_id: 't', generation: 1 };
     act(() => {
       socket.onopen?.();
       socket.emit({ type: 'session.ready', conversation_id: 'c', worldline: 'steins_gate', generation: 1 });
+      socket.emit(start);
     });
-    for (const end of [
-      () => result.current.cancelTurn(),
-      () => result.current.switchConversation('other', []),
-      () => result.current.switchWorldline('beta'),
-    ]) {
-      start();
-      expect(result.current.isTurnActive).toBe(true);
-      act(() => { end(); });
-      expect(result.current.isTurnActive).toBe(false);
-    }
+    expect(result.current.isTurnActive).toBe(true);
+    act(() => {
+      if (action === 'cancel') result.current.cancelTurn();
+      else if (action === 'conversation') result.current.switchConversation('other', []);
+      else result.current.switchWorldline('beta');
+      socket.emit(start);
+    });
+    expect(result.current.isTurnActive).toBe(false);
     unmount();
   });
 
