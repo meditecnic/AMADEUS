@@ -189,6 +189,7 @@ async def test_failing_observers_are_logged_and_never_break_the_turn(caplog):
     assert [event["type"] for event in emitted] == [
         "turn.started",
         "segment.ready",
+        "segment.translated",
         "segment.audio",
         "turn.completed",
     ]

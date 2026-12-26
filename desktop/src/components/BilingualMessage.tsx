@@ -5,6 +5,7 @@ export interface BilingualSegment {
   ja: string;
   zh: string;
   translationError?: string;
+  subtitle?: 'coming' | 'never';
 }
 
 interface BilingualMessageProps {
@@ -24,6 +25,10 @@ interface BilingualMessageProps {
   /** Paragraph layout: marks that follow the last Japanese word. */
   tail?: ReactNode;
 }
+
+/** Nothing will bring its Chinese any more, and nothing has said why. */
+const untranslated = (segment: BilingualSegment) => Boolean(segment.ja?.trim())
+  && !segment.zh?.trim() && !segment.translationError && !segment.subtitle;
 
 function heardIn(ja: string, heard: string | undefined): ReactNode {
   const at = heard ? ja.indexOf(heard) : -1;
@@ -56,7 +61,9 @@ export function BilingualMessage({
     } as BilingualSegment];
 
   if (layout === 'paragraph') {
-    const anyZh = rows.some(segment => segment.zh);
+    // Her words stand where they will stay: the reading line above them is there before its first subtitle is.
+    const waiting = rows.find(segment => segment.subtitle === 'coming');
+    const reading = Boolean(waiting) || rows.some(segment => segment.zh);
     const degraded = rows.some(segment => segment.translationError);
     const linked = rows.length > 1;
     // A repair is not fresh sentence output, so it never plays an arrival.
@@ -72,22 +79,20 @@ export function BilingualMessage({
     return (
       <div className={`bilingual-message paragraph ${streaming ? 'streaming' : 'static'}`}>
         {wholeTurn && <p className="translation-scope">整段译文</p>}
-        {anyZh && (
+        {reading && (
           <p className="chinese-main">
             {rows.map(segment => (
               <span key={segment.id} {...bind(segment.id, 'zh')}>
-                {segment.zh || (streaming && !segment.translationError
-                  ? <em className="translation-pending">翻译中</em>
-                  : null)}
+                {segment.zh || (segment === waiting ? <em className="translation-pending">翻译中</em> : null)}
               </span>
             ))}
           </p>
         )}
-        <p className={anyZh ? 'japanese-sub' : 'japanese-raw'} lang="ja">
+        <p className={reading ? 'japanese-sub' : 'japanese-raw'} lang="ja">
           {rows.map(segment => (
             <span key={segment.id} {...bind(segment.id, 'ja')}>
               {heardIn(segment.ja, linked ? undefined : speakingJa)}
-              {!streaming && segment.ja?.trim() && !segment.zh?.trim() && !segment.translationError && (
+              {!streaming && untranslated(segment) && (
                 <span className="translation-missing" lang="zh-CN">未译</span>
               )}
             </span>
@@ -111,7 +116,7 @@ export function BilingualMessage({
           {segment.zh && <p className="chinese-main">{segment.zh}</p>}
           <p className={segment.zh ? 'japanese-sub' : 'japanese-raw'} lang="ja">
             {segment.ja}
-            {!streaming && segment.ja?.trim() && !segment.zh?.trim() && !segment.translationError && (
+            {!streaming && untranslated(segment) && (
               <span className="translation-missing" lang="zh-CN">未译</span>
             )}
           </p>

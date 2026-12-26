@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from app.services.reply_ending import ReplyEnding
 
 if TYPE_CHECKING:
-    from app.domain.segments import Segment
+    from app.domain.segments import Segment, SegmentPipeline
     from app.services.web_outbound import Lookup
 
 # Placeholder wording: what the model is told, and in which language, is still to be settled.
@@ -60,7 +60,8 @@ class LastReply:
 
     turn_id: str
     sentences: list[Segment]
-    translations: list[str]
+    # Subtitles may still be on their way when the reply is over.
+    pipeline: SegmentPipeline | None
     # Every sentence that will come is in `sentences`.
     whole: bool
     shown: int
@@ -91,7 +92,7 @@ class LastReply:
             return "", ""
         emotion = self.emotion if self.emotion and self.all_said(cut) else sentences[-1].emotion
         text = "".join(sentence.text for sentence in sentences)
-        return f"[EMO:{emotion}] {text}", "".join(self.translations[:len(sentences)])
+        return f"[EMO:{emotion}] {text}", self.pipeline.translation_of(len(sentences)) if self.pipeline else ""
 
     def note(self, cut: ReplyCut | None) -> dict[str, Any] | None:
         """What history keeps of the cut beside her words; None when nothing was lost by it."""
@@ -120,6 +121,8 @@ async def cut_stored(worldline: str, session_id: str, conversation_id: str, cut:
     reply = slot.last_reply if slot is not None else None
     if slot is None or reply is None or reply.turn_id != cut.turn_id or reply.cut is not None or reply.message_id is None:
         return
+    if reply.pipeline is not None:
+        reply.pipeline.silence(0 if cut.stopped else reply.said(cut))
     note = reply.note(cut)
     if note is None and reply.all_said(cut):
         return

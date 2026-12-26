@@ -37,6 +37,29 @@ test.describe('chat', () => {
     await expect(app.composer()).toHaveValue('');
   });
 
+  test('streaming: her sentence is there before its Chinese and keeps its place when that comes; after Stop none comes', async ({ page, app }) => {
+    await app.enter('streaming');
+    // One sentence, a long pause, and Chinese that takes its time.
+    await app.send('第一句 [MOCK_PAUSE] [MOCK_LATE_ZH]');
+    const words = page.getByText('接続は安定しているわ。', { exact: true });
+    await expect(words).toBeVisible();
+    await expect(page.getByText('连接很稳定。', { exact: true })).toHaveCount(0);
+    // The line settles in once; from there on nothing moves it.
+    await page.waitForTimeout(1_000);
+    const before = await words.boundingBox();
+    await expect(page.getByText('连接很稳定。', { exact: true })).toBeVisible();
+    expect(await words.boundingBox()).toEqual(before);
+    await page.keyboard.press('Escape');
+
+    await app.send('第二句 [MOCK_PAUSE] [MOCK_LATE_ZH]');
+    await expect(words).toHaveCount(2);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('note')).toHaveCount(2);
+    await page.waitForTimeout(4_500);
+    await expect(page.getByText('连接很稳定。', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('未译')).toHaveCount(0);
+  });
+
   test('streaming: a reply cut off at the length limit says so, still does after a restart, and goes on when asked', async ({ page, app }) => {
     await app.enter('streaming');
     await app.send('讲得长一点 [MOCK_LIMIT]');

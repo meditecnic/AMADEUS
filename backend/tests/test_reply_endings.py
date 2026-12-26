@@ -5,6 +5,7 @@ The provider is faked at the HTTP level, so the turn runs through the real adapt
 
 import asyncio
 import json
+import threading
 import time
 from contextlib import suppress
 from unittest.mock import AsyncMock, Mock
@@ -41,11 +42,13 @@ def spoken(*rest):
 
 
 class Stream(httpx.AsyncByteStream):
-    def __init__(self, events):
-        self.events = events
+    def __init__(self, events, done):
+        self.events, self.done = events, done
 
     async def __aiter__(self):
-        for event in self.events:
+        for index, event in enumerate(self.events):
+            if index == len(self.events) - 1:
+                self.done.set()
             if event is HANG:
                 await asyncio.Event().wait()
             if event is BREAK:
@@ -59,6 +62,8 @@ class Provider:
     def __init__(self):
         self.scripts = []
         self.requests = []
+        # The provider has sent all it had to say.
+        self.done = threading.Event()
 
     def handle(self, request):
         body = json.loads(request.content)
@@ -71,7 +76,7 @@ class Provider:
         if isinstance(script, tuple):
             status, answer = script
             return httpx.Response(status, **({"text": answer} if isinstance(answer, str) else {"json": answer}))
-        return httpx.Response(200, stream=Stream(script))
+        return httpx.Response(200, stream=Stream(script, self.done))
 
     def sent(self, role):
         return [message["content"] for message in self.requests[-1] if message["role"] == role]
@@ -120,6 +125,14 @@ class Chat:
         assert response.status_code == 200
         return response.json()
 
+    def reply(self, translation):
+        """The stored reply, once the subtitles that were still on their way have been added to it."""
+        for _ in range(100):
+            if (row := self.rows()[-1])["translation"] == translation:
+                break
+            time.sleep(0.02)
+        return row
+
     def regenerate(self, message_id):
         response = self.client.post(
             f"/api/conversations/{self.conversation_id}/regenerate", params={"session_id": self.session_id},
@@ -144,7 +157,7 @@ def test_stopping_keeps_what_she_said(chat, provider):
     chat.ws.send_json({"type": "turn.cancel"})
     saved = chat.until("turn.history_saved")[-1]
 
-    reply = chat.rows()[-1]
+    reply = chat.reply(SAID_ZH)
     assert (reply["content"], reply["translation"]) == (f"[EMO:happy] {''.join(SAID)}", SAID_ZH)
     assert reply["ending"] == saved["ending"] == {"reason": "stopped"}
 
@@ -164,6 +177,8 @@ def test_stopping_the_voice_of_a_reply_that_is_all_there_leaves_it_whole(app_cli
         chat.send("今日は何しよう")
         chat.until("segment.ready")
         chat.until("segment.ready")
+        assert provider.done.wait(5)
+        time.sleep(0.05)
         chat.ws.send_json({"type": "turn.cancel"})
         assert "ending" not in chat.until("turn.history_saved")[-1]
 
@@ -207,7 +222,7 @@ def test_a_reply_that_breaks_off_keeps_its_words_and_says_so(chat, provider, res
     assert "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready") == "".join(SAID)
     assert not [frame for frame in frames if frame["type"] == "error"]
     assert (frames[-1]["type"], frames[-1].get("ending")) == ("turn.completed", ending)
-    reply = chat.rows()[-1]
+    reply = chat.reply(SAID_ZH)
     assert (reply["content"], reply["translation"]) == (f"[EMO:happy] {''.join(SAID)}", SAID_ZH)
     assert reply["ending"] == ending
 
@@ -300,7 +315,7 @@ def test_trying_again_replaces_the_reply_that_never_came(chat, provider):
 def test_a_failed_second_try_leaves_the_reply_that_was_there(chat, provider):
     provider.scripts = [spoken(finish("stop"))]
     chat.ask("今日は何しよう")
-    whole = chat.rows()[-1]
+    whole = chat.reply(SAID_ZH)
     for script in ((402, {"error": {"message": "Insufficient Balance"}}), [words("[EMO:sad] 途中まで。")]):
         provider.scripts = [script]
         ended = chat.regenerate(whole["id"])[-1]

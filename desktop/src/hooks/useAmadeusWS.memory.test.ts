@@ -61,7 +61,7 @@ function setup() {
     socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't1', generation: 1 });
     socket.emit({
       type: 'segment.ready', conversation_id: 'c', turn_id: 't1', generation: 1,
-      segment_id: 0, ja: 'はい。', zh: '好的。', emotion: 'neutral',
+      segment_id: 0, ja: 'はい。', emotion: 'neutral',
     });
   });
   return { ...hook, socket };
@@ -179,7 +179,7 @@ describe('useAmadeusWS memory markers', () => {
       socket.emit({ type: 'turn.started', conversation_id: 'c', turn_id: 't2', generation: 2 });
       socket.emit({
         type: 'segment.ready', conversation_id: 'c', turn_id: 't2', generation: 2,
-        segment_id: 0, ja: 'ええ。', zh: '嗯。', emotion: 'neutral',
+        segment_id: 0, ja: 'ええ。', emotion: 'neutral',
       });
     });
     expect(result.current.messages.at(-1)?.streaming).toBe(true);

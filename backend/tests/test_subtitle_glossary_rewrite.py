@@ -10,6 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from pipeline_patch import pipeline_patch
+from subtitles import read_with_subtitles, subtitles
 from app import models
 from app.db import init_db, reset_initialization_cache
 from app.domain import subtitle_glossary_rewrite as rewrite_mod
@@ -207,7 +208,7 @@ async def test_component_pipeline_and_repair_path_normalize_subtitles(isolated_s
 
     ready = [e for e in events if e.get("type") == "segment.ready"]
     expected = "克里斯蒂娜在未来道具研究所，Labmem用IBN 5100发D-Mail。"
-    assert len(ready) == 1 and ready[0]["zh"] == expected
+    assert len(ready) == 1 and subtitles(events) == [expected]
     assert ready[0]["ja"] == "クリスティーナは研究所へ行った。"
     assert pipeline.translation_text == expected
 
@@ -272,15 +273,8 @@ def test_ws_normalizes_subtitles_including_r07(app_client):
                     "enable_tts": False,
                 })
                 ws.send_json({"type": "chat.send", "content": "研究所はどう？"})
-                responses = []
-                while True:
-                    frame = ws.receive_json()
-                    responses.append(frame)
-                    if frame.get("type") in {"turn.completed", "error", "turn.cancelled"}:
-                        break
-            assert responses[-1]["type"] == "turn.completed"
-            ready = [r for r in responses if r.get("type") == "segment.ready"]
-            assert ready and ready[0]["zh"] == expected_zh
+                responses = read_with_subtitles(ws)
+            assert subtitles(responses) == [expected_zh]
 
             conv_id = sessions[v2_session_id].conversation_id
             msgs = app_client.get(

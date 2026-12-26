@@ -9,6 +9,7 @@ from app.services.turn_pipeline.attachments_context import CapabilityNotAllowedE
 from app.services.turn_pipeline.background_tasks import _schedule_background_task
 from app.services.turn_pipeline.log import logger
 from app.services.turn_pipeline.session_state import SessionState
+from app.services.turn_pipeline.translation import finish_subtitles
 
 _SETTLE_RETRY_DELAYS = (0.0, 0.2, 0.5, 1.0, 2.0)
 _REPLY_NOT_STORED = {
@@ -74,6 +75,10 @@ async def _persist_unfinished(turn, ending: ReplyEnding) -> bool:
     if (message_id is not None and session.worldline == worldline
             and session.conversation_id == conversation_id):
         session.append_message({"role": "assistant", "content": content, "id": message_id})
+    if message_id is not None and content:
+        _schedule_background_task(session, finish_subtitles(
+            session, reply, conversation_id=conversation_id, worldline=worldline, stored=translation,
+        ), droppable=True)
     return True
 
 
@@ -235,6 +240,8 @@ class TurnLifecycle:
             if (turn.pending_user is not None and turn.pending_user.get("id") is None
                     and session._history and session._history[-1] is turn.pending_user):
                 session._history.pop()
+            if delivery.segment_pipeline is not None and turn.assistant_message_id is None:
+                delivery.segment_pipeline.drop_subtitles()
             if session.active_segment_pipeline is delivery.segment_pipeline:
                 session.active_segment_pipeline = None
             session.is_busy = False

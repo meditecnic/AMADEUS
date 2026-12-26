@@ -22,11 +22,12 @@ def _log_background_task_failure(task: asyncio.Task) -> None:
         )
 
 
-def _schedule_background_task(session: SessionState, coroutine) -> asyncio.Task:
+def _schedule_background_task(session: SessionState, coroutine, *, droppable: bool = False) -> asyncio.Task:
     """Run turn follow-up work in the background without losing it.
 
     The event loop keeps only weak references to tasks, so the session holds a
-    strong reference until the task finishes; failures are logged once.
+    strong reference until the task finishes; failures are logged once. While a
+    ``droppable`` task runs, the person can still take lines back: that ends it.
     """
     label = getattr(coroutine, "__qualname__", None) or type(coroutine).__name__
     task = asyncio.create_task(coroutine, name=f"chat-bg:{label}")
@@ -35,5 +36,5 @@ def _schedule_background_task(session: SessionState, coroutine) -> asyncio.Task:
     task.add_done_callback(_log_background_task_failure)
     entry = session.slot_entry
     if entry is not None:
-        entry.add_child(task)
+        entry.add_child(task, droppable=droppable)
     return task

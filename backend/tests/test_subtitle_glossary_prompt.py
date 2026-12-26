@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from pipeline_patch import pipeline_patch
+from subtitles import read_with_subtitles, subtitles
 from app.domain.subtitle_glossary_prompt import (
     FIRST_BATCH_PRESERVE_IDS,
     build_translation_messages,
@@ -269,16 +270,9 @@ def test_chat_ws_forwards_context_and_supports_two_arg_adapter(app_client):
                 "enable_tts": False,
             })
             ws.send_json({"type": "chat.send", "content": "テスト送信"})
-            frames = []
-            while True:
-                frame = ws.receive_json()
-                frames.append(frame)
-                if frame.get("type") in {"turn.completed", "error", "turn.cancelled"}:
-                    break
+            frames = read_with_subtitles(ws)
 
-    assert frames[-1]["type"] == "turn.completed"
-    ready = [f for f in frames if f.get("type") == "segment.ready"]
-    assert [f["zh"] for f in ready] == ["第一句。", "第二句。"]
+    assert sorted(subtitles(frames)) == ["第一句。", "第二句。"]
     by_text = dict(recorded)
     ctx0, ctx1 = by_text["第一文テスト。"], by_text["第二文テスト。"]
     assert ctx0 is not None and ctx1 is not None
@@ -306,14 +300,8 @@ def test_chat_ws_forwards_context_and_supports_two_arg_adapter(app_client):
                 "enable_tts": False,
             })
             ws.send_json({"type": "chat.send", "content": "互換テスト"})
-            legacy_frames = []
-            while True:
-                frame = ws.receive_json()
-                legacy_frames.append(frame)
-                if frame.get("type") in {"turn.completed", "error", "turn.cancelled"}:
-                    break
-    assert legacy_frames[-1]["type"] == "turn.completed"
-    assert [f["zh"] for f in legacy_frames if f.get("type") == "segment.ready"] == ["旧兼容。"]
+            legacy_frames = read_with_subtitles(ws)
+    assert subtitles(legacy_frames) == ["旧兼容。"]
 
 
 def test_batch_translation_envelope_and_parser():

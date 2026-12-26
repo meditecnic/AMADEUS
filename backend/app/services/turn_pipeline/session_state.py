@@ -29,6 +29,7 @@ _DELIVERY_TYPES = frozenset(
     {
         "turn.started",
         "segment.ready",
+        "segment.translated",
         "segment.audio",
         "segment.audio_error",
         "turn.translation_repaired",
