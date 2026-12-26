@@ -101,6 +101,9 @@ async def main() -> None:
                 if among:
                     others.append((f"{path.stem} ({', '.join(ask['words'])})", beside(text)))
     rows += [(f"{name} among other talk: {count} exchanges beside the point", count <= BESIDE) for name, count in others]
+    total_beside = sum(count for _, count in others)
+    rows.append((f"total among other talk: {total_beside} exchanges beside the point across {len(others)} looks",
+                 total_beside <= BESIDE * len(others)))
     for what, kept in rows:
         print("yes" if kept else "NO ", what)
 
