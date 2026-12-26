@@ -125,10 +125,10 @@ class Chat:
         assert response.status_code == 200
         return response.json()
 
-    def reply(self, translation):
+    def reply(self, translation, at=-1):
         """The stored reply, once the subtitles that were still on their way have been added to it."""
         for _ in range(100):
-            if (row := self.rows()[-1])["translation"] == translation:
+            if (row := self.rows()[at])["translation"] == translation:
                 break
             time.sleep(0.02)
         return row

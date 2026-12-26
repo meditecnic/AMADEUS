@@ -205,6 +205,7 @@ async def test_component_pipeline_and_repair_path_normalize_subtitles(isolated_s
         translation_retries=0,
     )
     await pipeline.run([Segment(0, "クリスティーナは研究所へ行った。", "neutral")])
+    await pipeline.translated()
 
     ready = [e for e in events if e.get("type") == "segment.ready"]
     expected = "克里斯蒂娜在未来道具研究所，Labmem用IBN 5100发D-Mail。"

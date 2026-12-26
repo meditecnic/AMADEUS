@@ -568,8 +568,7 @@ def test_vision_upload_send_reopen_history_cap_and_non_vision_degradation(
                 "worldline": "steins_gate",
                 "conversation_id": conv_id,
             })
-            updated = ws.receive_json()
-            assert updated["type"] == "session.runtime_updated"
+            updated = _ws_recv_until(ws, {"session.runtime_updated"})[-1]
             assert updated["model"] == "deepseek-v4-pro"
 
             ws.send_json({
