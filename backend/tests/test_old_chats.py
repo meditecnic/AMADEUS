@@ -108,10 +108,10 @@ async def test_this_conversation_gives_only_what_is_no_longer_in_front_of_her():
     assert "图书馆" in text and "伞找到了" not in text
 
 
-async def _attach(owner, conversation, message):
+async def _attach(owner, conversation, message, kind="file"):
     await _write(
         """INSERT INTO attachments(id,session_id,conversation_id,message_id,kind,name,mime,size,file_path)
-           VALUES(?,?,?,?,'file','a.txt','text/plain',1,?)""", (str(uuid4()), owner, conversation, message, str(uuid4())))
+           VALUES(?,?,?,?,?,'a.txt','text/plain',1,?)""", (str(uuid4()), owner, conversation, message, kind, str(uuid4())))
 
 
 async def test_words_she_took_from_a_file_or_page_are_neither_found_nor_shown():
