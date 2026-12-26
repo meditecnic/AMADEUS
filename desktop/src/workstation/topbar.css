@@ -21,7 +21,9 @@
 .ws2[data-wl='beta'] .ws2-date .dow { color: var(--ws-accent); }
 /* The conversation on the sheet: its number in the list, then its title. */
 .ws2-title { flex: 1; min-width: 0; gap: 9px; margin-left: -16px; padding-left: 20px; overflow: hidden; white-space: nowrap; }
-.ws2-title .no { flex: none; padding-top: 2px; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .1em; color: var(--ws-ink-3); font-variant-numeric: tabular-nums; }
+/* its number, its title and its sheets stand on one baseline, as the system crumb's words do */
+.ws2-title-line { display: inline-flex; align-items: baseline; gap: 9px; min-width: 0; }
+.ws2-title .no { flex: none; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .1em; color: var(--ws-ink-3); font-variant-numeric: tabular-nums; }
 .ws2-title .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--ws-serif-cjk); font-size: 15px; letter-spacing: .08em; color: var(--ws-ink); }
 .ws2-title .t::before { content: '「'; color: var(--ws-ink-3); }
 .ws2-title .t::after { content: '」'; color: var(--ws-ink-3); }
