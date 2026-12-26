@@ -1,7 +1,6 @@
 // GLSL for the light cone, ported from the approved mock-up (hiddenBy, uExpand / uExpandT / uCollapsed).
 // Everything is lines, points and one translucent cone skin: no textures, no lights. The glow and scan lines
 // of β are not here (B3c).
-import { BEZEL_INK_MIX, BEZEL_PAPER_GAIN } from './coneTheme';
 
 /** Does the segment from the eye `o` to the point `p` pass through the cone's skin first? Then `p` is behind it. */
 const HIDDEN_BY = /* glsl */ `
@@ -190,28 +189,6 @@ void main(){
 }`;
 
 /** The bezel round the disc: a matte band that hides a little of what is under it. */
-export const BEZEL_VERT = /* glsl */ `
-uniform float uFlat;
-varying vec3 vW;
-void main(){
-  vW = position;
-  gl_Position = projectionMatrix * viewMatrix * vec4(position.x, 0., position.z, 1.);
-}`;
-
-export const BEZEL_FRAG = /* glsl */ `
-uniform vec3 uPaper; uniform vec3 uInk; uniform float uHole; uniform float uDisk; uniform float uFlat;
-varying vec3 vW;
-void main(){
-  float r = length(vW.xz);
-  float aa = fwidth(r) * 1.2;
-  float inDisk = 1. - smoothstep(uDisk - aa, uDisk + aa, r);
-  float band = smoothstep(uHole - aa, uHole + aa, r) * inDisk;
-  float a = band * .5 * (1. - uFlat) + inDisk * (1. - band) * .04 * (1. - uFlat);
-  vec3 col = uPaper * ${BEZEL_PAPER_GAIN} + uInk * ${BEZEL_INK_MIX};
-  if (a < .003) discard;
-  gl_FragColor = vec4(col * a, a);
-}`;
-
 /** The cone's skin: months alternate light and dark, a month or a topic can be tinted. */
 export const SKIN_VERT = /* glsl */ `
 uniform float uFlat;

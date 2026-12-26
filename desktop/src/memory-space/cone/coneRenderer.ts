@@ -4,7 +4,7 @@
 // for the sake of it: motion is the entrance, the camera, a group opening and the idle turn.
 import {
   BufferAttribute, BufferGeometry, Color, DoubleSide, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, PerspectiveCamera,
-  PlaneGeometry, Scene, ShaderMaterial, Vector3, WebGLRenderer, type IUniform,
+  Scene, ShaderMaterial, Vector3, WebGLRenderer, type IUniform,
 } from 'three';
 
 import type { ChartModel } from '../chartCoordinates';
@@ -18,7 +18,7 @@ import {
 } from './coneFrame';
 import { CONE_THEMES, type ConeTheme, type ConeWorldline } from './coneTheme';
 import {
-  BEZEL_FRAG, BEZEL_VERT, LINE_FRAG, LINE_VERT, SKIN_FRAG, SKIN_RINGS, SKIN_VERT, STAR_FRAG, STAR_VERT,
+  LINE_FRAG, LINE_VERT, SKIN_FRAG, SKIN_RINGS, SKIN_VERT, STAR_FRAG, STAR_VERT,
 } from './coneShaders';
 import type { ChartSelection } from '../MemoryPlate';
 
@@ -256,18 +256,6 @@ class ConeScene implements ConeHandle {
       this.shared.uExpand.value = -1; this.shared.uExpandT.value = 1; this.expandG = -1; this.expandT = 1; this.expandAnim = null;
     }
     const hasChart = model.origin !== null && this.kind !== 'empty';
-
-    // Bezel: the matte band round the disc. It draws over the cone seen from above, under it seen from below.
-    const bezelGeo = new PlaneGeometry(frame.rim * 2.2, frame.rim * 2.2, 1, 1);
-    bezelGeo.rotateX(-Math.PI / 2);
-    this.meshes.paper = new Mesh(bezelGeo, new ShaderMaterial({
-      vertexShader: BEZEL_VERT, fragmentShader: BEZEL_FRAG, transparent: true, depthTest: false, depthWrite: false, side: DoubleSide, premultipliedAlpha: true,
-      uniforms: {
-        uFlat: this.shared.uFlat, uPaper: { value: new Color(theme.paper) }, uInk: { value: new Color(theme.ink) },
-        uHole: { value: frame.rToday }, uDisk: { value: frame.rim },
-      },
-    }));
-    this.meshes.paper.frustumCulled = false;
 
     if (hasChart) this.meshes.skin = this.skin(model, frame, theme);
 

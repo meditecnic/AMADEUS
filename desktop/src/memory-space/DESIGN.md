@@ -1,9 +1,9 @@
-# Memory Space Design System
+# Memory Design
 
 > Status: **production direction, not visual acceptance**
-> Updated: 2026-11-03
-> Scope: `desktop/src/memory-space/`: the chart (light cone and its plate),
-> Archive, reading surfaces, and their SG / β states.
+> Updated: 2026-12-26
+> Scope: `desktop/src/memory-space/`: the words page (原话) with the shape of time
+> (light cone and its plate), the Archive (档案), Voices (声音), and their SG / β states.
 
 This file is the short production summary of the Memory direction, and the
 place to change it.
@@ -15,179 +15,181 @@ place to change it.
 2. Record taxonomy and SOUL identity formation are orthogonal.
 3. This file owns layout, encoding, states and motion.
 4. `docs/amadeus-ui-design-system.md` owns Workstation chrome, global tokens,
-   fonts and focus language.
-5. This file owns the Memory-specific summary and the acceptance gates.
-
-The WebGL glass orrery (`ConstellationStage`, `orreryRenderer`, overview motion,
-cognition materials, filaments) is retired and deleted. Its "3D unavailable, switched
-to the full list" fallback is gone with it. `three` stays as a dependency for the
-light cone; `renderCapability.ts` stays as the base for the fallback rules.
+   fonts and focus language. Memory borrows that chrome's own hand: the pencil
+   ring, the spine with nodes and dot leaders, the floor with end ticks.
 
 ## 1. Product thesis
 
-> Everything she remembers hangs below "today", forming a light cone: the lower,
-> the earlier; the apex is the day of your first conversation. Seen from straight
-> above, it is the plate.
+> Memory is the workstation turned to its past. What was said comes first; the
+> shape of time and the Archive are ways back to it.
 
-- **Chart (图谱)** answers "she remembers me" and "how she remembers". Every star
-  opens its source first (your own words and the date), then what she wrote down.
-- **Archive (档案)** is where you see, find and change things. Every star links to
-  its Archive row; every row links back to its place on the chart.
-- **SOUL** is her continuity: the centre of the plate, the apex of the cone. It is
-  never a camera target and never connected to stars by lines.
+- **原话** is where you read again: every day you talked, a page of what was
+  said, and each line opened where it was said. Search, dates, the cone and a
+  chat mark all land on a stored line, addressed by conversation id and message id.
+- **档案** is where you see, find and change what she wrote down (records).
+- **声音** lists lines of hers you kept.
+- **时间的形状** (the cone) shows every conversation of the scope as a point:
+  today is the disc, the first day the tip. It is a way to step back and land on
+  a page again, never a door to pass first.
 
-The chart has two renderings of **one** coordinate system:
-
-| Rendering | Role |
-|---|---|
-| Light cone (WebGL 3D, `three`) | Main line. Plate on top is today; memories hang below at their dates |
-| Plate (SVG/DOM) | The cone seen from straight above, and the fallback when 3D cannot run |
-
-Switching between them interpolates the same points; selection, focused topic and
-the reading surface do not move. The plate is not a lesser view: it carries every
-meaning except look-back (回看), which only the cone has.
+Nothing is inferred. A line is shown as stored, a count only once it has been
+read, and a failure says what is unknown instead of showing zero or nothing.
 
 ## 2. Shell
 
-- The Workstation header stays. The 记忆 key shows a pressed state (accent hairline
-  below, small `ESC` beside it). The three-column area is replaced by a sheet under
-  the header; the Workstation stays mounted so the conversation is untouched.
-- Sheet: frame with zone numbers on all four edges (1–8 / A–F, same as login);
-  top left 回到对话 / 回退, tabs 图谱 CHART｜档案 INDEX, breadcrumbs (总览 / 主题 /
-  No.xxx); top right title block `PLATE`, `SCOPE`, `SINCE`, `STARS` (认知 + 片段),
-  `DATE`, all from real readings. SCOPE switches what you are browsing, never the
-  conversation.
-- Leave: `Esc` and right-click unwind one layer (record → topic/month → overview →
-  back to the conversation); 回到对话; or press 记忆 again. Leaving only fades the
-  sheet (≤150ms). No iris mask over the header.
-- `/` jumps to the Archive search.
-- States: loading, empty (no memory), new user (a few facts, each labelled, no
-  invented topics), unavailable, error, truncated.
+- Memory opens over the whole workstation. The header band lifts away and is
+  inert, and the workstation stays mounted underneath, so the draft, attachments,
+  selection, scroll position, identity and worldline are untouched. On leaving,
+  the door puts focus back on the composer line.
+- The workstation's three columns stay where they were: the days stand where the
+  session list was, the page where the conversation was, and the figure where her
+  stage figure was.
+- The band (60px) holds 回到对话 `Esc`, the tabs 原话｜档案｜声音 (the open one
+  ringed in pencil), and the scope menu (identity · worldline). The scope menu is
+  for browsing only, and the conversation never changes with it.
+- Narrow windows: at 1239px and below, the days column is 216px and the figure
+  `clamp(280px, 32vw, 400px)`. At 999px and below the figure folds away
+  (退远看 still shows it). At 720px and below the days sit above the page.
+- Leaving: `Esc` unwinds one layer at a time (scope menu → source → far view →
+  out). In the Archive its own back comes first, behind the unsaved-draft guard.
+  回到对话 and the header MEMORY key leave through the same guard.
+- `/` focuses the find field. ← and → turn the page when the keys are not
+  writing somewhere.
 
-## 3. Vocabulary
+## 3. The words page
 
-| Domain | Product label | Rule |
-|---|---|---|
-| Topic | 主题 | Stable bearing on the chart |
-| Fact | 认知 | Not called “事实” in user-facing UI |
-| Experience | 片段 | Not called “经历” in user-facing UI |
-| Ungrouped fact | 未归组 | Never given an invented topic |
-| Observation | 观测 / 待处理 | Archive only |
+- **First screen**: the newest conversation of the scope, opened at its end,
+  so a line is readable with no steps. A return visit in the same run opens on
+  the page it left. That place is kept in memory only; no words, terms or ids
+  are written to the browser's storage.
+- **A page** is laid out like a notebook entry:
+  - The date (EB Garamond, month and day unpadded), the weekday, how long ago
+    in pencil, and the time, then 「title」.
+  - Who spoke stands in the margin, left of the red margin rule. Her Chinese
+    comes first with her Japanese under it, or her Japanese alone. Your words
+    stand as you typed them. Each line's time is in pencil.
+  - A long conversation shows five turns around the line it was opened for (two
+    before, two after), or its first or last four turns. 前面/后面还有 n 句
+    opens the rest in the source.
+- **The source (原处)** is the whole conversation, read-only and turn-numbered,
+  opened with the line a third of the way down. `Esc` returns to the page with
+  the search words, the picked result and focus (on that line's 原处 control)
+  as they were.
+- **Find** waits 220ms after typing and never fires mid-IME-composition.
+  - The store names the conversations whose title or words hold the term
+    (`GET /api/conversations?query=`).
+  - Each is read (four at a time, newest first) and matched here, ignoring case
+    and width, so every result carries its line's own id.
+  - Results read like the days: newest conversation first, its title row before
+    its lines. Each row says whose words they were (你说/冈部说, 她说, 字幕, 标题).
+  - Conversations that could not be read are counted as missed ("there may be
+    more there"). When nothing matches, it says so.
+- **Turning**: 更早 / 更晚 go by date within the scope. Focus stays on the
+  page's turn control, so the next press turns again.
 
-Backend, API and type names keep their names (`fact`, `experience`).
+## 4. The shape of time
 
-## 4. Coordinates
+- The points are the scope's conversations (`talk:<id>`), placed by the
+  coordinates of section 5. There are no topics, so every point is loose.
+- The open page is selected and the search's conversations are marked. The day
+  under the pointer or the keys in the days list is marked too (peek). Picking a
+  point turns to that page.
+- **退远看**: the figure takes the page's columns and turns freely. A pencil
+  callout rides on the open page's point with its date, and stepped back also the
+  title and the page's first line. **回到这一页** returns.
+- **Kept** from the earlier chart: the cone's volume, light, depth and worldline
+  materials (β's ember red).
+- **Removed**: the zone frame, title block, light-cone diagram, legend and FIG
+  footer, the t ruler, the base square under the apex, the bezel rings, rim
+  ticks, and the 光锥/图版 toggle.
+- `renderCapability.ts` decides when the cone falls back to the plate: a software
+  renderer, reduced motion or no WebGL2. The plate then shows a one-line reason
+  and a key to try 3D.
+
+## 5. Coordinates
 
 Implemented once in `chartCoordinates.ts` (pure functions, shared by the plate and
-the cone). Positions depend only on dates, ids and topic order, so the same memory
-is always in the same place.
+the cone). Positions depend only on dates and ids, so the same conversation is
+always in the same place.
 
 | Quantity | Rule |
 |---|---|
-| Origin | SOUL; the first conversation in this scope (`origin_at`, else the earliest record) |
-| θ, distance from SOUL | `θ = 9 + 6.2 × √(days since origin)`: each day covers the same area. On the cone, θ is also the height |
+| Origin | The first conversation in this scope |
+| θ, distance from the tip | `θ = 9 + 6.2 × √(days since origin)`: each day covers the same area. On the cone, θ is also the height |
 | Plate scale | `max(θ_today, θ at 42 days)` maps to 96% of the plate radius; a young chart is drawn at six weeks |
-| φ, bearing | Topics in creation order: `φ = −28° + index × 137.508°`; adding a topic never moves older ones. Records scatter ±26px around their topic (at most ±24°) by id hash |
-| Spacing | A star closer than 4.6 θ to an earlier one moves only around its ring; its date never moves and earlier stars never move |
-| Ungrouped facts, fragments | In the widest three gaps between topics that existed when they were written |
-| Lines | Only within one topic, in the order written. No lines between topics or to SOUL |
-| Size | Fact `1.9 + 0.55 × min(4, times you mentioned it)` px; ungrouped 2.2; fragment hollow 3.4; pinned adds a ring at r + 3.4 |
-| New | Written after this device's last open of this scope: pen cross plus `新 · MM/DD` in her colour |
-| Month rings | One per month start; labels along the time ruler in the widest empty wedge; the ring too close to today is skipped |
-| Zone | The frame cell (A–F × 1–8) a star falls in on the overview; shown in the reading surface |
+| φ, bearing | Loose points scatter in the widest gaps by id hash |
+| Spacing | A point closer than 4.6 θ to an earlier one moves only around its ring; its date never moves and earlier points never move |
+| Month rings | One per month start; the ring too close to today is skipped |
 
-## 5. Materials
+## 6. Materials
 
 Geometry, layout and copy are identical across worldlines; only materials change.
 
 | | STEINS;GATE | β |
 |---|---|---|
-| Paper / ink | `#0a0b0d` / `#ecebe7` | `#0b0b0c` / `#ede6dd` |
-| Ground | Fine grid (80px / 16px, as login) | 16px dot grid plus faint grid |
-| Month rings | Dashed 5/6 | Dotted 1/4 |
-| Accent (selection, today) | `#8fdcff` | `#e98a4f` |
-| Her colour (SOUL core, new) | `#ff9cc3` | `#f28ca8` |
-| Motion | 120 / 200 / 320ms, `cubic-bezier(.2,0,0,1)` | 156 / 260 / 416ms, `cubic-bezier(.5,0,.15,1.12)` |
+| Accent (today's disc, selection) | `#cdd8da` (the workstation's) | `#e98a4f` |
+| Pencil (rings, brackets, "how long ago") | `--log-pencil` | `--log-pencil` (β) |
+| Margin rule | `--log-rule` | `--log-rule` (β) |
+| Ground | The workstation's, lit where you read | The same, with an ember glow under the cone |
 
-No orange on the SG sheet (the header nixie readout is existing Workstation chrome).
-SG has no glow.
-
-Fonts: only shipped self-hosted families (`--font-ui`, `--font-brand`,
-`--font-mono`, `--font-ja`). No CDN fonts.
-
-## 6. Reading surface
-
-One DOM panel on the right (about 372px), beside the plate, never over it. For a
-record: number · kind · topic · zone; your words and date first (corrected facts
-show the words that caused the revision); 你还提过 N 次 folded; 她记成; a readings
-table; 在档案中打开 ↗. No edit or delete on the chart. Topic, month and SOUL have
-their own readings. Switching content reuses the container.
+The fonts are the shipped self-hosted families: EB Garamond for dates, Noto Serif
+SC/JP for titles and her Japanese, LXGW Neo XiHei for reading, and mono for
+captions. No CDN fonts.
 
 ## 7. Archive
 
-Archive is the index of the plate, not a dashboard. It currently keeps its
-list/detail layout inside the sheet frame; the redesign is a separate
-task. Until then:
+The Archive keeps its list/detail layout and governance; its redesign is a
+separate task. Until then:
 
 - Rows use dividers and space, not cards; raw ids and ISO timestamps stay folded.
-- Governance actions live in the selected record, never on the chart.
-- Loading, empty, filtered-empty, partial failure and delete sync stay honest.
+- Governance actions live in the selected record.
+- Loading, empty, filtered-empty, partial failure and delete sync stay honest. A
+  count is shown only once its list has been read.
+- A chat mark opens the Archive on the records it names (只看：…).
 
 ## 8. Motion
 
-- At most two areas move at once: the chart, and the reading surface.
-- No permanent blinking, particles, breathing or pulses. SOUL does not spin.
-- Plate entrance: paper first (≤200ms), the pen draws month rings outward
-  (≤900ms), stars appear in the order written, then new stars one by one.
-- Light-cone entrance, camera, inertia, idle turn and look-back live in the light-cone code (`cone/`).
-- Reduced motion: the plate appears directly (≤120ms opacity); no drawing, no
-  camera moves; new marks are static. Reduced motion also selects the plate by
-  default.
+- **Entrance**: the ground fades in (480ms), the spine and margin rule draw down,
+  the nodes and rows step in, and the lines fade in order.
+- **Page turns** slide 22px in from the side travelled; the source comes 26px
+  from the right.
+- Pencil marks draw once. Nothing blinks, breathes or pulses.
+- **Reduced motion**: only opacity fades of at most 120ms. No drawn strokes, no
+  slides, and the plate is chosen by default.
 
-## 9. Interaction
+## 9. Accessibility
 
-- Hover previews (label, number, date); it never selects or fetches.
-- Click a star: reticle and reading. Click a topic label: other topics drop to 20%,
-  the view eases toward that topic. Click a month label: that month's review. Click
-  SOUL: continuity summary.
-- Blank left-click does nothing. Right-click unwinds one layer.
-- Keyboard: stars, topics, months and SOUL are focusable with Enter/Space. The full
-  keyboard route is still the Archive; 3D never carries accessibility alone.
-
-## 10. Accessibility
-
-- Every star, label and reading is DOM/SVG with an accessible name.
+- The page is an article named by its spoken date and title. Lines are a list
+  with who and when in text. The line you came for is `aria-current`.
+- A status region announces page turns and search counts.
+- The figure is presentation-only: every point is also a day in the list, so
+  3D never carries a route alone.
 - Focus, selection, error and worldline never rely on colour alone.
-- The chart is never the only route to a record.
-- Live regions announce loading, unavailable and navigation outcomes without
-  claiming hidden causes.
 
-## 11. Explicit bans
+## 10. Explicit bans
 
 Never ship:
 
-- a glass sphere, neon rim light, or sun-and-planets silhouette;
-- lines whose meaning cannot be stated, including topic-to-SOUL spokes;
-- every topic lighting up when one is hovered;
-- colour-only kind encoding;
-- invented topics for ungrouped facts, or an empty chart for a new user;
-- edit or delete controls on the chart;
+- a door to pass before a line can be read;
+- inferred causes, summaries or counts not read from the store;
+- lines whose meaning cannot be stated;
+- colour-only encoding;
+- edit or delete controls on the words page or the cone;
 - achievements, completion meters, fake percentages or sci-fi HUD filler;
 - raw UUIDs or ISO timestamps in the default reading layer;
 - English-first product copy;
 - copies of original game UI or materials.
 
-## 12. Acceptance gates
+## 11. Acceptance gates
 
-1. Five-second read: SOUL, topics, the selected star and the next action are clear.
-2. Thumbnail read at 64px: a drawn plate, not sun-and-planets.
-3. Every mark can be explained by section 4.
+1. **Five-second read**: whose words, which day, and how to go back.
+2. **The vertical slice holds**: chat → Memory → a stored line → its source →
+   Memory → chat, with the draft, attachments, selection, scroll position, focus,
+   identity and worldline unchanged (`journeys/memory.journey.ts`).
+3. Every mark on the cone can be explained by section 5.
 4. SG and β are distinguishable in static captures and stay one product.
-5. Populated, new, empty, loading, unavailable, error and truncated states use
+5. The populated, empty, loading, unavailable, error and deleted states use
    fixtures or governed data, labelled as such.
-6. Keyboard, Archive route, focus, announcements and reduced motion are checked in
-   runtime.
-7. The plate matches the reference mockup (`mockup/amadeus-memory-r2-cone.html`,
-   plate fallback) on the same sample data; differences are written down.
-8. Only explicit user acceptance closes a visual slice. Tests, builds and fixture
+6. Keyboard, focus, announcements and reduced motion are checked in runtime.
+7. Only explicit user acceptance closes a visual slice. Tests, builds and fixture
    screenshots prove integrity, not beauty.

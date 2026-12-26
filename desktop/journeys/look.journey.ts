@@ -104,7 +104,7 @@ test.describe('look and motion in the real browser', () => {
     await app.send('减少动态验收');
     await expect(page.getByRole('article').filter({ hasText: 'KURISU' }).last()).toContainText('别急着下结论，等下一次结果。');
     await page.getByRole('button', { name: 'MEMORY' }).click();
-    await page.getByRole('navigation', { name: '记忆空间' }).getByRole('button', { name: '回到对话' }).click();
+    await page.getByRole('region', { name: '记忆', exact: true }).getByRole('button', { name: '回到对话' }).click();
     seen.push(...await motion.take());
 
     // The checks are only worth something if the journey saw the fades happen.

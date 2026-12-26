@@ -29,11 +29,6 @@
       "count": 1
     }
   },
-  "src/memory-space/MemorySpace.tsx": {
-    "react-hooks/exhaustive-deps": {
-      "count": 1
-    }
-  },
   "src/services/AudioService.ts": {
     "@typescript-eslint/no-explicit-any": {
       "count": 2

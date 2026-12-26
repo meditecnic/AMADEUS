@@ -171,6 +171,10 @@ function DiaryReading({ row, sourceLabel }: { row: DiaryBrowseRow; sourceLabel: 
   );
 }
 
+/** A count is shown once the list has been read: before that, or when it could not be, the number is not known. */
+const known = (status: string, total: number) => status === 'ready' || (status !== 'failed' && total > 0);
+const counted = (status: string, total: number) => (known(status, total) ? `（${total}）` : '');
+
 export function ArchiveView({ module, scope, width, reducedMotion: motionPreference, hidden = false }: ArchiveViewProps) {
   const systemReducedMotion = useReducedMotion();
   const reducedMotion = Boolean(motionPreference ?? systemReducedMotion);
@@ -268,7 +272,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
             aria-controls="archive-panel-fact"
             onClick={() => module.dispatch({ type: 'set-kind', kind: 'fact' })}
           >
-            认知（{state.facts.total}）
+            认知{counted(state.facts.status, state.facts.total)}
           </button>
           <button
             type="button"
@@ -279,7 +283,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
             aria-controls="archive-panel-experience"
             onClick={() => module.dispatch({ type: 'set-kind', kind: 'experience' })}
           >
-            片段（{state.experiences.total}）
+            片段{counted(state.experiences.status, state.experiences.total)}
           </button>
           <button
             type="button"
@@ -290,7 +294,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
             aria-controls="archive-panel-diary"
             onClick={() => module.dispatch({ type: 'set-kind', kind: 'diary' })}
           >
-            手记（{state.diaries.rows.length}）
+            手记{counted(state.diaries.status, state.diaries.rows.length)}
           </button>
           {ink ? (
             <span className="archive-kind-ink" aria-hidden="true" style={{ transform: `translateX(${ink.x}px) scaleX(${ink.w})` }} />
@@ -565,7 +569,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                 </p>
               ) : null}
               <div className="archive-pager">
-                <span data-testid="archive-facts-total">共 {state.facts.total} 条</span>
+                <span data-testid="archive-facts-total">{known(state.facts.status, state.facts.total) ? `共 ${state.facts.total} 条` : null}</span>
                 <button
                   type="button"
                   disabled={state.facts.offset === 0}
@@ -639,7 +643,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                 <p data-testid="archive-experiences-empty">此范围内没有可显示的片段。</p>
               ) : null}
               <div className="archive-pager">
-                <span data-testid="archive-experiences-total">共 {state.experiences.total} 条</span>
+                <span data-testid="archive-experiences-total">{known(state.experiences.status, state.experiences.total) ? `共 ${state.experiences.total} 条` : null}</span>
                 <button
                   type="button"
                   disabled={state.experiences.offset === 0}
@@ -713,9 +717,11 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                   );
                 })}
               </ul>
-              <p className="archive-diary-total" data-testid="archive-diaries-total">
-                共 {state.diaries.rows.length} 篇
-              </p>
+              {known(state.diaries.status, state.diaries.rows.length) ? (
+                <p className="archive-diary-total" data-testid="archive-diaries-total">
+                  共 {state.diaries.rows.length} 篇
+                </p>
+              ) : null}
             </section>
             ) : null}
           </div>

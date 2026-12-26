@@ -35,10 +35,11 @@ import loginPasscodeUnreadable from './scenarios/login-passcode-unreadable.json'
 import rollback from './scenarios/rollback.json';
 import drafting from './scenarios/drafting.json';
 import spokenAloud from './scenarios/spoken-aloud.json';
+import memoryPast from './scenarios/memory-past.json';
 import { draftingModels } from './drafting-fixture';
 
 export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' | 'authError' | 'conversations' | 'memory'> & {
-  conversations: Array<typeof streaming.conversations[number] & { model_id?: string }>;
+  conversations: Array<typeof streaming.conversations[number] & { model_id?: string; created_at?: string; last_active_at?: string }>;
   models: typeof model[];
   transport: { readyDelayMs: number; closeAfterReadyMs: number | null };
   memory: MemorySeed;
@@ -88,7 +89,7 @@ type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
 export const scenarios: Record<string, Scenario> = Object.fromEntries(
   [streaming, loginSuccess, loginFailure, sessionList, memory, memoryNew, memoryLarge, memoryHuge, memoryMid, memoryLoading, memoryUnavailable,
     memoryError, empty, error, offline, shiftFailure, shiftSlow, erasureStuck, workstationLong, readyDelay, transportClose, slice, loginPasscode,
-    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting, spokenAloud]
+    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting, spokenAloud, memoryPast]
     .map((override: Override) => [override.name!, {
       ...streaming, ...override,
       login: { ...streaming.login, ...override.login },

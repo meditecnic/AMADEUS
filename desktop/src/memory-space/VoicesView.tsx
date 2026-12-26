@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { listKeptVoices, removeKeptVoice, type KeptVoice } from '../workstation/keptVoices';
 import { hm, ymd } from './chartFormat';
 import { parseMs } from './chartTime';
-import type { ChartScope } from './fetchChart';
+import type { ChartScope } from './scope';
 import { readShapes, shapeKey, type VoiceShape } from './voiceShape';
 import './VoicesView.css';
 
