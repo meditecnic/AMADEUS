@@ -560,4 +560,15 @@ for (const worldline of ['steins_gate', 'beta'] as const) {
     await expect(act).toBeFocused();
     expect(await ink()).toBe(rest);
   });
+
+  test(`empty: the line pencilled under the meter keeps clear of the drawing's caption (${worldline})`, async ({ page, app }) => {
+    await app.open('empty', { worldline });
+    await app.submitLogin('Gott würfelt nicht');
+    const note = page.locator('.ws2-egg-note');
+    const caption = page.getByText(/^FIG\. 4 — /);
+    await expect(note).toBeVisible();
+    const [above, below] = [await box(note), await box(caption)];
+    // The note is tilted, so its box is a few pixels taller than its letters.
+    expect(above.y + above.height - 5).toBeLessThan(below.y);
+  });
 }
