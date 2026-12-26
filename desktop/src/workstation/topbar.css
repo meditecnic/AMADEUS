@@ -48,7 +48,7 @@
   position: absolute; left: 50%; top: 50%; translate: -50% -50%; overflow: visible; pointer-events: none;
   -webkit-mask: url('/assets/sheet/tooth.webp') 0 0 / 256px 256px repeat; mask: url('/assets/sheet/tooth.webp') 0 0 / 256px 256px repeat;
 }
-.ws2-ring path { fill: none; stroke: #d8343b; stroke-width: 1.5; stroke-linecap: round; opacity: .9; stroke-dasharray: 1; stroke-dashoffset: 1; animation: ds-draw .5s cubic-bezier(.5, 0, .3, 1) forwards; }
+.ws2-ring path { fill: none; stroke: var(--ws-mark); stroke-width: 1.5; stroke-linecap: round; opacity: .9; stroke-dasharray: 1; stroke-dashoffset: 1; animation: ds-draw .5s cubic-bezier(.5, 0, .3, 1) forwards; }
 .ws2[data-wl='beta'] .ws2-ring path { stroke: #e3542a; }
 /* disconnect: the switch opens a little further when pointed at */
 .ws2-switch { width: 24px; height: 24px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }

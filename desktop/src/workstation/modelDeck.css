@@ -109,6 +109,7 @@
 /* a lone connection's head, and the rows: one line each, sliding in from the side the strip moved to. The head stays
    on top as the rows scroll, solid, so no row shows through it. */
 .ws2 .ws2-deck .ws2-picker-group { position: sticky; top: 0; z-index: 2; background: var(--ws-bg); min-height: 30px; }
+.ws2:not([data-wl='beta']) .ws2-deck .ws2-picker-group { background: var(--slip-bg); }
 .ws2 .ws2-deck .ws2-picker-group.is-inline { position: relative; top: auto; cursor: default; background: var(--slip-bg); }
 .ws2 .ws2-deck-using { margin-left: auto; font-family: var(--ws-sans); font-size: 10.5px; letter-spacing: .1em; text-transform: none; color: var(--ws-ink-3); }
 .ws2 .ws2-deck-using.is-locked { color: var(--ws-danger-ink); }

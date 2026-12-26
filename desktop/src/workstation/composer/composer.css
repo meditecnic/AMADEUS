@@ -249,7 +249,7 @@
 .ws2 .ws2-attach-menu .ws2-menu-item[data-disabled] { opacity: 1; }
 .ws2 .ws2-attach-menu .ws2-menu-item[data-disabled] .main { color: var(--ws-ink-3); }
 .ws2 .ws2-attach-menu .ws2-menu-item.is-way .main { color: var(--ws-ink); }
-.ws2 .ws2-attach-menu .ws2-menu-item.is-way .main::after { content: ' ↗'; color: var(--log-pencil); }
+.ws2 .ws2-attach-menu .ws2-menu-item.is-way .main::after { content: ' ↗'; color: var(--ws-mark); }
 .ws2 .ws2-attach-menu .ws2-menu-item[data-state='checked'] .main::before { content: '● '; color: var(--ws-accent); font-size: 9px; vertical-align: 2px; }
 
 /* the same file offered again: its chip nods once in pencil instead of a copy joining the tray */
