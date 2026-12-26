@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useReducedMotion } from '../../design-system/useReducedMotion';
 import { useExitPresence } from '../useExitPresence';
+import { useWritingReturn } from '../focusHandoff';
 import { Tip } from '../Tip';
 import { paintFill, type FillTarget } from './thinkingFill';
 import './thinking.css';
@@ -187,16 +188,17 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title }:
   const index = stops.findIndex((stop) => stop.value === value);
   const current = stops[index];
   const top = stops.length > 2 && index === stops.length - 1;
-  const close = (focusKey = true) => {
+  const writing = useWritingReturn();
+  const close = () => {
     setOpen(false);
-    if (focusKey) keyRef.current?.focus({ preventScroll: true });
+    writing.back(keyRef.current);
   };
   useEffect(() => {
     if (!open) return undefined;
-    const onDown = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) setOpen(false); };
+    const onDown = (event: MouseEvent) => { if (!rootRef.current?.contains(event.target as Node)) { writing.clear(); setOpen(false); } };
     document.addEventListener('mousedown', onDown);
     return () => document.removeEventListener('mousedown', onDown);
-  }, [open]);
+  }, [open, writing]);
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
 
   return (
@@ -219,7 +221,8 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title }:
           aria-description={title}
           disabled={disabled}
           onPointerLeave={() => setHushed(false)}
-          onClick={() => { setHushed(true); if (open) close(); else setOpen(true); }}
+          onPointerDown={writing.mark}
+          onClick={(event) => { setHushed(true); if (!event.detail) writing.clear(); if (open) close(); else setOpen(true); }}
         >
           <span className="ws2-vh">思考：</span>
           <span className="word" data-room={stops.map((stop) => stop.label).join('\n')}>{current?.label ?? value}</span>

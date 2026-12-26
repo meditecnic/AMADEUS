@@ -1,3 +1,5 @@
+import { useRef } from 'react';
+
 /** First candidate that can really take focus: still in the document, enabled, not inert and rendered. */
 export function focusableTarget(candidates: ReadonlyArray<HTMLElement | null | undefined>): HTMLElement | null {
   for (const node of candidates) {
@@ -59,4 +61,30 @@ export function sessionDialogFallback(root: HTMLElement | null, conversationId: 
   const order = landedOnDraft ? [composer, fresh] : [current, fresh, composer];
   order.push(pick('.conversation-search'), pick('.ws2-top .ws2-icon-btn'));
   return [row?.querySelector<HTMLElement>('.conversation-more'), ...order].filter((node): node is HTMLElement => Boolean(node));
+}
+
+/** A key on the composer's bar that opens a panel. Pressed with the pointer while a line was being written, closing
+ *  the panel gives the caret back to that line, or the next word typed would go nowhere (or reopen the panel); opened
+ *  from the keys, focus goes back to the key, where the keyboard was. */
+export function useWritingReturn() {
+  const from = useRef<HTMLTextAreaElement | null>(null);
+  const ref = useRef({
+    /** On the key's pointerdown, before focus moves. */
+    mark: () => {
+      const active = document.activeElement;
+      from.current = active instanceof HTMLTextAreaElement ? active : null;
+    },
+    /** Opened from the keys: back to the key. */
+    clear: () => { from.current = null; },
+    /** Whether closing goes back to a line being written. */
+    writing: () => Boolean(focusableTarget([from.current])),
+    /** Focus the line if the panel came from it, else `fallback`; true when something took focus. */
+    back: (fallback?: HTMLElement | null) => {
+      const target = focusableTarget([from.current, fallback]);
+      from.current = null;
+      target?.focus({ preventScroll: true });
+      return Boolean(target);
+    },
+  });
+  return ref.current;
 }
