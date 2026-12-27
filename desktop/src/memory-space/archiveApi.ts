@@ -46,6 +46,9 @@ export type DiaryBrowseRow = {
   bodyZh: string;
   writtenAt: string;
   sourceCount: number;
+  /** The stretch of the conversation it was written over. */
+  firstMessageId: number | null;
+  lastMessageId: number | null;
 };
 export type ObservationRow = {
   observationId: string;
@@ -422,6 +425,8 @@ function parseDiaries(body: unknown, expected: ArchiveScope): DiaryBrowseRow[] |
       sourceCount: typeof row.source_count === 'number' && Number.isFinite(row.source_count)
         ? row.source_count
         : 0,
+      firstMessageId: typeof row.first_message_id === 'number' ? row.first_message_id : null,
+      lastMessageId: typeof row.last_message_id === 'number' ? row.last_message_id : null,
       // verified_phrases_json is intentionally dropped: internal awareness field only.
     });
   }

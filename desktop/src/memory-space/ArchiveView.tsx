@@ -5,7 +5,11 @@ import { SalieriSelect } from '../components/SalieriSelect';
 import { useExitPresence, type ExitPresence } from '../design-system/useExitPresence';
 import { wsTransition } from '../workstation/motionTokens';
 import { BACKUP_RESIDUE_NOTE } from '../workstation/erasureCopy';
+import { md, ymd } from './chartFormat';
+import { parseMs } from './chartTime';
+import type { Place } from './library';
 import { MemorySelect } from './MemorySelect';
+import { slot } from './slots';
 
 import type { ArchiveScope, DiaryBrowseRow } from './archiveApi';
 import {
@@ -34,6 +38,8 @@ export type ArchiveViewProps = {
   reducedMotion?: boolean;
   /** The pane is out of view (the memory space shows its chart): it is inert, and nothing of it stays open outside it. */
   hidden?: boolean;
+  /** Turns to the line a record was taken from, or a diary was written over. */
+  onGoToLine?: (place: Place) => void;
 };
 
 const NARROW_WIDTH = 900;
@@ -55,7 +61,7 @@ function useArchiveState(module: ArchiveModule): ArchiveState {
   return useSyncExternalStore(module.subscribe, module.snapshot);
 }
 
-function SourceLines({ lines }: { lines: SourceLine[] }) {
+function SourceLines({ lines, onGoToLine }: { lines: SourceLine[]; onGoToLine?: (place: Place) => void }) {
   if (!lines.length) {
     return <p className="archive-sources-empty">暂无可显示的原话摘录</p>;
   }
@@ -67,7 +73,12 @@ function SourceLines({ lines }: { lines: SourceLine[] }) {
             <span>原始消息已删除，仅保留来源记录</span>
           ) : line.excerpt ? (
             <>
-              <blockquote>{line.excerpt}</blockquote>
+              {line.place && onGoToLine ? (
+                <button type="button" className="archive-source-go" data-testid="archive-source-go" onClick={() => onGoToLine(line.place!)}>
+                  <blockquote>{line.excerpt}</blockquote>
+                  <svg viewBox="0 0 14 14" width="13" height="13" role="img" aria-label={slot('goLine')}><path d="M3.5 10.5l7-7M5 3.5h5.5V9" /></svg>
+                </button>
+              ) : <blockquote>{line.excerpt}</blockquote>}
               {line.sourceCreatedHuman ? <span>{line.sourceCreatedHuman}</span> : null}
             </>
           ) : (
@@ -79,11 +90,11 @@ function SourceLines({ lines }: { lines: SourceLine[] }) {
   );
 }
 
-function FactReading({ model }: { model: FactReadingModel }) {
+function FactReading({ model, onGoToLine }: { model: FactReadingModel; onGoToLine?: (place: Place) => void }) {
   return (
     <div className="archive-reading">
       {model.revisionSummary ? <p data-testid="archive-revision-summary">{model.revisionSummary}</p> : null}
-      <SourceLines lines={model.activeSources} />
+      <SourceLines lines={model.activeSources} onGoToLine={onGoToLine} />
       {model.versionCount > 1 ? (
         <details data-testid="archive-versions">
           <summary>版本历史（{model.versionCount}）</summary>
@@ -112,7 +123,7 @@ function FactReading({ model }: { model: FactReadingModel }) {
   );
 }
 
-function ExperienceReading({ model }: { model: ExperienceReadingModel }) {
+function ExperienceReading({ model, onGoToLine }: { model: ExperienceReadingModel; onGoToLine?: (place: Place) => void }) {
   return (
     <div className="archive-reading">
       {model.createdHuman ? <p>发生于 {model.createdHuman}</p> : null}
@@ -125,7 +136,7 @@ function ExperienceReading({ model }: { model: ExperienceReadingModel }) {
           <p>{model.expiry.expiresHuman ? `将于 ${model.expiry.expiresHuman} 过期` : ''}</p>
         )
       ) : null}
-      <SourceLines lines={model.sources} />
+      <SourceLines lines={model.sources} onGoToLine={onGoToLine} />
       {import.meta.env.DEV ? (<details data-testid="archive-diagnostics">
         <summary>诊断</summary>
         <dl>
@@ -137,17 +148,30 @@ function ExperienceReading({ model }: { model: ExperienceReadingModel }) {
   );
 }
 
+/** In a list the days line up; the year shows when it is another one. */
+function dayOf(iso: string): string {
+  const at = parseMs(iso);
+  if (Number.isNaN(at)) return '';
+  return new Date(at).getFullYear() === new Date().getFullYear() ? md(at) : ymd(at);
+}
+
 function diarySourceLabel(conversationId: string, titles: Record<string, string>): string {
   const title = titles[conversationId];
   return title ? `来自对话「${title}」` : '来自一段早先的对话';
 }
 
-function DiaryReading({ row, sourceLabel }: { row: DiaryBrowseRow; sourceLabel: string }) {
+function DiaryReading({ row, sourceLabel, onGoToLine }: { row: DiaryBrowseRow; sourceLabel: string; onGoToLine?: (place: Place) => void }) {
   const writtenHuman = formatTimeHuman(row.writtenAt);
   return (
     <div className="archive-reading archive-diary-reading">
       <p className="archive-diary-meta" data-testid="archive-diary-meta">
         {[writtenHuman, sourceLabel].filter(Boolean).join(' · ')}
+        {onGoToLine ? (
+          <button type="button" className="archive-source-go is-bare" data-testid="archive-diary-go" aria-label={slot('goLine')}
+            onClick={() => onGoToLine({ talkId: row.conversationId, at: parseMs(row.writtenAt), diaryId: row.diaryId })}>
+            <svg viewBox="0 0 14 14" width="13" height="13" aria-hidden="true"><path d="M3.5 10.5l7-7M5 3.5h5.5V9" /></svg>
+          </button>
+        ) : null}
       </p>
       <div className="archive-diary-sheet">
         <p className="archive-diary-ja" lang="ja" data-testid="archive-diary-ja">
@@ -171,7 +195,7 @@ function DiaryReading({ row, sourceLabel }: { row: DiaryBrowseRow; sourceLabel: 
   );
 }
 
-export function ArchiveView({ module, scope, width, reducedMotion: motionPreference, hidden = false }: ArchiveViewProps) {
+export function ArchiveView({ module, scope, width, reducedMotion: motionPreference, hidden = false, onGoToLine }: ArchiveViewProps) {
   const systemReducedMotion = useReducedMotion();
   const reducedMotion = Boolean(motionPreference ?? systemReducedMotion);
   const state = useArchiveState(module);
@@ -551,7 +575,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                       <span className="archive-row-text">{row.displayText}</span>
                       {row.isPinned ? <span className="archive-row-marker">置顶</span> : null}
                       {row.updatedAt ? (
-                        <span className="archive-row-time">{formatTimeHuman(row.updatedAt)}</span>
+                        <span className="archive-row-time">{dayOf(row.updatedAt)}</span>
                       ) : null}
                     </button>
                   </li>
@@ -687,7 +711,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
               <ul>
                 {state.diaries.rows.map((row) => {
                   const meta = [
-                    formatTimeHuman(row.writtenAt),
+                    row.writtenAt ? dayOf(row.writtenAt) : null,
                     diarySourceLabel(row.conversationId, state.conversationTitles),
                   ].filter(Boolean).join(' · ');
                   return (
@@ -775,6 +799,7 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                   <DiaryReading
                     row={selectedDiaryRow}
                     sourceLabel={diarySourceLabel(selectedDiaryRow.conversationId, state.conversationTitles)}
+                    onGoToLine={onGoToLine}
                   />
                   <div className="archive-governance">
                     <button
@@ -811,9 +836,9 @@ export function ArchiveView({ module, scope, width, reducedMotion: motionPrefere
                 ) : null}
                 <h2 data-testid="archive-detail-title">{readingModel.primaryText}</h2>
                 {readingModel.kind === 'fact' ? (
-                  <FactReading model={readingModel} />
+                  <FactReading model={readingModel} onGoToLine={onGoToLine} />
                 ) : (
-                  <ExperienceReading model={readingModel} />
+                  <ExperienceReading model={readingModel} onGoToLine={onGoToLine} />
                 )}
                 <div className="archive-governance">
                   {state.selection?.kind === 'fact' ? (
