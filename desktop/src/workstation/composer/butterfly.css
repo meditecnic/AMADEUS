@@ -3,51 +3,44 @@
    Body and feelers are flat cut-outs, so they face us, or they would be seen edge-on. */
 .ws2-fly { position: absolute; left: 50%; top: -9px; z-index: 1; width: 0; height: 0; pointer-events: none; }
 .ws2-fly span { position: absolute; width: 0; height: 0; }
+/* The way it came. It lies behind it, on the wall; the first of it is as faint as the attractor it comes from, and
+   where she stands on the stage it stops at her side of the page. */
+.ws2-fly .wake { position: absolute; max-width: none; pointer-events: none; }
+.ws2:has(.avatar-stage:not(.avatar-absent)) .ws2-fly .wake { mask-image: linear-gradient(to right, #000 calc(var(--talk-end) - 90px), transparent var(--talk-end)); }
+.ws2-fly[data-flight='waiting'] { visibility: hidden; }
 .ws2-fly b {
-  --turn: perspective(700px) rotateY(-30deg); --stand: var(--turn) rotateX(70deg) rotateZ(90deg);
+  --turn: perspective(700px) rotateY(var(--yaw, -30deg)); --stand: var(--turn) rotateX(70deg) rotateZ(90deg);
   position: absolute; left: -104px; top: -70px; width: 204px; height: 128px; transform-origin: 51.1% 55%;
   background: url('/assets/sheet/specimen-6.webp') 0 0 / 100% 100%;
 }
-.ws2-fly .wing { transform: var(--stand) rotateY(calc(var(--side) * 72deg)); }
+.ws2-fly .wing { transform: var(--stand) rotateY(calc(var(--side) * var(--open, 72deg))); }
 .ws2-fly .far { --side: 1; clip-path: polygon(0 0, 38.5% 0, 38.5% 12%, 48.4% 36%, 48.4% 100%, 0 100%); filter: brightness(.58); }
 .ws2-fly .near { --side: -1; clip-path: polygon(100% 0, 64% 0, 64% 12%, 53.8% 36%, 53.8% 100%, 100% 100%); }
 .ws2-fly .body { clip-path: polygon(47.6% 27%, 54.6% 27%, 54.4% 84%, 47.6% 84%); transform: var(--turn) rotateZ(86deg); filter: brightness(1.15); }
 .ws2-fly .feelers { clip-path: polygon(38.5% 0, 64.5% 0, 64.5% 9%, 53% 32%, 49.4% 32%, 38.5% 9%); transform: var(--turn) rotateZ(64deg) rotateY(58deg); filter: brightness(1.25); }
 .ws2-fly .shade { left: -44px; top: 5px; width: 80px; height: 7px; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .7), transparent); }
 
-.ws2-fly[data-flight='leaving'] { opacity: 0; }
+.ws2-fly[data-flight='leaving'] .going { opacity: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* A few soft beats, a glide on open wings, a few more. The way itself is one smooth curve, across and up eased apart;
-     the parts only sway a little on it, up with a beat and down in the glide. Coming in and leaving move different
-     boxes, so sent off before it has landed, it sweeps on past. */
-  .ws2-fly .path { animation: ws2-fly-in-x 1.8s cubic-bezier(.3, .45, .5, 1) .2s backwards, ws2-fly-in-y 1.8s cubic-bezier(.45, .05, .45, 1) .2s backwards, ws2-fly-in-fade .4s linear .2s backwards; }
-  .ws2-fly .parts { animation: ws2-fly-in-sway 1.8s ease-in-out .2s backwards; }
-  .ws2-fly .shade { animation: ws2-fly-in-fade .4s linear 1.6s backwards; }
-  .ws2-fly .wing { animation: ws2-fly-in-wings 1.8s ease-in-out .2s backwards, ws2-fly-rest 6.4s ease-in-out 3.2s infinite; }
+  /* RestingButterfly.tsx flies it in along the wake, wings beating as the ribbon opens; standing, it breathes. */
+  .ws2-fly .shade { opacity: 0; transition: opacity .3s ease; }
+  .ws2-fly[data-landed] .shade { opacity: 1; }
+  .ws2-fly[data-landed] .wing { animation: ws2-fly-rest 6.4s ease-in-out .9s infinite; }
+  .ws2-fly[data-back] .wake { animation: ws2-fly-in-fade .5s ease backwards; }
+  .ws2-fly[data-flight='leaving'] .wake { opacity: 0; transition: opacity .7s ease; }
 
-  .ws2-fly[data-flight='leaving'] { animation: ws2-fly-out-x 2s cubic-bezier(.5, .1, .7, .8), ws2-fly-out-y 2s cubic-bezier(.3, .3, .6, .9), ws2-fly-out-fade 2s linear; }
+  .ws2-fly[data-flight='leaving'] .going { animation: ws2-fly-out-x 2s cubic-bezier(.5, .1, .7, .8), ws2-fly-out-y 2s cubic-bezier(.3, .3, .6, .9), ws2-fly-out-fade 2s linear; }
   .ws2-fly[data-flight='leaving'] .parts { animation: ws2-fly-out-sway 2s ease-in-out; }
   .ws2-fly[data-flight='leaving'] .shade { opacity: 0; animation: none; }
   .ws2-fly[data-flight='leaving'] .wing { animation: ws2-fly-out-wings 2s ease-in-out; }
 }
-@media (prefers-reduced-motion: reduce) { .ws2-fly { transition: opacity var(--dur-reduced-fade) linear; } }
+@media (prefers-reduced-motion: reduce) {
+  .ws2-fly { transition: opacity var(--dur-reduced-fade) linear; }
+  .ws2-fly[data-flight='leaving'] { opacity: 0; }
+}
 
 @keyframes ws2-fly-in-fade { from { opacity: 0; } }
-@keyframes ws2-fly-in-x { from { translate: -250px 0; } }
-@keyframes ws2-fly-in-y { from { transform: translateY(-124px); } }
-@keyframes ws2-fly-in-sway { 0% { translate: 0 0; rotate: -4deg; scale: .82; } 26% { translate: 0 -7px; rotate: 3deg; } 56% { translate: 0 3px; rotate: 9deg; scale: 1; } 82% { translate: 0 -3px; rotate: -7deg; } }
-@keyframes ws2-fly-in-wings {
-  0% { transform: var(--stand) rotateY(calc(var(--side) * 34deg)); }
-  8% { transform: var(--stand) rotateY(calc(var(--side) * 14deg)); }
-  19% { transform: var(--stand) rotateY(calc(var(--side) * 60deg)); }
-  28% { transform: var(--stand) rotateY(calc(var(--side) * 16deg)); }
-  39% { transform: var(--stand) rotateY(calc(var(--side) * 44deg)); }
-  58% { transform: var(--stand) rotateY(calc(var(--side) * 30deg)); }
-  67% { transform: var(--stand) rotateY(calc(var(--side) * 14deg)); }
-  78% { transform: var(--stand) rotateY(calc(var(--side) * 58deg)); }
-  88% { transform: var(--stand) rotateY(calc(var(--side) * 30deg)); }
-}
 @keyframes ws2-fly-out-x { to { translate: 262px 0; } }
 @keyframes ws2-fly-out-y { to { transform: translateY(-262px); } }
 @keyframes ws2-fly-out-fade { 0%, 70% { opacity: 1; } 100% { opacity: 0; } }

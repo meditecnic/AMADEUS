@@ -631,7 +631,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     return (
       <Composer
-        onEdge={perched && !opening && !editing && <RestingButterfly away={draft.inputText !== ''} />}
+        onEdge={worldline === 'beta' && !opening && !editing && <RestingButterfly away={!perched || draft.inputText !== ''} hold={entering} />}
         speaker={speaker && !opening && !editing && <Speaker {...speaker} />}
         onHearing={onHearing}
         worldline={worldline}
