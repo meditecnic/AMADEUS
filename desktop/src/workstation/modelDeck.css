@@ -7,8 +7,8 @@
 @property --deck-give { syntax: '<length>'; inherits: true; initial-value: 0px; }
 
 /* The log makes room, and comes back. A blank page's own writing goes whole: half of it left standing is a scrap. */
-.ws2-talk { transition: --deck-give var(--dur-base) var(--ease-enter); }
-.ws2-talk[data-choosing] { --deck-give: calc(var(--deck, 0px) + 26px); }
+.ws2-talk { transition: --deck-give var(--dur-base) var(--ease-enter) 80ms; } /* the names go before it is back */
+.ws2-talk[data-choosing] { --deck-give: calc(var(--deck, 0px) + 26px); transition-delay: 0s; }
 .ws2-talk:is([data-choosing], :has(.ws2-deck)) > .ws2-transcript-wrap { mask-image: linear-gradient(to top, transparent var(--deck-give), #000 calc(var(--deck-give) + 56px)); }
 .ws2-talk :is(.ws2-speaker, .ws2-fly, .ws2-empty) { transition: opacity var(--dur-quick) ease; }
 .ws2-talk[data-choosing] :is(.ws2-speaker, .ws2-fly, .ws2-empty) { opacity: 0; pointer-events: none; }
@@ -100,6 +100,9 @@
 /* the names come up off the composer, nearest first */
 .ws2 .ws2-deck.cascade .ws2-picker-list li[role='option'] { animation: ws2-deck-in var(--dur-base) var(--ease-enter) calc(12ms * var(--i, 0)) backwards; }
 @keyframes ws2-deck-in { from { opacity: 0; transform: translateY(6px); } }
+/* the mark waits for its row, and for the log to be gone from under it */
+.ws2 .ws2-deck.cascade .ws2-deck-glide { animation: ws2-deck-show var(--dur-quick) ease 110ms backwards; }
+@keyframes ws2-deck-show { from { opacity: 0; } }
 .ws2 .ws2-deck :is(.ws2-picker-list, .ws2-deck-keyless)[data-dir]:not([data-dir='0']) { animation: ws2-deck-turn 180ms var(--ease-main) backwards; }
 @keyframes ws2-deck-turn { from { opacity: 0; transform: translateX(-5px); } }
 
@@ -152,6 +155,7 @@
   .ws2 .ws2-deck[data-conn]::after {
     content: attr(data-conn); grid-area: head; padding: 12px 12px 0 var(--c2-text-in);
     font-family: var(--ws-serif), var(--ws-serif-cjk); font-size: 13px; line-height: 16px; letter-spacing: .04em; color: var(--ws-ink-3);
+    animation: ws2-deck-show var(--dur-quick) ease 110ms backwards;
   }
   .ws2 .ws2-deck-rail .ws2-deck-conn .name { display: none; }
   .ws2 .ws2-picker-list .ws2-picker-group { height: auto; }
@@ -160,6 +164,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .ws2-talk, .ws2 .ws2-deck-glide { transition: none; }
-  .ws2 .ws2-deck::before, .ws2 .ws2-deck.leaving, .ws2 .ws2-deck-rail, .ws2 .ws2-picker-searchrow, .ws2 .ws2-deck.cascade .ws2-picker-list li[role='option'],
+  .ws2 .ws2-deck::before, .ws2 .ws2-deck[data-conn]::after, .ws2 .ws2-deck.leaving, .ws2 .ws2-deck.cascade .ws2-deck-glide, .ws2 .ws2-deck-rail, .ws2 .ws2-picker-searchrow, .ws2 .ws2-deck.cascade .ws2-picker-list li[role='option'],
   .ws2 .ws2-deck :is(.ws2-picker-list, .ws2-deck-keyless)[data-dir]:not([data-dir='0']) { animation: none; }
 }
