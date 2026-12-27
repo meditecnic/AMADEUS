@@ -422,7 +422,11 @@ export function ModelPicker({
                   className={`ws2-picker-refresh${refresh.loading ? ' is-loading' : ''}${refresh.failure ? ' is-failed' : ''}`}
                   aria-label="刷新模型列表"
                   disabled={refresh.disabled || refresh.loading}
-                  onClick={refresh.onRefresh}
+                  onClick={() => {
+                    // It is disabled while it loads; the focus would fall out of the panel with it, and shut it.
+                    searchRef.current?.focus({ preventScroll: true });
+                    refresh.onRefresh();
+                  }}
                 >
                   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13.2 2.2v2.6h-2.6" /></svg>
                 </button>

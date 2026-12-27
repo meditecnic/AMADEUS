@@ -508,6 +508,17 @@ test.describe('look and motion in the real browser', () => {
     await expect(rows).toBeInViewport({ ratio: 1 });
   });
 
+  test('refreshing the models leaves them open, with the search ready to type in', async ({ page, app }) => {
+    await app.enter('workstation-long');
+    await page.getByRole('button', { name: '模型', exact: true }).click();
+    const refreshed = page.waitForResponse((response) => /\/api\/providers\/[^/]+\/models/.test(response.url()));
+    await page.getByRole('button', { name: '刷新模型列表' }).click();
+    await refreshed;
+    await expect(page.getByRole('button', { name: '刷新模型列表' })).toBeEnabled();
+    await expect(page.getByRole('listbox', { name: '模型' }).getByRole('option').first()).toBeVisible();
+    await expect(page.getByRole('textbox', { name: '搜索模型' })).toBeFocused();
+  });
+
   test('nothing opened from the foot of the composer covers the line being written in it', async ({ page, app }) => {
     await app.enter('drafting');
     const line = app.composer();
