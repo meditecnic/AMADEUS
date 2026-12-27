@@ -651,6 +651,8 @@ describe('archiveApi honest outcome mapping', () => {
           bodyZh: '我还记得。',
           writtenAt: '2026-11-18T14:00:00Z',
           sourceCount: 8,
+          firstMessageId: null,
+          lastMessageId: null,
         },
       ]);
       expect('verified_phrases_json' in okDiaries.payload[0]).toBe(false);
