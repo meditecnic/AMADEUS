@@ -331,7 +331,8 @@
 /* the system's own reveal / clear buttons (Edge, WebView2) give way to the peek below */
 .sl-input::-ms-reveal, .sl-input::-ms-clear { display: none; }
 .sl-input:disabled { color: var(--ink-2); }
-.sl-input::selection { background: var(--blade); color: var(--blade-ink); }
+/* marked as in the workstation: a wash of its red pencil (--log-pencil), the writing as it was */
+.sl-input::selection { background: rgba(222, 62, 66, .3); color: var(--ink); }
 .sl-input::placeholder { color: var(--ink-3); font-size: clamp(14px, .95vw, 17px); letter-spacing: .08em; opacity: .72; }
 
 /* The ruler: one division per character, hanging under the baseline; the nib marks the end. */
