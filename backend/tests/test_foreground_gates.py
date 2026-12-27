@@ -1722,6 +1722,10 @@ def test_a1_turn_without_a_ticket_that_starts_after_the_next_switch_stays_in_the
     assert [role for role, _ in env.history(b)] == ["user", "assistant"]
 
 
+# What she says of a reply of two sentences, in whatever order its text, subtitles and voice are done.
+TWO_SENTENCES = sorted(["segment.ready", "segment.translated", "segment.audio"] * 2)
+
+
 def test_a2_queued_turn_that_starts_while_the_switch_prepares_loses_the_front_at_commit(env):
     b, c = env.conv(), env.conv()
     first, second = env.provider.hold("D の質問"), env.provider.hold("B の質問")
@@ -1742,14 +1746,14 @@ def test_a2_queued_turn_that_starts_while_the_switch_prepares_loses_the_front_at
         after = chat.mark()
         second.finish.set()
         chat.expect("turn.history_saved", turn_id=queued["task_id"])
-        late = [f["type"] for f in chat.since(after) if f.get("turn_id") == queued["task_id"]]
-        assert late == ["segment.audio", "segment.audio", "turn.history_saved"]
+        *said, end = [f["type"] for f in chat.since(after) if f.get("turn_id") == queued["task_id"]]
+        assert sorted(said) == TWO_SENTENCES and end == "turn.history_saved"
         assert switched["generation"] > 0
     assert users(env, b) == ["D の質問", "B の質問"]
 
 
 @pytest.mark.parametrize("release", ["before_finalize", "after_finalize"])
-def test_a3_only_audio_continues_around_switch_finalize(env, release):
+def test_a3_only_what_she_says_continues_around_switch_finalize(env, release):
     from app.routers import chat_ws
     from app.services import chat_sessions
 
@@ -1772,9 +1776,8 @@ def test_a3_only_audio_continues_around_switch_finalize(env, release):
         held.finish.set()
         chat.expect("turn.history_saved", turn_id=accepted["task_id"])
         gate.open()
-        assert turn_frames(chat.frames, accepted["task_id"]) == [
-            "turn.started", "segment.audio", "segment.audio", "turn.history_saved",
-        ]
+        begin, *said, end = turn_frames(chat.frames, accepted["task_id"])
+        assert (begin, sorted(said), end) == ("turn.started", TWO_SENTENCES, "turn.history_saved")
         assert env.tts.await_count == voices + 2
     assert users(env, b) == ["B の質問"]
 

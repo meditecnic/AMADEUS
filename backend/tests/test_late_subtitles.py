@@ -195,7 +195,7 @@ def test_a_reply_nobody_is_looking_at_is_stored_together_with_its_subtitles(chat
     world.after = "end"
     world.free.update([FIRST, SECOND])
     frames = chat.until("turn.history_saved")
-    assert subtitles(frames) == []
+    assert sorted(subtitles(frames)) == [(0, ZH[FIRST]), (1, ZH[SECOND])]
     rows = app_client.get(
         f"/api/conversations/{chat.conversation_id}/messages", params={"session_id": chat.session_id},
     ).json()

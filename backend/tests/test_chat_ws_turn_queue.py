@@ -639,7 +639,7 @@ def test_interrupt_speech_from_another_conversation(chat, action):
             submit(ws, "第二問", queued=True)
         gate.finish.set()
         frames = receive(ws, "turn.history_saved", conversation_id=a, turn_id=turn["turn_id"])
-        assert not any(f["type"] == "segment.audio" and f["conversation_id"] == a for f in frames)
+        assert not any(f["type"].startswith("segment.") and f["conversation_id"] == a for f in frames)
         assert history(client, owner, a)[-1]["content"].endswith(REPLY)
         if action == "voice.stop":
             voice.assert_not_awaited()
@@ -656,12 +656,19 @@ def test_switch_preserves_speech_cache_and_followups(chat):
         select(ws, b)
         gate.finish.set()
         frames = receive(ws, "turn.history_saved", conversation_id=a, turn_id=turn["turn_id"])
-        assert any(frame["type"] == "segment.audio" and frame["conversation_id"] == a for frame in frames)
-        assert not any(frame["type"] == "segment.ready" for frame in frames)
+        said = [frame for frame in frames if frame["type"].startswith("segment.")]
+        assert {(f["conversation_id"], f["turn_id"], f["generation"]) for f in said} == {
+            (a, turn["turn_id"], turn["generation"])}
+        # Every sentence with its subtitle, and none is heard before the page knows it.
+        order = [(f["segment_id"], f["type"].partition(".")[2]) for f in said]
+        assert sorted(order) == [(n, kind) for n in (0, 1) for kind in ("audio", "ready", "translated")]
+        assert all(order.index((n, "ready")) < order.index((n, "audio")) for n in (0, 1))
+        assert "".join(f["ja"] for f in said if f["type"] == "segment.ready") == REPLY
         receive(ws, "conversation.turn_state", conversation_id=a, running=False)
         rows = history(client, owner, a)
         assert [row["role"] for row in rows] == ["user", "assistant"]
         assert rows[-1]["content"].endswith(REPLY)
+        assert rows[-1]["translation"] == "".join(f["zh"] for f in said if f["type"] == "segment.translated")
         assert rows[-1]["turn_id"] == turn["turn_id"] and rows[-1]["id"] > rows[0]["id"]
         voice.assert_awaited()
         assert list(voice_cache.message_cache_dir(a, rows[-1]["id"]).glob("*.wav"))
@@ -801,7 +808,9 @@ def test_switch_back_to_running_turn_gets_one_complete_saved_reply(chat):
         gate.finish.set()
         frames = receive(ws, "conversation.turn_state", conversation_id=a, running=False)
         assert [frame["type"] for frame in frames].count("turn.history_saved") == 1
-        assert not any(frame["type"] in {"turn.started", "segment.ready"} for frame in frames)
+        assert not any(frame["type"] == "turn.started" for frame in frames)
+        # It goes on with the sentence still to come; what was sent before is not sent again.
+        assert [f["ja"] for f in frames if f["type"] == "segment.ready"] == [REPLY.removeprefix(gate.prefix)]
         rows = history(client, owner, a)
         assert [row["turn_id"] for row in rows] == [accepted["turn_id"]] * 2
         assert rows[-1]["content"].endswith(REPLY)

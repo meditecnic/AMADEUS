@@ -96,12 +96,10 @@ async def writer_loop(send_queue: asyncio.Queue, session: ChatSession, websocket
             # Unpack msg
             msg_epoch, payload, *delivery = msg
             turn, delivered = delivery if delivery else (None, None)
-            if turn is not None and payload["type"] == "segment.audio":
-                eligible = turn.audible and _current_content(turn)
+            if turn is not None:
+                eligible = turn.reaches(payload) and _current_content(turn)
             else:
-                eligible = (msg_epoch is None or msg_epoch == session.current_epoch) and _current_content(turn) and (
-                    turn is None or not turn.hidden
-                )
+                eligible = msg_epoch is None or msg_epoch == session.current_epoch
             if (isinstance(payload, dict) and payload.get("type") in ("memory.recorded", "memory.failed")
                     and payload.get("conversation_id") != session.conversation_id):
                 send_queue.task_done()

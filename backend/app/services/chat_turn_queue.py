@@ -129,6 +129,12 @@ class ChatTurn:
             and not self.voice_stopped and not self.cancelled
         )
 
+    def reaches(self, frame: dict) -> bool:
+        """What she is saying goes on when its conversation is left; every other frame follows the screen."""
+        if frame["type"] == "segment.audio":
+            return self.audible
+        return not self.hidden or (self.audible and frame["type"].startswith("segment."))
+
     async def put(self, message: tuple[int, dict]) -> bool:
         _, frame = message
         if self.replacement and frame["type"].startswith("segment."):
@@ -136,9 +142,7 @@ class ChatTurn:
         terminal = frame["type"] in TERMINAL_TYPES
         if terminal and (self.ended or self.ending is not None or frame["type"] == "turn.cancelled"):
             return False
-        if getattr(self.outbox, "closed", False) or (
-            self.hidden and not (frame["type"] == "segment.audio" and self.audible)
-        ):
+        if getattr(self.outbox, "closed", False) or not self.reaches(frame):
             return False
         if frame["type"] not in ("segment.audio", "turn.completed"):
             self.outbox.put_nowait((*message, self, None))
