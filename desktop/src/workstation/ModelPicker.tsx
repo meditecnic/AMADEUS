@@ -102,6 +102,9 @@ export function ModelPicker({
   const bodyRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [glide, setGlide] = useState<{ top: number; height: number } | null>(null);
+  // Where the pointer was last seen. A list that moves under a resting pointer is not a pointer that moved.
+  const pointer = useRef({ x: -1, y: -1 });
+  const moved = useRef<'keys' | 'pointer'>('keys');
   const listId = useId();
   const current = options.find((option) => option.value === value);
 
@@ -152,6 +155,7 @@ export function ModelPicker({
   useEffect(() => {
     if (!open) return undefined;
     const selected = Math.max(0, visibleModels(conns[0]).findIndex((option) => option.value === value));
+    moved.current = 'keys';
     setActive(selected);
     // The picker sits inside the clipped `.ws2` root; a plain focus() would scroll that root.
     searchRef.current?.focus({ preventScroll: true });
@@ -163,7 +167,7 @@ export function ModelPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // The highlight glides between rows, and the list scrolls only itself to keep it in view.
+  // The highlight glides between rows. The keys and the search bring their row into view; the pointer is on it already.
   useLayoutEffect(() => {
     if (!presence.shown) return;
     const list = listRef.current;
@@ -174,7 +178,7 @@ export function ModelPicker({
     // Props arrive as fresh arrays each render: only a real move is a new state.
     setGlide((was) => (was && was.top === top && was.height === height ? was : { top, height }));
     const body = bodyRef.current;
-    if (body && body.clientHeight) {
+    if (body?.clientHeight && moved.current !== 'pointer') {
       const top = el.offsetTop + list.offsetTop;
       if (top < body.scrollTop) body.scrollTop = top - 4;
       else if (top + el.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = top + el.offsetHeight - body.clientHeight + 4;
@@ -188,6 +192,7 @@ export function ModelPicker({
     setBrowse(next.id);
     setQuery('');
     setTyped(true);
+    moved.current = 'keys';
     setActive(Math.max(0, next.current ? visibleModels(next).findIndex((option) => option.value === value) : 0));
   };
   const choose = (row: Row | undefined) => {
@@ -215,8 +220,8 @@ export function ModelPicker({
     }
     const inText = event.target instanceof HTMLInputElement;
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-    else if (event.key === 'ArrowDown') { event.preventDefault(); setActive((i) => Math.min(rows.length - 1, i + 1)); }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
+    else if (event.key === 'ArrowDown') { event.preventDefault(); moved.current = 'keys'; setActive((i) => Math.min(rows.length - 1, i + 1)); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); moved.current = 'keys'; setActive((i) => Math.max(0, i - 1)); }
     else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !q && conns.length > 1 && (inText || event.target instanceof HTMLButtonElement || event.target === listRef.current)) {
       event.preventDefault();
       goBrowse(browseIndex + (event.key === 'ArrowRight' ? 1 : -1));
@@ -270,7 +275,7 @@ export function ModelPicker({
               aria-activedescendant={rows.length && !presence.leaving ? optionId(Math.min(active, rows.length - 1)) : undefined}
               placeholder="搜索模型"
               value={query}
-              onChange={(e) => { setQuery(e.target.value); setTyped(true); setActive(0); }}
+              onChange={(e) => { setQuery(e.target.value); setTyped(true); moved.current = 'keys'; setActive(0); }}
             />
             {onManage && (
               <Tip label="管理连接…" side="top">
@@ -367,7 +372,13 @@ export function ModelPicker({
                         aria-disabled={off ? 'true' : undefined}
                         aria-description={[option.hint, marksDescription(option.marks), conn.locked && '回复中暂不可切换'].filter(Boolean).join(' · ') || undefined}
                         className={`${i === Math.min(active, rows.length - 1) ? 'active' : ''}${off ? ' disabled' : ''}`}
-                        onMouseMove={() => { if (active !== i) setActive(i); }}
+                        onMouseMove={(event) => {
+                          const { x, y } = pointer.current;
+                          pointer.current = { x: event.clientX, y: event.clientY };
+                          if (active === i || (x === event.clientX && y === event.clientY)) return;
+                          moved.current = 'pointer';
+                          setActive(i);
+                        }}
                         onPointerEnter={(event) => {
                           const label = event.currentTarget.querySelector<HTMLElement>('.label');
                           if (label) label.title = label.scrollWidth > label.clientWidth ? option.label : '';

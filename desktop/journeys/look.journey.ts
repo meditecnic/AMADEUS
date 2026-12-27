@@ -468,6 +468,21 @@ test.describe('look and motion in the real browser', () => {
     await expect(thinking).toBeFocused();
   });
 
+  test('the pointer takes the model it was aimed at, however many rows it crosses on the way there', async ({ page, app }) => {
+    await app.enter('workstation-long');
+    await page.getByRole('navigation', { name: '会话' }).getByRole('button', { name: /^No\./ }).first().click();
+    const picker = page.getByRole('button', { name: '模型', exact: true });
+    await picker.click();
+    const aim = page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: '观测模型 5', exact: true });
+    await expect(aim).toBeInViewport({ ratio: 1 });
+    const [from, to] = [await box(picker), await box(aim)];
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 24 });
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(picker).toContainText('观测模型 5');
+  });
+
   test('the session list opens at 256 px, follows a drag, is remembered, and leaves the header where it is', async ({ page, app }) => {
     await app.enter('streaming');
     const list = page.getByRole('navigation', { name: '会话' });
