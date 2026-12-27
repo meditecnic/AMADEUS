@@ -221,7 +221,7 @@ const Butterfly = memo(function Butterfly() {
 /*
  * Sensitive dependence, shown rather than told: two points integrated on the attractor live, from starts 10⁻⁴ apart
  * in x. They run as one for about a minute, then come apart; a while later both fade and set out again from a new
- * point. One is the β sheet's amber, the other the silver of Steins;Gate. Not run under reduced motion; the frame
+ * point. One is the β sheet's red, the other the silver of Steins;Gate. Not run under reduced motion; the frame
  * loop stops by itself while the window is hidden.
  */
 const RATE = 0.2;            // time units of the system per second

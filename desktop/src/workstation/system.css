@@ -247,7 +247,7 @@
 .ws2-wlc .fig .num { fill: rgba(var(--ink), .7); font-family: 'EB Garamond', Georgia, serif; font-size: 12.5px; letter-spacing: .02em; }
 .ws2-wlc .fig .hand { fill: rgba(var(--ink), .2); stroke: rgba(var(--ink), .85); stroke-width: .9; }
 .ws2-wlc .fig .hub { fill: rgba(var(--ink), .9); }
-.ws2-wlc .fig .orbit { stroke: rgba(var(--ink), .62); stroke-width: .8; }
+.ws2-wlc .fig .orbit { stroke: rgba(var(--orbit), .7); stroke-width: .8; }
 /* drawn in as the page opens */
 .ws2-sysmenu.open .ws2-wlc .fig [pathLength] { stroke-dasharray: 1; stroke-dashoffset: 1; animation: ws2-draw 1.4s cubic-bezier(.4, .1, .2, 1) .25s forwards; }
 .ws2-sysmenu.open .ws2-wlc .fig .orbit { animation-duration: 2.4s; }

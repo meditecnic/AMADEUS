@@ -82,7 +82,7 @@
 .ds-plate .cap.sub { fill: rgba(226, 232, 235, .26); font-size: 11.5px; letter-spacing: .3em; }
 
 .ds-beta .ds-plate { stroke: rgba(233, 150, 80, .16); }
-.ds-beta .ds-plate .orbit { stroke: rgba(240, 160, 90, .34); stroke-width: .9; }
+.ds-beta .ds-plate .orbit { stroke: rgba(var(--orbit), .38); stroke-width: .9; }
 .ds-beta .ds-plate .tk { stroke: rgba(233, 150, 80, .2); }
 .ds-beta .ds-plate .cl { stroke: rgba(233, 150, 80, .08); }
 .ds-beta .ds-plate :is(.lead) { stroke: rgba(233, 150, 80, .26); }
@@ -97,15 +97,15 @@
 /* β: the axes and the two fixed points named, as on a plot */
 .ds-plate .ax { fill: rgba(240, 170, 110, .32); font-family: 'EB Garamond', Georgia, serif; font-style: italic; font-size: 25px; }
 .ds-plate .ax .sup { font-size: 16px; font-style: normal; }
-/* β: the live pair (DraftSheet <Divergence>), amber and Steins;Gate silver */
+/* β: the live pair (DraftSheet <Divergence>), β's red and Steins;Gate silver */
 .ds-plate.ds-pair { pointer-events: none; }
 .ds-pair .tail { fill: none; stroke-width: 1.2; stroke-linejoin: round; stroke-linecap: round; }
-.ds-pair .tail.beta { stroke: rgba(243, 166, 106, .2); }
-.ds-pair .tail.beta.near { stroke: rgba(243, 166, 106, .5); }
+.ds-pair .tail.beta { stroke: rgba(var(--orbit-glow), .22); }
+.ds-pair .tail.beta.near { stroke: rgba(255, 134, 92, .62); }
 .ds-pair .tail.sg { stroke: rgba(205, 222, 234, .16); }
 .ds-pair .tail.sg.near { stroke: rgba(205, 222, 234, .42); }
 .ds-pair .head { stroke: none; }
-.ds-pair .head.beta { fill: #f5ae76; filter: drop-shadow(0 0 5px rgba(245, 174, 118, .85)); }
+.ds-pair .head.beta { fill: var(--orbit-lit); filter: drop-shadow(0 0 5px rgba(var(--orbit-glow), .9)); }
 .ds-pair .head.sg { fill: #dce8ef; filter: drop-shadow(0 0 4px rgba(220, 232, 239, .75)); }
 .ws2:has(.avatar-stage:not(.avatar-absent)) .ds-pair { display: none; }
 
