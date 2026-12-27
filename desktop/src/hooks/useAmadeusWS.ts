@@ -1877,6 +1877,15 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setEmotion('neutral');
   }, []);
 
+  /** Before the conversation she is speaking in leaves the screen: its reply as shown, to go on from when it is back. */
+  const rememberSpeech = useCallback(() => {
+    const turn = speech.current;
+    if (turn && turn.scope.conversationId === activeConversationIdRef.current) {
+      const reply = messagesRef.current.find((m) => m.role === 'assistant' && m.turnId === turn.scope.turnId);
+      if (reply?.segments) speechSnapshot.current = reply;
+    }
+  }, []);
+
   /** Goes to a blank page in this worldline. Nothing is created for it: a conversation begins with its first line. The
    *  replies running elsewhere, and her voice, go on. False when only a new connection can put the server there too. */
   const openBlankPage = useCallback((reasoningEffort?: string | null) => {
@@ -1887,6 +1896,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     if (pendingWorldlineSwitchRef.current) return true;
     // A line sent just before is still answered, and taken up where it was said.
     const sent = pendingSendRef.current;
+    rememberSpeech();
     resetToDraft();
     activeGenerationRef.current = -1;
     setIsThinking(false);
@@ -1916,7 +1926,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       connect();
     }, CONVERSATION_SWITCH_TIMEOUT_MS);
     return true;
-  }, [connect, resetToDraft, setActiveTool, settleBlank]);
+  }, [connect, rememberSpeech, resetToDraft, setActiveTool, settleBlank]);
 
   /** Drop only the local failed-entry notices; other systemError messages stay. */
   const clearConversationEntryErrors = useCallback(() => {
@@ -1983,11 +1993,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       });
       return false;
     }
-    const turn = speech.current;
-    if (turn && turn.scope.conversationId === activeConversationIdRef.current) {
-      const reply = messagesRef.current.find((m) => m.role === 'assistant' && m.turnId === turn.scope.turnId);
-      if (reply?.segments) speechSnapshot.current = reply;
-    }
+    rememberSpeech();
     const requestId = createRequestId('conversation-switch');
     clearWatchdog();
     clearConversationSwitchTimeout();
@@ -2042,7 +2048,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       }, 0);
     });
     return true;
-  }, [connect, settleBlank]);
+  }, [connect, rememberSpeech, settleBlank]);
 
   const switchWorldline = useCallback((
     worldline: Worldline,
