@@ -61,6 +61,9 @@ The words come first. The figure, notes, voices and search never hold up the pag
 
 ## 4. What may stand beside what
 
+- A line is on the day it was said by the clock of the computer reading it, as in the session list; a talk that went past
+  midnight stays one page. A line without a time goes with the one before it, or with the day its talk was begun, and shows
+  no hour.
 - A diary sits after the last line of its range. Without a range it closes its talk and claims no line.
 - "记下了 n 条" shows only on a line that a record names as its source. `← date` and `date →` show only between the
   sources of consecutive versions of one fact. Nearness in time is never offered as a source.
@@ -77,6 +80,8 @@ The words come first. The figure, notes, voices and search never hold up the pag
 - `←` `→` turn, `↑` `↓` move by line and on over the edge. Pointing at the ruler only looks: a click or Enter turns.
 - Typing searches: your words, her Japanese, the stored translation, diaries, records. A line and its translation are one
   hit. Enter opens it; it is one action after the words.
+- The arrow by a talk's title leaves for that conversation, at the line. Reading never changes the conversation behind the
+  page. A talk of the other worldline is only read, so it has no arrow.
 - `Esc` undoes one step: an open menu, an archive form, the results, the page a search or a link led to, the space.
   A step back restores the words, the chosen result, the scroll and the line.
 - A page turns in the panel duration with a 16 px drift the way you went. The figure follows on a spring (β swings past a
