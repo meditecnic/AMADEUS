@@ -7,6 +7,8 @@
 .ws2 .ws2-orbit { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; }
 .ws2 .ws2-orbit path { stroke-width: 1; }
 .ws2 .ws2-orbit .way { stroke: var(--c2-edge); }
+/* a sent line taken back: the line is drawn as a revision, dashed in ink */
+.ws2 .ws2-c2.is-editing .ws2-orbit .way { stroke: rgba(244, 226, 208, .62); stroke-dasharray: 5 4; }
 .ws2 .ws2-orbit .light { opacity: 0; transition: opacity .3s ease; }
 .ws2 .ws2-orbit[data-lit] .light { opacity: 1; }
 .ws2 .ws2-orbit .light path { stroke-linecap: round; transition: stroke-dashoffset .46s cubic-bezier(.3, .7, .2, 1), stroke-dasharray .46s cubic-bezier(.3, .7, .2, 1); }
