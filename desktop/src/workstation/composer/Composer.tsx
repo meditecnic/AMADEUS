@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ClipboardEvent, type ComponentProps, 
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Tip, useOverlayRoot } from '../Tip';
 import { keepImeEscape } from '../menus';
+import { useWritingReturn } from '../focusHandoff';
 import type { CapabilityHint } from '../capabilities';
 import { SUPPORTED_FILE_ACCEPT } from './attachmentApi';
 import { PASTE_CHIP_CHARS, formatChars, formatCut, formatSize, needsEyes, toSentAttachment, type Tray, type TrayItem } from './tray';
@@ -98,6 +99,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
     }
   };
 
+  const away = useWindowAway();
   const tray = preview?.tray;
   const unseen = preview?.seesImages ? [] : tray?.items.filter(needsEyes) ?? [];
   const onlyScans = unseen.every((item) => item.kind === 'file');
@@ -107,6 +109,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       ref={formRef}
       className={`ws2-composer ws2-c2${compact ? ' is-compact' : ''}${dropping ? ' is-dropping' : ''}${voice.phase !== 'idle' ? ' is-listening' : ''}${voice.handed ? ' is-handed' : ''}${editing ? ' is-editing' : ''}`}
       data-wl={worldline}
+      data-away={away || undefined}
       onSubmit={onSubmit}
       onPaste={onPaste}
     >
@@ -237,6 +240,7 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
   const imageInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const { seesImages, modelName, visionModel, tray } = preview;
+  const writing = useWritingReturn();
   const take = (input: HTMLInputElement | null) => {
     if (!input?.files?.length) return;
     tray.addFiles([...input.files]);
@@ -249,13 +253,16 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
       <DropdownMenu.Root modal={false}>
         <Tip label="添加图片或文件" side="top" align="start">
           <DropdownMenu.Trigger asChild>
-            <button type="button" className="ws2-bar-key ws2-attach" aria-label="添加附件" data-bar-item="">
+            <button type="button" className="ws2-bar-key ws2-attach" aria-label="添加附件" data-bar-item="" onPointerDown={writing.mark} onKeyDown={writing.clear}>
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg>
             </button>
           </DropdownMenu.Trigger>
         </Tip>
         <DropdownMenu.Portal container={container}>
-          <DropdownMenu.Content className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={8} onEscapeKeyDown={keepImeEscape}>
+          <DropdownMenu.Content
+            className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={10} onEscapeKeyDown={keepImeEscape}
+            onCloseAutoFocus={(event) => { if (writing.writing()) { event.preventDefault(); writing.back(); } }}
+          >
             <DropdownMenu.Item className="ws2-menu-item" disabled={!seesImages} onSelect={() => imageInput.current?.click()}>
               <span className="main">图片…</span>
               <small>{seesImages ? 'PNG · JPG · WebP · GIF · BMP' : (preview.visionHint?.text || `「${modelName}」不能看图`)}</small>
@@ -275,6 +282,22 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
       </DropdownMenu.Root>
     </>
   );
+}
+
+/** The window has given the keyboard to another: the frame stops saying the keys land here until it is back. */
+function useWindowAway() {
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const leave = () => setAway(true);
+    const back = () => setAway(false);
+    window.addEventListener('blur', leave);
+    window.addEventListener('focus', back);
+    return () => {
+      window.removeEventListener('blur', leave);
+      window.removeEventListener('focus', back);
+    };
+  }, []);
+  return away;
 }
 
 /** Whole-window file drops while the composer can take them: the console draws its drop frame. */

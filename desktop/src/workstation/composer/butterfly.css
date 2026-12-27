@@ -1,7 +1,9 @@
 /* The point it stands on: the middle of the frame's upper edge, under the middle of its body. The specimen is pinned flat
    and seen from above; each part is turned about the body to stand side-on, its head to the right and a little towards us.
    Body and feelers are flat cut-outs, so they face us, or they would be seen edge-on. */
-.ws2-fly { position: absolute; left: 50%; top: -9px; z-index: 1; width: 0; height: 0; pointer-events: none; }
+.ws2-fly { position: absolute; left: 50%; top: calc(-9px - var(--c2-lift, 0px)); z-index: 1; width: 0; height: 0; pointer-events: none; }
+/* the model deck out: the edge it stands on has risen with the drawer, and it rides up on it */
+.ws2-c2:has(.ws2-deck.is-drawer) .ws2-fly { z-index: 31; }
 .ws2-fly span { position: absolute; width: 0; height: 0; }
 .ws2-fly b {
   --turn: perspective(700px) rotateY(-30deg); --stand: var(--turn) rotateX(70deg) rotateZ(90deg);

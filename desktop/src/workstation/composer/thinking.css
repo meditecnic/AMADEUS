@@ -120,4 +120,28 @@
   transform-origin: 100% 100%; animation: ws2-pick-in var(--dur-base) backwards;
 }
 .ws2 .ws2-think-pop.leaving { pointer-events: none; animation: ws2-pick-out var(--dur-quick) var(--ease-sg) forwards; }
-@media (prefers-reduced-motion: reduce) { .ws2 .ws2-think-pop, .ws2 .ws2-think-pop.leaving { animation: none; } }
+/* In the composer it stands in the console the way the model deck does: on the bar, against the console's right side,
+   in the console's own edge and without a shadow, the rule at its foot lit over its key. It is as tall as the empty
+   field (two lines and the field's padding, log.css), so its top lies on the frame's own top line; over a longer
+   draft it stands inside the frame. */
+.ws2 .ws2-c2 .ws2-think-pop.is-drawer {
+  --cut: 0px;
+  padding: 10px 12px 10.5px; border-color: var(--c2-edge); border-bottom: 0; box-shadow: none;
+  animation: ws2-drawer-in var(--dur-base) var(--ease-enter) backwards;
+}
+.ws2 .ws2-c2 .ws2-think-pop.is-drawer.leaving { animation: ws2-drawer-out var(--dur-quick) var(--ease-exit) forwards; }
+.ws2 .ws2-c2 .ws2-think-pop.is-drawer::before {
+  --lit: var(--ws-ink);
+  content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 8px; pointer-events: none;
+  background:
+    linear-gradient(var(--lit), var(--lit)) right calc(var(--key-r) - 1px) bottom 0 / var(--key-w) 1px no-repeat,
+    linear-gradient(var(--c2-edge), var(--c2-edge)) 0 100% / 100% 1px no-repeat;
+}
+.ws2[data-wl='beta'] .ws2-c2 .ws2-think-pop.is-drawer::before {
+  --lit: #ffb27c;
+  background:
+    linear-gradient(var(--lit), var(--lit)) right calc(var(--key-r) - 1px) bottom 0 / var(--key-w) 1px no-repeat,
+    linear-gradient(to top, rgba(var(--ws-accent-rgb), .26), transparent) right calc(var(--key-r) - 1px) bottom 0 / var(--key-w) 8px no-repeat,
+    linear-gradient(var(--c2-edge), var(--c2-edge)) 0 100% / 100% 1px no-repeat;
+}
+@media (prefers-reduced-motion: reduce) { .ws2 :is(.ws2-think-pop, .ws2-think-pop.leaving, .ws2-c2 .ws2-think-pop.is-drawer) { animation: none; } }

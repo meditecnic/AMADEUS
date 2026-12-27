@@ -238,12 +238,12 @@ describe('self name helpers (Slice B)', () => {
       expect(isReservedOkabeName(name), name).toBe(true);
       expect(validateSelfName(name)).toEqual({ ok: false, error: RESERVED_OKABE_NAME_HINT });
     }
-    expect(RESERVED_OKABE_NAME_HINT).toBe('如需使用冈部身份，请切换到「冈部」模式。');
+    expect(RESERVED_OKABE_NAME_HINT).toBe('这是 OKABE 的名字，请直接选 OKABE。');
   });
 
   it('uses cleaned Chinese copy for C26 and C27', () => {
     render(<SettingsModal {...baseProps} variant="embedded" tab="basic" onSaveSettings={vi.fn()} />);
-    expect(screen.getByLabelText('「自己」模式下的称呼')).toBeInTheDocument();
+    expect(screen.getByLabelText('SELF 的称呼')).toBeInTheDocument();
     expect(screen.queryByText('self 模式称呼')).toBeNull();
     expect(screen.getByTestId('identity-memory-scope-hint')).toHaveTextContent(
       '两种身份的记忆相互独立，更改仅对新建会话生效。',
@@ -321,8 +321,8 @@ describe('SettingsModal UX contracts', () => {
     expect(screen.getByTestId('identity-settings')).toBeTruthy();
     expect(screen.getByTestId('identity-mode-okabe')).toBeChecked();
     expect(screen.getByTestId('identity-mode-self')).not.toBeChecked();
-    expect(screen.getByText('冈部（默认）')).toBeTruthy();
-    expect(screen.getByText('自己')).toBeTruthy();
+    expect(screen.getByText('OKABE（默认）')).toBeTruthy();
+    expect(screen.getByText('SELF')).toBeTruthy();
     expect(screen.queryByTestId('identity-boundary-note')).toBeNull();
     expect(screen.queryByTestId('identity-no-about')).toBeNull();
     expect(screen.queryByText(/非生身本尊/)).toBeNull();

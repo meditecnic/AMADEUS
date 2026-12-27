@@ -329,7 +329,7 @@ it('a blank page is no conversation: New and twenty changes of identity create, 
   }
   fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '还没想好' } });
   for (let i = 0; i < 20; i++) {
-    fireEvent.click(screen.getByRole('radio', { name: i % 2 ? 'OKABE' : '自己' }));
+    fireEvent.click(screen.getByRole('radio', { name: i % 2 ? 'OKABE' : 'SELF' }));
     await flush(300);
     expect(list()).toEqual(before);
   }
@@ -338,7 +338,7 @@ it('a blank page is no conversation: New and twenty changes of identity create, 
   expect(postCount).toBe(0);
   expect(FakeWebSocket.instances).toHaveLength(1);
 
-  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'SELF' }));
   fireEvent.submit(document.querySelector('form.ws2-composer')!);
   await flush(20);
   expect(latest().chats).toEqual([{ content: '还没想好', conversationId: null }]);
@@ -382,10 +382,10 @@ it('another identity on an opened empty conversation means the blank page, with 
   const list = () => [...document.querySelectorAll('.conversation-item')].map((row) => row.textContent);
   const before = list();
   fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '写到一半' } });
-  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'SELF' }));
   await flush(50);
   expect(active()).toBeUndefined();
-  expect(screen.getByRole('radio', { name: '自己' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'SELF' })).toBeChecked();
   expect(screen.getByLabelText('输入消息')).toHaveValue('写到一半');
   expect(list()).toEqual(before);
   expect(postCount).toBe(0);
@@ -394,7 +394,7 @@ it('another identity on an opened empty conversation means the blank page, with 
   await clickHistory('new');
   expect(screen.getByLabelText('输入消息')).toHaveValue('');
   fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '另一句' } });
-  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'SELF' }));
   await flush(50);
   expect(screen.getByLabelText('输入消息')).toHaveValue('写到一半');
   await clickHistory('new');
@@ -590,11 +590,11 @@ it('keeps the blank page for the one who picks whose line it will be while the l
   render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
   await act(async () => latest().open());
   await flush(20);
-  fireEvent.click(screen.getByRole('radio', { name: '自己' }));
+  fireEvent.click(screen.getByRole('radio', { name: 'SELF' }));
   releaseHistory();
   await flush(300);
   expect(screen.queryByText('旧对话内容')).toBeNull();
-  expect(screen.getByRole('radio', { name: '自己' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'SELF' })).toBeChecked();
 });
 
 it('keeps the connection picked while the last conversation opens', async () => {
@@ -1044,7 +1044,7 @@ it.each(['removed', 'unavailable-model', 'missing-key'])(
     expect.soft(screen.getByRole('button', { name: '模型' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
     if (kind !== 'missing-key') {
-      if (kind === 'removed') expect(document.querySelector('.ws2-picker-group')).toHaveTextContent('已停用/不可用');
+      if (kind === 'removed') expect(screen.getByRole('group', { name: '连接' })).toHaveTextContent('已停用/不可用');
       expect(screen.getByRole('option', { name: /gone-model.*不可用/ })).toHaveAttribute('aria-disabled', 'true');
     }
     chooseConnection(/Local/, 'local-model'); await flush(100);

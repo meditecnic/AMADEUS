@@ -12,10 +12,12 @@ import type { Rail } from './useRail';
  * The conversation list's place in the workstation. The root keeps what is said and to whom; this passes it on and
  * tells the root what the person chose.
  */
-export function RailSlot({ rail, conv, worldline, turns, speakingId, relocating, reducedMotion, inert, overlayRoot, composerRef }: {
+export function RailSlot({ rail, conv, worldline, selfName, turns, speakingId, relocating, reducedMotion, inert, overlayRoot, composerRef }: {
   rail: Rail;
   conv: ConversationManagerController;
   worldline: 'steins_gate' | 'beta';
+  /** the name chosen for speaking as oneself, written on SELF rows */
+  selfName: string;
   turns: React.ComponentProps<typeof HistorySidebar>['conversationTurns'];
   speakingId: string | undefined;
   relocating: boolean;
@@ -31,6 +33,7 @@ export function RailSlot({ rail, conv, worldline, turns, speakingId, relocating,
         <MotionConfig transition={wsTransition(worldline, 'base')} reducedMotion="user">
         <HistorySidebar
           conversationTurns={turns}
+          selfName={selfName}
           speakingId={speakingId}
           isCollapsed={folded}
           onToggle={() => rail.setCollapsed((v) => !v)}

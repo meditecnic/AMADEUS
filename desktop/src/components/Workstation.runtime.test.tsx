@@ -620,7 +620,7 @@ describe('Workstation provider runtime changes', () => {
     // Must not auto-switch draft provider to DeepSeek.
     expect(localStorage.getItem('amadeus_pc_provider')).toBe('custom:keep-me');
     fireEvent.click(screen.getByRole('button', { name: '模型' }));
-    expect(document.querySelector('.ws2-picker-group')).toHaveTextContent('Keep Me（已停用/不可用）');
+    expect(screen.getByRole('group', { name: '连接' })).toHaveTextContent('Keep Me（已停用/不可用）');
     expect(screen.getByRole('option', { name: 'local-keep（不可用）' })).toHaveAttribute(
       'aria-disabled',
       'true',
@@ -2219,13 +2219,13 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
     await activate(view, 'conv-okabe');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
     expect(view.queryByText(/USER ID/i)).toBeNull();
-    expect(view.queryByText('——')).toBeNull();
+    expect(view.queryByText('SELF')).toBeNull();
   });
 
-  it('shows the blank-start placeholder for a self conversation', async () => {
+  it('shows SELF for a self conversation without a chosen name', async () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-self');
-    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('——'));
+    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('SELF'));
     expect(view.queryByText(/USER ID/i)).toBeNull();
     expect(view.queryByText('OKABE')).toBeNull();
   });
@@ -2234,14 +2234,14 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-missing');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
-    expect(view.queryByText('——')).toBeNull();
+    expect(view.queryByText('SELF')).toBeNull();
   });
 
   it('falls back to OKABE for unknown identity_mode values', async () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-unknown');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
-    expect(view.queryByText('——')).toBeNull();
+    expect(view.queryByText('SELF')).toBeNull();
   });
 
   it('updates the label when switching from okabe to self', async () => {
@@ -2250,18 +2250,18 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
 
     await activate(view, 'conv-self');
-    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('——'));
+    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('SELF'));
     expect(view.queryByText('OKABE')).toBeNull();
   });
 
   it('restores the OKABE label when switching back from self', async () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-self');
-    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('——'));
+    await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('SELF'));
 
     await activate(view, 'conv-okabe');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('OKABE'));
-    expect(view.queryByText('——')).toBeNull();
+    expect(view.queryByText('SELF')).toBeNull();
   });
 
   it('shows the stored self name for a self conversation (Slice B)', async () => {
@@ -2269,7 +2269,7 @@ describe('Workstation identity HUD label (backlog issue-2)', () => {
     const view = mountIdentityHarness();
     await activate(view, 'conv-self');
     await waitFor(() => expect(view.queryByTestId('speaker-user')).toHaveTextContent('阿伟'));
-    expect(view.queryByText('——')).toBeNull();
+    expect(view.queryByText('SELF')).toBeNull();
     expect(view.queryByText('OKABE')).toBeNull();
     expect(view.queryByText(/USER ID/i)).toBeNull();
   });

@@ -185,11 +185,11 @@
 /* ---------- the index by the title ---------- */
 
 .ws2 .ws2-sheet-index {
-  flex: none; display: inline-flex; align-items: baseline; gap: 5px; height: 24px; margin-left: 12px; padding: 0 7px; border: 0; border-radius: 0; background: none; cursor: pointer;
+  flex: none; display: inline-flex; align-items: baseline; gap: 5px; margin-left: 12px; padding: 4px 7px 3px; border: 0; border-radius: 0; background: none; cursor: pointer;
   font-family: var(--ws-sans); font-size: 11.5px; letter-spacing: .14em; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line);
 }
 .ws2 .ws2-sheet-index .n { font-family: var(--ws-mono); font-size: 11px; color: var(--ws-ink); }
-.ws2 .ws2-sheet-index .caret { font-size: 8px; color: var(--ws-ink-3); }
+.ws2 .ws2-sheet-index .caret { font-size: 10px; line-height: 1; color: var(--ws-ink-3); }
 .ws2 .ws2-sheet-index:is(:hover, :focus-visible, [data-state='open']) { color: var(--ws-ink); background: rgba(255, 255, 255, .05); outline: none; }
 .ws2[data-wl='beta'] .ws2-sheet-index { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .32); }
 .ws2 .ws2-sheet-index-menu { min-width: 300px; max-width: 380px; }

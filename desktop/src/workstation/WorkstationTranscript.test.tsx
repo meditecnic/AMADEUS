@@ -49,7 +49,7 @@ function kurisu(overrides: Partial<ComponentProps<typeof KurisuLine>> = {}): Com
 
 describe('WorkstationTranscript', () => {
   it.each([
-    ['steins_gate', '要聊点什么？'], ['beta', '链路已接通'],
+    ['steins_gate', '要聊点什么？'], ['beta', '说吧，我在听。'],
   ] as const)('%s: invites a first line once connected, and offers the key or another connection while one is missing', (worldline, invitation) => {
     const base = {
       worldline, kind: 'ready',

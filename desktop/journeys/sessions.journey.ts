@@ -72,7 +72,7 @@ test.describe('session list', () => {
     const rows = sidebar.getByRole('article');
     await expect(as('OKABE')).toBeChecked();
     await app.composer().fill('今天买到一把很顺手的伞');
-    await as('自己').check();
+    await as('SELF').check();
     await expect(app.composer()).toHaveValue('今天买到一把很顺手的伞');
     await expect(rows).toHaveCount(1);
     await app.composer().press('Enter');
@@ -80,12 +80,12 @@ test.describe('session list', () => {
     // From here on the line says who spoke, and the conversation keeps it.
     await expect(page.getByRole('radiogroup', { name: '以谁的身份说话' })).toHaveCount(0);
     await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toContainText('自己');
+    await expect(rows.first()).toContainText('SELF');
     await expect(app.line(/結論を急がずに/)).toBeVisible();
 
     await rows.filter({ hasText: '实验记录' }).getByRole('button').first().click();
     await expect(app.line('记录很顺利。')).toBeVisible();
-    await rows.filter({ hasText: '自己' }).getByRole('button').first().click();
+    await rows.filter({ hasText: 'SELF' }).getByRole('button').first().click();
     await expect(app.line('今天买到一把很顺手的伞')).toBeVisible();
     await app.enter('session-list');
     await expect(app.line('今天买到一把很顺手的伞')).toBeVisible();
@@ -118,7 +118,7 @@ test.describe('session list', () => {
       });
       await app.composer().fill('写到一半');
       for (let i = 0; i < 20; i += 1) {
-        const radio = page.getByRole('radio', { name: i % 2 ? 'OKABE' : '自己' });
+        const radio = page.getByRole('radio', { name: i % 2 ? 'OKABE' : 'SELF' });
         await radio.check();
         await expect(radio).toBeChecked();
       }

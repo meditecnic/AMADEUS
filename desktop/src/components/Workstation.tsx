@@ -67,6 +67,7 @@ import { DeleteConversationDialog, ShiftDialog, UnplugDialog } from '../workstat
 import { MemorySlot } from '../workstation/slots/MemorySlot';
 import { useMemoryDoor } from '../workstation/slots/useMemoryDoor';
 import { RailSlot } from '../workstation/slots/RailSlot';
+import { IDENTITY_NAME } from '../workstation/copy';
 import { useRail } from '../workstation/slots/useRail';
 
 /**
@@ -371,9 +372,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
   const activeIdentityMode = normalizeIdentityMode(
     activeConversation ? activeConversation.identity_mode : defaultIdentityMode,
   );
-  const userHudLabel = activeIdentityMode === 'self'
-    ? (selfName.trim() ? selfName.trim() : '——')
-    : 'OKABE';
+  const userHudLabel = activeIdentityMode === 'self' ? selfName.trim() || IDENTITY_NAME.self : IDENTITY_NAME.okabe;
 
   // WebSocket hook connection management
   const {
@@ -1015,6 +1014,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         rail={rail}
         conv={conv}
         worldline={worldline}
+        selfName={selfName}
         turns={listedTurns}
         speakingId={speakingId}
         relocating={relocating}
