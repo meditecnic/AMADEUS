@@ -10,6 +10,7 @@ import { prewarmWorkstation } from '../workstation/prewarm';
 import { Blueprint, type BlueprintHandle } from './login/Blueprint';
 import { BetaAccepted } from './login/BetaAccepted';
 import { BetaScope } from './login/BetaScope';
+import { ClockHand } from './login/ClockHand';
 import { Wordmark, type WordmarkHandle } from './login/Wordmark';
 import { KeyGlyph, Plate, PressFilter, Ruler } from './drafting/parts';
 
@@ -43,8 +44,8 @@ const LOGIN_BGM = '/audio/bgm/Messenger main theme.ogg';
 /** Steins;Gate's own login track, where the user's pack has it. */
 const SG_LOGIN_BGM = '/audio/bgm/GATE OF PHENOGRAM.ogg';
 /** The key's tick is drawn before the workstation starts mounting behind the terminal, so nothing heavy lands on it.
- *  β's is a longer stroke. */
-const OK_BEAT = { steins_gate: 380, beta: 660 };
+ *  The dial's own wait for it is --beat (SalieriLogin.css). */
+const OK_BEAT = { steins_gate: 580, beta: 660 };
 /** After the handover, the key starts to go this long before the pen sweeps. */
 const KEY_GO = 120;
 
@@ -99,6 +100,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
   const [peek, setPeek] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [wrongPasscode, setWrongPasscode] = useState(false);
+  const [wound, setWound] = useState(0);
   // Which field the error belongs to; the message text is localized or a raw backend detail.
   const [errorField, setErrorField] = useState<'user' | 'password' | null>(null);
   const [errorSeq, setErrorSeq] = useState(0);
@@ -437,6 +439,9 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
     audioPlayer.init();
   };
 
+  // Every key pressed turns the drawing's train a notch, and the key's bezel with it.
+  const wind = () => { plateRef.current?.tick(); setWound((n) => n + 1); };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (backendStatus !== 'ready' || exiting || admitted) return;
@@ -602,7 +607,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
                 type="text"
                 className="sl-input user-id-input"
                 value={userId}
-                onChange={(e) => { setUserId(e.target.value); plateRef.current?.tick(); }}
+                onChange={(e) => { setUserId(e.target.value); wind(); }}
                 onFocus={() => setFocusField('user')}
                 onBlur={() => setFocusField((f) => (f === 'user' ? null : f))}
                 disabled={isAuthenticating}
@@ -624,7 +629,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
                 type={peek ? 'text' : 'password'}
                 className="sl-input password-input"
                 value={password}
-                onChange={(e) => { setPassword(e.target.value); if (!e.target.value) setPeek(false); plateRef.current?.tick(); }}
+                onChange={(e) => { setPassword(e.target.value); if (!e.target.value) setPeek(false); wind(); }}
                 onFocus={() => setFocusField('password')}
                 onBlur={() => { setFocusField((f) => (f === 'password' ? null : f)); setCapsLock(false); }}
                 onKeyDown={(e) => {
@@ -658,12 +663,19 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
             </div>
             <button
               type="submit"
-              className={`decrypt-btn sl-go${busy ? ' is-busy' : ''}${admitted ? ' is-ok' : ''}`}
+              className={`decrypt-btn sl-go${busy ? ' is-busy' : ''}${admitted ? ' is-ok' : ''}${glitch ? ' is-refused' : ''}`}
               disabled={isAuthenticating || backendStatus !== 'ready'}
               title="连接并进入"
               aria-label="连接并进入"
             >
-              <KeyGlyph>{beta && admitted && <BetaAccepted />}</KeyGlyph>
+              {beta ? (
+                <KeyGlyph>
+                  <path d="M23.5 32h16M34 26.5l5.5 5.5-5.5 5.5" className="arrow" />
+                  {admitted && <BetaAccepted />}
+                </KeyGlyph>
+              ) : (
+                <KeyGlyph wound={wound}><ClockHand admitted={admitted} /></KeyGlyph>
+              )}
             </button>
           </div>
 

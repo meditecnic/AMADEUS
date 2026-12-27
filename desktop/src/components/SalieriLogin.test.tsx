@@ -100,7 +100,7 @@ it('sends a Unicode password unchanged and hands over to the entrance on success
   expect(container.querySelector('.sl-root')).toHaveClass('handover');
   expect(screen.getByRole('status')).toHaveTextContent('已连接，正在打开工作台');
   expect(onLoginSuccess).not.toHaveBeenCalled();
-  await act(async () => { await vi.advanceTimersByTimeAsync(380); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(580); });
   expect(onLoginSuccess).toHaveBeenCalledTimes(1);
   // The dial turns while the workstation draws its first frames; with no word from it, the pen goes after 1.4 s.
   expect(container.querySelector('.sl-root')).not.toHaveClass('exiting');
@@ -115,7 +115,7 @@ it('clears the form and sweeps as soon as the workstation behind it says it is d
   const { container, onLoginSuccess, rerender } = await renderLogin();
   fireEvent.change(screen.getByLabelText('PASSWORD'), { target: { value: 'x' } });
   await act(async () => { fireEvent.submit(screen.getByLabelText('PASSWORD').closest('form')!); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(380); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(580); });
   expect(onLoginSuccess).toHaveBeenCalledTimes(1);
   const { SalieriLogin } = await import('./SalieriLogin');
   rerender(<SalieriLogin onLoginSuccess={onLoginSuccess} stageReady />);
@@ -129,7 +129,7 @@ it('lets the key go at the handover beat when the workstation was drawn ahead un
   fireEvent.change(screen.getByLabelText('PASSWORD'), { target: { value: 'x' } });
   await act(async () => { fireEvent.submit(screen.getByLabelText('PASSWORD').closest('form')!); });
   // The tick is drawn and the form folds into the key first...
-  await act(async () => { await vi.advanceTimersByTimeAsync(370); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(570); });
   expect(container.querySelector('.sl-root')).not.toHaveClass('exiting');
   // ...then unlocking the workstation and the key going are one beat: no wait for its word.
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
@@ -144,7 +144,7 @@ it('does not take a "drawn" left over from the last visit for this one (U 11-10:
   fireEvent.change(screen.getByLabelText('PASSWORD'), { target: { value: 'x' } });
   await act(async () => { fireEvent.submit(screen.getByLabelText('PASSWORD').closest('form')!); });
   // Before this visit's workstation exists, nothing behind the terminal can have been drawn: no sweep yet.
-  await act(async () => { await vi.advanceTimersByTimeAsync(370); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(570); });
   expect(onLoginSuccess).not.toHaveBeenCalled();
   expect(container.querySelector('.sl-root')).not.toHaveClass('exiting');
   await act(async () => { await vi.advanceTimersByTimeAsync(10); });
@@ -228,7 +228,7 @@ it('without a startup passcode, Enter on an empty field signs in with no passcod
   expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/auth/login'), expect.objectContaining({
     method: 'POST', body: JSON.stringify({ passcode: null }),
   }));
-  await act(async () => { await vi.advanceTimersByTimeAsync(380); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(580); });
   expect(onLoginSuccess).toHaveBeenCalledTimes(1);
 });
 

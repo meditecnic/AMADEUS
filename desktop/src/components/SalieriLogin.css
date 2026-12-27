@@ -30,6 +30,8 @@
   --serif: 'EB Garamond', 'Garamond', Georgia, 'Noto Serif SC', serif;
   --mono: var(--font-mono, 'IBM Plex Mono', ui-monospace, monospace);
   --ease-out: cubic-bezier(.2, .8, .2, 1);
+  /* accepted: the key's stroke is done, and its dial may start turning (OK_BEAT) */
+  --beat: .58s;
   --ww: clamp(500px, min(50vw, 90vh), 1080px);
   --field: clamp(300px, calc(var(--ww) * .44), 460px);
 
@@ -365,7 +367,7 @@
 .sl-row.is-error .sl-peek.is-open { color: var(--err); }
 .sl-root.exiting .sl-peek { opacity: 0; transition: opacity .12s ease; }
 
-/* Connect: a dial. Hover turns the bezel a notch, press sets it, checking spins it, accepted fills it. */
+/* Connect: a dial. Hover turns the bezel a notch, press sets it, checking spins it. */
 .sl-go {
   justify-self: start; margin-left: 20px; width: clamp(52px, 3.2vw, 60px); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%;
   background: none; color: var(--ink); cursor: pointer; position: relative; outline: none;
@@ -377,13 +379,12 @@
 .sl-go .trail.t1 { stroke: rgba(241, 240, 235, .3); stroke-dasharray: .16 .84; }
 .sl-go .trail.t2 { stroke: rgba(241, 240, 235, .7); stroke-dasharray: .05 .95; stroke-dashoffset: -.11; }
 .sl-go .halo { fill: none; stroke: var(--line); stroke-width: 1; }
-.sl-go .ticks { stroke: var(--ink-3); stroke-width: 1; transform-origin: 32px 32px; transition: transform .5s cubic-bezier(.3, 1.6, .45, 1), stroke .2s ease; }
+.sl-go .ticks { stroke: var(--ink-3); stroke-width: 1; transform-origin: 32px 32px; transform: rotate(var(--wind, 0deg)); transition: transform .5s cubic-bezier(.3, 1.6, .45, 1), stroke .2s ease; }
 .sl-go .ring { fill: none; stroke: var(--ink-2); stroke-width: 1.2; transition: stroke .2s ease; }
 .sl-go .disc { fill: var(--ink); opacity: 0; transform-origin: 32px 32px; transform: scale(.6); transition: opacity .2s ease, transform .3s var(--ease-out); }
 .sl-go .arrow { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linecap: square; transition: transform .25s var(--ease-out), stroke .2s ease; }
-.sl-go .check { fill: none; stroke: var(--blade-ink); stroke-width: 2; stroke-dasharray: 1; stroke-dashoffset: 1; }
 .sl-go .nodes { display: none; }
-.sl-go:not(:disabled):hover .ticks { transform: rotate(15deg); stroke: var(--ink-2); }
+.sl-go:not(:disabled):hover .ticks { transform: rotate(calc(var(--wind, 0deg) + 15deg)); stroke: var(--ink-2); }
 .sl-go:not(:disabled):hover .ring { stroke: var(--ink); }
 .sl-go:not(:disabled):hover .arrow { transform: translateX(2px); }
 .sl-go:not(:disabled):active { transform: scale(.94); }
@@ -396,10 +397,24 @@
 .sl-go.is-busy .arrow { opacity: .35; }
 @keyframes sl-dial { to { transform: rotate(360deg); } }
 @keyframes sl-ring { to { stroke-dashoffset: -1; } }
-.sl-go.is-ok .disc { opacity: 1; transform: none; }
 .sl-go.is-ok .arrow { opacity: 0; }
-.sl-go.is-ok .check { animation: bp-draw .3s ease .08s forwards; }
-.sl-go.is-ok .ticks { transform: rotate(45deg); stroke: var(--ink); }
+.sl-go.is-ok .ticks { transform: rotate(calc(var(--wind, 0deg) + 45deg)); stroke: var(--ink); }
+/* Steins;Gate: one hand does it all (login/ClockHand.tsx). Accepted, its turn takes .39s, 6.5ms a mark,
+   and only then does it open. */
+.sl-go .hand { fill: var(--ink); transform: translate(32px, 32px); }
+.sl-go .hub { fill: var(--paper); stroke: var(--ink); stroke-width: 1.1; }
+.sl-go .mark { fill: none; stroke: var(--ink); stroke-width: .6; opacity: .8; animation: sg-mark .28s ease-out calc(var(--i) * 6.5ms) backwards; }
+.wl-sg .sl-go.is-busy :is(.ticks, .ring) { animation: none; stroke-dasharray: none; }
+.sl-go.is-busy .turn { animation: sl-dial .9s steps(12) infinite; }
+.sl-go.is-refused .turn { animation: sg-back .38s cubic-bezier(.3, 0, .2, 1); }
+.sl-go.is-ok .turn { animation: sl-dial .39s linear; }
+.sl-go.is-ok .hand { transform: translate(28.2px, 38.2px); }
+.sl-go.is-ok .long { transform: rotate(-45deg); }
+.sl-go.is-ok .short { transform: rotate(-135deg); }
+.sl-go.is-ok :is(.hand, .long, .short) { transition: transform .2s cubic-bezier(.2, .7, .2, 1) .38s; }
+.sl-go.is-ok :is(.tail, .hub) { opacity: 0; transition: opacity .08s ease .37s; }
+@keyframes sg-mark { from { opacity: 0; stroke: #ff5a5f; } 1% { opacity: 1; stroke: #ff5a5f; } }
+@keyframes sg-back { from { transform: rotate(360deg); } }
 
 /* The message line keeps one line's height whatever it says: a refusal and its hint hang below it, over empty sheet,
    and never push the form (centred in the window) up. */
@@ -425,7 +440,7 @@
 .sl-root.intro .sl-row.pwd .sl-slot { animation-delay: 1.04s; }
 .sl-root.intro .sl-go .ring { stroke-dasharray: 1; animation: sl-ring-draw .8s cubic-bezier(.6, 0, .2, 1) 1.15s backwards; }
 .sl-root.intro .sl-go .ticks { animation: sl-ticks-in .9s cubic-bezier(.3, 1.4, .45, 1) 1.2s backwards; }
-.sl-root.intro .sl-go .halo, .sl-root.intro .sl-go .arrow { animation: sl-fade .5s ease 1.4s backwards; }
+.sl-root.intro .sl-go :is(.halo, .arrow, .hand) { animation: sl-fade .5s ease 1.4s backwards; }
 @keyframes sl-label-in { from { opacity: 0; transform: translateX(-12px); } }
 @keyframes sl-rule { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 -20px 0); } }
 @keyframes sl-ring-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
@@ -442,11 +457,11 @@
 .sl-root.exiting:not(.reduced) .sl-go { animation: sl-go-out .3s ease-in .3s forwards; }
 /* The dial stays where the eye already is (a glide to the centre line read as a stutter) and goes from there. */
 .sl-root.handover.exiting:not(.reduced) .sl-go { animation: sl-go-out .28s ease-in forwards; }
-.sl-root.handover:not(.reduced) .sl-go .trail { opacity: 1; transition-delay: .36s; }
+.sl-root.handover:not(.reduced) .sl-go .trail { opacity: 1; transition-delay: var(--beat); }
 /* One animation only: a second transform animation on the same box keeps the compositor from running either. The
    spin-up (60° in .6 s, leaving at 200°/s) and the steady turn (a turn in 1.8 s) are one long run; STAGE_WAIT ends
    the handover long before it does. */
-.sl-root.handover:not(.reduced) .sl-go .bezel { will-change: transform; animation: sl-bezel 30s linear .36s both; }
+.sl-root.handover:not(.reduced) .sl-go .bezel { will-change: transform; animation: sl-bezel 30s linear var(--beat) both; }
 @keyframes sl-bezel {
   0% { transform: rotate(0deg); animation-timing-function: cubic-bezier(.5, 0, .75, .5); }
   2% { transform: rotate(60deg); animation-timing-function: linear; }
@@ -502,6 +517,7 @@
 
 /* ---------- β: a specimen sheet on a damp teal wall ---------- */
 .sl-root.wl-beta {
+  --beat: .66s;
   --ink: #f6e0c4;
   --ink-2: rgba(246, 214, 178, .7);
   --ink-3: rgba(240, 170, 110, .42);
@@ -664,7 +680,6 @@
 .wl-beta .sl-go .disc { fill: rgb(var(--orbit)); }
 /* Accepted, nothing is filled in (login/BetaAccepted.tsx): the ring gives way to a ripple closing on the middle, and
    one light runs in along it and ends as the check, drawn in the arrow's own weight. */
-.wl-beta .sl-go.is-ok :is(.disc, .check) { display: none; }
 .wl-beta .sl-go.is-ok svg { filter: none; }
 .wl-beta .sl-go :is(.halo, .nodes) { transition: opacity .25s ease; }
 .wl-beta .sl-go .ticks { transition: transform .5s cubic-bezier(.3, 1.6, .45, 1), stroke .2s ease, opacity .25s ease; }
@@ -680,9 +695,6 @@
 @keyframes bt-draw { from { stroke-dashoffset: 1; } }
 @keyframes bt-ripple { from { transform: rotate(50deg); } }
 @keyframes bt-light { from { stroke-dashoffset: var(--long); opacity: var(--strong); } 92% { opacity: var(--strong); } }
-/* the dial starts turning once the strokes are done */
-.sl-root.wl-beta.handover:not(.reduced) .sl-go .trail { transition-delay: .66s; }
-.sl-root.wl-beta.handover:not(.reduced) .sl-go .bezel { animation-delay: .66s; }
 .wl-beta .sl-go:not(:disabled):hover .ring { filter: drop-shadow(0 0 4px rgba(var(--orbit-glow), .7)); }
 .wl-beta .sl-go:focus-visible .halo { stroke: var(--orbit-lit); }
 

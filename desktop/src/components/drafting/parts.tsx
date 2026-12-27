@@ -65,10 +65,10 @@ export function Ruler({ n, max = 48, className = 'sl-ruler' }: { n: number; max?
 /**
  * The round key: a dial of ticks, a ring, an arrow; a check is drawn in when it succeeds. The dial of ticks is a
  * drawing of its own in a box of its own (.bezel), so it can be turned as a whole by the compositor while the page
- * behind the key is busy (the login turns it while the workstation is being opened). `children` are drawn in the key,
- * over the rest.
+ * behind the key is busy (the login turns it while the workstation is being opened). `children` are what stands in
+ * it. `wound` is how many notches the bezel has been turned on.
  */
-export function KeyGlyph({ children }: { children?: React.ReactNode }) {
+export function KeyGlyph({ children, wound = 0 }: { children?: React.ReactNode; wound?: number }) {
   return (
     <>
       <span className="bezel" aria-hidden="true">
@@ -76,7 +76,7 @@ export function KeyGlyph({ children }: { children?: React.ReactNode }) {
           {/* two trailing arcs on the halo, brightest at the head, as the compass arm on the login sheet drags */}
           <circle cx="32" cy="32" r="30.5" className="trail t1" pathLength={1} />
           <circle cx="32" cy="32" r="30.5" className="trail t2" pathLength={1} />
-          <g className="ticks">
+          <g className="ticks" style={{ '--wind': `${wound * 15}deg` } as React.CSSProperties}>
             {Array.from({ length: 24 }, (_, i) => <path key={i} d={`M32 4.2v${i % 6 === 0 ? 4.2 : 2.4}`} transform={`rotate(${i * 15} 32 32)`} />)}
           </g>
         </svg>
@@ -87,8 +87,6 @@ export function KeyGlyph({ children }: { children?: React.ReactNode }) {
         <g className="nodes">{[[32, 1.5], [62.5, 32], [32, 62.5], [1.5, 32]].map(([x, y]) => <circle key={`${x}-${y}`} cx={x} cy={y} r={1.4} />)}</g>
         <circle cx="32" cy="32" r="23" className="ring" pathLength={1} />
         <circle cx="32" cy="32" r="23" className="disc" />
-        <path d="M23.5 32h16M34 26.5l5.5 5.5-5.5 5.5" className="arrow" />
-        <path d="M24 32.5l5.5 5.5 11-12" className="check" pathLength={1} />
         {children}
       </svg>
     </>
