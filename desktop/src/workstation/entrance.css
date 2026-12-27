@@ -66,14 +66,6 @@
 .ws2-picker-trigger:hover:not(:disabled), .ws2-picker.open .ws2-picker-trigger { background: rgba(255, 255, 255, .06); }
 .ws2-picker-trigger:disabled { opacity: .5; }
 .ws2-picker-trigger .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The thinking slip's way in and out. Two stages in one timeline: rise to a small peak, then settle on --ease-main (SG lands clean, β's curve
- * leaves its restrained end overshoot). Exit is shorter and inert; the choice has already been applied. */
-@keyframes ws2-pick-in {
-  0% { opacity: 0; transform: translateY(4px) scale(.95); animation-timing-function: var(--ease-ref-out); }
-  40% { opacity: 1; transform: translateY(-1px) scale(1.012); animation-timing-function: var(--ease-main); }
-  100% { opacity: 1; transform: none; }
-}
-@keyframes ws2-pick-out { to { opacity: 0; transform: translateY(2px) scale(.97); } }
 /* An empty slot on the spine, as the original's save screen shows one: a hollow node, then what is missing. A list
    that failed to load gets the notices' cut red square for its node; the retry is the log's outline plate. */
 .ws2 .history-empty-tip { position: relative; padding: 9px 4px 10px 33px; text-align: left; }

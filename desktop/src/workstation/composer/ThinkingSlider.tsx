@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react';
 import { useReducedMotion } from '../../design-system/useReducedMotion';
 import { useExitPresence } from '../useExitPresence';
 import { useWritingReturn } from '../focusHandoff';
@@ -127,9 +127,6 @@ export function ThinkingSlider({ stops, value, onChange, disabled = false, autoF
       style={{ '--at': at, '--lv': shownIndex, '--n': n } as CSSProperties}
       data-level={shown?.value}
     >
-      <div className="ws2-think-head" aria-hidden="true">
-        <b key={shown?.value}>{shown?.label}</b>
-      </div>
       <div
         ref={trackRef}
         className="ws2-think-track"
@@ -184,6 +181,7 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title }:
   const presence = useExitPresence(open ? true : null, reduced);
   const rootRef = useRef<HTMLDivElement>(null);
   const keyRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
   const popId = useId();
   const index = stops.findIndex((stop) => stop.value === value);
   const current = stops[index];
@@ -200,6 +198,12 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title }:
     return () => document.removeEventListener('mousedown', onDown);
   }, [open, writing]);
   useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+  // Drawn out of the level's own word along the foot, as far as the ＋: the line being written above it stays in sight.
+  useLayoutEffect(() => {
+    const [key, first] = [keyRef.current, keyRef.current?.closest('[role="toolbar"]')?.querySelector('[data-bar-item]')];
+    const room = key && first ? key.getBoundingClientRect().left - first.getBoundingClientRect().right - 18 : 0;
+    if (open && room > 0) popRef.current?.style.setProperty('width', `${Math.min(212, Math.floor(room))}px`);
+  }, [open]);
 
   return (
     <div
@@ -231,11 +235,12 @@ export function ThinkingKey({ stops, value, onChange, disabled = false, title }:
       {presence.shown && (
         <div
           id={popId}
+          ref={popRef}
           tabIndex={-1}
           className={`ws2-think-pop${presence.leaving ? ' leaving' : ''}`}
           inert={presence.leaving}
           aria-hidden={presence.leaving || undefined}
-          onAnimationEnd={(e) => { if (presence.leaving && e.animationName === 'ws2-pick-out') presence.done(); }}
+          onAnimationEnd={(e) => { if (presence.leaving && e.animationName === 'ws2-think-shut') presence.done(); }}
           onKeyDown={(event) => {
             if (event.nativeEvent.isComposing) return;
             if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
