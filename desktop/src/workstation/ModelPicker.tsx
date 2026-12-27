@@ -115,6 +115,8 @@ export function ModelPicker({
   const bodyRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const [glide, setGlide] = useState<{ top: number; height: number } | null>(null);
+  // The row the pointer last marked, and in which list: it is under the pointer already, so the list holds still for it.
+  const pointed = useRef<{ row: number; list: string } | null>(null);
   const deckRef = useRef<HTMLDivElement>(null);
   const [frame, setFrame] = useState<Frame | null>(null);
   const listId = useId();
@@ -145,6 +147,7 @@ export function ModelPicker({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   ), [q, conns, browsed, value]);
   const shown = rows[Math.min(active, rows.length - 1)];
+  const listKey = q ? `q${q}` : `l${browseId}`;
   const optionId = (i: number) => `${listId}-o${i}`;
 
   const writing = useWritingReturn();
@@ -167,6 +170,7 @@ export function ModelPicker({
   useEffect(() => {
     if (!open) return undefined;
     const selected = Math.max(0, visibleModels(conns[0]).findIndex((option) => option.value === value));
+    pointed.current = null;
     setActive(selected);
     // The picker sits inside the clipped `.ws2` root; a plain focus() would scroll that root.
     searchRef.current?.focus({ preventScroll: true });
@@ -224,7 +228,8 @@ export function ModelPicker({
     // Props arrive as fresh arrays each render: only a real move is a new state.
     setGlide((was) => (was && was.top === top && was.height === height ? was : { top, height }));
     const body = bodyRef.current;
-    if (body && body.clientHeight) {
+    const underPointer = pointed.current?.row === active && pointed.current.list === listKey;
+    if (body && body.clientHeight && !underPointer) {
       // Measured in the body's own scroll box: offsets would also count the search and the strip above it.
       const top = el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
       // The first row brings back the top, with whatever head sits over it.
@@ -232,7 +237,7 @@ export function ModelPicker({
       else if (top < body.scrollTop) body.scrollTop = top - 4;
       else if (top + el.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = top + el.offsetHeight - body.clientHeight + 4;
     }
-  }, [active, rows, presence.shown, browseId]);
+  }, [active, rows, presence.shown, browseId, listKey]);
 
   const goBrowse = (index: number) => {
     const next = conns[(index + conns.length) % conns.length];
@@ -268,8 +273,8 @@ export function ModelPicker({
     }
     const inText = event.target instanceof HTMLInputElement;
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-    else if (event.key === 'ArrowDown') { event.preventDefault(); setActive((i) => Math.min(rows.length - 1, i + 1)); }
-    else if (event.key === 'ArrowUp') { event.preventDefault(); setActive((i) => Math.max(0, i - 1)); }
+    else if (event.key === 'ArrowDown') { event.preventDefault(); pointed.current = null; setActive((i) => Math.min(rows.length - 1, i + 1)); }
+    else if (event.key === 'ArrowUp') { event.preventDefault(); pointed.current = null; setActive((i) => Math.max(0, i - 1)); }
     else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !q && conns.length > 1 && (inText || event.target instanceof HTMLButtonElement || event.target === listRef.current)) {
       event.preventDefault();
       goBrowse(browseIndex + (event.key === 'ArrowRight' ? 1 : -1));
@@ -431,7 +436,7 @@ export function ModelPicker({
                         aria-disabled={off ? 'true' : undefined}
                         aria-description={[option.hint, marksDescription(option.marks), conn.locked && '回复中暂不可切换'].filter(Boolean).join(' · ') || undefined}
                         className={`${i === Math.min(active, rows.length - 1) ? 'active' : ''}${off ? ' disabled' : ''}`}
-                        onMouseMove={() => { if (active !== i) setActive(i); }}
+                        onMouseMove={() => { if (active !== i) { pointed.current = { row: i, list: listKey }; setActive(i); } }}
                         onPointerEnter={(event) => {
                           const label = event.currentTarget.querySelector<HTMLElement>('.label');
                           if (label) label.title = label.scrollWidth > label.clientWidth ? option.label : '';

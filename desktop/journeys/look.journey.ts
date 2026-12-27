@@ -538,6 +538,20 @@ test.describe('look and motion in the real browser', () => {
     }
   });
 
+  test('the pointer picks the model row it was aimed at, however many rows it crosses on the way up', async ({ page, app }) => {
+    await app.enter('workstation-long');
+    await page.getByRole('navigation', { name: '会话' }).getByRole('button', { name: /^No\./ }).first().click();
+    const picker = page.getByRole('button', { name: '模型', exact: true });
+    await picker.click();
+    const aim = page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: '观测模型 5', exact: true });
+    await expect(aim).toBeInViewport({ ratio: 1 });
+    const at = await box(aim);
+    await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2, { steps: 24 });
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(picker).toContainText('观测模型 5');
+  });
+
   test.describe('with full motion, the model list', () => {
     // The highlight is still gliding when the list shrinks under it.
     test.use({ reducedMotion: 'no-preference' });
