@@ -393,6 +393,9 @@ test.describe('look and motion in the real browser', () => {
     expect(await box(picker)).toEqual(pickerAt);
     expect(await fixed()).toEqual(before);
 
+    // The slider is out over the model's name; it goes back before another model is chosen.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('listbox', { name: '思考' })).toHaveCount(0);
     await choose('本地观测模型 1 · 双语推理与长上下文预览');
     await expect(thinking).toHaveCount(0);
     expect(await fixed()).toEqual(before);
@@ -503,6 +506,26 @@ test.describe('look and motion in the real browser', () => {
     await page.keyboard.type('观测模型 11');
     await expect(rows).toHaveCount(1);
     await expect(rows).toBeInViewport({ ratio: 1 });
+  });
+
+  test('nothing opened from the foot of the composer covers the line being written in it', async ({ page, app }) => {
+    await app.enter('drafting');
+    const line = app.composer();
+    await line.fill('写到一半的一行');
+    const written = await box(line);
+    const clear = (at: { y: number; height: number }) => at.y + at.height <= written.y || at.y >= written.y + written.height;
+    for (const [key, opened] of [
+      ['模型', page.getByRole('listbox', { name: '模型' })],
+      ['思考', page.getByRole('listbox', { name: '思考' })],
+      ['添加附件', page.getByRole('menu')],
+    ] as const) {
+      await page.getByRole('button', { name: key, exact: true }).click();
+      await expect(opened).toBeVisible();
+      expect(clear(await box(opened)), key).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(opened).toHaveCount(0);
+      await expect(line).toHaveValue('写到一半的一行');
+    }
   });
 
   test('the session list opens at 256 px, follows a drag, is remembered, and leaves the header where it is', async ({ page, app }) => {
