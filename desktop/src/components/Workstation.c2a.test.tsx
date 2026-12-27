@@ -1212,7 +1212,7 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
     fireEvent.click(bgStop);
     expect(socket.sent.filter((f) => f.type === 'turn.cancel')).toHaveLength(cancelsBeforeClick + 1);
 
-    // Verify β worldline Stop mode renders Nixie amber ring + stop square.
+    // β has the same key in the same place: it stops her while she replies.
     view.rerender(<Workstation worldline="beta" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
     await flush(50);
     act(() => {
@@ -1220,9 +1220,10 @@ describe('[400] v0.1.1 C2a: mid-reply typing, in-place SendKey Stop, and Esc', (
     });
     await flush(20);
     const betaStop = screen.getByRole('button', { name: '停止回复（Esc）' });
-    expect(betaStop.querySelector('.ws2-key.is-tube')).toHaveAttribute('data-mode', 'stop');
-    expect(betaStop.querySelector('.stop-ring.hot')).not.toBeNull();
-    expect(betaStop.querySelector('.stop-square.hot')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: '发送' })).toBeNull();
+    const betaCancels = latest().sent.filter((f) => f.type === 'turn.cancel').length;
+    fireEvent.click(betaStop);
+    expect(latest().sent.filter((f) => f.type === 'turn.cancel')).toHaveLength(betaCancels + 1);
   });
 });
 

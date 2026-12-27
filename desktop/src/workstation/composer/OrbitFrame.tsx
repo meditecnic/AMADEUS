@@ -43,7 +43,8 @@ interface Light { at: number; reach: number; on: boolean }
 /** Where the light rests: beside the line being written, under the key the focus is on, or nowhere. */
 function lightOf(form: HTMLElement, frame: DOMRect, scale: number, path: ReturnType<typeof orbit>): Light | null {
   const on = document.activeElement as HTMLElement | null;
-  if (!on || !form.contains(on)) return null;
+  // Among the models it stands beside the row pointed at (modelDeck.css): one light, never two.
+  if (!on || !form.contains(on) || on.closest('.ws2-deck')) return null;
   const box = on.getBoundingClientRect();
   if (on instanceof HTMLTextAreaElement) {
     const from = path.left((box.top - frame.top) / scale + 14);
@@ -52,7 +53,7 @@ function lightOf(form: HTMLElement, frame: DOMRect, scale: number, path: ReturnT
   }
   if (on.closest('.ws2-send-box')) return { at: path.turn, reach: ORBIT * 1.5, on: true };
   // A panel that is open over a key still belongs to it.
-  const key = on.closest('.ws2-think-slot')?.querySelector('.ws2-think-key') ?? on.closest('.ws2-picker')?.querySelector('.ws2-picker-trigger') ?? on;
+  const key = on.closest('.ws2-think-slot')?.querySelector('.ws2-think-key') ?? on;
   const at = key.getBoundingClientRect();
   return { at: path.foot((at.left + at.width / 2 - frame.left) / scale), reach: Math.max(18, at.width / scale - 8), on: true };
 }

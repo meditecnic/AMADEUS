@@ -34,7 +34,8 @@
 .ws2 .ws2-c2 .ws2-console .c.tr { top: -4px; right: -4px; border-width: 1px 1px 0 0; }
 .ws2 .ws2-c2 .ws2-console .c.bl { bottom: -4px; left: -4px; border-width: 0 0 1px 1px; }
 .ws2 .ws2-c2 .ws2-console .c.br { bottom: -4px; right: -4px; border-width: 0 1px 1px 0; }
-.ws2 .ws2-c2:focus-within { --c2-edge: rgba(236, 235, 231, .42); }
+/* bright while the line itself is being written, not while the focus is on a key beside it */
+.ws2 .ws2-c2:has(textarea.chat-input-field:focus) { --c2-edge: rgba(236, 235, 231, .42); }
 
 /* ---------- the text ---------- */
 
@@ -90,7 +91,6 @@
 .ws2 .ws2-c2 .ws2-model-slot::before { display: none; }
 .ws2 .ws2-c2 .ws2-model :is(.ws2-picker-trigger, .salieri-select-trigger) { height: 24px; max-width: 100%; padding: 0 4px 0 5px; }
 .ws2 .ws2-c2 .ws2-model .provider-controls.is-compact .ws2-picker-trigger .ws2-pmark { display: none; }
-.ws2 .ws2-c2 .ws2-model .ws2-picker-pop { bottom: calc(100% + 12px); right: -4px; }
 
 /* ---------- the tray ---------- */
 
@@ -189,8 +189,3 @@
   .ws2 .ws2-c2 .ws2-console::before { transition: none; }
 }
 @keyframes ws2-chip-fade { from { opacity: 0; } }
-
-/* ---------- the model's panel: what each model can do ---------- */
-
-.ws2 .ws2-picker-list li:has(> .marks) { padding-right: 78px; }
-.ws2 .ws2-picker-list li > .marks { position: absolute; top: 10px; right: 30px; display: inline-flex; gap: 4px; }

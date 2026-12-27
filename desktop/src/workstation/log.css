@@ -352,8 +352,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .ws2 .ws2-key .bezel { transition: none !important; animation: none !important; }
-  /* β's filament and its stop ring trade places on the same 120ms opacity fade, as SG's hand and square do. */
-  .ws2 .ws2-key :is(.filament, .hand, .stop-square, .stop-ring) {
+  /* β's arrow and its one round trade places on the same 120ms opacity fade, as SG's hand and square do. */
+  .ws2 .ws2-key :is(.arrow, .rounds, .round, .hand, .stop-square) {
     transform: none !important;
     transition: opacity var(--dur-reduced-fade) ease-out !important;
     animation: none !important;
