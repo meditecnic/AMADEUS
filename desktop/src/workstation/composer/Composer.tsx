@@ -21,8 +21,8 @@ import './orbit.css';
  * up she decides for herself.
  *
  * DOM order is field → send key → bar, so Tab goes from writing to sending in one step; the bar is a single tab stop
- * and its controls are walked with ← →. SG draws it as a cut-corner drafting frame on the slate; β as an amber
- * double-ruled terminal box on dark metal.
+ * and its controls are walked with ← →. SG draws it as a cut-corner drafting frame on the slate; β as one line on
+ * the wall that winds round the send key (OrbitFrame.tsx).
  */
 
 export interface ComposerPreview {

@@ -28,7 +28,7 @@ by 03b and is no longer in the tree.
 
 Usage: the slate and the wall are the paper under the login and the workstation (SG and β); the specimens are pinned
 about the β workstation; the spiral-bound scrap is the note on an empty conversation (SG), with a can ring on it and
-another on the SG sheet; the dark metal is under the β composer and the β empty-conversation slip.
+another on the SG sheet; the dark metal is under β's drafting sheets.
 The tape holds the note on an empty conversation (SG). The grain is laid at its own size over the slate and the wall
 (workstation and login) so the paper keeps its tooth on large screens; the tooth mask breaks up the red pencil line under
 the current conversation. The eraser marks rub out the other worldline's figure under each sheet's own figure.
