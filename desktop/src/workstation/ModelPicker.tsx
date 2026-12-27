@@ -40,25 +40,42 @@ interface Conn {
 interface Row { conn: Conn; option: PickerOption }
 
 const CURRENT = '\u0000current';
-const TILE = 44;
+
+/** How much of a name says again what the one above it said, before and after what is its own: names in a long list
+ *  are told apart by the rest. Whole words only. */
+export function saidAbove(label: string, above: string | undefined): [number, number] {
+  if (!above || above === label) return [0, 0];
+  const joint = /[\s\-_./:·]/;
+  let head = 0;
+  while (head < label.length && head < above.length && label[head] === above[head]) head += 1;
+  while (head > 0 && !joint.test(label[head - 1])) head -= 1;
+  let tail = 0;
+  while (tail < label.length - head && tail < above.length - head && label[label.length - 1 - tail] === above[above.length - 1 - tail]) tail += 1;
+  while (tail > 0 && !joint.test(label[label.length - tail])) tail -= 1;
+  if (head + tail >= label.length) return [0, 0];
+  return [head >= 3 ? head : 0, tail >= 3 ? tail : 0];
+}
+/** Below this many names there is nothing to look for. */
+const LONG = 6;
 
 /**
- * The model deck (v0.2 design session 12-09; U: the old picker was poor to use). Three parts, the way the tools that
- * do this well lay it out (T3 Code's provider rail, Codex's level slider at the foot, a command palette's keys):
+ * The models, set out as a page of the log (v0.2 design session 12-27). Nothing is laid over the conversation: the log
+ * steps back (conversation.css) and the names stand on the same wall, on the log's own measures. In the margin, where
+ * the log says who is speaking, are the connections; inside the rule the diamond that marks her lines marks the model in
+ * use; the names start where the words on the composer start. What is being written stays in sight below.
  *
- * - a rail down the left with every connection: the one in use is dotted, a browsed one is marked by a sliding tab,
- *   one without its key keeps a quiet key on its tile and says so only when you look at it;
- * - the search and one-line rows on the right, for the browsed connection, or for every connection while you type —
- *   a model of another connection is chosen in one step (connection and model together).
+ * - What a connection has goes down from the line of its own name.
+ * - One mark each: in use, the diamond; pointed at, a wash along the row with its stretch of the rule lit. What a model
+ *   can do shows on the row pointed at.
+ * - The search stands at the foot, next to the composer, where it stays put while the names above it thin out.
  *
- * It says as little as it can ("ui要做到不言自明，小字有些太多了"): no key legend, no spec line; the request
- * ID and what a model can do are read out with its row and drawn as marks. Keys: type to search; ↑ ↓ move; ↵ choose;
- * ← → change the browsed connection while the search is empty; hold Ctrl to see 1–9 and press one. The accessible
- * contract stays: button「模型」→ listbox「模型」→ options named by label.
+ * It says as little as it can ("ui要做到不言自明，小字有些太多了"). Keys: type to search; ↑ ↓ move; ↵ choose; ← → change
+ * the connection looked at while the search is empty; hold Ctrl to see 1–9 and press one. The accessible contract stays:
+ * button「模型」→ listbox「模型」→ options named by label; group「连接」→ a button per connection.
  */
 export function ModelPicker({
   value, options, onChange, disabled = false, sourceId, sourceName, sourceMark, otherSources = [], onSource, onNeedsKey,
-  onManage, title, refresh, head,
+  onManage, title, refresh,
 }: {
   value: string;
   options: PickerOption[];
@@ -74,8 +91,6 @@ export function ModelPicker({
   onManage?: () => void;
   title?: string;
   refresh?: PickerRefresh;
-  /** Laid into the panel's top. */
-  head?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const [hushed, setHushed] = useState(false);
@@ -101,6 +116,7 @@ export function ModelPicker({
   const searchRef = useRef<HTMLInputElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const deckRef = useRef<HTMLDivElement>(null);
   const [glide, setGlide] = useState<{ top: number; height: number } | null>(null);
   // Where the pointer was last seen. A list that moves under a resting pointer is not a pointer that moved.
   const pointer = useRef({ x: -1, y: -1 });
@@ -167,6 +183,28 @@ export function ModelPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
+  // The log makes room for as much as the names take; searching does not move it again.
+  useLayoutEffect(() => {
+    const deck = deckRef.current;
+    const composer = deck?.closest<HTMLElement>('form');
+    const page = composer?.parentElement;
+    if (!open || !deck || !composer || !page) return;
+    const room = composer.getBoundingClientRect().top - page.getBoundingClientRect().top;
+    if (room > 0) deck.style.setProperty('--room', `${Math.floor(room - 36)}px`);
+    const name = deck.querySelector<HTMLElement>('.ws2-deck-conn[aria-pressed="true"]');
+    const rail = name?.parentElement;
+    deck.style.setProperty('--from', `${name && rail ? name.offsetTop - rail.scrollTop - parseFloat(getComputedStyle(rail).paddingTop || '0') : 0}px`);
+    const height = deck.offsetHeight;
+    deck.style.minHeight = `${height}px`;
+    page.style.setProperty('--deck', `${height + 12}px`);
+  }, [open, browseId]);
+  useLayoutEffect(() => {
+    const page = deckRef.current?.closest('form')?.parentElement;
+    if (!open || !page) return undefined;
+    page.dataset.choosing = '';
+    return () => { delete page.dataset.choosing; };
+  }, [open]);
+
   // The highlight glides between rows. The keys and the search bring their row into view; the pointer is on it already.
   useLayoutEffect(() => {
     if (!presence.shown) return;
@@ -178,11 +216,12 @@ export function ModelPicker({
     // Props arrive as fresh arrays each render: only a real move is a new state.
     setGlide((was) => (was && was.top === top && was.height === height ? was : { top, height }));
     const body = bodyRef.current;
-    if (body?.clientHeight && moved.current !== 'pointer') {
-      const top = el.offsetTop + list.offsetTop;
-      if (top < body.scrollTop) body.scrollTop = top - 4;
-      else if (top + el.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = top + el.offsetHeight - body.clientHeight + 4;
-    }
+    if (!body?.clientHeight || moved.current === 'pointer') return;
+    // The names run out under a soft edge at both ends (modelDeck.css): the row is brought clear of it.
+    const edge = 16;
+    const at = el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    if (at - edge < body.scrollTop) body.scrollTop = at - edge;
+    else if (at + height + edge > body.scrollTop + body.clientHeight) body.scrollTop = at + height + edge - body.clientHeight;
   }, [active, rows, presence.shown, browseId]);
 
   const goBrowse = (index: number) => {
@@ -258,14 +297,113 @@ export function ModelPicker({
       </Tip>
       {presence.shown && (
         <div
+          ref={deckRef}
           tabIndex={-1}
-          className={`ws2-picker-pop ws2-deck${presence.leaving ? ' leaving' : ''}${typed ? '' : ' cascade'}${held ? ' is-held' : ''}${conns.length > 1 ? ' has-rail' : ''}`}
+          data-conn={q ? undefined : browsed.name}
+          className={`ws2-picker-pop ws2-deck${presence.leaving ? ' leaving' : ''}${typed ? '' : ' cascade'}${held ? ' is-held' : ''}`}
           onKeyDown={onKeyDown}
           onKeyUp={(event) => { if (event.key === 'Control' || event.key === 'Meta') setHeld(false); }}
           inert={presence.leaving}
           aria-hidden={presence.leaving || undefined}
-          onAnimationEnd={(e) => { if (presence.leaving && e.animationName === 'ws2-pick-out') presence.done(); }}
+          onAnimationEnd={(e) => { if (presence.leaving && e.animationName === 'ws2-deck-out') presence.done(); }}
         >
+          {conns.length > 1 ? (
+            <div className="ws2-deck-rail" role="group" aria-label="连接" data-away={q ? '' : undefined}>
+              {conns.map((conn, i) => (
+                <button
+                  key={conn.id}
+                  type="button"
+                  className={`ws2-deck-conn${conn.current ? ' is-current' : ''}${conn.needsKey ? ' needs-key' : ''}`}
+                  title={conn.name}
+                  aria-label={conn.name}
+                  aria-pressed={!q && conn.id === browseId}
+                  aria-description={conn.current ? '正在使用' : conn.needsKey ? accessWords(conn.id).short : conn.locked ? '回复中暂不可切换' : undefined}
+                  onClick={() => { goBrowse(i); searchRef.current?.focus({ preventScroll: true }); }}
+                >
+                  <span className="name">{conn.name}</span>
+                  {conn.mark ?? <span className="ws2-deck-initial" aria-hidden="true">{conn.name.slice(0, 1)}</span>}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="ws2-deck-rail"><p className="ws2-deck-conn is-alone"><span className="name">{browsed.name}</span>{browsed.mark}</p></div>
+          )}
+          <div className="ws2-picker-body" ref={bodyRef} data-found={q ? '' : undefined}>
+            {!q && browsed.locked && <p className="ws2-deck-note">回复中暂不可切换</p>}
+            {!q && browsed.needsKey ? (
+              <div className="ws2-deck-keyless" key={`k${browseId}`} data-dir={dir}>
+                <button type="button" className="ws2-deck-cta" onClick={() => toKey(browsed)}>{accessWords(browsed.id).act}</button>
+              </div>
+            ) : (
+              <ul
+                key={q ? 'search' : `l${browseId}`}
+                ref={listRef}
+                id={presence.leaving ? undefined : listId}
+                role="listbox"
+                aria-label="模型"
+                className="ws2-picker-list"
+                data-dir={q ? 0 : dir}
+                tabIndex={-1}
+              >
+                {glide && <li className="ws2-deck-glide" role="presentation" aria-hidden="true" style={{ transform: `translateY(${glide.top}px)`, height: glide.height }} />}
+                {rows.length === 0 && <li className="ws2-picker-empty" role="presentation">没有匹配的模型</li>}
+                {rows.map((row, i) => {
+                  const { option, conn } = row;
+                  const above = rows[i - 1]?.conn === conn ? rows[i - 1].option.label : undefined;
+                  const [before, after] = rows.length >= LONG ? saidAbove(option.label, above) : [0, 0];
+                  const end = option.label.length - after;
+                  const header = q && conn.id !== lastConn ? conn : null;
+                  lastConn = conn.id;
+                  const off = Boolean(option.disabled || conn.locked);
+                  const selected = conn.current && option.value === value;
+                  return [
+                    header && conns.length > 1 && (
+                      <li key={`g${conn.id}`} role="presentation" className="ws2-picker-group"><span className="ws2-deck-conn"><span className="name">{conn.name}</span>{conn.mark}</span></li>
+                    ),
+                    <li
+                      key={`${conn.id}\u0000${option.value}`}
+                      id={optionId(i)}
+                      data-row={i}
+                      style={{ '--i': Math.min(rows.length - 1 - i, PICKER_CASCADE_CAP) } as CSSProperties}
+                      role="option"
+                      aria-selected={selected}
+                      aria-disabled={off ? 'true' : undefined}
+                      aria-description={[option.hint, marksDescription(option.marks), conn.locked && '回复中暂不可切换'].filter(Boolean).join(' · ') || undefined}
+                      className={`${i === Math.min(active, rows.length - 1) ? 'active' : ''}${off ? ' disabled' : ''}`}
+                      onMouseMove={(event) => {
+                        const { x, y } = pointer.current;
+                        pointer.current = { x: event.clientX, y: event.clientY };
+                        if (active === i || (x === event.clientX && y === event.clientY)) return;
+                        moved.current = 'pointer';
+                        setActive(i);
+                      }}
+                      onPointerEnter={(event) => {
+                        const label = event.currentTarget.querySelector<HTMLElement>('.label');
+                        if (label) label.title = label.scrollWidth > label.clientWidth ? option.label : '';
+                      }}
+                      onClick={() => choose(row)}
+                    >
+                      <span className="label">
+                        {before > 0 && <span className="said">{option.label.slice(0, before)}</span>}
+                        {option.label.slice(before, end)}
+                        {after > 0 && <span className="said">{option.label.slice(end)}</span>}
+                      </span>
+                      {option.marks && (
+                        <span className="marks" aria-hidden="true">
+                          {option.marks.vision && <AbilityGlyph kind="vision" on />}
+                          {option.marks.web && <AbilityGlyph kind="web" on />}
+                          {option.marks.thinking && <AbilityGlyph kind="thinking" on />}
+                        </span>
+                      )}
+                      {i < 9 && <kbd className="ws2-deck-num" aria-hidden="true">{i + 1}</kbd>}
+                      {selected && <span className="check" aria-hidden="true" />}
+                    </li>,
+                  ];
+                })}
+              </ul>
+            )}
+          </div>
+          {refresh?.failure && <p className="ws2-picker-note" role="status">{refresh.failure}</p>}
           <div className="ws2-picker-searchrow">
             <input
               ref={searchRef}
@@ -277,13 +415,6 @@ export function ModelPicker({
               value={query}
               onChange={(e) => { setQuery(e.target.value); setTyped(true); moved.current = 'keys'; setActive(0); }}
             />
-            {onManage && (
-              <Tip label="管理连接…" side="top">
-                <button type="button" className="ws2-picker-refresh ws2-deck-gear" aria-label="管理连接…" onClick={() => { close('none'); onManage(); }}>
-                  <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.8v2M8 12.2v2M1.8 8h2M12.2 8h2M3.6 3.6l1.4 1.4M11 11l1.4 1.4M3.6 12.4 5 11M11 5l1.4-1.4" /></svg>
-                </button>
-              </Tip>
-            )}
             {refresh && (
               <Tip label={refresh.loading ? '正在刷新模型列表' : refresh.failure ?? '刷新模型列表'} side="top">
                 <button
@@ -293,114 +424,17 @@ export function ModelPicker({
                   disabled={refresh.disabled || refresh.loading}
                   onClick={refresh.onRefresh}
                 >
-                  <span aria-hidden="true">↻</span>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.6-3.7M13.2 2.2v2.6h-2.6" /></svg>
                 </button>
               </Tip>
             )}
-          </div>
-          {refresh?.failure && <p className="ws2-picker-note" role="status">{refresh.failure}</p>}
-          {head}
-          <div className="ws2-deck-main">
-            {conns.length > 1 && (
-              <div className="ws2-deck-rail" role="group" aria-label="连接" style={{ '--tile': `${TILE}px` } as CSSProperties}>
-                <span className={`ws2-deck-tab${q ? ' is-off' : ''}`} aria-hidden="true" style={{ transform: `translateY(${browseIndex * TILE}px)` }} />
-                {conns.map((conn, i) => (
-                  <Tip key={conn.id} label={conn.name} side="left">
-                    <button
-                      type="button"
-                      className={`ws2-deck-tile${conn.current ? ' is-current' : ''}${conn.needsKey ? ' needs-key' : ''}${conn.locked ? ' is-locked' : ''}`}
-                      style={{ '--i': i } as CSSProperties}
-                      aria-label={conn.name}
-                      aria-pressed={!q && conn.id === browseId}
-                      aria-description={conn.current ? '正在使用' : conn.needsKey ? accessWords(conn.id).short : conn.locked ? '回复中暂不可切换' : undefined}
-                      onClick={() => { goBrowse(i); searchRef.current?.focus({ preventScroll: true }); }}
-                    >
-                      {conn.mark ?? <span className="ws2-deck-initial" aria-hidden="true">{conn.name.slice(0, 1)}</span>}
-                      {conn.needsKey && (
-                        <svg className="key" viewBox="0 0 10 10" aria-hidden="true"><circle cx="3.2" cy="3.2" r="2.1" /><path d="M4.7 4.7 8.8 8.8M7 7l1-1M8 8l.9-.9" /></svg>
-                      )}
-                    </button>
-                  </Tip>
-                ))}
-              </div>
+            {onManage && (
+              <Tip label="管理连接…" side="top" align="end">
+                <button type="button" className="ws2-picker-refresh" aria-label="管理连接…" onClick={() => { close('none'); onManage(); }}>
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.8 5h6.4M12.2 5h2M1.8 11h2M7.8 11h6.4" /><circle cx="10.2" cy="5" r="1.9" /><circle cx="5.8" cy="11" r="1.9" /></svg>
+                </button>
+              </Tip>
             )}
-            <div className="ws2-picker-body" ref={bodyRef}>
-              {!q && (
-                <div className="ws2-picker-group" key={`h${browseId}`} data-dir={dir}>
-                  {browsed.mark}{browsed.name}
-                  {browsed.locked && <small className="ws2-deck-using is-locked">回复中暂不可切换</small>}
-                </div>
-              )}
-              {!q && browsed.needsKey ? (
-                <div className="ws2-deck-keyless" key={`k${browseId}`} data-dir={dir}>
-                  <span className="big" aria-hidden="true">{browsed.mark}</span>
-                  <button type="button" className="ws2-deck-cta" onClick={() => toKey(browsed)}>
-                    <svg viewBox="0 0 12 12" aria-hidden="true"><circle cx="3.8" cy="3.8" r="2.4" /><path d="M5.5 5.5 10.6 10.6M8.6 8.6l1.2-1.2M9.8 9.8l1-1" /></svg>
-                    {accessWords(browsed.id).act}
-                  </button>
-                </div>
-              ) : (
-                <ul
-                  key={q ? 'search' : `l${browseId}`}
-                  ref={listRef}
-                  id={presence.leaving ? undefined : listId}
-                  role="listbox"
-                  aria-label="模型"
-                  className="ws2-picker-list"
-                  data-dir={q ? 0 : dir}
-                  tabIndex={-1}
-                >
-                  {glide && <li className="ws2-deck-glide" role="presentation" aria-hidden="true" style={{ transform: `translateY(${glide.top}px)`, height: glide.height }} />}
-                  {rows.length === 0 && <li className="ws2-picker-empty" role="presentation">没有匹配的模型</li>}
-                  {rows.map((row, i) => {
-                    const { option, conn } = row;
-                    const header = q && conn.id !== lastConn ? conn : null;
-                    lastConn = conn.id;
-                    const off = Boolean(option.disabled || conn.locked);
-                    const selected = conn.current && option.value === value;
-                    return [
-                      header && (
-                        <li key={`g${conn.id}`} role="presentation" className="ws2-picker-group is-inline">{conn.mark}{conn.name}</li>
-                      ),
-                      <li
-                        key={`${conn.id}\u0000${option.value}`}
-                        id={optionId(i)}
-                        data-row={i}
-                        style={{ '--i': Math.min(i, PICKER_CASCADE_CAP) } as CSSProperties}
-                        role="option"
-                        aria-selected={selected}
-                        aria-disabled={off ? 'true' : undefined}
-                        aria-description={[option.hint, marksDescription(option.marks), conn.locked && '回复中暂不可切换'].filter(Boolean).join(' · ') || undefined}
-                        className={`${i === Math.min(active, rows.length - 1) ? 'active' : ''}${off ? ' disabled' : ''}`}
-                        onMouseMove={(event) => {
-                          const { x, y } = pointer.current;
-                          pointer.current = { x: event.clientX, y: event.clientY };
-                          if (active === i || (x === event.clientX && y === event.clientY)) return;
-                          moved.current = 'pointer';
-                          setActive(i);
-                        }}
-                        onPointerEnter={(event) => {
-                          const label = event.currentTarget.querySelector<HTMLElement>('.label');
-                          if (label) label.title = label.scrollWidth > label.clientWidth ? option.label : '';
-                        }}
-                        onClick={() => choose(row)}
-                      >
-                        <span className="label">{option.label}</span>
-                        {option.marks && (
-                          <span className="marks" aria-hidden="true">
-                            {option.marks.vision && <AbilityGlyph kind="vision" on />}
-                            {option.marks.web && <AbilityGlyph kind="web" on />}
-                            {option.marks.thinking && <AbilityGlyph kind="thinking" on />}
-                          </span>
-                        )}
-                        {i < 9 && <kbd className="ws2-deck-num" aria-hidden="true">{i + 1}</kbd>}
-                        {selected && <span className="check" aria-hidden="true" />}
-                      </li>,
-                    ];
-                  })}
-                </ul>
-              )}
-            </div>
           </div>
         </div>
       )}

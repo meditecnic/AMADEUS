@@ -483,6 +483,28 @@ test.describe('look and motion in the real browser', () => {
     await expect(picker).toContainText('观测模型 5');
   });
 
+  test('the models stand whole inside a 768 px window, and the arrow keys never take the marked one out of sight', async ({ page, app }) => {
+    await page.setViewportSize({ width: 768, height: 900 });
+    await app.enter('workstation-long');
+    await page.getByRole('button', { name: '模型', exact: true }).click();
+    const rows = page.getByRole('listbox', { name: '模型' }).getByRole('option');
+    // It opens on the one in use, wherever that stands in the list.
+    await expect(page.getByRole('option', { selected: true })).toBeInViewport({ ratio: 1 });
+    const count = await rows.count();
+    for (let i = 0; i < count; i++) await page.keyboard.press('ArrowUp');
+    await expect(rows.first()).toBeInViewport({ ratio: 1 });
+    for (const part of [page.getByRole('group', { name: '连接' }), page.getByRole('textbox', { name: '搜索模型' }), rows.first()]) {
+      const at = await box(part);
+      expect(at.x).toBeGreaterThanOrEqual(0);
+      expect(at.x + at.width).toBeLessThanOrEqual(768);
+    }
+    for (let i = 1; i < count; i++) { await page.keyboard.press('ArrowDown'); await expect(rows.nth(i)).toBeInViewport({ ratio: 1 }); }
+    for (let i = count - 2; i >= 0; i--) { await page.keyboard.press('ArrowUp'); await expect(rows.nth(i)).toBeInViewport({ ratio: 1 }); }
+    await page.keyboard.type('观测模型 11');
+    await expect(rows).toHaveCount(1);
+    await expect(rows).toBeInViewport({ ratio: 1 });
+  });
+
   test('the session list opens at 256 px, follows a drag, is remembered, and leaves the header where it is', async ({ page, app }) => {
     await app.enter('streaming');
     const list = page.getByRole('navigation', { name: '会话' });

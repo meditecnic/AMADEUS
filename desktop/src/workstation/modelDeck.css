@@ -1,141 +1,165 @@
 /*
- * The model deck (ModelPicker.tsx): a slip laid over the composer with the connections' rail down its left, the
- * rows of the browsed connection on its right, and a foot of spec line, thinking slider and keys. It keeps the slips'
- * ruling (slips.css: dark ground, 1px rules, a margin cell, the pencil arrow); SG rules it in chalk and pencil, β in
- * amber with the tube's glow. After slips.css.
+ * The models (ModelPicker.tsx), set out as a page of the log on the wall itself: connections in the margin where the log
+ * names who speaks, the rule, and the models' names where the words on the composer start. No ground and no box of its
+ * own: the log steps back from under it. After composer.css's measures (--log-names, --c2-text-in).
  */
 
-.ws2 .ws2-picker-pop.ws2-deck {
-  width: min(452px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 160px)); overflow: hidden;
+@property --deck-give { syntax: '<length>'; inherits: true; initial-value: 0px; }
+
+/* The log makes room, and comes back. A blank page's own writing goes whole: half of it left standing is a scrap. */
+.ws2-talk { transition: --deck-give var(--dur-base) var(--ease-enter); }
+.ws2-talk[data-choosing] { --deck-give: calc(var(--deck, 0px) + 26px); }
+.ws2-talk:is([data-choosing], :has(.ws2-deck)) > .ws2-transcript-wrap { mask-image: linear-gradient(to top, transparent var(--deck-give), #000 calc(var(--deck-give) + 56px)); }
+.ws2-talk :is(.ws2-speaker, .ws2-fly, .ws2-empty) { transition: opacity var(--dur-quick) ease; }
+.ws2-talk[data-choosing] :is(.ws2-speaker, .ws2-fly, .ws2-empty) { opacity: 0; pointer-events: none; }
+
+/* It is measured from the composer, not from its key. */
+.ws2 .ws2-c2:has(.ws2-deck) :is(.ws2-bar, .ws2-picker) { position: static; }
+
+.ws2 .ws2-deck {
+  --edge: 16px; /* the soft ends of the list */
+  --out: 30px; /* how far the connections' names reach past the log's margin */
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 12px); z-index: 30; box-sizing: border-box;
+  display: grid; grid-template: 'rail body' minmax(0, 1fr) '. note' auto '. foot' 34px / var(--log-names) minmax(0, 1fr);
+  max-height: min(400px, var(--room, 60vh)); outline: none;
 }
-.ws2 .ws2-c2 .ws2-model .ws2-picker-pop.ws2-deck { right: -4px; }
-
-/* ---------- search ---------- */
-
-.ws2 .ws2-deck .ws2-picker-searchrow { position: relative; align-items: center; }
-/* SG: a pencil rule drawn under the search as the deck opens; β: an amber scan running down the slip. */
-.ws2 .ws2-deck .ws2-picker-searchrow::after {
-  content: ''; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--ws-ink-2);
-  transform-origin: 0 50%; transform: scaleX(0); animation: ws2-deck-rule 520ms var(--ease-main) 60ms forwards;
+/* the rule goes on up from the composer's edge, as beside her lines */
+.ws2 .ws2-deck::before {
+  content: ''; position: absolute; left: var(--log-names); top: 0; bottom: 0; width: 1px;
+  background: linear-gradient(transparent, var(--c2-edge) 34px); transform-origin: 0 100%;
+  animation: ws2-deck-rule var(--dur-base) var(--ease-enter) backwards;
 }
-@keyframes ws2-deck-rule { 60% { transform: scaleX(1); opacity: 1; } to { transform: scaleX(1); opacity: .35; } }
-.ws2[data-wl='beta'] .ws2-deck .ws2-picker-searchrow::after { background: var(--ws-accent); box-shadow: 0 0 6px rgba(var(--ws-accent-rgb), .7); }
-.ws2[data-wl='beta'] .ws2-deck::after {
-  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 22%; pointer-events: none;
-  background: linear-gradient(180deg, transparent, rgba(255, 170, 100, .07) 70%, rgba(255, 190, 130, .18));
-  animation: ws2-deck-scan 640ms var(--ease-sg) both;
-}
-@keyframes ws2-deck-scan { from { transform: translateY(-100%); opacity: 1; } 80% { opacity: 1; } to { transform: translateY(460%); opacity: 0; } }
+@keyframes ws2-deck-rule { from { transform: scaleY(0); } }
+.ws2 .ws2-deck.leaving { pointer-events: none; animation: ws2-deck-out var(--dur-quick) var(--ease-exit) forwards; }
+@keyframes ws2-deck-out { to { opacity: 0; } }
 
-/* ---------- rail and rows ---------- */
-
-.ws2 .ws2-deck-main { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); }
-.ws2 .ws2-deck-main > .ws2-picker-body { max-height: 312px; }
+/* ---------- the connections ---------- */
 
 .ws2 .ws2-deck-rail {
-  position: relative; display: flex; flex-direction: column; padding: 6px; border-right: 1px solid var(--slip-edge);
-  background: rgba(255, 255, 255, .012); overflow-y: auto; max-height: 312px;
+  grid-area: rail; position: relative; z-index: 1; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; margin-left: calc(-1 * var(--out)); padding: var(--edge) 0;
+  overflow: hidden auto; scrollbar-width: none; mask-image: linear-gradient(transparent, #000 var(--edge), #000 calc(100% - var(--edge)), transparent);
+  transition: opacity var(--dur-quick) ease, visibility 0s; animation: ws2-deck-in var(--dur-base) var(--ease-enter) backwards;
 }
-.ws2 .ws2-deck-tab {
-  position: absolute; left: 6px; top: 6px; width: 40px; height: 40px; pointer-events: none;
-  background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px var(--ws-line-2);
-  clip-path: polygon(5px 0, 100% 0, 100% 100%, 0 100%, 0 5px);
-  transition: transform 300ms cubic-bezier(.3, 1.35, .55, 1), opacity var(--dur-quick) var(--ease-press);
+/* what is found stands beside the name of its own connection (.ws2-picker-group) */
+.ws2 .ws2-deck-rail[data-away] { opacity: 0; visibility: hidden; transition-delay: 0s, var(--dur-quick); }
+.ws2 .ws2-deck-conn {
+  position: relative; flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 7px; width: 100%; min-height: 30px; margin: 0; padding: 0 13px 0 0;
+  border: 0; border-radius: 0; background: none; box-shadow: none; text-align: right; cursor: pointer; color: var(--ws-ink-3);
+  font-family: var(--ws-serif), var(--ws-serif-cjk); font-size: 13px; line-height: 15px; letter-spacing: .04em;
+  transition: color var(--dur-quick) var(--ease-press);
 }
-.ws2 .ws2-deck-tab::before { content: ''; position: absolute; left: -6px; top: 9px; bottom: 9px; width: 2px; background: var(--ws-ink); }
-.ws2[data-wl='beta'] .ws2-deck-tab { clip-path: none; border-radius: 3px; background: rgba(var(--ws-accent-rgb), .12); box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .55), 0 0 12px rgba(var(--ws-accent-rgb), .25); }
-.ws2[data-wl='beta'] .ws2-deck-tab::before { background: var(--ws-accent); box-shadow: 0 0 6px rgba(var(--ws-accent-rgb), .8); }
-.ws2 .ws2-deck-tab.is-off { opacity: 0; }
+.ws2 .ws2-deck-conn .name { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.ws2 .ws2-deck-conn .ws2-pmark { width: 14px; height: 14px; border: 0; background: none; color: inherit; }
+.ws2 .ws2-deck-conn .ws2-pmark svg { width: 13px; height: 13px; }
+.ws2 .ws2-deck-initial { width: 14px; font-family: var(--ws-mono); font-size: 11px; text-align: center; }
+.ws2 .ws2-deck-conn.needs-key { color: color-mix(in srgb, var(--ws-ink-3) 62%, transparent); }
+.ws2 .ws2-deck-conn:is(:hover, :focus-visible) { outline: none; color: var(--ws-ink-2); }
+.ws2 .ws2-deck-conn:is(.is-alone, [aria-pressed='true']) { color: var(--ws-ink); cursor: default; }
+/* the connection in use: a point on the rule while another is looked at (the diamond says it while it is this one) */
+.ws2 .ws2-deck-conn.is-current:not([aria-pressed='true'])::after { content: ''; position: absolute; right: 2px; top: 50%; width: 4px; height: 4px; margin-top: -2px; border-radius: 50%; background: var(--deck-mark); }
+.ws2 .ws2-deck-conn:focus-visible { text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1px; }
 
-.ws2 .ws2-deck-tile {
-  position: relative; flex: none; display: grid; place-items: center; width: 40px; height: 40px; margin: 0 0 4px; padding: 0;
-  border: 0; border-radius: 0; background: none; cursor: pointer; color: var(--ws-ink-2);
-  animation: ws2-deck-tile var(--dur-quick) var(--ease-main) calc(40ms + 30ms * var(--i, 0)) backwards;
-}
-.ws2 .ws2-deck-tile:last-child { margin-bottom: 0; }
-@keyframes ws2-deck-tile { from { opacity: 0; transform: translateX(-4px); } }
-.ws2 .ws2-deck-tile .ws2-pmark { width: 22px; height: 22px; transition: transform var(--dur-quick) var(--ease-press); }
-.ws2 .ws2-deck-tile .ws2-pmark svg { width: 13px; height: 13px; }
-.ws2 .ws2-deck-tile:hover .ws2-pmark { transform: scale(1.08); }
-.ws2 .ws2-deck-tile:focus-visible { outline: 1.5px solid var(--ws-accent); outline-offset: -2px; }
-.ws2 .ws2-deck-initial { font-family: var(--ws-mono); font-size: 12px; color: var(--ws-ink-2); }
-/* the connection in use: a dot of ink at the tile's corner */
-.ws2 .ws2-deck-tile.is-current::after {
-  content: ''; position: absolute; right: 6px; bottom: 6px; width: 5px; height: 5px; border-radius: 50%; background: var(--ws-ink);
-}
-.ws2[data-wl='beta'] .ws2-deck-tile.is-current::after { background: var(--ws-accent); box-shadow: 0 0 5px rgba(var(--ws-accent-rgb), .9); }
-/* without a key: the mark faded, a small key in the corner; nothing red until you look at it */
-.ws2 .ws2-deck-tile.needs-key .ws2-pmark { opacity: .38; filter: grayscale(1); }
-.ws2 .ws2-deck-tile .key { position: absolute; right: 4px; bottom: 4px; width: 10px; height: 10px; fill: none; stroke: var(--ws-ink-3); stroke-width: 1.1; stroke-linecap: round; }
-.ws2 .ws2-deck-tile.is-locked .ws2-pmark { opacity: .6; }
+/* ---------- the names ---------- */
 
-/* the browsed connection's head, and the rows: one line each, sliding in from the side the rail moved to */
-.ws2 .ws2-deck .ws2-picker-group { position: sticky; top: 0; z-index: 2; background: var(--slip-bg); min-height: 30px; }
-.ws2 .ws2-deck .ws2-picker-group.is-inline { position: relative; top: auto; cursor: default; background: var(--slip-bg); }
-.ws2 .ws2-deck-using { margin-left: auto; font-family: var(--ws-sans); font-size: 10.5px; letter-spacing: .1em; text-transform: none; color: var(--ws-ink-3); }
-.ws2 .ws2-deck-using.is-locked { color: var(--ws-danger-ink); }
-.ws2 .ws2-deck :is(.ws2-picker-group, .ws2-picker-list, .ws2-deck-keyless)[data-dir='1'] { animation: ws2-deck-from-below 240ms var(--ease-main) both; }
-.ws2 .ws2-deck :is(.ws2-picker-group, .ws2-picker-list, .ws2-deck-keyless)[data-dir='-1'] { animation: ws2-deck-from-above 240ms var(--ease-main) both; }
-@keyframes ws2-deck-from-below { from { opacity: 0; transform: translateY(10px); } }
-@keyframes ws2-deck-from-above { from { opacity: 0; transform: translateY(-10px); } }
+.ws2 .ws2-deck { --deck-mark: var(--ws-ink); --deck-wash: rgba(236, 235, 231, .075); }
+.ws2[data-wl='beta'] .ws2-deck { --deck-mark: var(--ws-accent); --deck-wash: rgba(240, 168, 104, .1); }
+.ws2 .ws2-deck .ws2-picker-body {
+  grid-area: body; grid-column-start: rail; position: relative; min-height: 0; display: flex; flex-direction: column;
+  margin-left: calc(-1 * var(--out)); padding: var(--edge) 0 var(--edge) calc(var(--out) + var(--log-names)); overflow: hidden auto;
+  mask-image: linear-gradient(transparent, #000 var(--edge), #000 calc(100% - var(--edge)), transparent);
+}
+/* from the line of the connection's name down; what is found, up from the search */
+.ws2 .ws2-deck .ws2-picker-body::before { content: ''; flex: 1 1 0; max-height: var(--from, 0px); }
+.ws2 .ws2-deck .ws2-picker-body[data-found]::before { max-height: none; }
+.ws2 .ws2-picker-list { position: relative; flex: none; margin: 0; padding: 0; list-style: none; outline: none; }
+.ws2 .ws2-picker-list li[role='option'] {
+  position: relative; display: flex; align-items: center; gap: 10px; min-height: 30px; padding: 0 12px 0 var(--c2-text-in); cursor: pointer;
+  font-family: var(--ws-sans); font-size: 13.5px; line-height: 20px; color: var(--ws-ink-2); transition: color var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-picker-list li .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* a word the name above says too steps back, and what is its own forward */
+.ws2 .ws2-picker-list li:has(.said) { color: color-mix(in srgb, var(--ws-ink) 82%, transparent); }
+.ws2 .ws2-picker-list li .said { color: var(--ws-ink-3); transition: color var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-picker-list li[role='option']:is(.active, [aria-selected='true']):not(.disabled), .ws2 .ws2-picker-list li:is(.active, [aria-selected='true']) .said { color: var(--ws-ink); }
+.ws2 .ws2-picker-list li.disabled { color: var(--ws-ink-3); cursor: default; }
+/* in use: the diamond that marks her lines. On the models' side of the rule: on it, it would mark the connection too. */
+.ws2 .ws2-picker-list li .check { position: absolute; left: calc(var(--c2-text-in) - 17.5px); top: 50%; width: 7px; height: 7px; margin-top: -3.5px; background: var(--deck-mark); clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%); }
+/* pointed at: its stretch of the rule lights up, and it washes out along the row */
+.ws2 .ws2-deck-glide {
+  position: absolute; left: 0; right: 0; top: 0; pointer-events: none;
+  background: linear-gradient(90deg, var(--deck-wash), color-mix(in srgb, var(--deck-wash) 40%, transparent) 55%, transparent);
+  transition: transform 150ms var(--ease-main), height 150ms var(--ease-main);
+}
+.ws2 .ws2-deck-glide::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 1px; background: linear-gradient(transparent, var(--ws-ink) 30% 70%, transparent); }
+.ws2[data-wl='beta'] .ws2-deck-glide::before { background: linear-gradient(transparent, #ffe2c4 30% 70%, transparent); box-shadow: 0 0 9px 1px rgba(255, 146, 74, .42); }
+/* what it can do, on the row pointed at */
+.ws2 .ws2-picker-list li > .marks { flex: none; display: inline-flex; gap: 6px; opacity: 0; transition: opacity var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-picker-list li.active > .marks { opacity: 1; }
+.ws2[data-wl='beta'] .ws2-deck .ws2-ability.is-on { stroke: var(--ws-ink-2); }
 
-.ws2 .ws2-deck .ws2-picker-list { position: relative; }
-.ws2 .ws2-deck .ws2-picker-list li[role='option'] {
-  display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px 0 34px; background-color: transparent;
-}
-.ws2 .ws2-deck .ws2-picker-list li[role='option'].active { background-color: transparent; }
-.ws2 .ws2-deck .ws2-picker-list li .label { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ws2 .ws2-deck .ws2-picker-list li > .marks { flex: none; display: inline-flex; gap: 4px; top: auto; right: auto; }
-.ws2 .ws2-deck .ws2-picker-list li:has(> .marks) { padding-right: 12px; }
-.ws2 .ws2-deck .ws2-picker-list li .check { flex: none; top: auto; right: auto; margin: 0 1px 0 2px; }
-.ws2[data-wl='beta'] .ws2-deck .ws2-picker-list li .check { background: var(--ws-accent); box-shadow: 0 0 5px rgba(var(--ws-accent-rgb), .9); }
-/* the highlight glides from row to row instead of jumping */
-.ws2 .ws2-deck .ws2-deck-glide {
-  position: absolute; left: 0; right: 0; top: 0; z-index: 0; min-height: 0; padding: 0; pointer-events: none;
-  background: rgba(255, 255, 255, .05); box-shadow: inset 2px 0 0 var(--ws-ink-2);
-  transition: transform 170ms var(--ease-main), height 170ms var(--ease-main);
-}
-.ws2[data-wl='beta'] .ws2-deck .ws2-deck-glide { background: rgba(var(--ws-accent-rgb), .09); box-shadow: inset 2px 0 0 var(--ws-accent); }
-.ws2 .ws2-deck .ws2-picker-list li[role='option'] > * { position: relative; z-index: 1; }
-.ws2 .ws2-deck .ws2-picker-list li[role='option']::before { z-index: 1; }
+/* the names come up off the composer, nearest first */
+.ws2 .ws2-deck.cascade .ws2-picker-list li[role='option'] { animation: ws2-deck-in var(--dur-base) var(--ease-enter) calc(12ms * var(--i, 0)) backwards; }
+@keyframes ws2-deck-in { from { opacity: 0; transform: translateY(6px); } }
+.ws2 .ws2-deck :is(.ws2-picker-list, .ws2-deck-keyless)[data-dir]:not([data-dir='0']) { animation: ws2-deck-turn 180ms var(--ease-main) backwards; }
+@keyframes ws2-deck-turn { from { opacity: 0; transform: translateX(-5px); } }
+
+/* found: each connection's first beside its name, as her name stands beside her first line */
+.ws2 .ws2-picker-list .ws2-picker-group { position: relative; height: 0; }
+.ws2 .ws2-picker-list li + .ws2-picker-group:not(.ws2-deck-glide + *) { margin-top: 10px; }
+.ws2 .ws2-picker-group .ws2-deck-conn { position: absolute; top: 0; right: 100%; width: calc(var(--log-names) + var(--out)); min-height: 30px; color: var(--ws-ink-2); cursor: default; }
+.ws2 .ws2-picker-empty { padding: 5px 12px 5px var(--c2-text-in); font-size: 13px; line-height: 20px; color: var(--ws-ink-3); }
+.ws2 .ws2-deck-note { flex: none; margin: 5px 0 0; padding: 0 12px 6px var(--c2-text-in); font-size: 12px; color: var(--ws-ink-3); }
 
 /* hold Ctrl: the first nine rows show their numbers */
-.ws2 .ws2-deck-num {
-  display: none; flex: none; min-width: 16px; height: 16px; padding: 0 3px; place-items: center;
-  font-family: var(--ws-mono); font-size: 10px; line-height: 1; color: var(--ws-ink-2); box-shadow: inset 0 0 0 1px var(--ws-line-2);
-}
-.ws2 .ws2-deck.is-held .ws2-deck-num { display: inline-grid; animation: ws2-deck-num 140ms var(--ease-main) calc(14ms * var(--i, 0)) backwards; }
-@keyframes ws2-deck-num { from { opacity: 0; transform: scale(.7); } }
-.ws2[data-wl='beta'] .ws2-deck-num { color: var(--ws-accent); box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .5); }
+.ws2 .ws2-deck-num { display: none; flex: none; min-width: 12px; font-family: var(--ws-mono); font-size: 11px; line-height: 1; text-align: center; color: var(--ws-ink-2); }
+.ws2 .ws2-deck.is-held .ws2-deck-num { display: inline-block; }
 
-/* a connection without its key, when looked at */
-.ws2 .ws2-deck-keyless { display: grid; justify-items: center; gap: 14px; padding: 26px 16px 28px; }
-.ws2 .ws2-deck-keyless .big .ws2-pmark { width: 40px; height: 40px; opacity: .5; filter: grayscale(1); }
-.ws2 .ws2-deck-keyless .big .ws2-pmark svg { width: 22px; height: 22px; }
+/* a connection without its key */
+.ws2 .ws2-deck-keyless { flex: none; padding: 0 12px 0 var(--c2-text-in); }
 .ws2 .ws2-deck-cta {
-  display: inline-flex; align-items: center; gap: 7px; height: 30px; padding: 0 16px; border: 0; border-radius: 0; cursor: pointer; font-size: 12.5px; letter-spacing: .12em;
-  color: var(--ws-bg); background: var(--ws-ink); clip-path: polygon(6px 0, 100% 0, 100% 100%, 0 100%, 0 6px);
+  height: 28px; padding: 0; border: 0; border-bottom: 1px solid var(--ws-ink-3); border-radius: 0; background: none; box-shadow: none; cursor: pointer; font-size: 13.5px; color: var(--ws-ink);
+  transition: border-color var(--dur-quick) var(--ease-press);
 }
-.ws2 .ws2-deck-cta svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; }
-.ws2 .ws2-deck-cta:is(:hover, :focus-visible) { outline: none; filter: brightness(1.1); }
-.ws2[data-wl='beta'] .ws2-deck-cta { clip-path: none; border-radius: 3px; background: var(--ws-accent); color: #1a0f08; box-shadow: 0 0 10px rgba(var(--ws-accent-rgb), .35); }
+.ws2 .ws2-deck-cta::after { content: '↗'; margin-left: 6px; color: var(--ws-ink-3); }
+.ws2 .ws2-deck-cta:is(:hover, :focus-visible) { outline: none; border-color: var(--deck-mark); }
 
-/* ---------- foot ---------- */
+/* ---------- the foot ---------- */
 
-.ws2 .ws2-deck .ws2-picker-think { padding: 10px 14px 12px 34px; border-top: 1px solid var(--slip-edge); }
-.ws2 .ws2-deck-gear svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; }
+.ws2 .ws2-picker-note { grid-area: note; margin: 0; padding: 0 12px 4px var(--c2-text-in); font-size: 12px; line-height: 1.5; color: var(--ws-danger-ink); }
+.ws2 .ws2-picker-searchrow { grid-area: foot; display: flex; align-items: center; gap: 2px; animation: ws2-deck-in var(--dur-base) var(--ease-enter) backwards; }
+.ws2 .ws2-picker-search {
+  flex: 1 1 auto; min-width: 0; height: 100%; margin: 0; padding: 0 12px 0 var(--c2-text-in); border: 0; border-radius: 0; box-shadow: none; outline: none; caret-color: var(--deck-mark);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Ccircle cx='6' cy='6' r='4.2' fill='none' stroke='%23f1f0eb' stroke-opacity='.5' stroke-width='1.1'/%3E%3Cpath d='M9.2 9.2L12.6 12.6' stroke='%23f1f0eb' stroke-opacity='.5' stroke-width='1.1' stroke-linecap='round'/%3E%3C/svg%3E") calc(var(--c2-text-in) - 20px) 50% / 12px 12px no-repeat;
+  font-family: var(--ws-sans); font-size: 13px; color: var(--ws-ink);
+}
+.ws2 .ws2-picker-search:focus-visible { outline: none; }
+.ws2 .ws2-picker-search::placeholder { color: var(--ws-ink-3); }
+.ws2 .ws2-picker-refresh {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; cursor: pointer;
+  color: var(--ws-ink-3); transition: color var(--dur-quick) var(--ease-press);
+}
+.ws2 .ws2-picker-refresh svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linecap: round; stroke-linejoin: round; }
+.ws2 .ws2-picker-refresh:is(:hover, :focus-visible):not(:disabled) { color: var(--ws-ink); }
+.ws2 .ws2-picker-refresh:focus-visible { outline: 1px solid var(--ws-ink-3); outline-offset: -3px; }
+.ws2 .ws2-picker-refresh:disabled { opacity: .45; cursor: default; }
+.ws2 .ws2-picker-refresh.is-loading svg { animation: ws2-spin 1s linear infinite; }
+.ws2 .ws2-picker-refresh.is-failed { color: var(--ws-danger-ink); }
 
+/* no room for the names in the margin: their marks stand there, and the one looked at is named over its models */
+@container (max-width: 440px) {
+  .ws2 .ws2-deck .ws2-picker-body { --from: 0px; }
+  .ws2 .ws2-deck { --out: 0px; grid-template: '. head' auto 'rail body' minmax(0, 1fr) '. note' auto '. foot' 34px / var(--log-names) minmax(0, 1fr); }
+  .ws2 .ws2-deck[data-conn]::after {
+    content: attr(data-conn); grid-area: head; padding: 12px 12px 0 var(--c2-text-in);
+    font-family: var(--ws-serif), var(--ws-serif-cjk); font-size: 13px; line-height: 16px; letter-spacing: .04em; color: var(--ws-ink-3);
+  }
+  .ws2 .ws2-deck-rail .ws2-deck-conn .name { display: none; }
+  .ws2 .ws2-picker-list .ws2-picker-group { height: auto; }
+  .ws2 .ws2-picker-group .ws2-deck-conn { position: static; justify-content: flex-start; width: auto; padding-left: var(--c2-text-in); color: var(--ws-ink-3); }
+  .ws2 .ws2-picker-group .ws2-pmark { display: none; }
+}
 @media (prefers-reduced-motion: reduce) {
-  .ws2 .ws2-deck .ws2-picker-searchrow::after { animation: none; transform: scaleX(1); opacity: .35; }
-  .ws2[data-wl='beta'] .ws2-deck::after { animation: none; opacity: 0; }
-  .ws2 :is(.ws2-deck-tab, .ws2-deck .ws2-deck-glide) { transition: none; }
-  .ws2 :is(.ws2-deck-tile, .ws2-deck.is-held .ws2-deck-num) { animation: none; }
-  .ws2 .ws2-deck :is(.ws2-picker-group, .ws2-picker-list, .ws2-deck-keyless)[data-dir] { animation: none; }
+  .ws2-talk, .ws2 .ws2-deck-glide { transition: none; }
+  .ws2 .ws2-deck::before, .ws2 .ws2-deck.leaving, .ws2 .ws2-deck-rail, .ws2 .ws2-picker-searchrow, .ws2 .ws2-deck.cascade .ws2-picker-list li[role='option'],
+  .ws2 .ws2-deck :is(.ws2-picker-list, .ws2-deck-keyless)[data-dir]:not([data-dir='0']) { animation: none; }
 }
-
-/* a connection's head inside the search results: the group head's own type, not a row's */
-.ws2 .ws2-deck .ws2-picker-list li.ws2-picker-group {
-  min-height: 26px; padding: 0 12px 0 4px; font-size: 9.5px; line-height: 1; color: var(--ws-ink-3); cursor: default;
-  background: var(--slip-bg); box-shadow: inset 0 -1px 0 var(--slip-rule);
-}
-.ws2 .ws2-deck .ws2-picker-list li.ws2-picker-group::before { content: none; }

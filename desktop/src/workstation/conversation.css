@@ -100,8 +100,6 @@
 .ws2 .ws2-model .ws2-picker-trigger .ws2-pmark { width: 18px; height: 18px; }
 .ws2 .ws2-model .ws2-picker-trigger .ws2-pmark svg { width: 11px; height: 11px; }
 .ws2 .ws2-model .ws2-picker-trigger .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--ws-ink); }
-/* The composer's panel opens from the model key's right end, over the log. */
-.ws2 .ws2-model .ws2-picker-pop { left: auto; right: 0; transform-origin: 100% 100%; }
 /* The one exception the row speaks: a light red word by the model, a way to where it is put right. */
 .ws2 .ws2-model-alert {
   flex: none; height: 22px; padding: 0 7px; border: 0; border-radius: 0; white-space: nowrap; cursor: pointer;

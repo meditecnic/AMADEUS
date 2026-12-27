@@ -102,12 +102,6 @@
 .ws2 .ws2-pmark svg { display: block; width: 12px; height: 12px; }
 .ws2 .salieri-select-trigger .ws2-pmark, .ws2 .salieri-select-option .ws2-pmark { width: 18px; height: 18px; margin-right: 8px; }
 .ws2 .salieri-select-option.is-selected .ws2-pmark { color: inherit; border-color: currentColor; }
-.ws2 .ws2-picker-group .ws2-pmark { width: 16px; height: 16px; }
-.ws2 .ws2-picker-group .ws2-pmark svg { width: 10px; height: 10px; }
-.ws2 .ws2-picker-sources button { align-items: center; }
-.ws2 .ws2-picker-sources .needs-key small { font-family: var(--ws-sans); color: var(--ws-bad); }
-.ws2 .ws2-picker-sources .is-locked { opacity: .68; cursor: default; }
-.ws2 .ws2-picker-sources .is-locked small { font-family: var(--ws-sans); color: var(--ws-ink-3); }
 
 
 /* The notice slot above the composer (NoticeSlot.tsx) is styled with the log (log.css). */
