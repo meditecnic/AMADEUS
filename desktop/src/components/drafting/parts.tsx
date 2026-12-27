@@ -65,9 +65,10 @@ export function Ruler({ n, max = 48, className = 'sl-ruler' }: { n: number; max?
 /**
  * The round key: a dial of ticks, a ring, an arrow; a check is drawn in when it succeeds. The dial of ticks is a
  * drawing of its own in a box of its own (.bezel), so it can be turned as a whole by the compositor while the page
- * behind the key is busy (the login turns it while the workstation is being opened).
+ * behind the key is busy (the login turns it while the workstation is being opened). `children` are drawn in the key,
+ * over the rest.
  */
-export function KeyGlyph() {
+export function KeyGlyph({ children }: { children?: React.ReactNode }) {
   return (
     <>
       <span className="bezel" aria-hidden="true">
@@ -88,12 +89,7 @@ export function KeyGlyph() {
         <circle cx="32" cy="32" r="23" className="disc" />
         <path d="M23.5 32h16M34 26.5l5.5 5.5-5.5 5.5" className="arrow" />
         <path d="M24 32.5l5.5 5.5 11-12" className="check" pathLength={1} />
-        {/* β only (CSS), in place of the disc and its check: the ring closed from its left both ways, and an upright check */}
-        <g className="accept">
-          <path d="M9 32A23 23 0 0 1 55 32" className="arc" pathLength={1} />
-          <path d="M9 32A23 23 0 0 0 55 32" className="arc" pathLength={1} />
-          <path d="M23.2 32.2L29 38L41.4 25.6" className="mark" pathLength={1} />
-        </g>
+        {children}
       </svg>
     </>
   );

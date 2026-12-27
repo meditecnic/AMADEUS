@@ -8,6 +8,7 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import { warmWorkstationFonts } from '../workstation/fontWarmup';
 import { prewarmWorkstation } from '../workstation/prewarm';
 import { Blueprint, type BlueprintHandle } from './login/Blueprint';
+import { BetaAccepted } from './login/BetaAccepted';
 import { BetaScope } from './login/BetaScope';
 import { Wordmark, type WordmarkHandle } from './login/Wordmark';
 import { KeyGlyph, Plate, PressFilter, Ruler } from './drafting/parts';
@@ -41,8 +42,9 @@ const STAGE_WAIT = 1400;
 const LOGIN_BGM = '/audio/bgm/Messenger main theme.ogg';
 /** Steins;Gate's own login track, where the user's pack has it. */
 const SG_LOGIN_BGM = '/audio/bgm/GATE OF PHENOGRAM.ogg';
-/** The key's tick is drawn before the workstation starts mounting behind the terminal, so nothing heavy lands on it. */
-const OK_BEAT = 380;
+/** The key's tick is drawn before the workstation starts mounting behind the terminal, so nothing heavy lands on it.
+ *  β's is a longer stroke. */
+const OK_BEAT = { steins_gate: 380, beta: 660 };
 /** After the handover, the key starts to go this long before the pen sweeps. */
 const KEY_GO = 120;
 
@@ -494,7 +496,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
             // Drawn ahead: unlocking it and letting the key go are one beat, not a wait for its word.
             if (stagePreparedRef.current) { setExiting(true); runEntrance(); }
             onLoginSuccess({ easterEgg });
-          }, OK_BEAT);
+          }, OK_BEAT[worldline]);
         }
       } else if (response.status === 401 || response.status === 403) {
         setWrongPasscode(true);
@@ -661,7 +663,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
               title="连接并进入"
               aria-label="连接并进入"
             >
-              <KeyGlyph />
+              <KeyGlyph>{beta && admitted && <BetaAccepted />}</KeyGlyph>
             </button>
           </div>
 
