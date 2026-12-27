@@ -194,7 +194,7 @@
 .ws2[data-wl='beta'] .ws2-sheet-index { box-shadow: inset 0 0 0 1px rgba(var(--ws-accent-rgb), .32); }
 .ws2 .ws2-sheet-index-menu { min-width: 300px; max-width: 380px; }
 .ws2 .ws2-sheet-index-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
-.ws2 .ws2-sheet-index-row .is-jump { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'no t' 'no m'; column-gap: 10px; height: auto; padding-top: 6px; padding-bottom: 6px; }
+.ws2 .ws2-sheet-index-row .is-jump { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: 'no t' 'no m'; gap: 1px 10px; height: auto; padding-top: 6px; padding-bottom: 6px; }
 .ws2 .ws2-sheet-index-row .is-jump .no { grid-area: no; font-family: var(--ws-mono); font-size: 11px; color: var(--ws-ink-3); }
 .ws2 .ws2-sheet-index-row .is-jump .t { grid-area: t; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .ws2 .ws2-sheet-index-row .is-jump small { grid-area: m; font-family: var(--ws-mono); font-size: 10px; color: var(--ws-ink-3); }

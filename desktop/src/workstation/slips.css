@@ -1,8 +1,8 @@
 /*
- * Overlays as slips laid on the sheet: the menus, the model
- * picker, the shared select and the confirm dialogs. Each is ruled like the stage's title block: a dark ground, 1px
- * rules, a margin cell down the left; no glow and no accent bar. What you point at is marked the way the log marks a
- * sentence, in pencil: an arrow in the margin. An act that cannot be undone is stamped (Stamp.tsx). After log.css.
+ * Overlays as slips laid on the sheet: the menus, the shared select and the confirm dialogs; no glow and no accent bar.
+ * A menu is cut from the composer's own paper (one corner cut on SG, one wound round on β) and marks what is pointed at
+ * as the composer marks where you are: that stretch of its edge lights up. The select and the dialogs are ruled like the
+ * stage's title block. An act that cannot be undone is stamped (Stamp.tsx). After log.css.
  */
 
 .ws2 {
@@ -10,8 +10,6 @@
   --slip-edge: var(--ws-line-2);
   --slip-rule: var(--ws-rule);
   --slip-shadow: 0 16px 40px color-mix(in srgb, var(--shadow-tone) 48%, transparent);
-  /* the margin cell's rule, 24px in */
-  --slip-margin: linear-gradient(var(--slip-rule), var(--slip-rule)) 24px 0 / 1px 100% no-repeat;
   /* red ink that still reads at 13px on the dark ground (a stamp's own ink is deeper) */
   --ws-danger-ink: #e5484e;
   /* a pencil arrow pointing right, drawn by hand; filled with the pencil's colour through a mask */
@@ -19,34 +17,19 @@
 }
 .ws2[data-wl='beta'] { --ws-danger-ink: #f0606e; }
 
-/* ---------- the rows every slip is made of ---------- */
-
-.ws2 :is(.ws2-menu-item, .salieri-select-option) {
-  position: relative; border-radius: 0; background: var(--slip-margin); box-shadow: none; clip-path: none;
-}
-/* each row ruled off from the one above */
-.ws2 :is(.ws2-menu-item, .salieri-select-option) + :is(.ws2-menu-item, .salieri-select-option) { box-shadow: inset 0 1px 0 var(--slip-rule); }
-.ws2 :is(.ws2-menu-item, .salieri-select-option)::before {
-  content: ''; position: absolute; left: 6px; top: 50%; width: 13px; height: 11px; margin-top: -5.5px; pointer-events: none;
-  background: var(--log-pencil); -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat;
-  opacity: 0; transform: translateX(-3px); transition: opacity var(--dur-quick) var(--ease-press), transform var(--dur-quick) var(--ease-enter);
-}
-/* pointed at, by the mouse or the keys: the pencil arrow in the margin, the word in full ink */
-.ws2 :is(.ws2-menu-item[data-highlighted], .salieri-select-option.is-active) {
-  color: var(--ws-ink); background-color: rgba(255, 255, 255, .04); outline: none;
-}
-.ws2 :is(.ws2-menu-item[data-highlighted], .salieri-select-option.is-active)::before { opacity: 1; transform: none; }
-@media (prefers-reduced-motion: reduce) {
-  .ws2 :is(.ws2-menu-item, .salieri-select-option)::before { transition: none; }
-}
-
 /* ---------- menus (Radix DropdownMenu / ContextMenu, menus.tsx) ---------- */
 
 .ws2 .ws2-menu {
-  z-index: 85; min-width: 176px; padding: 0; outline: none;
-  border: 1px solid var(--slip-edge); border-radius: 0; background: var(--slip-bg); backdrop-filter: blur(8px); box-shadow: var(--slip-shadow);
+  --menu-edge: rgba(236, 235, 231, .3); --menu-ground: rgba(16, 21, 24, .985); --menu-lit: var(--ws-ink); --menu-wash: rgba(236, 235, 231, .085);
+  position: relative; z-index: 85; isolation: isolate; min-width: 124px; padding: 6px 0; outline: none; background: none; box-shadow: 0 12px 32px rgba(0, 0, 0, .34);
   animation: ws2-slip-down var(--dur-base) var(--ease-enter) backwards;
 }
+.ws2[data-wl='beta'] .ws2-menu { --menu-edge: rgba(240, 168, 104, .46); --menu-ground: rgba(8, 17, 15, .985); --menu-lit: #ffe2c4; --menu-wash: rgba(240, 168, 104, .12); border-radius: 2px 2px 16px 2px; }
+.ws2 .ws2-menu::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; box-shadow: inset 0 0 0 1px var(--menu-edge); clip-path: polygon(9px 0, 100% 0, 100% 100%, 0 100%, 0 9px);
+  background: linear-gradient(135deg, transparent 47%, var(--menu-edge) 47% 55%, transparent 55%) 0 0 / 10px 10px no-repeat, var(--menu-ground);
+}
+.ws2[data-wl='beta'] .ws2-menu::before { clip-path: none; border-radius: inherit; background: var(--menu-ground); }
 .ws2 .ws2-menu[data-side='top'] { animation-name: ws2-slip-up; }
 .ws2 .ws2-menu[data-side='right'] { animation-name: ws2-slip-right; }
 .ws2 .ws2-menu[data-state='closed'] { animation: ws2-slip-down-out var(--dur-quick) var(--ease-exit) forwards; pointer-events: none; }
@@ -64,20 +47,34 @@
 .ws2 .ws2-menu-leader circle { fill: var(--ws-ink-3); }
 /* At the pointer a menu is simply there: no travel, nothing to wait for. */
 .ws2 .ws2-menu.is-pointer, .ws2 .ws2-menu.ws2-menu-text { animation: none; }
-.ws2 .ws2-menu-text { min-width: 160px; }
+
 .ws2 .ws2-menu-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 18px; height: 32px; padding: 0 14px 0 34px;
-  outline: none; cursor: default; user-select: none;
-  font-family: var(--ws-serif-cjk); font-size: 13px; letter-spacing: .14em; color: var(--ws-ink-2);
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 28px; height: 30px; padding: 0 20px 0 16px;
+  outline: none; cursor: default; user-select: none; font-family: var(--ws-sans); font-size: 13px; letter-spacing: .04em; color: var(--ws-ink-2);
 }
-.ws2 .ws2-menu-item[data-disabled] { color: var(--ws-ink-3); opacity: .5; }
+/* pointed at, by the mouse or the keys: its stretch of the edge lights up and washes in along the row */
+.ws2 .ws2-menu-item::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 1px; opacity: 0; pointer-events: none; background: linear-gradient(transparent, var(--menu-lit) 25% 75%, transparent);
+}
+.ws2 .ws2-menu-item[data-highlighted] { color: var(--ws-ink); background: linear-gradient(90deg, var(--menu-wash), color-mix(in srgb, var(--menu-wash) 30%, transparent) 80%, transparent); }
+.ws2 .ws2-menu-item[data-highlighted]::before { opacity: 1; }
+.ws2 .ws2-menu-item[data-highlighted]:focus-visible { outline: none; }
+@media (forced-colors: active) { .ws2 .ws2-menu-item[data-highlighted]:focus-visible { outline: 2px solid; outline-offset: -2px; } }
+.ws2 .ws2-menu-item[data-disabled] { color: var(--ws-ink-3); opacity: .55; }
 /* what cannot be undone is written in red, and pointed at in red (danger.state.css) */
-.ws2 .ws2-menu-item.danger { color: var(--ws-danger-ink); }
-.ws2 .ws2-menu-item.danger::before { background: var(--ws-danger-ink); }
-.ws2 .ws2-menu-key { font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3); }
+.ws2 .ws2-menu-item.danger { --menu-lit: var(--ws-danger-ink); --menu-wash: color-mix(in srgb, var(--ws-danger-ink) 12%, transparent); color: var(--ws-danger-ink); }
+.ws2 .ws2-menu-key { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .04em; color: var(--ws-ink-3); }
 .ws2 .ws2-menu-item[data-highlighted] .ws2-menu-key { color: var(--ws-ink-2); }
-/* a break between kinds of act is a double rule, as on a title block */
-.ws2 .ws2-menu-sep { height: 4px; margin: 0; border-top: 1px solid var(--slip-rule); border-bottom: 1px solid var(--slip-rule); background: none; }
+/* a break between kinds of act: a tick on the edge, as on a ruler */
+.ws2 .ws2-menu-sep { height: 11px; margin: 0; background: linear-gradient(var(--menu-edge), var(--menu-edge)) 0 50% / 10px 1px no-repeat; }
+.ws2[data-wl='beta'] .ws2-menu-sep { background: linear-gradient(90deg, var(--menu-edge), transparent) 0 50% / 34px 1px no-repeat; }
+/* a row that goes to where something is keeps the pencil's arrow for it */
+.ws2 .ws2-menu-item.is-jump { padding-left: 34px; }
+.ws2 .ws2-menu-item.is-jump::after {
+  content: ''; position: absolute; left: 13px; top: 50%; width: 13px; height: 11px; margin-top: -5.5px; pointer-events: none; opacity: 0;
+  background: var(--log-pencil); -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat;
+}
+.ws2 .ws2-menu-item.is-jump[data-highlighted]::after { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .ws2 .ws2-menu { animation: none; } }
 
 /* ---------- the shared select (SalieriSelect.tsx), portalled onto the sheet ---------- */
@@ -87,12 +84,22 @@
   font-family: var(--ws-sans);
 }
 .ws2 .salieri-select-option {
-  display: flex; align-items: center; justify-content: flex-start; gap: 0; min-height: 32px; padding: 6px 14px 6px 34px;
+  position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 0; min-height: 32px; padding: 6px 14px 6px 34px; border-radius: 0; box-shadow: none; clip-path: none;
+  background: linear-gradient(var(--slip-rule), var(--slip-rule)) 24px 0 / 1px 100% no-repeat; /* the margin cell's rule */
   font-size: 12.5px; letter-spacing: .06em; color: var(--ws-ink-2);
 }
+.ws2 .salieri-select-option + .salieri-select-option { box-shadow: inset 0 1px 0 var(--slip-rule); }
+.ws2 .salieri-select-option::before {
+  content: ''; position: absolute; left: 6px; top: 50%; width: 13px; height: 11px; margin-top: -5.5px; pointer-events: none;
+  background: var(--log-pencil); -webkit-mask: var(--pencil-arrow) center / contain no-repeat; mask: var(--pencil-arrow) center / contain no-repeat;
+  opacity: 0; transform: translateX(-3px); transition: opacity var(--dur-quick) var(--ease-press), transform var(--dur-quick) var(--ease-enter);
+}
+.ws2 .salieri-select-option.is-active { color: var(--ws-ink); background-color: rgba(255, 255, 255, .04); outline: none; }
+.ws2 .salieri-select-option.is-active::before { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .ws2 .salieri-select-option::before { transition: none; } }
 .ws2 .salieri-select-option.is-selected { color: var(--ws-ink); }
 .ws2 .salieri-select-option.is-disabled { color: var(--ws-ink-3); opacity: .5; }
-/* the one in use: the same dot of ink as the picker's (the glyph itself is not drawn) */
+/* the one in use: a dot of ink (the glyph itself is not drawn) */
 .ws2 .salieri-select-check {
   flex: none; width: 5px; height: 5px; margin-left: auto; padding: 0; overflow: hidden; border: 0; border-radius: 50%;
   font-size: 0; color: transparent; background: var(--ws-ink);

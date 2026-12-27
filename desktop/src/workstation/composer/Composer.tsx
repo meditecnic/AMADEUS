@@ -241,6 +241,13 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
   const fileInput = useRef<HTMLInputElement>(null);
   const { seesImages, modelName, visionModel, tray } = preview;
   const writing = useWritingReturn();
+  const key = useRef<HTMLButtonElement>(null);
+  const [stand, setStand] = useState({ over: 8, along: 0 });
+  /** On top of the composer's paper, never on the line being written in it; its words start where that line does. */
+  const place = (open: boolean) => {
+    const [at, paper] = [key.current?.getBoundingClientRect(), key.current?.closest('form')?.querySelector('.ws2-console')?.getBoundingClientRect()];
+    if (open && at && paper) setStand({ over: at.top - paper.top + 8, along: paper.left - at.left + 15 });
+  };
   const take = (input: HTMLInputElement | null) => {
     if (!input?.files?.length) return;
     tray.addFiles([...input.files]);
@@ -250,17 +257,17 @@ function AttachMenu({ preview }: { preview: ComposerPreview }) {
     <>
       <input ref={imageInput} type="file" accept="image/*" multiple hidden tabIndex={-1} onChange={(e) => take(e.currentTarget)} />
       <input ref={fileInput} type="file" accept={SUPPORTED_FILE_ACCEPT} multiple hidden tabIndex={-1} onChange={(e) => take(e.currentTarget)} />
-      <DropdownMenu.Root modal={false}>
+      <DropdownMenu.Root modal={false} onOpenChange={place}>
         <Tip label="添加图片或文件" side="top" align="start">
           <DropdownMenu.Trigger asChild>
-            <button type="button" className="ws2-bar-key ws2-attach" aria-label="添加附件" data-bar-item="" onPointerDown={writing.mark} onKeyDown={writing.clear}>
+            <button ref={key} type="button" className="ws2-bar-key ws2-attach" aria-label="添加附件" data-bar-item="" onPointerDown={writing.mark} onKeyDown={writing.clear}>
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg>
             </button>
           </DropdownMenu.Trigger>
         </Tip>
         <DropdownMenu.Portal container={container}>
           <DropdownMenu.Content
-            className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={8} onEscapeKeyDown={keepImeEscape}
+            className="ws2-menu ws2-attach-menu" data-ws2-overlay="" side="top" align="start" sideOffset={stand.over} alignOffset={stand.along} onEscapeKeyDown={keepImeEscape}
             onCloseAutoFocus={(event) => { if (writing.writing()) { event.preventDefault(); writing.back(); } }}
           >
             <DropdownMenu.Item className="ws2-menu-item" disabled={!seesImages} onSelect={() => imageInput.current?.click()}>
