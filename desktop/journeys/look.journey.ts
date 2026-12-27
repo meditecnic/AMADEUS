@@ -521,6 +521,46 @@ test.describe('look and motion in the real browser', () => {
     expect(key.y - (last.y + last.height)).toBeLessThanOrEqual(24);
   });
 
+  test('walking a long model list with the arrow keys keeps the marked row whole in view, down and back up', async ({ page, app }) => {
+    await app.enter('workstation-long');
+    await page.getByRole('navigation', { name: '会话' }).getByRole('button', { name: /^No\./ }).first().click();
+    await page.getByRole('button', { name: '模型', exact: true }).click();
+    const rows = page.getByRole('listbox', { name: '模型' }).getByRole('option');
+    await expect(rows.first()).toBeInViewport({ ratio: 1 });
+    const count = await rows.count();
+    for (let i = 1; i < count; i++) {
+      await page.keyboard.press('ArrowDown');
+      await expect(rows.nth(i)).toBeInViewport({ ratio: 1 });
+    }
+    for (let i = count - 2; i >= 0; i--) {
+      await page.keyboard.press('ArrowUp');
+      await expect(rows.nth(i)).toBeInViewport({ ratio: 1 });
+    }
+  });
+
+  test.describe('with full motion, the model list', () => {
+    // The highlight is still gliding when the list shrinks under it.
+    test.use({ reducedMotion: 'no-preference' });
+
+    test('after a walk down it, a search that leaves one model shows that model, with nothing left to scroll', async ({ page, app }) => {
+      await app.enter('workstation-long');
+      await page.getByRole('navigation', { name: '会话' }).getByRole('button', { name: /^No\./ }).first().click();
+      await page.getByRole('button', { name: '模型', exact: true }).click();
+      const list = page.getByRole('listbox', { name: '模型' });
+      await expect(list.getByRole('option').first()).toBeVisible();
+      for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowDown');
+      await page.keyboard.type('8');
+      await expect(list.getByRole('option')).toHaveCount(1);
+      await expect(list.getByRole('option')).toBeInViewport({ ratio: 1 });
+      // A wheel over the one row has nothing to move.
+      const row = await box(list.getByRole('option'));
+      await page.mouse.move(row.x + row.width / 2, row.y + row.height / 2);
+      await page.mouse.wheel(0, 400);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      await expect(list.getByRole('option')).toBeInViewport({ ratio: 1 });
+    });
+  });
+
   test.describe('below 1240 px', () => {
     test.use({ viewport: { width: 1200, height: 800 } });
     test('the session list is a fixed drawer with no width grip', async ({ page, app }) => {

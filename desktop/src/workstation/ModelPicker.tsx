@@ -225,8 +225,11 @@ export function ModelPicker({
     setGlide((was) => (was && was.top === top && was.height === height ? was : { top, height }));
     const body = bodyRef.current;
     if (body && body.clientHeight) {
-      const top = el.offsetTop + list.offsetTop;
-      if (top < body.scrollTop) body.scrollTop = top - 4;
+      // Measured in the body's own scroll box: offsets would also count the search and the strip above it.
+      const top = el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+      // The first row brings back the top, with whatever head sits over it.
+      if (active <= 0) body.scrollTop = 0;
+      else if (top < body.scrollTop) body.scrollTop = top - 4;
       else if (top + el.offsetHeight > body.scrollTop + body.clientHeight) body.scrollTop = top + el.offsetHeight - body.clientHeight + 4;
     }
   }, [active, rows, presence.shown, browseId]);

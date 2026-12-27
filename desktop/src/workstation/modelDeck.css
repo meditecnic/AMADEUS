@@ -118,7 +118,8 @@
 @keyframes ws2-deck-from-right { from { opacity: 0; transform: translateX(12px); } }
 @keyframes ws2-deck-from-left { from { opacity: 0; transform: translateX(-12px); } }
 
-.ws2 .ws2-deck .ws2-picker-list { position: relative; }
+/* the glide moves by transform, and the body would keep scroll room for where it last stood: clipped here, a list that shrinks leaves nothing to scroll */
+.ws2 .ws2-deck .ws2-picker-list { position: relative; overflow-y: clip; }
 .ws2 .ws2-deck .ws2-picker-list li[role='option'] {
   display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 12px 0 34px; background-color: transparent;
 }
