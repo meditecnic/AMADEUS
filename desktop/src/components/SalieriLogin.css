@@ -401,9 +401,10 @@
 .sl-go.is-ok .arrow { opacity: 0; }
 .sl-go.is-ok .ticks { transform: rotate(calc(var(--wind, 0deg) + 45deg)); stroke: var(--ink); }
 /* Steins;Gate: one hand does it all (login/ClockHand.tsx). Accepted, its turn takes .39s, 6.5ms a mark,
-   and only then does it open. */
+   and it folds into the check as it comes round. */
 .sl-go .hand { fill: var(--ink); transform: translate(32px, 32px); }
 .sl-go .hub { fill: var(--paper); stroke: var(--ink); stroke-width: 1.1; }
+.sl-go .short { transform: rotate(180deg) scaleX(1.29); }
 .sl-go .mark { fill: none; stroke: var(--ink); stroke-width: .6; opacity: .8; animation: sg-mark .28s ease-out calc(var(--i) * 6.5ms) backwards; }
 .wl-sg .sl-go.is-busy :is(.ticks, .ring) { animation: none; stroke-dasharray: none; }
 .sl-go.is-busy .turn { animation: sl-dial .9s steps(12) infinite; }
@@ -411,9 +412,9 @@
 .sl-go.is-ok .turn { animation: sl-dial .39s linear; }
 .sl-go.is-ok .hand { transform: translate(28.2px, 38.2px); }
 .sl-go.is-ok .long { transform: rotate(-45deg); }
-.sl-go.is-ok .short { transform: rotate(-135deg); }
-.sl-go.is-ok :is(.hand, .long, .short) { transition: transform .2s cubic-bezier(.2, .7, .2, 1) .38s; }
-.sl-go.is-ok :is(.tail, .hub) { opacity: 0; transition: opacity .08s ease .37s; }
+.sl-go.is-ok .short { transform: rotate(225deg) scaleX(1); }
+.sl-go.is-ok .hub { fill: var(--ink); transform: scale(.5); }
+.sl-go.is-ok :is(.hand, .long, .short, .hub) { transition: transform .25s cubic-bezier(.45, 0, .15, 1) .33s, fill .12s ease .33s; }
 @keyframes sg-mark { from { opacity: 0; stroke: #ff5a5f; } 1% { opacity: 1; stroke: #ff5a5f; } }
 @keyframes sg-back { from { transform: rotate(360deg); } }
 
