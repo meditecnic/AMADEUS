@@ -381,6 +381,7 @@ function KeySheet({
                   aria-label="模型"
                   className="ws2-cx-select"
                   triggerClassName="ws2-cx-select-trigger"
+                  listClassName="ws2-select-menu"
                   value={model}
                   disabled={busy}
                   options={models.map((id) => ({

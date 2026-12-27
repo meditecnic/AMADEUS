@@ -169,6 +169,7 @@ export function ConnectionsPanel(props: ConnectionsPanelProps) {
                         aria-label="这些对话以后改用"
                         className="ws2-cx-select"
                         triggerClassName="ws2-cx-select-trigger"
+                        listClassName="ws2-select-menu"
                         value={moveTo?.providerId ?? ''}
                         disabled={confirmBusy}
                         options={[

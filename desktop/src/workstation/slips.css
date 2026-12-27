@@ -1,8 +1,8 @@
 /*
  * Overlays as slips laid on the sheet: the menus, the shared select and the confirm dialogs; no glow and no accent bar.
- * A menu is cut from the composer's own paper (one corner cut on SG, one wound round on β) and marks what is pointed at
- * as the composer marks where you are: that stretch of its edge lights up. The select and the dialogs are ruled like the
- * stage's title block. An act that cannot be undone is stamped (Stamp.tsx). After log.css.
+ * A menu, and the list a select opens in the settings, is cut from the composer's own paper (one corner cut on SG, one
+ * wound round on β) and marks what is pointed at as the composer marks where you are: that stretch of its edge lights up.
+ * The dialogs are ruled like the stage's title block. An act that cannot be undone is stamped (Stamp.tsx). After log.css.
  */
 
 .ws2 {
@@ -10,21 +10,26 @@
   --slip-edge: var(--ws-line-2);
   --slip-rule: var(--ws-rule);
   --slip-shadow: 0 16px 40px color-mix(in srgb, var(--shadow-tone) 48%, transparent);
+  /* a menu's paper, its edge, and the light on the row pointed at */
+  --menu-edge: rgba(236, 235, 231, .3); --menu-ground: rgba(16, 21, 24, .985); --menu-lit: var(--ws-ink); --menu-wash: rgba(236, 235, 231, .085);
+  --menu-shadow: 0 12px 32px rgba(0, 0, 0, .34);
   /* red ink that still reads at 13px on the dark ground (a stamp's own ink is deeper) */
   --ws-danger-ink: #e5484e;
   /* a pencil arrow pointing right, drawn by hand; filled with the pencil's colour through a mask */
   --pencil-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 11'%3E%3Cpath d='M1.2 5.8C3.9 5.5 6.9 5.3 11 5.4M7.6 2C8.9 3.3 10 4.4 11.3 5.4C10 6.4 8.9 7.6 7.5 9' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
-.ws2[data-wl='beta'] { --ws-danger-ink: #f0606e; }
+.ws2[data-wl='beta'] {
+  --menu-edge: rgba(var(--orbit), .6); --menu-ground: rgba(8, 17, 15, .985); --menu-lit: var(--orbit-lit); --menu-wash: rgba(255, 220, 206, .085);
+  --ws-danger-ink: #f0606e;
+}
 
 /* ---------- menus (Radix DropdownMenu / ContextMenu, menus.tsx) ---------- */
 
 .ws2 .ws2-menu {
-  --menu-edge: rgba(236, 235, 231, .3); --menu-ground: rgba(16, 21, 24, .985); --menu-lit: var(--ws-ink); --menu-wash: rgba(236, 235, 231, .085);
-  position: relative; z-index: 85; isolation: isolate; min-width: 124px; padding: 6px 0; outline: none; background: none; box-shadow: 0 12px 32px rgba(0, 0, 0, .34);
+  position: relative; z-index: 85; isolation: isolate; min-width: 124px; padding: 6px 0; outline: none; background: none; box-shadow: var(--menu-shadow);
   animation: ws2-slip-down var(--dur-base) var(--ease-enter) backwards;
 }
-.ws2[data-wl='beta'] .ws2-menu { --menu-edge: rgba(var(--orbit), .6); --menu-ground: rgba(8, 17, 15, .985); --menu-lit: var(--orbit-lit); --menu-wash: rgba(255, 220, 206, .085); border-radius: 2px 2px 16px 2px; }
+.ws2[data-wl='beta'] .ws2-menu { border-radius: 2px 2px 16px 2px; }
 .ws2 .ws2-menu::before {
   content: ''; position: absolute; inset: 0; z-index: -1; box-shadow: inset 0 0 0 1px var(--menu-edge); clip-path: polygon(9px 0, 100% 0, 100% 100%, 0 100%, 0 9px);
   background: linear-gradient(135deg, transparent 47%, var(--menu-edge) 47% 55%, transparent 55%) 0 0 / 10px 10px no-repeat, var(--menu-ground);
@@ -53,11 +58,13 @@
   outline: none; cursor: default; user-select: none; font-family: var(--ws-sans); font-size: 13px; letter-spacing: .04em; color: var(--ws-ink-2);
 }
 /* pointed at, by the mouse or the keys: its stretch of the edge lights up and washes in along the row */
-.ws2 .ws2-menu-item::before {
+.ws2 :is(.ws2-menu-item, .ws2-select-menu .salieri-select-option)::before {
   content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 1px; opacity: 0; pointer-events: none; background: linear-gradient(transparent, var(--menu-lit) 25% 75%, transparent);
 }
-.ws2 .ws2-menu-item[data-highlighted] { color: var(--ws-ink); background: linear-gradient(90deg, var(--menu-wash), color-mix(in srgb, var(--menu-wash) 30%, transparent) 80%, transparent); }
-.ws2 .ws2-menu-item[data-highlighted]::before { opacity: 1; }
+.ws2 :is(.ws2-menu-item[data-highlighted], .ws2-select-menu .salieri-select-option.is-active) {
+  color: var(--ws-ink); background: linear-gradient(90deg, var(--menu-wash), color-mix(in srgb, var(--menu-wash) 30%, transparent) 80%, transparent);
+}
+.ws2 :is(.ws2-menu-item[data-highlighted], .ws2-select-menu .salieri-select-option.is-active)::before { opacity: 1; }
 .ws2 .ws2-menu-item[data-highlighted]:focus-visible { outline: none; }
 @media (forced-colors: active) { .ws2 .ws2-menu-item[data-highlighted]:focus-visible { outline: 2px solid; outline-offset: -2px; } }
 .ws2 .ws2-menu-item[data-disabled] { color: var(--ws-ink-3); opacity: .55; }
@@ -105,6 +112,28 @@
   font-size: 0; color: transparent; background: var(--ws-ink);
 }
 .ws2 .salieri-select-option-label { min-width: 0; padding-right: 12px; }
+
+/* A list opened in the settings, on the menus' paper. It scrolls, so the corner is taken off the list itself: a ground
+   laid behind the rows would scroll away with them. */
+.ws2 .ws2-select-menu {
+  padding: 6px 0; border: 0; outline: none; backdrop-filter: none; box-shadow: inset 0 0 0 1px var(--menu-edge);
+  clip-path: polygon(9px 0, 100% 0, 100% 100%, 0 100%, 0 9px);
+  background: linear-gradient(135deg, transparent 47%, var(--menu-edge) 47% 55%, transparent 55%) 0 0 / 10px 10px no-repeat, var(--menu-ground);
+}
+.ws2[data-wl='beta'] .ws2-select-menu { clip-path: none; border-radius: 2px 2px 16px 2px; background: var(--menu-ground); box-shadow: inset 0 0 0 1px var(--menu-edge), var(--menu-shadow); }
+.ws2 .ws2-select-menu .salieri-select-option {
+  gap: 12px; min-height: 30px; box-sizing: border-box; padding: 5px 14px 5px 16px; box-shadow: none; font-size: 13px; line-height: 20px; letter-spacing: .04em;
+}
+.ws2 .ws2-select-menu .salieri-select-option::before { width: 1px; height: auto; margin: 0; transform: none; transition: none; -webkit-mask: none; mask: none; }
+.ws2 .ws2-select-menu .salieri-select-option:not(.is-active) { background: none; }
+.ws2 .ws2-select-menu .salieri-select-option-label { padding-right: 0; }
+/* the one in use: the diamond that marks the model in use (the glyph itself is not drawn) */
+.ws2 .ws2-select-menu .salieri-select-check {
+  width: 7px; height: 7px; border-radius: 0; clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+.ws2[data-wl='beta'] .ws2-select-menu .salieri-select-check { background: var(--ws-accent); }
+.ws2 .ws2-select-menu:focus-visible { outline: none; }
+@media (forced-colors: active) { .ws2 .ws2-select-menu .salieri-select-option.is-active { outline: 2px solid; outline-offset: -2px; } }
 
 /* ---------- confirm dialogs (ConfirmDialog.tsx) ---------- */
 
