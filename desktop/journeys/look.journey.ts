@@ -497,6 +497,30 @@ test.describe('look and motion in the real browser', () => {
     await expect.poll(async () => Math.round((await box(list)).width)).toBe(256);
   });
 
+  test('at 768 px the model panel stays whole inside the window, its connections and its search in view', async ({ page, app }) => {
+    await page.setViewportSize({ width: 768, height: 900 });
+    await app.enter('workstation-long');
+    await page.getByRole('button', { name: '模型', exact: true }).click();
+    await expect(page.getByRole('listbox', { name: '模型' })).toBeVisible();
+    for (const part of [page.getByRole('group', { name: '连接' }), page.getByRole('textbox', { name: '搜索模型' })]) {
+      const at = await box(part);
+      expect(at.x).toBeGreaterThanOrEqual(0);
+      expect(at.x + at.width).toBeLessThanOrEqual(768);
+    }
+  });
+
+  test('a short model list ends right above the key it was opened from, with no empty half-panel under its rows', async ({ page, app }) => {
+    await app.enter('slice');
+    const picker = page.getByRole('button', { name: '模型', exact: true });
+    await picker.click();
+    const rows = page.getByRole('listbox', { name: '模型' }).getByRole('option');
+    await expect(rows.first()).toBeVisible();
+    expect(await rows.count()).toBeLessThanOrEqual(3);
+    const [last, key] = [await box(rows.last()), await box(picker)];
+    expect(key.y - (last.y + last.height)).toBeGreaterThanOrEqual(0);
+    expect(key.y - (last.y + last.height)).toBeLessThanOrEqual(24);
+  });
+
   test.describe('below 1240 px', () => {
     test.use({ viewport: { width: 1200, height: 800 } });
     test('the session list is a fixed drawer with no width grip', async ({ page, app }) => {
