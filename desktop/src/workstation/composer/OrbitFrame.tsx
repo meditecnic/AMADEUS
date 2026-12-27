@@ -41,20 +41,20 @@ function winding(w: number, h: number) {
 interface Light { at: number; reach: number; on: boolean }
 
 /** Where the light rests: beside the line being written, under the key the focus is on, or nowhere. */
-function lightOf(form: HTMLElement, frame: DOMRect, path: ReturnType<typeof orbit>): Light | null {
+function lightOf(form: HTMLElement, frame: DOMRect, scale: number, path: ReturnType<typeof orbit>): Light | null {
   const on = document.activeElement as HTMLElement | null;
   if (!on || !form.contains(on)) return null;
   const box = on.getBoundingClientRect();
   if (on instanceof HTMLTextAreaElement) {
-    const from = path.left(box.top - frame.top + 14);
-    const to = path.left(box.bottom - frame.top - 14);
+    const from = path.left((box.top - frame.top) / scale + 14);
+    const to = path.left((box.bottom - frame.top) / scale - 14);
     return { at: (from + to) / 2, reach: to - from, on: true };
   }
   if (on.closest('.ws2-send-box')) return { at: path.turn, reach: ORBIT * 1.5, on: true };
   // A panel that is open over a key still belongs to it.
   const key = on.closest('.ws2-think-slot')?.querySelector('.ws2-think-key') ?? on.closest('.ws2-picker')?.querySelector('.ws2-picker-trigger') ?? on;
   const at = key.getBoundingClientRect();
-  return { at: path.foot(at.left + at.width / 2 - frame.left), reach: Math.max(18, at.width - 8), on: true };
+  return { at: path.foot((at.left + at.width / 2 - frame.left) / scale), reach: Math.max(18, at.width / scale - 8), on: true };
 }
 
 export function OrbitFrame() {
@@ -69,9 +69,12 @@ export function OrbitFrame() {
     if (!svg || !form) return undefined;
     const look = () => {
       const frame = svg.getBoundingClientRect();
-      if (!frame.width) return;
-      setSize((was) => (was.w === frame.width && was.h === frame.height ? was : { w: frame.width, h: frame.height }));
-      const next = lightOf(form, frame, orbit(frame.width, frame.height));
+      // Its own size: while the room is being drawn in, the composer is still a little smaller on the screen.
+      const w = svg.clientWidth;
+      const h = svg.clientHeight;
+      if (!w || !h) return;
+      setSize((was) => (was.w === w && was.h === h ? was : { w, h }));
+      const next = lightOf(form, frame, frame.width / w, orbit(w, h));
       setLight((was) => (next ? (was.on && was.at === next.at && was.reach === next.reach ? was : next) : was.on ? { ...was, on: false } : was));
     };
     look();

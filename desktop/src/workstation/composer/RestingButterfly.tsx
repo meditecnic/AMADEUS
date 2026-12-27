@@ -36,15 +36,16 @@ export function RestingButterfly({ away, hold = false }: {
     let drawn = 0;
     let frame = 0;
     const fit = () => {
-      const room = root.getBoundingClientRect().top - (composer.parentElement?.getBoundingClientRect().top ?? 0) - 28;
-      scale = Math.max(0.42, Math.min(1.12, room / up));
+      const at = root.getBoundingClientRect();
+      const talk = composer.parentElement?.getBoundingClientRect();
+      // It keeps clear of the header and of the conversation list.
+      if (talk) scale = Math.max(0.42, Math.min(1.12, (at.top - talk.top - 28) / up, (at.left - talk.left - 14) / (left - 20)));
       const dpr = window.devicePixelRatio || 1;
       canvas.width = Math.ceil((left + right) * scale * dpr);
       canvas.height = Math.ceil((up + down) * scale * dpr);
       canvas.style.cssText = `left:${-left * scale}px;top:${-up * scale}px;width:${(left + right) * scale}px;height:${(up + down) * scale}px`;
       // How much of it lies over her column (butterfly.css).
-      const talk = composer.parentElement?.getBoundingClientRect();
-      if (talk) canvas.style.setProperty('--talk-end', `${talk.right - root.getBoundingClientRect().left + left * scale}px`);
+      if (talk) canvas.style.setProperty('--talk-end', `${talk.right - at.left + left * scale}px`);
       ctx?.setTransform(scale * dpr, 0, 0, scale * dpr, left * scale * dpr, up * scale * dpr);
       drawn = 0;
     };
