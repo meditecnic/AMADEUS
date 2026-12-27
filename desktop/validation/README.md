@@ -132,18 +132,17 @@ milestones change the markup. Do not reuse snapshot refs across navigations.
    testing the real shift/commit/isolation contract is a separate M3 journey.
 
 6. Click `button[aria-label='MEMORY']`; wait for populated content and capture
-   `05-memory-overview.png`. Click `[data-testid='memory-mode-archive']`
-   and capture `06-memory-archive.png` with the fixture's three facts.
-   Return with `[data-testid='memory-mode-constellation']`, click
-   `.memory-space-find-toggle` and capture `07-memory-search.png`.
-   Fill `input[aria-label='搜索记忆']` with a word in the fixture, e.g. `实验`,
-   wait for results, and capture `08-memory-filtered.png`.
-   Clear it and capture `09-memory-search-cleared.png`. Record the result
-   text/count before, during and after filtering; the full list must return.
-   Close search with `.memory-space-find-toggle`, then click
-   `[data-testid='memory-back']` and capture `10-workstation-return.png`.
-   Memory's back control unwinds nested state first, so close search before
-   using it. Confirm `.memory-space` is absent and the conversation remains.
+   `05-memory-overview.png`. Click `[data-testid='memory-tab-chart']` and
+   capture `06-memory-figure.png`, then `[data-testid='memory-tab-archive']`
+   and capture `07-memory-archive.png` with the fixture's facts.
+   Click `[data-testid='memory-back']` until a page of talk is up again, fill
+   `[data-testid='memory-query']` with a word in the fixture, e.g. `实验`,
+   wait for results, and capture `08-memory-found.png`. Clear it and capture
+   `09-memory-search-cleared.png`: the page read before must be back.
+   Click the pressed `记忆` key in Memory's header and capture
+   `10-workstation-return.png`. Memory's back control unwinds one step at a
+   time; the `记忆` key leaves from anywhere. Confirm `.memory-space` is
+   absent and the conversation remains.
 
 Use `browser_take_screenshot` with
 `{filename:"<absolute-stage>/<row>/<name>.png",scale:"css"}`.
@@ -181,7 +180,7 @@ Record this metadata through `browser_evaluate` with every named state:
   memoryWorldline: document.querySelector('.memory-space')?.dataset.worldline,
   japanese: [...document.querySelectorAll('[lang="ja"]')].map(e => e.textContent),
   menuPage: document.querySelector('.ws2-sys-item[aria-current="page"] .zh')?.textContent,
-  results: document.querySelector('[aria-label="记忆结果"]')?.innerText
+  results: document.querySelector('#memory-found')?.innerText
 })
 ```
 

@@ -612,21 +612,25 @@ class Journey:
     def star_map(self):
         wait_until(lambda: self.fact_count() == 1, 100, "First turn did not produce a memory point", self.tick)
         self.click(self.find('button[aria-label="MEMORY"]'))
-        self.wait('document.querySelector(\'[data-testid=memory-stars]\')?.textContent.trim() === "1 + 0"',
-                  "Chart did not display the single ingested memory point", 40)
+        self.wait(f"document.querySelector('.memory-space main')?.textContent.includes({json.dumps(FIRST)})",
+                  "Memory did not open on what was said in the first turn", 40)
         self.snap("04-star-map")
-        return "Chart route and visible star count show one stable fact created by the first turn."
+        self.click(self.find('[data-testid="memory-tab-archive"]'))
+        self.wait("document.querySelector('[data-testid=archive-facts-total]')?.textContent.match(/\\d+/)?.[0] === '1'",
+                  "Archive did not list the single ingested memory point", 40)
+        return "Memory opened on the first turn's words; its archive lists the one stable fact created by them."
+
+    def leave_memory(self):
+        self.click(self.find('.memory-space button[aria-label="记忆"]'))
+        self.wait("!document.querySelector('.ws2-memory-layer')", "Memory overlay did not close")
 
     def diary(self):
-        self.click(self.find('[data-testid="memory-tab-archive"]'))
         self.click(self.find('[data-testid="archive-tab-diary"]'))
         self.wait('Boolean(document.querySelector("[data-testid=archive-diaries-total]") && '
                   '!document.querySelector("#archive-panel-diary")?.textContent.includes("正在读取"))',
                   "Diary archive list did not render")
         self.snap("05-diary")
-        self.click(self.find('[data-testid="memory-tab-chart"]'))
-        self.click(self.find('[data-testid="memory-back"]'))
-        self.wait("!document.querySelector('.ws2-memory-layer')", "Memory overlay did not close")
+        self.leave_memory()
         return "Opened Archive → Diary and captured the rendered diary list."
 
     def rollback(self):
@@ -702,20 +706,11 @@ class Journey:
                                   f".includes({json.dumps(FIRST)})"), "References omitted the matching fact")
         self.snap("08-references")
         self.click(self.find('[data-testid="memory-refs-open"]'))
-        plate = self.find('[data-testid="memory-display-plate"]')
-        self.wait("Boolean(document.querySelector('[data-testid=memory-ref-hint]'))", "Reference hint missing")
-        if self.cdp.evaluate(f"Boolean({plate} && {plate}.getAttribute('aria-pressed') === 'false')"):
-            self.click(plate)
-        self.wait("""(() => {
-            const mark = document.querySelector('[data-testid=plate-ref] circle');
-            return Boolean(document.querySelector('[data-testid=memory-ref-hint]') &&
-                mark && getComputedStyle(mark).strokeDasharray !== 'none');
-        })()""",
-                  "Reference chart hint or dashed crosshair missing", 45)
-        self.snap("08-crosshair")
-        self.click(self.find('[data-testid="memory-back"]'))
-        self.wait("!document.querySelector('.ws2-memory-layer')", "Memory overlay did not close")
-        return "34 actual stored facts; expanded the related turn’s reference list and followed it to dashed chart crosshair."
+        self.wait(f"[...document.querySelectorAll('.memory-space main [role=option]')]"
+                  f".some(e => e.textContent.includes({json.dumps(FIRST)}))", "Memory did not list the references", 45)
+        self.snap("08-references-in-memory")
+        self.leave_memory()
+        return "34 actual stored facts; expanded the related turn’s reference list and followed it to the same records in Memory."
 
     def login_geometry(self):
         import win32con
