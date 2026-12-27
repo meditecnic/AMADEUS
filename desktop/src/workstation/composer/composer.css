@@ -31,37 +31,10 @@
 }
 /* SG: registration ticks just outside three corners, as on a drawing's border */
 .ws2 .ws2-c2 .ws2-console .c { position: absolute; width: 7px; height: 7px; border: 0 solid var(--ws-ink-3); opacity: .7; }
-.ws2 .ws2-c2 .ws2-console .c.tl { display: none; }
 .ws2 .ws2-c2 .ws2-console .c.tr { top: -4px; right: -4px; border-width: 1px 1px 0 0; }
 .ws2 .ws2-c2 .ws2-console .c.bl { bottom: -4px; left: -4px; border-width: 0 0 1px 1px; }
 .ws2 .ws2-c2 .ws2-console .c.br { bottom: -4px; right: -4px; border-width: 0 1px 1px 0; }
 .ws2 .ws2-c2:focus-within { --c2-edge: rgba(236, 235, 231, .42); }
-
-/* β: an ember double-ruled terminal box on dark metal, four circuit feet off its corners */
-.ws2[data-wl='beta'] .ws2-c2 { --c2-edge: rgba(var(--ws-accent-rgb), .42); }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console::before {
-  clip-path: none;
-  box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(var(--ws-accent-rgb), .16);
-  background:
-    linear-gradient(rgba(9, 11, 12, .7), rgba(9, 11, 12, .78)),
-    url('/assets/sheet/beta-metal.webp') 30% 62% / 1800px auto;
-}
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c { display: block; width: 12px; height: 1px; border: 0; background: rgba(var(--ws-accent-rgb), .5); opacity: 1; transition: opacity var(--dur-base) var(--ease-enter); }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c::after {
-  content: ''; position: absolute; top: -3px; width: 5px; height: 5px; border-radius: 50%; border: 1px solid rgba(var(--ws-accent-rgb), .6); background: var(--ws-bg);
-}
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl { top: 9px; left: -16px; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tl::after { left: -6px; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.bl { top: auto; bottom: 9px; left: -16px; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.bl::after { left: -6px; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tr { top: 9px; right: -16px; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.tr::after { right: -6px; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.br { top: auto; bottom: 9px; right: -16px; }
-.ws2[data-wl='beta'] .ws2-c2 .ws2-console .c.br::after { right: -6px; }
-.ws2[data-wl='beta'] .ws2-c2:focus-within { --c2-edge: rgba(var(--ws-accent-rgb), .58); }
-.ws2[data-wl='beta'] .ws2-c2:focus-within .ws2-console::before {
-  box-shadow: inset 0 0 0 1px var(--c2-edge), 0 0 0 3px rgba(8, 10, 11, .55), 0 0 0 4px rgba(var(--ws-accent-rgb), .22), 0 0 22px rgba(var(--ws-accent-rgb), .1);
-}
 
 /* ---------- the text ---------- */
 

@@ -1,0 +1,31 @@
+/* β's console (OrbitFrame.tsx): a worn, darker place on the same wall, and one line round it. */
+.ws2[data-wl='beta'] .ws2-c2 { --c2-bar: 48px; --c2-in: 8px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-console::before {
+  clip-path: none; box-shadow: none; border-radius: 2px 0 24px 2px;
+  background: linear-gradient(rgba(5, 10, 10, .3), rgba(5, 10, 10, .46));
+}
+.ws2 .ws2-orbit { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; }
+.ws2 .ws2-orbit path { stroke-width: 1; }
+.ws2 .ws2-orbit .way { stroke: rgba(240, 168, 104, .42); }
+.ws2 .ws2-orbit .light { opacity: 0; transition: opacity .3s ease; }
+.ws2 .ws2-orbit[data-lit] .light { opacity: 1; }
+.ws2 .ws2-orbit .light path { stroke-linecap: round; transition: stroke-dashoffset .46s cubic-bezier(.3, .7, .2, 1), stroke-dasharray .46s cubic-bezier(.3, .7, .2, 1); }
+.ws2 .ws2-orbit .glow { stroke: rgba(255, 146, 74, .42); stroke-width: 4; filter: blur(5px); }
+.ws2 .ws2-orbit .ray { stroke: rgba(255, 218, 182, .36); }
+@media (prefers-reduced-motion: reduce) { .ws2 .ws2-orbit .light path { transition: none; } }
+.ws2 .ws2-orbit .winding path { stroke: rgba(240, 168, 104, .2); stroke-width: .8; }
+.ws2 .ws2-c2:has(textarea:not(:placeholder-shown)) .ws2-orbit .winding path { stroke: rgba(240, 168, 104, .34); }
+.ws2 .ws2-orbit .winding path { transition: stroke .35s ease; }
+
+/* the keys lie on the wall without boxes of their own; the ＋ starts where the words start */
+.ws2[data-wl='beta'] .ws2-c2 .ws2-attach { margin-left: calc(var(--c2-text-in) - var(--c2-in) - 7px); box-shadow: none; clip-path: none; background-image: none; color: var(--ws-ink-2); }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-attach svg { width: 15px; height: 15px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-model .ws2-picker-trigger { color: var(--ws-ink-2); transition: color var(--dur-quick) var(--ease-press); }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-model .ws2-picker-trigger .name { color: inherit; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-picker-trigger .ws2-pmark { width: 15px; border-color: transparent; background: none; color: inherit; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-picker-trigger .ws2-pmark svg { width: 13px; height: 13px; }
+.ws2[data-wl='beta'] .ws2-c2 .ws2-model .ws2-think-key { color: var(--think-word); }
+.ws2[data-wl='beta'] .ws2-c2 :is(.ws2-bar-key, .ws2-model .ws2-picker-trigger, .ws2-model .ws2-think-key):is(:hover, :focus-visible, [aria-expanded='true']):not(:disabled) { color: var(--ws-ink); background: none; }
+/* the line's light stands under the key the focus is on (OrbitFrame.tsx) */
+.ws2[data-wl='beta'] .ws2-c2 :is(.ws2-bar-key, .ws2-picker-trigger, .ws2-think-key):focus-visible { outline: none; }
+@media (forced-colors: active) { .ws2[data-wl='beta'] .ws2-c2 :is(.ws2-bar-key, .ws2-picker-trigger, .ws2-think-key, .ws2-send):focus-visible { outline: 2px solid; } }

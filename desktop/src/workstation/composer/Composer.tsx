@@ -6,9 +6,11 @@ import type { CapabilityHint } from '../capabilities';
 import { SUPPORTED_FILE_ACCEPT } from './attachmentApi';
 import { PASTE_CHIP_CHARS, formatChars, formatCut, formatSize, needsEyes, toSentAttachment, type Tray, type TrayItem } from './tray';
 import { useAttachmentPicture, type ThumbnailScope } from './useAttachmentPicture';
+import { OrbitFrame } from './OrbitFrame';
 import { useTranscriber } from './voice';
 import { VoiceKey, VoiceSetup, VoiceStage, useHandedLineInView, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
 import './composer.css';
+import './orbit.css';
 
 /*
  * The composer as one instrument: a
@@ -110,7 +112,7 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       onSubmit={onSubmit}
       onPaste={onPaste}
     >
-      <span className="ws2-console" aria-hidden="true"><i className="c tl" /><i className="c tr" /><i className="c bl" /><i className="c br" />{onEdge}</span>
+      <span className="ws2-console" aria-hidden="true">{worldline === 'beta' ? <OrbitFrame /> : <><i className="c tr" /><i className="c bl" /><i className="c br" /></>}{onEdge}</span>
       {speaker}
       {editing && (
         <div className="ws2-edit-out">
