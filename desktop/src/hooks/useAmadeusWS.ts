@@ -169,6 +169,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     cancelled?: true;
   } | null>(null);
   const speech = useRef<SpeechCoordinator | null>(null);
+  /** The reply she is speaking, as its frames bring it, whatever conversation is on screen. */
   const speechSnapshot = useRef<Message | undefined>(undefined);
   const [speechWindow, setSpeechWindow] = useState<SpeechWindow | null>(null);
   const speechRef = useRef<{ turn_id: string; generation: number; conversation_id: string } | null>(null);
@@ -628,6 +629,22 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
         setMessages((prev) => settleMessage(prev, `assist_${turnId}`));
       };
 
+      /** What has come of a reply asked for on this screen, until its stored row is there. */
+      const unstoredReply = () => {
+        const reply = speechSnapshot.current;
+        return reply?.turnId && reply.turnId === speech.current?.scope.turnId && hasReply(reply)
+          && tasksRef.current.get(reply.turnId)?.conversationId === activeConversationIdRef.current ? reply : undefined;
+      };
+      const withUnstored = (messages: Message[], reply: Message | undefined) => (
+        !reply || messages.some((message) => message.role === 'assistant' && message.turnId === reply.turnId)
+          ? messages : [...messages, reply]
+      );
+      const updateReply = (change: (messages: Message[]) => Message[]) => {
+        if (speechSnapshot.current) [speechSnapshot.current] = change([speechSnapshot.current]);
+        const reply = unstoredReply();
+        setMessages((prev) => withUnstored(change(prev), reply));
+      };
+
       const receive = (msg: ChatServerMessage) => {
           switch (msg.type) {
             case 'session.ready': {
@@ -747,9 +764,10 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               if (typeof msg.generation === 'number') {
                 activeGenerationRef.current = msg.generation;
               }
-              messagesRef.current = pending.history;
-              setMessages(pending.history);
-              setEmotion(resolveConversationEmotion(msg.emotion, pending.history));
+              const shown = withUnstored(pending.history, unstoredReply());
+              messagesRef.current = shown;
+              setMessages(shown);
+              setEmotion(resolveConversationEmotion(msg.emotion, shown));
               setSessionReady(true);
               setIsTurnActive(Boolean(conversationTurnsRef.current[pending.conversationId]?.running));
               if (dirtyHistoryRef.current.delete(pending.conversationId)) {
@@ -1017,7 +1035,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               && tasksRef.current.get(msg.turn_id)?.conversationId !== msg.conversation_id) break;
             const p = paramsRef.current;
             speech.current?.stop('finished');
-            speechSnapshot.current = undefined;
+            [speechSnapshot.current] = withReplyStarted([], undefined, msg.turn_id, `assist_${msg.turn_id}`);
             speech.current = new SpeechCoordinator({
               turnId: msg.turn_id, generation: msg.generation, conversationId: msg.conversation_id || 'draft',
               worldline: p.worldline, identityMode: p.speechIdentity ?? p.identityMode ?? 'okabe',
@@ -1059,12 +1077,13 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
           }
 
           case 'segment.ready': {
+            if (!speech.current?.matches(msg) || !speech.current.generate(msg.segment_id,
+              msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion) ? msg.emotion : undefined)) break;
+            updateReply((messages) => withSegment(messages, `assist_${msg.turn_id}`, msg));
             if (
               msg.turn_id !== activeTurnIdRef.current ||
               msg.generation !== activeGenerationRef.current
             ) break;
-            if (!speech.current?.matches(msg) || !speech.current.generate(msg.segment_id,
-              msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion) ? msg.emotion : undefined)) break;
             startWatchdog();
             setIsThinking(false);
             setIsSynthesizing(Boolean(paramsRef.current.enableTts) && !voiceStoppedRef.current);
@@ -1073,19 +1092,16 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             if (msg.emotion && ALLOWED_EMOTIONS.has(msg.emotion)) {
               setEmotion(msg.emotion);
             }
-            setMessages((prev) => withSegment(prev, `assist_${msg.turn_id}`, msg));
             break;
           }
 
           case 'segment.translated': {
-            if (msg.conversation_id !== activeConversationIdRef.current || cutTurnsRef.current.has(msg.turn_id)) break;
+            if (cutTurnsRef.current.has(msg.turn_id)) break;
             const turn = speech.current;
-            if (turn?.scope.turnId === msg.turn_id && (!turn.matches(msg) || !turn.translate(msg.segment_id))) break;
+            if (turn?.scope.turnId === msg.turn_id ? !turn.matches(msg) || !turn.translate(msg.segment_id)
+              : msg.conversation_id !== activeConversationIdRef.current) break;
             const snapshot = speechSnapshot.current;
-            if (snapshot?.turnId === msg.turn_id && snapshot.speechGeneration === msg.generation) {
-              speechSnapshot.current = withSubtitle([snapshot], msg)[0];
-            }
-            setMessages((prev) => withSubtitle(prev.map((message) =>
+            updateReply((messages) => withSubtitle(messages.map((message) =>
               snapshot && snapshot.turnId === msg.turn_id && message.turnId === msg.turn_id
                 && message.role === 'assistant' && !message.segments && message.content === snapshot.content
                 && message.translation === snapshot.translation
@@ -1098,7 +1114,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
             const turn = speech.current;
             if (!turn?.matches(msg) || !speechRef.current || voiceStoppedRef.current
               || !paramsRef.current.onAudioChunk || !msg.data) break;
-            if (speechSnapshot.current?.turnId === msg.turn_id) turn.generate(msg.segment_id);
             const source = turn.audio(msg.segment_id, msg.ja);
             if (!source) break;
             setPendingSpeech({ conversationId: msg.conversation_id, turnId: msg.turn_id });
@@ -1877,15 +1892,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     setEmotion('neutral');
   }, []);
 
-  /** Before the conversation she is speaking in leaves the screen: its reply as shown, to go on from when it is back. */
-  const rememberSpeech = useCallback(() => {
-    const turn = speech.current;
-    if (turn && turn.scope.conversationId === activeConversationIdRef.current) {
-      const reply = messagesRef.current.find((m) => m.role === 'assistant' && m.turnId === turn.scope.turnId);
-      if (reply?.segments) speechSnapshot.current = reply;
-    }
-  }, []);
-
   /** Goes to a blank page in this worldline. Nothing is created for it: a conversation begins with its first line. The
    *  replies running elsewhere, and her voice, go on. False when only a new connection can put the server there too. */
   const openBlankPage = useCallback((reasoningEffort?: string | null) => {
@@ -1896,7 +1902,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
     if (pendingWorldlineSwitchRef.current) return true;
     // A line sent just before is still answered, and taken up where it was said.
     const sent = pendingSendRef.current;
-    rememberSpeech();
     resetToDraft();
     activeGenerationRef.current = -1;
     setIsThinking(false);
@@ -1926,7 +1931,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       connect();
     }, CONVERSATION_SWITCH_TIMEOUT_MS);
     return true;
-  }, [connect, rememberSpeech, resetToDraft, setActiveTool, settleBlank]);
+  }, [connect, resetToDraft, setActiveTool, settleBlank]);
 
   /** Drop only the local failed-entry notices; other systemError messages stay. */
   const clearConversationEntryErrors = useCallback(() => {
@@ -1993,7 +1998,6 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       });
       return false;
     }
-    rememberSpeech();
     const requestId = createRequestId('conversation-switch');
     clearWatchdog();
     clearConversationSwitchTimeout();
@@ -2048,7 +2052,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
       }, 0);
     });
     return true;
-  }, [connect, rememberSpeech, settleBlank]);
+  }, [connect, settleBlank]);
 
   const switchWorldline = useCallback((
     worldline: Worldline,

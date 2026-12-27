@@ -805,7 +805,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         content: turn.content,
         ...(boundAttachments.length ? { attachments: boundAttachments } : {}),
       });
-      const audible = !turn.hidden && enableTts;
+      // A reply begun on screen says its sentences to the page also after its conversation is left, as the server does.
+      const begunHere = !turn.hidden;
+      const audible = begunHere && enableTts;
       if (!turn.hidden) emit({ type: 'turn.started', ...scope(turn) });
       turn.said = [];
       turnOf.set(assistant, turn);
@@ -847,6 +849,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       const subtitleDelay = scenario.lateSubtitleTrigger && turn.content.includes(scenario.lateSubtitleTrigger)
         ? scenario.lateSubtitleMs ?? 0 : scenario.subtitleDelayMs;
       const broken = brokenReplies.find((item) => turn.content.includes(item.trigger));
+      const subtitle = (said: Said, segmentId: number) => {
+        if (said.subtitled) return;
+        said.subtitled = true;
+        retell(turn);
+        if (turn.stopped || !turn.said!.includes(said) || worldline !== turn.worldline) return;
+        emit({
+          type: 'segment.translated', ...scope(turn), segment_id: segmentId, zh: said.zh,
+          ...(said.zh ? {} : { translation_error: 'translation_empty' }),
+        });
+      };
       let voiced = 0;
       (broken ? sentences.slice(0, broken.sentences) : sentences).forEach((sentence, segmentId) => {
         elapsed += sentence.delayMs + (segmentId === 1 ? pause : 0);
@@ -854,18 +866,10 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           if (!running()) return;
           const said: Said = { ja: sentence.ja, zh: sentence.zh };
           turn.said!.push(said);
-          if (turn.hidden || original) { said.subtitled = true; retell(turn); return; }
+          if (original || !begunHere || turn.worldline !== worldline) { said.subtitled = true; retell(turn); return; }
           retell(turn);
           emit({ type: 'segment.ready', ...scope(turn), segment_id: segmentId, ja: sentence.ja, emotion: sentence.emotion });
-          schedule(subtitleDelay, () => {
-            said.subtitled = true;
-            retell(turn);
-            if (turn.stopped || !turn.said!.includes(said) || conversationId !== turn.conversation.id || worldline !== turn.worldline) return;
-            emit({
-              type: 'segment.translated', ...scope(turn), segment_id: segmentId, zh: sentence.zh,
-              ...(sentence.zh ? {} : { translation_error: 'translation_empty' }),
-            });
-          });
+          schedule(subtitleDelay, () => subtitle(said, segmentId));
         });
         if (!scenario.fakeVoiceMs || !audible || original) return;
         voiced = Math.max(voiced, elapsed) + scenario.fakeVoiceMs;
@@ -889,8 +893,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         turn.conversation.last_active_at = new Date().toISOString();
         if (turn.hidden || original) {
           // A background reply is stored with its translation before history_saved is delivered.
-          for (const part of turn.said ?? []) part.subtitled = true;
-          retell(turn);
+          turn.said!.forEach(subtitle);
           emit({ type: 'turn.history_saved', ...scope(turn) });
         } else {
           if (memory.referenced) emit({ type: 'memory.referenced', ...scope(turn), items: memory.referenced });

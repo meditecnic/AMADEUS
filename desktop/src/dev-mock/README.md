@@ -110,6 +110,8 @@ Direct REST/WS tooling can pass `?scenario=<name>` or these cookies.
   **same Vite HTTP server, port 1420**. HMR upgrades use Vite's listener.
 - Protocol v2: `auth` → `session.ready`, draft materialization on `chat.send`,
   `turn.started` → timed `segment.ready`, each followed by `segment.translated` → `turn.completed`.
+  A reply begun on screen keeps sending its `segment.*` frames after its conversation is left, and ends in
+  `turn.history_saved`.
   `turn.cancel`, history/worldline switches and socket close clear pending
   timers. Correlated request IDs and generation IDs are preserved. Heartbeat
   `ping` is accepted silently (matching `/ws/chat` in `contracts/protocol.v1.json`).

@@ -305,6 +305,60 @@ test.describe('chat', () => {
     await expect(app.line('听完整段')).toHaveCount(1);
   });
 
+  const SENTENCES = [
+    ['接続は安定しているわ。', '连接很稳定。'],
+    ['まず、観測したことを一つずつ記録しましょう。', SECOND_ZH],
+    ['結論を急がずに、次の結果を待つの。', '别急着下结论，等下一次结果。'],
+  ];
+  const LEFT = {
+    'as her first sentence begins': { line: '听完整段', before: 1, after: 2 },
+    // [MOCK_PAUSE] keeps the second sentence back until long after the first has been heard.
+    'between her first sentence and the second': { line: '听完整段 [MOCK_PAUSE]', before: 1, after: 1 },
+  };
+  for (const [when, { line, before, after }] of Object.entries(LEFT)) for (const way of ['New', 'the list']) {
+    test(`spoken-aloud: left ${when}, by ${way}: what she has said is there, once, and the rest comes as she says it`, async ({ page, app }) => {
+      const { heard, until } = await listen(page);
+      const over = (clip: number) => expect.poll(async () => (await heard())[clip].to, { timeout: 9_000 }).toBeTruthy();
+      const reply = page.getByRole('article').filter({ hasText: 'KURISU' }).last();
+      /** How many times each sentence stands in her reply, in Japanese and in Chinese. */
+      const read = async () => {
+        const text = await reply.innerText();
+        return SENTENCES.map((sentence) => sentence.map((words) => text.split(words).length - 1));
+      };
+      const said = (count: number) => SENTENCES.map((_, i) => (i < count ? [1, 1] : [0, 0]));
+      const leave = async () => {
+        if (way === 'New') await page.getByRole('navigation', { name: '会话' }).getByRole('button', { name: '新建会话' }).click();
+        else await app.session('实验记录').click();
+        await expect(app.line(SENTENCES[0][0])).toHaveCount(0);
+      };
+      await app.enter('spoken-aloud');
+      await app.send(line);
+      await until(before);
+      if (after === before) await over(0);
+      await leave();
+      await until(after);
+      await app.session('新会话').click();
+      await expect.poll(read).toEqual(said(after));
+      expect(await heard()).toHaveLength(after);
+
+      // In front of you she goes on, a sentence at a time.
+      await until(after + 1);
+      await expect.poll(read).toEqual(said(after + 1));
+      expect(await heard()).toHaveLength(after + 1);
+
+      // Left again and come back to when she is through, nothing is said twice.
+      await leave();
+      await until(3);
+      await over(2);
+      await app.session('新会话').click();
+      await expect.poll(read).toEqual(said(3));
+      await page.waitForTimeout(600);
+      expect(await heard()).toHaveLength(3);
+      await expect(app.line('听完整段')).toHaveCount(1);
+      await expect(app.conversation('新会话')).not.toContainText('说话中');
+    });
+  }
+
   test('spoken-aloud: she ends the sentence she is saying, and the rest of it is never heard', async ({ page, app }) => {
     const { heard, until } = await listen(page);
     await app.enter('spoken-aloud');
