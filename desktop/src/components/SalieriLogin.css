@@ -574,8 +574,8 @@
    word; focused, the nameplate lights as a translucent tab with a raster instead of inking solid. The fields are
    half frames, longer than on the Steins;Gate sheet: a rule along the foot and two short sides fading upwards, open
    at the top, over a smoked fill; focused, the frame lights and a sweep of light crosses the field once.
-   The sheet stays copper and cold: red is hers (--orbit), so only the field in use has it, then the key once it has
-   let you in, then the pen that brings the workstation. */
+   The sheet stays copper and cold: red is hers (--orbit), so only the field in use has it, then the key beside it,
+   then the pen that brings the workstation. */
 .wl-beta .sl-label {
   padding: 10px 14px 9px 18px; margin-right: 20px;
   font-family: var(--mono); font-weight: 500; font-size: clamp(15px, 1.05vw, 18.5px); letter-spacing: .26em;
@@ -645,21 +645,25 @@
 .wl-beta .sl-peek.is-open .sl-peek-eye .ret { transform: none; opacity: 1; transition-delay: .1s; }
 
 /* The key: a small astrolabe. A dotted orbit with four nodes turns slowly about it, in the drawing's silver; the ring
-   and the arrow are amber light, split at the edges like the word. */
-.wl-beta .sl-go svg { filter: drop-shadow(.9px -.5px 0 rgba(255, 104, 36, .5)) drop-shadow(-.9px .5px 0 rgba(64, 214, 206, .42)); }
+   and the arrow are split at the edges like the word. The ring is copper like a field at rest, and red once it is the
+   next thing to press (the password's row in use) and while it connects; under the pointer it is lit. */
+.wl-beta .sl-go { --key: rgba(240, 172, 108, .5); --key-arrow: #f3dcc6; }
+.wl-beta .sl-row.pwd:focus-within:not(.is-error) .sl-go,
+.wl-beta .sl-go:is(.is-busy, .is-ok) { --key: rgba(var(--orbit), .95); --key-arrow: var(--orbit-lit); }
+.wl-beta .sl-go svg { filter: drop-shadow(.9px -.5px 0 rgba(255, 84, 44, .4)) drop-shadow(-.9px .5px 0 rgba(64, 214, 206, .3)); }
 .wl-beta .sl-go :is(.halo, .nodes) { transform-origin: 32px 32px; animation: bt-orbit 48s linear infinite; }
 .wl-beta .sl-go .halo { stroke: rgba(200, 208, 216, .36); stroke-dasharray: 1.4 3.3; }
 .wl-beta .sl-go .nodes { display: inline; fill: rgba(222, 228, 234, .85); }
 @keyframes bt-orbit { to { transform: rotate(360deg); } }
 .wl-beta .sl-go .ticks { stroke: rgba(200, 208, 216, .5); }
 .wl-beta .sl-go:not(:disabled):hover .ticks { stroke: rgba(226, 232, 238, .8); }
-.wl-beta .sl-go .ring { stroke: rgba(255, 196, 140, .78); }
-.wl-beta .sl-go .arrow { stroke: #ffe2bd; }
-.wl-beta .sl-go .trail.t1 { stroke: rgba(255, 180, 110, .35); }
-.wl-beta .sl-go .trail.t2 { stroke: rgba(255, 200, 140, .75); }
+.wl-beta .sl-go .ring { stroke: var(--key); }
+.wl-beta .sl-go .arrow { stroke: var(--key-arrow); }
+.wl-beta .sl-go .trail.t1 { stroke: rgba(var(--orbit-glow), .35); }
+.wl-beta .sl-go .trail.t2 { stroke: rgba(255, 150, 115, .8); }
 .wl-beta .sl-go .disc { fill: #f27b57; }
-.wl-beta .sl-go:not(:disabled):hover .ring { filter: drop-shadow(0 0 4px rgba(255, 160, 80, .7)); }
-.wl-beta .sl-go:focus-visible .halo { stroke: rgba(255, 220, 178, .8); }
+.wl-beta .sl-go:not(:disabled):hover .ring { filter: drop-shadow(0 0 4px rgba(var(--orbit-glow), .7)); }
+.wl-beta .sl-go:focus-visible .halo { stroke: var(--orbit-lit); }
 
 /* the pen comes through as a red double line, and what it leaves behind it is the red workstation */
 .wl-beta .sl-pen { background: #ff9673; box-shadow: 0 0 10px rgba(var(--orbit-glow), .85), 0 0 34px rgba(var(--orbit-glow), .38); }
