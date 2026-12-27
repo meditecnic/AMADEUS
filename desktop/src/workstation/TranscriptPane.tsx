@@ -72,6 +72,8 @@ export interface TranscriptPaneHandle {
   scrollToLatest: (options?: { smooth?: boolean }) => void;
   cancelPendingScroll: () => void;
   jumpToSheet: (sheetId: string) => void;
+  /** Brings a stored line to the middle, by its id in the store. */
+  jumpToMessage: (dbId: number) => void;
   setSendOrigin: (origin: { x: number; y: number } | null) => void;
   setSentNow: (sentNow: { content: string; extras: TurnExtras } | null) => void;
   markLocalSend: (id: string) => void;
@@ -206,6 +208,8 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
   ref,
 ) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef(messages);
+  useLayoutEffect(() => { messagesRef.current = messages; });
   const scopeRef = useRef(presentationScope);
   scopeRef.current = presentationScope;
 
@@ -265,11 +269,21 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
   }, [cancelPending, onUserIntent, reducedMotion]);
 
+  const jumpToMessage = useCallback((dbId: number) => {
+    const message = messagesRef.current.find((item) => item.dbId === dbId);
+    const line = message && viewportRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`);
+    if (!line) return;
+    cancelPending();
+    onUserIntent();
+    line.scrollIntoView({ block: 'center' });
+  }, [cancelPending, onUserIntent]);
+
   useImperativeHandle(ref, () => ({
     viewportElement: () => viewportRef.current,
     scrollToLatest,
     cancelPendingScroll: cancelPending,
     jumpToSheet,
+    jumpToMessage,
     setSendOrigin: (origin) => { sendOriginRef.current = origin; },
     setSentNow: (sentNow) => { sentNowRef.current = sentNow; },
     markLocalSend: (id) => setLocalSend({ id, scope: scopeRef.current }),
@@ -277,7 +291,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
       setLocalSend((current) => (current?.scope === scopeRef.current ? { ...current, scope: nextScope } : current));
     },
     clearLocalSend: () => setLocalSend(null),
-  }), [cancelPending, jumpToSheet, scrollToLatest]);
+  }), [cancelPending, jumpToMessage, jumpToSheet, scrollToLatest]);
 
   const handleJumpToLatest = useCallback(() => {
     scrollToLatest({ smooth: true });

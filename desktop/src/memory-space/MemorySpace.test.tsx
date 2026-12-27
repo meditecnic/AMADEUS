@@ -436,6 +436,16 @@ describe('other scopes and other distances', () => {
     await onPage('从假设开始确认吧。');
   });
 
+  it('a talk of the other worldline is only read: there is no going to it from here', async () => {
+    serve({ talks: [...TALKS, { id: 'other', at: '2026-10-01T20:00:00+08:00', world: 'beta', said: [{ you: '我换了条路，多绕了一座桥。' }, { her: '記録は順調よ。', zh: '记录很顺利。' }] }], records: false });
+    mount({ onGoTo: vi.fn() });
+    await onPage('从假设开始确认吧。');
+    expect(screen.getByRole('button', { name: slot('goThere') })).toBeInTheDocument();
+    pick(/OKABE.*β/);
+    await onPage('我换了条路，多绕了一座桥。');
+    expect(screen.queryByRole('button', { name: slot('goThere') })).toBeNull();
+  });
+
   it('SELF does not see what OKABE said', async () => {
     serve({ records: false });
     mount();

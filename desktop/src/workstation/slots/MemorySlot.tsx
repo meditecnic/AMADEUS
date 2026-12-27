@@ -5,8 +5,13 @@ import type { MemoryDoor } from './useMemoryDoor';
 
 const LazyMemorySpace = lazy(() => import('../../memory-space/MemorySpace').then((m) => ({ default: m.MemorySpace })));
 
-/** The memory page's place over the workstation. */
-export function MemorySlot({ door, ...space }: { door: MemoryDoor } & Omit<ComponentProps<typeof MemorySpace>, 'onClose' | 'controlRef' | 'link' | 'revisit'>) {
+type SpaceProps = Omit<ComponentProps<typeof MemorySpace>, 'onClose' | 'controlRef' | 'link' | 'revisit'>;
+
+/** The memory page's place over the workstation. `onGoTo` leaves it for a line of a conversation of this worldline. */
+export function MemorySlot({ door, ...space }: SpaceProps & {
+  door: MemoryDoor;
+  onGoTo: (conversationId: string, messageId: number | null) => void;
+}) {
   const { shown, leaving, done } = door.presence;
   if (!shown) return null;
   return (

@@ -916,6 +916,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [stopMode, locked, shortcutBlocked, foldRail]);
 
+  // A line of a conversation come to from the memory page; brought to the middle once the conversation is on screen.
+  const [landing, setLanding] = useState<{ messageId: number } | null>(null);
+  const goToLine = (conversationId: string, messageId: number | null) => {
+    void conv.openConversationById(conversationId).then((onScreen) => {
+      if (onScreen && messageId !== null) setLanding({ messageId });
+    });
+  };
+  useEffect(() => { if (landing) transcriptRef.current?.jumpToMessage(landing.messageId); }, [landing]);
+
   return (
     <SearchSettingsContext.Provider value={searchSettings}>
     <OverlayRootContext.Provider value={overlayRoot}>
@@ -1229,6 +1238,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         sessionId={sessionId}
         chatWorldline={worldline}
         chatIdentityMode={activeIdentityMode}
+        onGoTo={goToLine}
         voice={{
           keptId: playback.replayStatus?.keptId ?? null,
           heard: playback.replayStatus?.phase === 'playing' && playback.isPlaying,

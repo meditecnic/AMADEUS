@@ -176,6 +176,7 @@ export interface ConversationManagerController {
   fetchMessageIds: (conversationId: string, reconcile?: boolean) => Promise<HistoryMessageRow[] | null>;
   refreshMessageIds: (conversationId: string, reconcile?: boolean) => void;
   selectConversation: (conversation: ConversationSummary, force?: boolean) => Promise<boolean>;
+  openConversationById: (conversationId: string) => Promise<boolean>;
   createConversation: (identityMode?: IdentityMode, options?: ConversationEntryOptions) => Promise<ConversationCreateResult>;
   renameConversation: (conversation: ConversationSummary, title: string) => Promise<void>;
   toggleConversationPin: (conversation: ConversationSummary) => void;
@@ -594,6 +595,34 @@ export function useConversationManager({
 
   openRef.current = (conversation) => selectConversation(conversation, false, true);
 
+  /** Opens a conversation of this worldline by its id, also one the list, which stops at 200, does not hold.
+   *  True once it is on screen. A conversation chosen while this one is still looked up wins. */
+  const openConversationById = async (conversationId: string) => {
+    if (relocating) return false;
+    if (conversationId === activeConversationId && !pendingConversationRef.current) return true;
+    const listed = conversations.find((row) => row.id === conversationId);
+    if (listed) return selectConversation(listed);
+    if (conversationBusy && !pendingConversationRef.current) return false;
+    const epoch = conversationEpochRef.current;
+    const isCurrent = () => workstationMountedRef.current && epoch === conversationEpochRef.current && worldline === latestWorldlineRef.current;
+    let failure = 'network';
+    try {
+      const response = await apiFetch(
+        `/api/conversations/${encodeURIComponent(conversationId)}?session_id=${encodeURIComponent(sessionId)}&worldline=${encodeURIComponent(worldline)}`,
+      );
+      if (response.ok) {
+        const row = displayConversation(await response.json() as ConversationSummary);
+        return isCurrent() ? await selectConversation(row) : false;
+      }
+      failure = `HTTP ${response.status}`;
+      await flagIfRelocating(response);
+    } catch (error) {
+      console.warn('Conversation lookup failed:', error);
+    }
+    if (isCurrent()) setConversationOpenError(failure);
+    return false;
+  };
+
   const createConversation = async (
     identityMode: IdentityMode = bridgeRef.current.defaultIdentityMode,
     options: ConversationEntryOptions = {},
@@ -883,6 +912,7 @@ export function useConversationManager({
     fetchMessageIds,
     refreshMessageIds,
     selectConversation,
+    openConversationById,
     createConversation,
     renameConversation,
     toggleConversationPin,

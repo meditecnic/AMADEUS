@@ -654,7 +654,8 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   const over = pointed ?? overNote;
   const railHeight = Math.max(160, size.height - HEADER - FOOT - 96);
   const turnLabel = (row: Sitting) => (md(row.at) === md(date.getTime()) && new Date(row.at).getFullYear() === date.getFullYear() ? hm(row.at) : `${new Date(row.at).getFullYear() === date.getFullYear() ? '' : `${new Date(row.at).getFullYear()}/`}${md(row.at)}`);
-  const goThere = talk && onGoTo ? () => { onGoTo(talk.id, here?.line?.id ?? null); onCloseRef.current(); } : null;
+  // The workstation holds the conversations of its own worldline; another one's are only read here.
+  const goThere = talk && onGoTo && worldline === chatWorldline ? () => { onGoTo(talk.id, here?.line?.id ?? null); onCloseRef.current(); } : null;
 
   // On its own page the kept line is where it always was; its pin says that it is kept.
   const heldHere = Boolean(held && sitting && held.sitting === sitting.key);

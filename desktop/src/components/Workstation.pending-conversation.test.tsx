@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { audioPlayer } from '../hooks/useAudioPlayer';
 import { audioService } from '../services/AudioService';
 import { Workstation } from './Workstation';
@@ -28,7 +28,13 @@ vi.mock('./AvatarViewer', () => ({ default: ({ emotion }: { emotion?: string }) 
 vi.mock('./SpriteAnimator', () => ({ default: () => null }));
 vi.mock('./BilingualMessage', () => ({ BilingualMessage: ({ fallbackJa }: { fallbackJa: string }) => <span>{fallbackJa}</span> }));
 vi.mock('./ForgetConversationModal', () => ({ ForgetConversationModal: () => null }));
-vi.mock('../memory-space/MemorySpace', () => ({ MemorySpace: () => null }));
+/** The memory page, open on this line of this conversation. */
+const reading = vi.hoisted(() => ({ conversationId: '', messageId: null as number | null }));
+vi.mock('../memory-space/MemorySpace', () => ({
+  MemorySpace: ({ onGoTo, onClose }: { onGoTo?: (conversationId: string, messageId: number | null) => void; onClose: () => void }) => (
+    <button type="button" onClick={() => { onGoTo?.(reading.conversationId, reading.messageId); onClose(); }}>去原处</button>
+  ),
+}));
 vi.mock('../workstation/SideGrip', async (importOriginal) => ({
   ...await importOriginal<typeof import('../workstation/SideGrip')>(),
   SideGrip: () => null,
@@ -135,6 +141,9 @@ let historyCount: number;
 let patchCount: number;
 let deleteCount: number;
 let listQueryCount: number;
+/** A conversation the list, which stops at 200, leaves out. */
+let unlisted: typeof oldRow | null = null;
+let heldLookup: Promise<void> | null = null;
 let afterPost: (() => void) | null;
 let assistantHistory: string | null = null;
 const historyByConversation = new Map<string, string>();
@@ -160,6 +169,7 @@ beforeEach(() => {
   FakeWebSocket.autoReady = true; FakeWebSocket.autoSwitch = true; FakeWebSocket.autoRuntime = true; afterPost = null; missingHistory.clear();
   failedHistory.clear(); heldHistory.clear(); statusHistory.clear(); playback.playing = false;
   heldProviders = null; heldSearch = null; refreshSearchSnippet = '旧匹配结果。'; flashThinkingControl = null;
+  unlisted = null; heldLookup = null;
   listQueryCount = 0; assistantHistory = null; historyByConversation.clear(); wireHistory.clear();
   vi.stubGlobal('WebSocket', FakeWebSocket);
   vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => window.setTimeout(() => cb(performance.now()), 16));
@@ -240,6 +250,12 @@ beforeEach(() => {
       const assistantLine = historyByConversation.get(id) ?? assistantHistory;
       return json([{ role: 'user', content: id === 'old' ? '旧对话内容' : `历史 ${id}` },
         ...(assistantLine === null ? [] : [{ role: 'assistant', content: assistantLine }])]);
+    }
+    if (url.startsWith('/api/conversations/')) {
+      const id = url.split('/')[3].split('?')[0];
+      await heldLookup;
+      if (id === unlisted?.id) return json(unlisted);
+      return json({ detail: { code: 'conversation_not_found' } }, 404);
     }
     if (url === '/api/search/settings') return json({ provider: 'tavily', configured: false });
     throw new Error(`unexpected fetch: ${url}`);
@@ -884,6 +900,95 @@ it.each([{ conversation_id: 'old' }, { worldline: 'beta' }, { conversation_mode:
     expect(screen.getByLabelText('输入消息')).toBeEnabled();
   },
 );
+
+describe('from the memory page to a line of a conversation', () => {
+  const lines = (id: string, first: number) => [
+    { id: first, role: 'user', content: `${id} 里的问话` }, { id: first + 1, role: 'assistant', content: `${id} 里的回答`, translation: '' },
+  ];
+  const seen: string[] = [];
+  const goTo = async (conversationId: string, messageId: number | null, wait = 100) => {
+    Object.assign(reading, { conversationId, messageId });
+    fireEvent.click(screen.getByRole('button', { name: 'MEMORY' }));
+    await flush(50);
+    fireEvent.click(screen.getByRole('button', { name: '去原处' }));
+    await flush(wait);
+  };
+  beforeEach(() => {
+    seen.length = 0;
+    Element.prototype.scrollIntoView = function scrollIntoView() { seen.push(this.textContent ?? ''); };
+    wireHistory.set('old', lines('old', 11)); wireHistory.set('new', lines('new', 21)); wireHistory.set('ancient', lines('ancient', 1));
+  });
+  afterEach(() => { delete (Element.prototype as Partial<Element>).scrollIntoView; });
+  async function start() {
+    rows = [{ ...oldRow, is_selected: false }, newRow];
+    render(<Workstation worldline="steins_gate" onWorldlineChange={vi.fn()} onLogout={vi.fn()} />);
+    await act(async () => { FakeWebSocket.instances[0].open(); });
+    await flush();
+  }
+
+  it('opens it on that line; what is half written stays on the page it was written on', async () => {
+    await start();
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '写到一半' } });
+    await goTo('new', 22);
+    expect(active()).toBe('new');
+    expect(seen.at(-1)).toContain('new 里的回答');
+    expect(screen.getByLabelText('输入消息')).toHaveValue('');
+    fireEvent.click(screen.getByRole('button', { name: /新建会话/ }));
+    await flush(50);
+    expect(screen.getByLabelText('输入消息')).toHaveValue('写到一半');
+  });
+
+  it('only moves to the line when the conversation is the one on screen', async () => {
+    await start();
+    await clickHistory('old');
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '写到一半' } });
+    const reads = historyCount;
+    await goTo('old', 11);
+    expect(active()).toBe('old');
+    expect(seen.at(-1)).toContain('old 里的问话');
+    expect(historyCount).toBe(reads);
+    expect(screen.getByLabelText('输入消息')).toHaveValue('写到一半');
+  });
+
+  it('opens one the list no longer holds', async () => {
+    await start();
+    unlisted = { ...newRow, id: 'ancient', title: '很久以前' };
+    await goTo('ancient', 2);
+    expect(active()).toBe('ancient');
+    expect(screen.getByText('很久以前', { selector: '.conversation-title' })).toBeInTheDocument();
+    expect(seen.at(-1)).toContain('ancient 里的回答');
+  });
+
+  it('says so when the conversation is gone, and leaves the page and its line alone', async () => {
+    await start();
+    await clickHistory('old');
+    fireEvent.change(screen.getByLabelText('输入消息'), { target: { value: '写到一半' } });
+    await goTo('gone', 5);
+    expect(screen.getByText('这段对话已经不在了，可能已在别处删除。')).toBeInTheDocument();
+    expect(active()).toBe('old');
+    expect(screen.getByLabelText('输入消息')).toHaveValue('写到一半');
+  });
+
+  it('gives way to a conversation chosen while it is still being looked up', async () => {
+    await start();
+    unlisted = { ...newRow, id: 'ancient', title: '很久以前' };
+    let release = () => {};
+    heldLookup = new Promise<void>((resolve) => { release = resolve; });
+    await goTo('ancient', 2);
+    await clickHistory('new');
+    release();
+    await flush(100);
+    expect(active()).toBe('new');
+    expect(screen.queryByText('很久以前', { selector: '.conversation-title' })).toBeNull();
+  });
+
+  it('stays at the end when the line itself is not there', async () => {
+    await start();
+    await goTo('new', 999);
+    expect(active()).toBe('new');
+    expect(seen).toEqual([]);
+  });
+});
 
 it('lets a newer history selection supersede a pending target and rejects a retired ready/ACK', async () => {
   rows = [newRow, { ...newRow, id: 'other', title: '另一段' }, oldRow];
