@@ -28,7 +28,9 @@ export type Line = {
   /** Your words, or her Japanese. */
   text: string;
   zh: string;
+  /** When it was said. Not its own hour unless `timed`: only where it goes among the others. */
   at: number;
+  timed: boolean;
   attachments: SentAttachment[];
   /** Titles of the sheets that came with the line. */
   sheets: string[];
@@ -103,7 +105,7 @@ export function parseTalks(body: unknown, scope: ChartScope): { talks: Talk[]; r
   return { talks, rows: rows.length };
 }
 
-export function parseLines(body: unknown): Line[] {
+export function parseLines(body: unknown, begun: number): Line[] {
   if (!Array.isArray(body)) throw new LibraryError('failed');
   const lines: Line[] = [];
   for (const row of body) {
@@ -115,12 +117,12 @@ export function parseLines(body: unknown): Line[] {
     if (!said.trim() && !text(row.translation).trim() && !attachments.length && !sheets.length) continue;
     lines.push({
       id: row.id, who: her ? 'her' : 'you', text: said, zh: her ? text(row.translation).trim() : '',
-      at: parseMs(row.created_at), attachments, sheets,
+      at: parseMs(row.created_at), timed: !Number.isNaN(parseMs(row.created_at)), attachments, sheets,
     });
   }
-  // A line without a time was said when the one before it was.
-  let last = lines.find((line) => !Number.isNaN(line.at))?.at ?? 0;
-  for (const line of lines) { if (Number.isNaN(line.at)) line.at = last; last = line.at; }
+  // A line without a time goes with the one before it, or, when no line has one, with the beginning of its talk.
+  let last = lines.find((line) => line.timed)?.at ?? begun;
+  for (const line of lines) { if (!line.timed) line.at = last; last = line.at; }
   return lines;
 }
 
@@ -173,6 +175,7 @@ export function createLibrary(scope: ChartScope) {
   const lines = new Map<string, Line[]>();
   const reading = new Map<string, Promise<Line[]>>();
   const listeners = new Set<() => void>();
+  const begun = new Map<string, number>();
   let state: LibraryState = { status: 'loading', talks: [], sittings: [], diaries: [], cut: false };
 
   const put = (next: Partial<LibraryState>) => {
@@ -186,6 +189,7 @@ export function createLibrary(scope: ChartScope) {
     try {
       const { talks, rows } = parseTalks(await read(`/api/conversations?${scopeParams(scope)}`, life.signal), scope);
       const cut = rows >= LIST_LIMIT;
+      for (const row of talks) begun.set(row.id, row.firstAt);
       // Talks a search brought in from beyond the list stay reachable.
       const known = new Set(talks.map((talk) => talk.id));
       const all = [...talks, ...(cut ? state.talks.filter((talk) => !known.has(talk.id)) : [])];
@@ -205,14 +209,19 @@ export function createLibrary(scope: ChartScope) {
   /** One the list stopped short of, or that is not this scope's to show. */
   async function meet(id: string): Promise<void> {
     if (state.talks.some((row) => row.id === id)) return;
+    admit([await about(id)]);
+  }
+
+  async function about(id: string): Promise<Talk> {
     const [one] = parseTalks([await read(`/api/conversations/${encodeURIComponent(id)}?${scopeParams(scope)}`, life.signal)], scope).talks;
     if (!one) throw new LibraryError('gone');
-    admit([{ ...one, no: 0 }]);
+    return { ...one, no: 0 };
   }
 
   function admit(found: Talk[]) {
     const known = new Set(state.talks.map((row) => row.id));
     const fresh = found.filter((row) => !known.has(row.id));
+    for (const row of fresh) begun.set(row.id, row.firstAt);
     if (fresh.length) { const talks = [...state.talks, ...fresh]; put({ talks, sittings: arrange(talks) }); }
   }
 
@@ -225,7 +234,9 @@ export function createLibrary(scope: ChartScope) {
     const mine = (async () => {
       try {
         if (state.status === 'ready') await meet(id);
-        const got = parseLines(await read(`/api/conversations/${encodeURIComponent(id)}/messages?${scopeParams(scope)}`, life.signal));
+        const body = await read(`/api/conversations/${encodeURIComponent(id)}/messages?${scopeParams(scope)}`, life.signal);
+        let got = parseLines(body, begun.get(id) ?? Number.NaN);
+        if (got.some((line) => Number.isNaN(line.at))) got = parseLines(body, (await about(id)).firstAt);
         lines.set(id, got);
         put({ sittings: arrange(state.talks) });
         return got;

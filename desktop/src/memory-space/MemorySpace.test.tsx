@@ -19,6 +19,8 @@ const page = () => screen.getByRole('main');
 const onPage = (...words: string[]) => waitFor(() => expect(words.some((text) => within(page()).queryByText(text))).toBe(true));
 const reading = () => page().querySelector('[aria-current]');
 const day = () => screen.getByTestId('memory-date').textContent;
+/** The day a talk was begun, by the clock of the computer reading it. */
+const on = (id: string) => { const at = new Date(TALKS.find((talk) => talk.id === id)!.at); return [at.getMonth() + 1, at.getDate()].map((n) => String(n).padStart(2, '0')).join('/'); };
 const key = (name: string, init = {}) => fireEvent.keyDown(document.activeElement ?? window, { key: name, bubbles: true, ...init });
 const look = (words: string) => fireEvent.change(screen.getByTestId('memory-query'), { target: { value: words } });
 const found = () => within(page()).getByRole('listbox');
@@ -34,7 +36,7 @@ describe('opening the memory space', () => {
     expect(reading()).toHaveTextContent('从假设开始确认吧。');
     expect(within(page()).getByText('仮説から確認しましょう。')).toHaveAttribute('lang', 'ja');
     expect(within(page()).getByText('小黑最近掉毛掉得厉害。')).toBeInTheDocument();
-    expect(day()).toContain('10/25');
+    expect(day()).toContain(on('cat'));
     expect(screen.getByTestId('memory-back')).toHaveAccessibleName('回到对话');
     key('Escape');
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -66,6 +68,28 @@ describe('opening the memory space', () => {
     await onPage('我最近不喝美式了，改喝拿铁。');
     expect(localStorage).toHaveLength(0);
     expect(sessionStorage).toHaveLength(0);
+  });
+
+  it('a talk whose lines have no time is on the day it was begun, and names no hour', async () => {
+    serve({ talks: TALKS.map((talk) => (talk.id === 'cat' ? { ...talk, undated: true } : talk)) });
+    mount();
+    await onPage('从假设开始确认吧。');
+    expect(day()).toContain(on('cat'));
+    expect(within(page()).queryByText(/^\d{2}:\d{2}$/)).toBeNull();
+    expect(screen.queryByText(/1970|1969/)).toBeNull();
+    key('ArrowLeft');
+    await onPage('我最近不喝美式了，改喝拿铁。');
+    expect(within(page()).getAllByText(/^\d{2}:\d{2}$/)).toHaveLength(2);
+  });
+
+  it('a line belongs to the day it was said on by this computer, also when the talk went past midnight', async () => {
+    serve({ talks: [{ id: 'late', at: new Date(2026, 9, 5, 23, 59, 50).toISOString(), said: [{ you: '还没睡。' }, { her: '記録は順調よ。', zh: '记录很顺利。' }] }], records: false });
+    mount();
+    await onPage('记录很顺利。');
+    expect(day()).toContain('10/06');
+    fireEvent.click(within(page()).getByText('还没睡。'));
+    await waitFor(() => expect(day()).toContain('10/05'));
+    expect(within(page()).getByText('记录很顺利。')).toBeInTheDocument();
   });
 
   it('a library with one line, never answered, still has a page', async () => {
@@ -115,10 +139,10 @@ describe('turning pages', () => {
     await onPage('从假设开始确认吧。');
     key('ArrowLeft');
     await onPage('先把观测到的事情逐一记下来吧。');
-    expect(day()).toContain('10/20');
+    expect(day()).toContain(on('latte'));
     fireEvent.click(screen.getByTestId('memory-older'));
     await onPage('记录很顺利。');
-    expect(day()).toContain('10/05');
+    expect(day()).toContain(on('lab'));
     key('ArrowRight');
     await onPage('先把观测到的事情逐一记下来吧。');
   });
@@ -139,14 +163,14 @@ describe('turning pages', () => {
     await onPage('从假设开始确认吧。');
     const rail = screen.getByRole('slider');
     fireEvent.keyDown(rail, { key: 'ArrowDown' });
-    await waitFor(() => expect(rail).toHaveAttribute('aria-valuetext', expect.stringContaining('2026/10/20')));
-    expect(day()).toContain('10/25');
+    await waitFor(() => expect(rail).toHaveAttribute('aria-valuetext', expect.stringContaining(`2026/${on('latte')}`)));
+    expect(day()).toContain(on('cat'));
     fireEvent.keyDown(rail, { key: 'Escape' });
-    expect(rail).toHaveAttribute('aria-valuetext', expect.stringContaining('2026/10/25'));
+    expect(rail).toHaveAttribute('aria-valuetext', expect.stringContaining(`2026/${on('cat')}`));
     fireEvent.keyDown(rail, { key: 'End' });
     fireEvent.keyDown(rail, { key: 'Enter' });
     await onPage('连接很稳定。');
-    expect(day()).toContain('09/02');
+    expect(day()).toContain(on('coffee'));
   });
 
   it('up and down move along the lines and on past the edge of the page', async () => {
@@ -172,12 +196,12 @@ describe('turning pages', () => {
     await onPage('先把观测到的事情逐一记下来吧。');
     const kept = screen.getByTestId('memory-held');
     expect(kept).toHaveTextContent('从假设开始确认吧。');
-    expect(kept).toHaveTextContent('10/25');
+    expect(kept).toHaveTextContent(on('cat'));
     fireEvent.click(within(kept).getByText('从假设开始确认吧。'));
-    await waitFor(() => expect(day()).toContain('10/25'));
+    await waitFor(() => expect(day()).toContain(on('cat')));
     expect(screen.queryByTestId('memory-held')).toBeNull();
     key('Escape');
-    await waitFor(() => expect(day()).toContain('10/20'));
+    await waitFor(() => expect(day()).toContain(on('latte')));
   });
 
   it('a page that cannot be read leaves the way open to the others', async () => {
@@ -292,10 +316,10 @@ describe('where things came from', () => {
     look('固定的');
     await waitFor(() => expect(within(found()).getByRole('option')).toBeInTheDocument());
     key('Enter');
-    const later = await within(page()).findByRole('button', { name: /10\/20/ });
+    const later = await within(page()).findByRole('button', { name: new RegExp(on('latte')) });
     fireEvent.click(later);
     await waitFor(() => expect(reading()).toHaveTextContent('我最近不喝美式了，改喝拿铁。'));
-    expect(await within(page()).findByRole('button', { name: /09\/02/ })).toBeInTheDocument();
+    expect(await within(page()).findByRole('button', { name: new RegExp(on('coffee')) })).toBeInTheDocument();
     key('Escape');
     await waitFor(() => expect(reading()).toHaveTextContent('早上一杯美式是固定的。'));
   });
@@ -317,13 +341,13 @@ describe('where things came from', () => {
     await waitFor(() => expect(within(found()).getByRole('option')).toBeInTheDocument());
     key('Enter');
     await waitFor(() => expect(reading()).toHaveTextContent('早上一杯美式是固定的。'));
-    expect(day()).toContain('09/02');
+    expect(day()).toContain(on('coffee'));
   });
 
   it('follows a chain into a talk the list no longer holds', async () => {
     serve({ talks: TALKS.map((talk) => (talk.id === 'coffee' ? { ...talk, beyondList: true } : talk)) });
     mount({ link: link(['f07']) });
-    fireEvent.click(await within(page()).findByRole('button', { name: /09\/02/ }));
+    fireEvent.click(await within(page()).findByRole('button', { name: new RegExp(on('coffee')) }));
     await waitFor(() => expect(reading()).toHaveTextContent('早上一杯美式是固定的。'));
   });
 

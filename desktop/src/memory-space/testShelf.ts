@@ -6,7 +6,7 @@ import type { KeptVoice } from '../workstation/keptVoices';
  *  sourced to the line of these talks that it quotes. */
 
 type Said = { you: string } | { her: string; zh?: string };
-export type FakeTalk = { id: string; title?: string; at: string; said: Said[]; who?: 'okabe' | 'self'; world?: 'steins_gate' | 'beta'; selected?: boolean; gapHours?: number; /** Too old for the list, which stops at the newest 200. */ beyondList?: boolean };
+export type FakeTalk = { id: string; title?: string; at: string; said: Said[]; who?: 'okabe' | 'self'; world?: 'steins_gate' | 'beta'; selected?: boolean; gapHours?: number; /** The store does not say when its lines were said. */ undated?: boolean; /** Too old for the list, which stops at the newest 200. */ beyondList?: boolean };
 
 export const TALKS: FakeTalk[] = [
   { id: 'coffee', title: '早上那杯', at: '2026-09-02T08:12:00+08:00', said: [{ you: '早上一杯美式是固定的。' }, { her: '接続は安定しているわ。', zh: '连接很稳定。' }] },
@@ -37,7 +37,7 @@ export function serve({ talks = TALKS, records = true, diary, voices = [], overr
     ...talk,
     lines: talk.said.map((said, i) => ({
       id: lineId(t, i), role: 'you' in said ? 'user' : 'assistant', content: 'you' in said ? said.you : `[EMO:neutral] ${said.her}`,
-      translation: 'her' in said ? said.zh ?? '' : null, created_at: new Date(Date.parse(talk.at) + i * ((talk.gapHours ?? 0) * 3_600_000 + 20_000)).toISOString(),
+      translation: 'her' in said ? said.zh ?? '' : null, created_at: talk.undated ? null : new Date(Date.parse(talk.at) + i * ((talk.gapHours ?? 0) * 3_600_000 + 20_000)).toISOString(),
     })),
   }));
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });

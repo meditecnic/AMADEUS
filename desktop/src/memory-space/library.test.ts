@@ -5,7 +5,7 @@ import { excerpt, hitsInTalk } from './seek';
 
 const at = (text: string) => Date.parse(`${text}+08:00`);
 const talk = (from: string, until = from): Talk => ({ id: 't', title: '实验记录', no: 1, firstAt: at(from), lastAt: at(until), selected: false });
-const line = (id: number, when: string, text = '记录', zh = ''): Line => ({ id, who: zh ? 'her' : 'you', text, zh, at: at(when), attachments: [], sheets: [] });
+const line = (id: number, when: string, text = '记录', zh = ''): Line => ({ id, who: zh ? 'her' : 'you', text, zh, at: at(when), timed: true, attachments: [], sheets: [] });
 const scope = { sessionId: 's', worldline: 'steins_gate' as const, identityMode: 'self' as const };
 
 describe('talks and their lines', () => {
@@ -16,15 +16,16 @@ describe('talks and their lines', () => {
     expect(rows).toBe(3);
   });
 
-  it('reads a line without its mood tag, keeps one that is only a picture, and dates an undated one by its neighbour', () => {
+  it('reads a line without its mood tag, keeps one that is only a picture, and puts an undated one with its neighbour', () => {
     const lines = parseLines([
       { id: 1, role: 'user', content: '', attachments: [{ id: 'p', kind: 'image', name: 'photo.png' }], created_at: '2026-10-05T12:00:00Z' },
       { id: 2, role: 'assistant', content: '[EMO:neutral] 記録は順調よ。', translation: null, created_at: null },
       { id: 3, role: 'system', content: 'x', created_at: '2026-10-05T12:00:00Z' },
       { id: 4, role: 'user', content: '  ', created_at: '2026-10-05T12:00:00Z' },
-    ]);
+    ], Date.parse('2026-10-01T00:00:00Z'));
     expect(lines.map((item) => item.id)).toEqual([1, 2]);
-    expect(lines[1]).toMatchObject({ text: '記録は順調よ。', zh: '', at: Date.parse('2026-10-05T12:00:00Z') });
+    expect(lines[1]).toMatchObject({ text: '記録は順調よ。', zh: '', at: Date.parse('2026-10-05T12:00:00Z'), timed: false });
+    expect(lines[0].timed).toBe(true);
   });
 
   it('parts a talk where it fell silent, and finds the part a moment belongs to', () => {

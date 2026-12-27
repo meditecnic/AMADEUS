@@ -189,7 +189,7 @@ export function Passage({
             >
               <header>
                 <span className="who">{line?.who === 'you' ? name : 'KURISU'}</span>
-                <time dateTime={new Date(entry.at).toISOString()}>{line ? hm(entry.at) : `手记 ${md(entry.at)} ${hm(entry.at)}`}</time>
+                {line && !line.timed ? null : <time dateTime={new Date(entry.at).toISOString()}>{line ? hm(entry.at) : `手记 ${md(entry.at)} ${hm(entry.at)}`}</time>}
               </header>
               {line?.who === 'you' ? (
                 <>
