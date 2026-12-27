@@ -82,6 +82,9 @@
               radial-gradient(760px 560px at 10% -12%, rgba(84, 100, 116, .16), transparent 70%),
               linear-gradient(180deg, #0e0e10 0%, #070707 100%);
   --scale-beta-ink-rim: #ffd6b0;
+  --scale-beta-orbit: 214, 92, 66;
+  --scale-beta-orbit-lit: #ffd8c8;
+  --scale-beta-orbit-glow: 255, 92, 52;
   --scale-beta-surface-memory-bg: #100d0a;
   --scale-beta-surface-memory-panel: rgba(25, 19, 13, .93);
   --scale-beta-ink-memory-primary: #f2e8d9;
@@ -240,6 +243,11 @@
 
   --nixie: var(--scale-nixie);
   --nixie-glow: var(--scale-nixie-glow);
+  /* β's line and its light: the red of her name and her rule, burnt down; white-hot only where the light stands. The
+     attractor, the butterfly's wake, the console and the login's field in use are drawn with it, and SG shows β's card. */
+  --orbit: var(--scale-beta-orbit);
+  --orbit-lit: var(--scale-beta-orbit-lit);
+  --orbit-glow: var(--scale-beta-orbit-glow);
   --ws-ok: var(--status-ok);
   --ws-bad: var(--status-error);
   --ws-warn: var(--status-warning);

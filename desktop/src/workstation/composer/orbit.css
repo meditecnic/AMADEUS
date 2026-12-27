@@ -1,7 +1,3 @@
-/* β's line and its light: the red of her name and her rule, burnt down; white-hot only where the light stands. The
-   attractor, the butterfly's wake and the console are drawn with it. SG holds it too, for β's card (system.css). */
-.ws2 { --orbit: 214, 92, 66; --orbit-lit: #ffd8c8; --orbit-glow: 255, 92, 52; }
-
 /* β's console (OrbitFrame.tsx): a worn, darker place on the same wall, and one line round it. */
 .ws2[data-wl='beta'] .ws2-c2 { --c2-bar: 48px; --c2-in: 8px; --c2-edge: rgba(var(--orbit), .56); }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console::before {
