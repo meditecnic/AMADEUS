@@ -382,7 +382,7 @@
 .sl-go .disc { fill: var(--ink); opacity: 0; transform-origin: 32px 32px; transform: scale(.6); transition: opacity .2s ease, transform .3s var(--ease-out); }
 .sl-go .arrow { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-linecap: square; transition: transform .25s var(--ease-out), stroke .2s ease; }
 .sl-go .check { fill: none; stroke: var(--blade-ink); stroke-width: 2; stroke-dasharray: 1; stroke-dashoffset: 1; }
-.sl-go .nodes { display: none; }
+.sl-go :is(.nodes, .accept path) { display: none; }
 .sl-go:not(:disabled):hover .ticks { transform: rotate(15deg); stroke: var(--ink-2); }
 .sl-go:not(:disabled):hover .ring { stroke: var(--ink); }
 .sl-go:not(:disabled):hover .arrow { transform: translateX(2px); }
@@ -661,7 +661,23 @@
 .wl-beta .sl-go .arrow { stroke: var(--key-arrow); }
 .wl-beta .sl-go .trail.t1 { stroke: rgba(var(--orbit-glow), .35); }
 .wl-beta .sl-go .trail.t2 { stroke: rgba(255, 150, 115, .8); }
-.wl-beta .sl-go .disc { fill: #f27b57; }
+.wl-beta .sl-go .disc { fill: rgb(var(--orbit)); }
+/* Accepted, nothing is filled in. The light comes from the field's side, closes the ring both ways at once and passes
+   to the check, in the arrow's own weight; the ring cools to red behind it and the dial steps back. */
+.wl-beta .sl-go.is-ok :is(.disc, .check) { display: none; }
+.wl-beta .sl-go.is-ok svg { filter: none; }
+.wl-beta .sl-go :is(.halo, .nodes) { transition: opacity .25s ease; }
+.wl-beta .sl-go .ticks { transition: transform .5s cubic-bezier(.3, 1.6, .45, 1), stroke .2s ease, opacity .25s ease; }
+.wl-beta .sl-go.is-ok :is(.halo, .nodes, .ticks) { opacity: .45; }
+.wl-beta .sl-go.is-ok .accept path { display: inline; fill: none; stroke: var(--orbit-lit); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1 2; }
+.wl-beta .sl-go.is-ok .arc { opacity: 0; animation: bt-close .5s linear; }
+.wl-beta .sl-go.is-ok .mark { filter: drop-shadow(0 0 1.8px rgba(var(--orbit-glow), .75)); animation: bt-mark .22s cubic-bezier(.3, .2, .2, 1) .13s backwards; }
+@keyframes bt-close {
+  from { opacity: 1; stroke-dashoffset: 1; animation-timing-function: cubic-bezier(.3, .3, .4, 1); }
+  44% { opacity: 1; stroke-dashoffset: 0; animation-timing-function: ease-out; }
+  to { opacity: 0; stroke-dashoffset: 0; }
+}
+@keyframes bt-mark { from { stroke-dashoffset: 1; } }
 .wl-beta .sl-go:not(:disabled):hover .ring { filter: drop-shadow(0 0 4px rgba(var(--orbit-glow), .7)); }
 .wl-beta .sl-go:focus-visible .halo { stroke: var(--orbit-lit); }
 

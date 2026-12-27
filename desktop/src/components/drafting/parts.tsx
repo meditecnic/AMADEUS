@@ -88,6 +88,12 @@ export function KeyGlyph() {
         <circle cx="32" cy="32" r="23" className="disc" />
         <path d="M23.5 32h16M34 26.5l5.5 5.5-5.5 5.5" className="arrow" />
         <path d="M24 32.5l5.5 5.5 11-12" className="check" pathLength={1} />
+        {/* β only (CSS), in place of the disc and its check: the ring closed from its left both ways, and an upright check */}
+        <g className="accept">
+          <path d="M9 32A23 23 0 0 1 55 32" className="arc" pathLength={1} />
+          <path d="M9 32A23 23 0 0 0 55 32" className="arc" pathLength={1} />
+          <path d="M23.2 32.2L29 38L41.4 25.6" className="mark" pathLength={1} />
+        </g>
       </svg>
     </>
   );
