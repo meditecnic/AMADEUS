@@ -982,6 +982,31 @@ describe('from the memory page to a line of a conversation', () => {
     expect(screen.queryByText('很久以前', { selector: '.conversation-title' })).toBeNull();
   });
 
+  it('leaves her answering where she was asked, and only the end of it marks that conversation NEW', async () => {
+    await start();
+    await clickHistory('old');
+    sendText('先回答这句');
+    act(() => {
+      latest().emit({ type: 'turn.accepted', conversation_id: 'old', task_id: 't1', queued: false, worldline: 'steins_gate' });
+      latest().emit({ type: 'turn.started', conversation_id: 'old', turn_id: 't1', generation: 2 });
+      latest().emit({ type: 'segment.ready', conversation_id: 'old', turn_id: 't1', generation: 2, segment_id: 0, ja: '途中。', emotion: 'neutral' });
+    });
+    await goTo('new', 22);
+    expect(active()).toBe('new');
+    expect(screen.queryByText('途中。')).toBeNull();
+    expect(latest().sent.map((frame) => frame.type)).not.toContain('turn.cancel');
+    const row = () => document.querySelector('[data-conversation-id="old"]');
+    act(() => latest().emit({ type: 'conversation.turn_state', conversation_id: 'old', running: true, queued: [] }));
+    expect(row()).not.toHaveTextContent('NEW');
+    act(() => {
+      latest().emit({ type: 'turn.history_saved', conversation_id: 'old', turn_id: 't1', generation: 2 });
+      latest().emit({ type: 'conversation.turn_state', conversation_id: 'old', running: false, queued: [] });
+    });
+    await flush(300);
+    expect(row()).toHaveTextContent('NEW');
+    expect(active()).toBe('new');
+  });
+
   it('stays at the end when the line itself is not there', async () => {
     await start();
     await goTo('new', 999);

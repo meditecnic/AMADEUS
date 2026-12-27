@@ -446,6 +446,12 @@ describe('other scopes and other distances', () => {
     expect(screen.queryByRole('button', { name: slot('goThere') })).toBeNull();
   });
 
+  it('a mark still opens on something to read when the records cannot be read', async () => {
+    serve({ override: (url) => (url.pathname === '/api/memory/chart' ? new Response('{}', { status: 503 }) : null) });
+    mount({ link: { select: ['f01'], mark: [], hintAt: null } });
+    await onPage('从假设开始确认吧。');
+  });
+
   it('SELF does not see what OKABE said', async () => {
     serve({ records: false });
     mount();

@@ -159,6 +159,8 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
     return () => reading.abort();
   }, [scope, scopeKey, sessionId, worldline, identityMode, chartTick]);
   const records = chart?.key === scopeKey ? chart.chart : null;
+  /** The records were asked for and did not come. */
+  const unrecorded = chart?.key === scopeKey && !chart.chart;
   const shelf = voices?.key === scopeKey ? voices.map : NO_VOICES;
 
   // ---------- where the reader is ----------
@@ -217,8 +219,8 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
   useEffect(() => {
     if (state.status !== 'ready' || landed.current === scopeKey) return;
     const sent = linkRef.current?.key === scopeKey ? linkRef.current.link : null;
-    if (sent) {
-      if (!records) return;
+    if (sent && !records && !unrecorded) return;
+    if (sent && records) {
       landed.current = scopeKey;
       linkRef.current = null;
       const rows = [
@@ -245,7 +247,7 @@ export function MemorySpace({ sessionId, chatWorldline, chatIdentityMode, onClos
       if (mine !== going.current || library.closed) return;
       if (first) go(first); else setWordless(true);
     });
-  }, [state, scopeKey, records, talks, library, go, goRecord]);
+  }, [state, scopeKey, records, unrecorded, talks, library, go, goRecord]);
 
   // Nothing was said that is still here, but something was noted down: then the newest note is what there is to read.
   const [wordless, setWordless] = useState(false);

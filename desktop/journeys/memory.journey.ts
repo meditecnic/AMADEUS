@@ -1,68 +1,164 @@
 import type { Page } from '@playwright/test';
+import { slot } from '../src/memory-space/slots';
 import { expect, test } from './support/fixtures';
 
-const stars = (page: Page) => page.getByRole('group', { name: '记忆星点（方向键切换，Enter 打开）' }).getByRole('button');
 const space = (page: Page) => page.getByRole('region', { name: 'Memory Space' });
+const leaf = (page: Page) => space(page).getByRole('main');
+/** The line being read. */
+const here = (page: Page) => leaf(page).locator('[aria-current="true"]');
+const day = (page: Page) => page.getByTestId('memory-date');
+const search = (page: Page) => space(page).getByRole('searchbox', { name: '搜索记忆内容' });
+const found = (page: Page) => space(page).getByRole('listbox', { name: slot('results') });
 
-/** "SINCE … RECORDS 21 + 4 DATE …": cognitions plus fragments on the plate. */
-async function records(page: Page) {
-  const match = (await space(page).innerText()).match(/RECORDS\s*(\d+)\s*\+\s*(\d+)/);
-  return match ? Number(match[1]) + Number(match[2]) : null;
-}
-
-/** The space's back control unwinds a reading, then a topic, before it leaves for the conversation. */
-async function leaveMemory(page: Page) {
-  const nav = page.getByRole('navigation', { name: '记忆空间' });
-  for (let step = 0; step < 4 && await nav.getByRole('button', { name: '回退' }).isVisible(); step += 1) {
-    await nav.getByRole('button', { name: '回退' }).click();
-  }
-  await nav.getByRole('button', { name: '回到对话' }).click();
-  await expect(space(page)).toHaveCount(0);
-}
+/** The two months of made-up talks are your own, not OKABE's. */
+const asSelf = (page: Page) => page.addInitScript(() => localStorage.setItem('amadeus_pc_identity_mode', 'self'));
 
 async function openMemory(page: Page) {
   await page.getByRole('button', { name: 'MEMORY' }).click();
   await expect(space(page)).toBeVisible();
 }
 
+/** The band's key leaves from wherever the page is. */
+async function leaveMemory(page: Page) {
+  await space(page).getByRole('button', { name: '记忆', exact: true }).click();
+  await expect(space(page)).toHaveCount(0);
+}
+
+async function openArchive(page: Page) {
+  await space(page).getByRole('button', { name: '档案', exact: true }).click();
+  return page.getByRole('region', { name: '记忆档案' });
+}
+
 test.describe('memory space', () => {
-  test('memory: the plate, a record\'s reading, the archive with search, and back to the conversation', async ({ page, app }) => {
+  test('memory-past: from a half-written line to one said weeks ago, and back to the draft as it was', async ({ page, app }) => {
+    await asSelf(page);
+    await app.enter('memory-past');
+    await app.session('两张相纸').click();
+    await expect(app.line('只洗一张就选甲。')).toBeVisible();
+    const composer = app.composer();
+    await composer.fill('今天又翻出那张照片\n第二行草稿');
+    await page.getByRole('button', { name: '添加附件' }).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByRole('menuitem', { name: /^文件/ }).click();
+    await (await chooser).setFiles({ name: '相纸.txt', mimeType: 'text/plain', buffer: Buffer.from('甲') });
+    const tray = page.getByRole('list', { name: '附件', exact: true });
+    await expect(tray).toContainText('相纸.txt');
+    await composer.focus();
+    await composer.evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(2, 6));
+
+    await openMemory(page);
+    await expect(here(page)).toContainText('别大意。');
+    await search(page).fill('左下角');
+    await expect(found(page).getByRole('option').first()).toContainText('左下角');
+    await page.keyboard.press('Enter');
+    await expect(here(page)).toContainText('我会把左下角裁掉。');
+    await expect(here(page)).toContainText('一枚だけなら甲。乙なら、左下は切るわね。');
+    await expect(space(page).getByText('两张相纸', { exact: true })).toBeVisible();
+
+    await leaveMemory(page);
+    await expect(composer).toBeFocused();
+    await expect(composer).toHaveValue('今天又翻出那张照片\n第二行草稿');
+    expect(await composer.evaluate((el: HTMLTextAreaElement) => [el.selectionStart, el.selectionEnd])).toEqual([2, 6]);
+    await expect(tray).toContainText('相纸.txt');
+    await expect(app.line('只洗一张就选甲。')).toBeInViewport();
+    await expect(page.getByRole('button', { name: /^世界线 STEINS;GATE/ })).toBeVisible();
+  });
+
+  test('memory-past: opening the conversation a line is in goes to that line; the draft stays where it was written', async ({ page, app }) => {
+    await asSelf(page);
+    await app.enter('memory-past');
+    await app.composer().fill('空白页上写到一半');
+    await openMemory(page);
+    await search(page).fill('左下角');
+    await expect(found(page).getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(here(page)).toContainText('我会把左下角裁掉。');
+    await space(page).getByRole('button', { name: slot('goThere') }).click();
+    await expect(space(page)).toHaveCount(0);
+    await expect(app.line('我会把左下角裁掉。')).toBeInViewport();
+    await expect(app.composer()).toHaveValue('');
+    await page.getByRole('button', { name: /新建会话/ }).first().click();
+    await expect(app.composer()).toHaveValue('空白页上写到一半');
+  });
+
+  test('memory-past: β keeps its own past; reading it from SG changes neither the worldline nor the conversation', async ({ page, app }) => {
+    await asSelf(page);
+    await app.enter('memory-past');
+    await app.session('两张相纸').click();
+    await expect(app.line('只洗一张就选甲。')).toBeVisible();
+    await openMemory(page);
+    await space(page).getByRole('button', { name: /^浏览范围/ }).click();
+    await space(page).getByRole('option', { name: 'SELF β' }).click();
+    await expect(space(page).getByRole('button', { name: '浏览范围 SELF · β' })).toBeVisible();
+    await search(page).fill('左下角');
+    await expect(found(page).getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(space(page).getByText('两张相纸', { exact: true })).toBeVisible();
+    await expect(space(page).getByRole('button', { name: slot('goThere') })).toHaveCount(0);
+    await leaveMemory(page);
+    await expect(page.getByRole('button', { name: /^世界线 STEINS;GATE/ })).toBeVisible();
+    await expect(app.line('只洗一张就选甲。')).toBeVisible();
+    await openMemory(page);
+    await expect(space(page).getByRole('button', { name: '浏览范围 SELF · SG' })).toBeVisible();
+  });
+
+  test('memory-past: the days turn one at a time, Back returns, and words of a title find their conversation', async ({ page, app }) => {
+    await asSelf(page);
+    await app.enter('memory-past');
+    await openMemory(page);
+    await expect(day(page)).toContainText('12/23');
+    await page.getByTestId('memory-older').click();
+    await expect(day(page)).toContainText('12/22');
+    await expect(space(page).getByText('新邻居在练小提琴', { exact: true }).first()).toBeVisible();
+    await page.getByTestId('memory-newer').click();
+    await expect(day(page)).toContainText('12/23');
+    await search(page).fill('小提琴');
+    await expect(found(page).getByRole('option').first()).toBeVisible();
+    await page.keyboard.press('Enter');
+    await expect(space(page).getByText('新邻居在练小提琴', { exact: true }).first()).toBeVisible();
+    await search(page).fill('没有人说过的话');
+    await expect(space(page).getByText('没有符合条件的记忆')).toBeVisible();
+  });
+
+  test('memory-mid: a talk whose lines have no time is on the day it was begun, with no hour made up for them', async ({ page, app }) => {
+    await app.enter('memory-mid');
+    await openMemory(page);
+    await expect(here(page)).toContainText('记录很顺利。');
+    await expect(day(page)).toContainText('10/17');
+    await expect(leaf(page).getByText(/^\d{2}:\d{2}$/)).toHaveCount(0);
+  });
+
+  test('memory: the archive with its search, and back to the conversation', async ({ page, app }) => {
     await app.enter('memory');
     await openMemory(page);
-    await expect(stars(page)).toHaveCount(25);
-    await expect.poll(() => records(page)).toBe(25);
-    await expect(space(page).getByRole('button', { name: '实验与观测，5 条' })).toBeVisible();
-
-    await stars(page).filter({ hasText: '' }).first().click();
-    const reading = page.getByRole('complementary', { name: '阅读面' });
-    await expect(reading).toContainText('你习惯在讨论前整理实验记录。');
-    await expect(reading).toContainText('我一般讨论之前都会先把实验记录整理一遍，不然会乱。');
-    // Closing a record steps back to its topic; closing the topic leaves the plate.
-    await reading.getByRole('button', { name: '关闭阅读' }).click();
-    await expect(reading).toContainText('实验与观测');
-    await expect(reading).toContainText('5 条');
-    await reading.getByRole('button', { name: '关闭阅读' }).click();
-    await expect(reading).toHaveCount(0);
-
-    await page.getByRole('tab', { name: '档案 INDEX' }).click();
-    const archive = page.getByRole('region', { name: '记忆档案' });
+    const archive = await openArchive(page);
     await expect(archive.getByRole('tab', { name: '认知（21）' })).toHaveAttribute('aria-selected', 'true');
     await expect(archive.getByText('共 21 条')).toBeVisible();
-    const search = archive.getByRole('textbox', { name: '搜索档案' });
-    await search.fill('小黑');
+    const box = archive.getByRole('textbox', { name: '搜索档案' });
+    await box.fill('小黑');
     const results = archive.getByRole('tabpanel').getByRole('listitem');
     await expect(results.first()).toContainText('小黑');
     await expect(archive.getByText('共 21 条')).toHaveCount(0);
     for (const item of await results.all()) await expect(item).toContainText('小黑');
-    await search.fill('');
+    await box.fill('');
     await expect(archive.getByText('共 21 条')).toBeVisible();
-
-    await page.getByRole('tab', { name: '图谱 CHART' }).click();
     await leaveMemory(page);
     await expect(app.composer()).toBeVisible();
   });
 
-  test('memory: a reply\'s memory marks link into the space, and closing it returns to the mark', async ({ page, app }) => {
+  for (const [scenario, facts, fragments] of [['memory-new', 3, 0], ['memory-large', 270, 30], ['memory-huge', 1750, 250]] as const) {
+    test(`${scenario}: the archive counts all ${facts + fragments} records`, async ({ page, app }) => {
+      await app.enter(scenario);
+      await openMemory(page);
+      const archive = await openArchive(page);
+      await expect(archive.getByRole('tab', { name: `认知（${facts}）` })).toBeVisible();
+      await expect(archive.getByRole('tab', { name: `片段（${fragments}）` })).toBeVisible();
+    });
+  }
+
+  test('memory: a reply\'s memory mark opens on what the line recorded, and leaving returns to the mark', async ({ page, app, console }) => {
+    // The mock's records name talks it does not hold: the record stands alone then.
+    console.allow(/status of 404/);
     await app.enter('memory');
     await app.send('记住小黑喜欢吃鱼');
     const recorded = page.getByRole('button', { name: '这句话记下了 2 条记忆，在图谱中看' });
@@ -70,100 +166,47 @@ test.describe('memory space', () => {
     await expect(page.getByRole('button', { name: '这一轮参照了 4 条记忆，展开列表' })).toBeVisible();
     await recorded.click();
     await expect(space(page)).toBeVisible();
-    // The space opens on what the line recorded, in the 工作 topic.
-    await expect(page.getByRole('complementary', { name: '阅读面' })).toContainText('工作');
+    await expect(leaf(page).getByText('你分享的题目定为测量误差。')).toBeVisible();
+    await expect(leaf(page).getByRole('button', { name: /^在档案中打开/ })).toBeVisible();
     await leaveMemory(page);
     await expect(recorded).toBeFocused();
   });
 
-  test('memory-new: a new user\'s three records and the hint about topics', async ({ page, app }) => {
-    await app.enter('memory-new');
-    await openMemory(page);
-    await expect(stars(page)).toHaveCount(3);
-    await expect(space(page).getByText('已记下 3 条，积累多了会自动归为主题。')).toBeVisible();
-  });
-
-  test('memory-mid: 140 records sit just under the collapse line, so every one is drawn', async ({ page, app }) => {
-    await app.enter('memory-mid');
-    await openMemory(page);
-    await expect(stars(page)).toHaveCount(140);
-    await expect.poll(() => records(page)).toBe(140);
-  });
-
-  test('memory-large: 300 records collapse into topics that open on request', async ({ page, app }) => {
-    await app.enter('memory-large');
-    await openMemory(page);
-    await expect.poll(() => records(page)).toBe(300);
-    const drawn = await stars(page).count();
-    expect(drawn).toBeGreaterThan(0);
-    expect(drawn).toBeLessThan(300);
-    await expect(space(page).getByRole('button', { name: /，收起$/ }).first()).toBeVisible();
-  });
-
-  test('at the smallest window the app allows, no topic name runs into the legend or the reduced-motion note', async ({ page, app }) => {
+  test('at the smallest window the app allows, the days, the page and the figure keep to their own places', async ({ page, app }) => {
     await page.setViewportSize({ width: 1080, height: 640 });
-    await app.enter('memory-large');
+    await asSelf(page);
+    await app.enter('memory-past');
     await openMemory(page);
-    await expect.poll(() => records(page)).toBe(300);
-    const topics = space(page).getByRole('button', { name: /，\d+ 条$/ });
-    await expect(topics.first()).toBeVisible();
-    const boxes = [await page.getByTestId('plate-legend').boundingBox(), await page.getByTestId('memory-fallback').boundingBox()];
-    const touching: string[] = [];
-    for (const topic of await topics.all()) {
-      const a = (await topic.boundingBox())!;
-      for (const b of boxes) {
-        if (a.x < b!.x + b!.width && b!.x < a.x + a.width && a.y < b!.y + b!.height && b!.y < a.y + a.height) {
-          touching.push((await topic.getAttribute('aria-label'))!);
-        }
-      }
-    }
-    expect(touching).toEqual([]);
+    await expect(here(page)).toBeInViewport({ ratio: 1 });
+    const line = (await here(page).boundingBox())!;
+    const days = (await space(page).getByRole('slider').boundingBox())!;
+    const figure = (await page.getByTestId('memory-plate').getByRole('img').or(page.getByTestId('memory-plate').locator('canvas')).first().boundingBox())!;
+    expect(days.x + days.width).toBeLessThanOrEqual(line.x);
+    expect(line.x + line.width).toBeLessThanOrEqual(figure.x + figure.width);
   });
 
-  test('at the smallest window the app allows, the innermost record still takes a click', async ({ page, app }) => {
-    await page.setViewportSize({ width: 1080, height: 640 });
-    await app.enter('memory');
-    await openMemory(page);
-    await stars(page).first().click();
-    await expect(page.getByRole('complementary', { name: '阅读面' })).toContainText('你习惯在讨论前整理实验记录。');
-  });
-
-  test('memory-huge: 2000 records still open as a collapsed plate', async ({ page, app }) => {
-    await app.enter('memory-huge');
-    await openMemory(page);
-    await expect.poll(() => records(page)).toBe(2000);
-    const drawn = await stars(page).count();
-    expect(drawn).toBeGreaterThan(0);
-    expect(drawn).toBeLessThan(200);
-  });
-
-  test('memory-loading: a held chart shows the reading state', async ({ page, app }) => {
+  test('memory-loading: a chart held back does not hold back what was said', async ({ page, app }) => {
     await app.enter('memory-loading');
     await openMemory(page);
-    // The chart is held for ten minutes on purpose; the reading state is the destination.
-    await expect(space(page).getByText('正在读取记忆…')).toBeVisible();
-    await expect(stars(page)).toHaveCount(0);
+    // The chart is held for ten minutes on purpose.
+    await expect(leaf(page).getByText('记录很顺利。')).toBeVisible();
   });
 
-  test('memory-unavailable: unavailable storage says so and can go back', async ({ page, app, console }) => {
+  test('memory-unavailable: when the figure\'s records cannot be read, what was said still reads, and nothing claims an empty memory', async ({ page, app, console }) => {
     console.allow(/status of 503/);
     await app.enter('memory-unavailable');
     await openMemory(page);
-    const alert = space(page).getByRole('alert');
-    await expect(alert.getByRole('heading', { name: '记忆存储暂时不可用' })).toBeVisible();
-    await alert.getByRole('button', { name: '返回对话' }).click();
-    await expect(space(page)).toHaveCount(0);
+    await expect(leaf(page).getByText('记录很顺利。')).toBeVisible();
+    await expect(page.getByTestId('memory-empty')).toHaveCount(0);
+    await leaveMemory(page);
   });
 
-  test('memory-error: a failed read says the memory is untouched, and retrying keeps saying so', async ({ page, app, console }) => {
+  test('memory-error: a failed read of the records is said, not taken for an empty memory', async ({ page, app, console }) => {
     console.allow(/status of 500/);
     await app.enter('memory-error');
     await openMemory(page);
-    const alert = space(page).getByRole('alert');
-    await expect(alert.getByRole('heading', { name: '无法读取记忆。' })).toBeVisible();
-    await expect(alert).toContainText('记忆本身没有改动。');
-    await alert.getByRole('button', { name: '重试' }).click();
-    await expect(alert.getByRole('heading', { name: '无法读取记忆。' })).toBeVisible();
+    await expect(leaf(page).getByText('记录很顺利。')).toBeVisible();
+    await expect(page.getByTestId('memory-empty')).toHaveCount(0);
   });
 
   test('a line of hers can be kept: it is listed under 声音, plays, outlives its conversation, and is deleted only there or at the ribbon', async ({ page, app }) => {
@@ -174,7 +217,7 @@ test.describe('memory space', () => {
     const kept = page.getByRole('list', { name: '存下的语音' }).getByRole('listitem');
     const openVoices = async () => {
       await openMemory(page);
-      await page.getByRole('tab', { name: '声音 VOICE' }).click();
+      await page.getByRole('button', { name: '声音', exact: true }).click();
     };
 
     await openVoices();
