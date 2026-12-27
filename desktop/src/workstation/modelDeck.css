@@ -62,7 +62,7 @@
 /* ---------- the names ---------- */
 
 .ws2 .ws2-deck { --deck-mark: var(--ws-ink); --deck-wash: rgba(236, 235, 231, .075); }
-.ws2[data-wl='beta'] .ws2-deck { --deck-mark: var(--ws-accent); --deck-wash: rgba(240, 168, 104, .1); }
+.ws2[data-wl='beta'] .ws2-deck { --deck-mark: var(--ws-accent); --deck-wash: rgba(255, 220, 206, .08); }
 .ws2 .ws2-deck .ws2-picker-body {
   grid-area: body; grid-column-start: rail; position: relative; min-height: 0; display: flex; flex-direction: column;
   margin-left: calc(-1 * var(--out)); padding: var(--edge) 0 var(--edge) calc(var(--out) + var(--log-names)); overflow: hidden auto;
@@ -91,7 +91,7 @@
   transition: transform 150ms var(--ease-main), height 150ms var(--ease-main);
 }
 .ws2 .ws2-deck-glide::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 1px; background: linear-gradient(transparent, var(--ws-ink) 30% 70%, transparent); }
-.ws2[data-wl='beta'] .ws2-deck-glide::before { background: linear-gradient(transparent, #ffe2c4 30% 70%, transparent); box-shadow: 0 0 9px 1px rgba(255, 146, 74, .42); }
+.ws2[data-wl='beta'] .ws2-deck-glide::before { background: linear-gradient(transparent, var(--orbit-lit) 30% 70%, transparent); box-shadow: 0 0 9px 1px rgba(var(--orbit-glow), .46); }
 /* what it can do, on the row pointed at */
 .ws2 .ws2-picker-list li > .marks { flex: none; display: inline-flex; gap: 6px; opacity: 0; transition: opacity var(--dur-quick) var(--ease-press); }
 .ws2 .ws2-picker-list li.active > .marks { opacity: 1; }

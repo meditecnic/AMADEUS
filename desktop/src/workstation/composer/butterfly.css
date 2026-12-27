@@ -12,12 +12,13 @@
   --turn: perspective(700px) rotateY(var(--yaw, -30deg)); --stand: var(--turn) rotateX(70deg) rotateZ(90deg);
   position: absolute; left: -104px; top: -70px; width: 204px; height: 128px; transform-origin: 51.1% 55%;
   background: url('/assets/sheet/specimen-6.webp') 0 0 / 100% 100%;
+  --ember: hue-rotate(-9deg) saturate(1.05); filter: var(--ember); /* a shade nearer β's red than the specimens pinned about the wall */
 }
 .ws2-fly .wing { transform: var(--stand) rotateY(calc(var(--side) * var(--open, 72deg))); }
-.ws2-fly .far { --side: 1; clip-path: polygon(0 0, 38.5% 0, 38.5% 12%, 48.4% 36%, 48.4% 100%, 0 100%); filter: brightness(.58); }
+.ws2-fly .far { --side: 1; clip-path: polygon(0 0, 38.5% 0, 38.5% 12%, 48.4% 36%, 48.4% 100%, 0 100%); filter: brightness(.58) var(--ember); }
 .ws2-fly .near { --side: -1; clip-path: polygon(100% 0, 64% 0, 64% 12%, 53.8% 36%, 53.8% 100%, 100% 100%); }
-.ws2-fly .body { clip-path: polygon(47.6% 27%, 54.6% 27%, 54.4% 84%, 47.6% 84%); transform: var(--turn) rotateZ(86deg); filter: brightness(1.15); }
-.ws2-fly .feelers { clip-path: polygon(38.5% 0, 64.5% 0, 64.5% 9%, 53% 32%, 49.4% 32%, 38.5% 9%); transform: var(--turn) rotateZ(64deg) rotateY(58deg); filter: brightness(1.25); }
+.ws2-fly .body { clip-path: polygon(47.6% 27%, 54.6% 27%, 54.4% 84%, 47.6% 84%); transform: var(--turn) rotateZ(86deg); filter: brightness(1.15) var(--ember); }
+.ws2-fly .feelers { clip-path: polygon(38.5% 0, 64.5% 0, 64.5% 9%, 53% 32%, 49.4% 32%, 38.5% 9%); transform: var(--turn) rotateZ(64deg) rotateY(58deg); filter: brightness(1.25) var(--ember); }
 .ws2-fly .shade { left: -44px; top: 5px; width: 80px; height: 7px; border-radius: 50%; background: radial-gradient(closest-side, rgba(0, 0, 0, .7), transparent); }
 
 .ws2-fly[data-flight='leaving'] .going { opacity: 0; }

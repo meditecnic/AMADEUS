@@ -46,6 +46,7 @@ export function RestingButterfly({ away, hold = false }: {
       canvas.style.cssText = `left:${-left * scale}px;top:${-up * scale}px;width:${(left + right) * scale}px;height:${(up + down) * scale}px`;
       // How much of it lies over her column (butterfly.css).
       if (talk) canvas.style.setProperty('--talk-end', `${talk.right - at.left + left * scale}px`);
+      if (ctx) ctx.strokeStyle = `rgb(${getComputedStyle(root).getPropertyValue('--orbit')})`;
       ctx?.setTransform(scale * dpr, 0, 0, scale * dpr, left * scale * dpr, up * scale * dpr);
       drawn = 0;
     };

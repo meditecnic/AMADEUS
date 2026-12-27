@@ -24,7 +24,7 @@
   position: relative; z-index: 85; isolation: isolate; min-width: 124px; padding: 6px 0; outline: none; background: none; box-shadow: 0 12px 32px rgba(0, 0, 0, .34);
   animation: ws2-slip-down var(--dur-base) var(--ease-enter) backwards;
 }
-.ws2[data-wl='beta'] .ws2-menu { --menu-edge: rgba(240, 168, 104, .46); --menu-ground: rgba(8, 17, 15, .985); --menu-lit: #ffe2c4; --menu-wash: rgba(240, 168, 104, .12); border-radius: 2px 2px 16px 2px; }
+.ws2[data-wl='beta'] .ws2-menu { --menu-edge: rgba(var(--orbit), .6); --menu-ground: rgba(8, 17, 15, .985); --menu-lit: var(--orbit-lit); --menu-wash: rgba(255, 220, 206, .085); border-radius: 2px 2px 16px 2px; }
 .ws2 .ws2-menu::before {
   content: ''; position: absolute; inset: 0; z-index: -1; box-shadow: inset 0 0 0 1px var(--menu-edge); clip-path: polygon(9px 0, 100% 0, 100% 100%, 0 100%, 0 9px);
   background: linear-gradient(135deg, transparent 47%, var(--menu-edge) 47% 55%, transparent 55%) 0 0 / 10px 10px no-repeat, var(--menu-ground);

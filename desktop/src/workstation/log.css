@@ -336,19 +336,19 @@
 
 /* β: the point the console's line winds round; the arrow is a filament that warms with the line (--warm). */
 .ws2 .ws2-key.is-orbit :is(.rounds, .round, .arrow) { fill: none; stroke-linecap: round; stroke-linejoin: round; transition: opacity var(--dur-base) var(--ease-move), stroke var(--dur-base) var(--ease-move); }
-.ws2 .ws2-key.is-orbit .rounds { stroke: rgba(240, 168, 104, .34); stroke-width: 1.2; opacity: .6; }
-.ws2 .ws2-key.is-orbit .arrow { stroke: rgba(222, 170, 126, .5); stroke-width: 2; }
-.ws2 .ws2-key.is-orbit .arrow.glow { stroke: #ff9a4a; stroke-width: 6; opacity: calc(var(--warm, 0) * .4); filter: blur(3px); }
-.ws2 .ws2-key.is-orbit .arrow.hot { stroke: #ffd9b4; opacity: var(--warm, 0); }
-.ws2 .ws2-key.is-orbit .round { stroke: #f0b684; stroke-width: 2; opacity: 0; }
-.ws2 .ws2-key.is-orbit .stop-square { fill: #ffd9b4; opacity: 0; transform-origin: 32px 32px; transform: scale(.6); transition: opacity var(--dur-quick) var(--ease-press), transform var(--dur-quick) var(--ease-press); }
+.ws2 .ws2-key.is-orbit .rounds { stroke: rgba(var(--orbit), .5); stroke-width: 1.2; opacity: .6; }
+.ws2 .ws2-key.is-orbit .arrow { stroke: rgba(222, 150, 130, .5); stroke-width: 2; }
+.ws2 .ws2-key.is-orbit .arrow.glow { stroke: rgb(var(--orbit-glow)); stroke-width: 6; opacity: calc(var(--warm, 0) * .4); filter: blur(3px); }
+.ws2 .ws2-key.is-orbit .arrow.hot { stroke: var(--orbit-lit); opacity: var(--warm, 0); }
+.ws2 .ws2-key.is-orbit .round { stroke: rgb(var(--orbit)); stroke-width: 2; opacity: 0; }
+.ws2 .ws2-key.is-orbit .stop-square { fill: var(--orbit-lit); opacity: 0; transform-origin: 32px 32px; transform: scale(.6); transition: opacity var(--dur-quick) var(--ease-press), transform var(--dur-quick) var(--ease-press); }
 .ws2 .ws2-send:not(:disabled) .ws2-key.is-orbit .rounds { opacity: 1; }
-.ws2 .ws2-send:not(:disabled):is(:hover, :focus-visible) .ws2-key.is-orbit .rounds { stroke: rgba(255, 206, 160, .72); }
+.ws2 .ws2-send:not(:disabled):is(:hover, :focus-visible) .ws2-key.is-orbit .rounds { stroke: var(--orbit-lit); stroke-opacity: .7; }
 .ws2 .ws2-send:not(:disabled):is(:hover, :focus-visible) .ws2-key.is-orbit:not([data-mode='stop']) .arrow.hot { opacity: 1; }
 .ws2 .ws2-send.is-stop .ws2-key.is-orbit :is(.arrow, .rounds) { opacity: 0; }
 .ws2 .ws2-send.is-stop .ws2-key.is-orbit .round { opacity: .8; }
 .ws2 .ws2-send.is-stop .ws2-key.is-orbit .stop-square { opacity: 1; transform: none; }
-.ws2 .ws2-send.is-stop:not(:disabled):is(:hover, :focus-visible) .ws2-key.is-orbit .round { opacity: 1; stroke: #ffd9b4; }
+.ws2 .ws2-send.is-stop:not(:disabled):is(:hover, :focus-visible) .ws2-key.is-orbit .round { opacity: 1; stroke: var(--orbit-lit); }
 
 @media (prefers-reduced-motion: reduce) {
   .ws2 .ws2-key .bezel { transition: none !important; animation: none !important; }

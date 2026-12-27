@@ -1,5 +1,8 @@
+/* β's line and its light: the red of her name and her rule, burnt down; white-hot only where the light stands. */
+.ws2[data-wl='beta'] { --orbit: 214, 92, 66; --orbit-lit: #ffd8c8; --orbit-glow: 255, 92, 52; }
+
 /* β's console (OrbitFrame.tsx): a worn, darker place on the same wall, and one line round it. */
-.ws2[data-wl='beta'] .ws2-c2 { --c2-bar: 48px; --c2-in: 8px; --c2-edge: rgba(240, 168, 104, .42); }
+.ws2[data-wl='beta'] .ws2-c2 { --c2-bar: 48px; --c2-in: 8px; --c2-edge: rgba(var(--orbit), .56); }
 .ws2[data-wl='beta'] .ws2-c2 .ws2-console::before {
   clip-path: none; box-shadow: none; border-radius: 2px 0 24px 2px;
   background: linear-gradient(rgba(5, 10, 10, .3), rgba(5, 10, 10, .46));
@@ -12,11 +15,12 @@
 .ws2 .ws2-orbit .light { opacity: 0; transition: opacity .3s ease; }
 .ws2 .ws2-orbit[data-lit] .light { opacity: 1; }
 .ws2 .ws2-orbit .light path { stroke-linecap: round; transition: stroke-dashoffset .46s cubic-bezier(.3, .7, .2, 1), stroke-dasharray .46s cubic-bezier(.3, .7, .2, 1); }
-.ws2 .ws2-orbit .glow { stroke: rgba(255, 146, 74, .42); stroke-width: 4; filter: blur(5px); }
-.ws2 .ws2-orbit .ray { stroke: rgba(255, 218, 182, .36); }
+.ws2 .ws2-orbit .glow { stroke: rgba(var(--orbit-glow), .46); stroke-width: 4; filter: blur(5px); }
+.ws2 .ws2-orbit .ray { stroke: var(--orbit-lit); stroke-opacity: .36; }
+.ws2 .ws2-orbit stop { stop-color: rgb(var(--orbit)); }
 @media (prefers-reduced-motion: reduce) { .ws2 .ws2-orbit .light path { transition: none; } }
-.ws2 .ws2-orbit .winding path { stroke: rgba(240, 168, 104, .2); stroke-width: .8; }
-.ws2 .ws2-c2:has(textarea:not(:placeholder-shown)) .ws2-orbit .winding path { stroke: rgba(240, 168, 104, .34); }
+.ws2 .ws2-orbit .winding path { stroke: rgba(var(--orbit), .3); stroke-width: .8; }
+.ws2 .ws2-c2:has(textarea:not(:placeholder-shown)) .ws2-orbit .winding path { stroke: rgba(var(--orbit), .5); }
 .ws2 .ws2-orbit .winding path { transition: stroke .35s ease; }
 
 /* the keys lie on the wall without boxes of their own; the ＋ starts where the words start */

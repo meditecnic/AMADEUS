@@ -68,7 +68,8 @@ function strandAt(i: number, r: number): [number, number] {
 
 const CHUNK = 8;
 
-/** Draws the ribbon from step to step onto a context whose origin is the landing. Returns the step it got to. */
+/** Draws the ribbon from step to step, in the context's own stroke colour, with the landing as its origin. Returns the
+ *  step it got to. */
 export function drawWake(ctx: CanvasRenderingContext2D, fromStep: number, t: number): number {
   const last = Math.round(Math.min(1, t) * STEPS);
   let from = fromStep;
@@ -80,7 +81,7 @@ export function drawWake(ctx: CanvasRenderingContext2D, fromStep: number, t: num
     for (let s = -STRANDS; s <= STRANDS; s += 1) {
       const r = s / STRANDS;
       const tip = Math.abs(s) === STRANDS;
-      ctx.strokeStyle = `rgba(244, 164, 96, ${(fresh * (tip ? 0.64 : 0.1 + 0.15 * Math.abs(r))).toFixed(3)})`;
+      ctx.globalAlpha = fresh * (tip ? 0.82 : 0.14 + 0.2 * Math.abs(r));
       ctx.lineWidth = tip ? 1.05 : 0.7;
       ctx.beginPath();
       for (let i = from; i <= to; i += 1) ctx.lineTo(...strandAt(i, r));

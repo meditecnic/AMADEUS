@@ -96,10 +96,10 @@ export function OrbitFrame() {
     <svg ref={ref} className="ws2-orbit" data-lit={light.on || undefined}>
       <defs>
         <linearGradient id="ws2-orbit-come" gradientUnits="userSpaceOnUse" x1={size.w} x2={size.w + 34} y1="0" y2="0">
-          <stop offset="0" stopColor="#f0a868" stopOpacity=".42" /><stop offset="1" stopColor="#f0a868" stopOpacity="0" />
+          <stop offset="0" stopOpacity=".56" /><stop offset="1" stopOpacity="0" />
         </linearGradient>
         <linearGradient id="ws2-orbit-go" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={size.h - ORBIT} y2="6">
-          <stop offset="0" stopColor="#f0a868" stopOpacity=".42" /><stop offset="1" stopColor="#f0a868" stopOpacity="0" />
+          <stop offset="0" stopOpacity=".56" /><stop offset="1" stopOpacity="0" />
         </linearGradient>
       </defs>
       <path className="come" d={`M${size.w} .5h34`} stroke="url(#ws2-orbit-come)" />
