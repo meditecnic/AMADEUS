@@ -959,6 +959,22 @@ describe('from the memory page to a line of a conversation', () => {
     expect(seen.at(-1)).toContain('ancient 里的回答');
   });
 
+  it('keeps one opened from beyond the list when the list is read again', async () => {
+    const full = Array.from({ length: 199 }, (_, i) => ({ ...newRow, id: `row-${i}`, title: `第${i}段` }));
+    await start();
+    rows = [{ ...oldRow, is_selected: false }, ...full];
+    unlisted = { ...newRow, id: 'ancient', title: '很久以前', identity_mode: 'self' };
+    await goTo('ancient', 2);
+    const reads = listQueryCount;
+    act(() => latest().emit({ type: 'turn.history_saved', conversation_id: 'old', turn_id: 't9', generation: 9 }));
+    await flush(400);
+    expect(listQueryCount).toBeGreaterThan(reads);
+    expect(document.querySelectorAll('.conversation-item').length).toBeGreaterThan(190);
+    expect(active()).toBe('ancient');
+    expect(screen.getByText('很久以前', { selector: '.conversation-title' })).toBeInTheDocument();
+    expect(screen.queryAllByText('OKABE', { selector: '.ws2-line-user *' })).toEqual([]);
+  });
+
   it('says so when the conversation is gone, and leaves the page and its line alone', async () => {
     await start();
     await clickHistory('old');

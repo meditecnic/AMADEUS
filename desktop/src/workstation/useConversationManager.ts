@@ -53,6 +53,9 @@ function useConversationSearch(
 
 class HistoryPending extends Error {}
 
+/** The server lists this many conversations at most. */
+const LIST_LIMIT = 200;
+
 async function readHistory(url: string, isCurrent: () => boolean, onPending?: () => void) {
   const delays = [150, 300, 600, 1200, 2400, 4800];
   for (let attempt = 0; isCurrent(); attempt++) {
@@ -305,7 +308,12 @@ export function useConversationManager({
         || requestId !== conversationRequestRef.current
         || requestedWorldline !== latestWorldlineRef.current
       ) return [];
-      setConversations(rows);
+      // A full list leaves out older conversations; the one on screen may be one of them.
+      setConversations((current) => {
+        const open = rows.length >= LIST_LIMIT && !rows.some((row) => row.id === activeConversationIdRef.current)
+          ? current.find((row) => row.id === activeConversationIdRef.current) : undefined;
+        return open ? [open, ...rows] : rows;
+      });
       setConversationListWorldline(requestedWorldline);
       setConversationListFailed(false);
       setDeletedRefreshWorldline(null);
