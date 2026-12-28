@@ -12,6 +12,7 @@ from pipeline_patch import patch_pipeline
 from test_memory_v11_api import _facts_scope, _seed_fact_via_reconciler
 from app import db
 from app.services.conversations import conversation_service
+from app.services.board.model.facts import read_call
 from app.services.memory_v11 import jobs
 from app.services.provider_runtime import deepseek_service
 from tests.contract_validator import validate_http_response, validate_ws_frame
@@ -189,3 +190,66 @@ def test_leaked_call_is_retried_before_speech(app_client, play):
     assert len(model.asked) == 2
     assert "try_conditions" not in "".join(frame["ja"] for frame in frames if frame["type"] == "segment.ready")
     assert "間に合うわ" in talk.history()[-1]["content"]
+
+
+def test_bad_board_and_source_rows_are_skipped_without_hiding_the_reply(app_client, play):
+    play()
+    talk = Talk(app_client)
+    talk.say("普通の返事")
+    row = talk.history()[-1]
+    path = db.get_data_root() / "worldlines" / "sg" / "history.sqlite3"
+    good_board = {
+        "id": "board-good", "no": 1, "title": "条件", "kind": "board",
+        "plan": {"kind": "time", "event": "末班", "deadline": 1310,
+                 "steps": [{"id": "queue", "name": "排队", "minutes": 10}]},
+    }
+    good_sources = {
+        "id": "sources-good", "no": 1, "title": "来源", "kind": "sources",
+        "query": "天气", "untrusted": True,
+        "items": [{"title": "天气", "site": "example", "url": "https://example.test/weather",
+                   "excerpt": "晴。"}],
+    }
+    payloads = [
+        ("good-board", "board", good_board),
+        ("good-sources", "sources", good_sources),
+        ("bad-board-json", "board", "{"),
+        ("bad-source-shape", "sources", {"id": "bad", "no": 2, "title": "坏", "kind": "sources",
+                                         "query": "坏", "untrusted": True, "items": [{}]}),
+        ("bad-board-plan", "board", {"id": "bad-plan", "no": 3, "title": "坏", "kind": "board",
+                                     "plan": {"kind": "load", "unit": "g", "limit": 8000}}),
+    ]
+    with closing(sqlite3.connect(path)) as conn, conn:
+        for ident, kind, payload in payloads:
+            raw = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
+            conn.execute(
+                "INSERT INTO message_sheets(id,session_id,conversation_id,message_id,no,kind,payload) "
+                "VALUES(?,?,?,?,?,?,?)", (ident, talk.session, talk.id, row["id"], 1, kind, raw),
+            )
+    restored = talk.history()
+    assert restored[-1]["content"] == row["content"]
+    assert [sheet["id"] for sheet in restored[-1]["sheets"]] == ["board-good", "sources-good"]
+
+
+def test_board_dependencies_reject_duplicate_missing_and_cyclic_steps():
+    def call(steps):
+        return json.dumps({"travel": {
+            "event": "末班", "deadline": "21:50", "steps": steps,
+        }}, ensure_ascii=False)
+
+    for steps in (
+        [{"id": "a", "name": "甲", "duration": "10分钟"},
+         {"id": "a", "name": "乙", "duration": "5分钟"}],
+        [{"id": "a", "name": "甲", "duration": "10分钟", "after": ["missing"]}],
+        [{"id": "a", "name": "甲", "duration": "10分钟", "after": ["b"]},
+         {"id": "b", "name": "乙", "duration": "5分钟", "after": ["a"]}],
+    ):
+        assert read_call(call(steps), "末班21:50，甲10分钟，乙5分钟", final=True) is None
+
+
+def test_board_tool_keeps_a_complete_shape_under_the_request_budget():
+    from app.agent_tools import TRY_CONDITIONS_TOOL
+    from app.services.turn_tool_orchestrator import tool_definition_tokens
+
+    schema = TRY_CONDITIONS_TOOL["function"]["parameters"]
+    assert set(schema["properties"]) == {"travel", "packing"}
+    assert tool_definition_tokens([TRY_CONDITIONS_TOOL]) <= 360

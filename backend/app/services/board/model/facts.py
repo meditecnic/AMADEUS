@@ -49,6 +49,91 @@ class Packing(Facts):
     people: str = ""
 
 
+def validate_plan(plan: object) -> bool:
+    """Check the stored shape before a plan reaches a client renderer."""
+    if not isinstance(plan, dict) or plan.get("kind") not in {"time", "load"}:
+        return False
+    if plan["kind"] == "time":
+        steps = plan.get("steps")
+        if not isinstance(steps, list) or not 1 <= len(steps) <= 24:
+            return False
+        if not _valid_integer(plan.get("deadline"), 2879) or not _valid_integer(plan.get("lead", 0), 1440):
+            return False
+        if "start" in plan and not _valid_integer(plan.get("start"), 2879):
+            return False
+        if not isinstance(plan.get("event"), str) or not plan["event"].strip():
+            return False
+        ids: set[str] = set()
+        for step in steps:
+            if not isinstance(step, dict) or not _valid_part(step, ids):
+                return False
+            if step.get("minutes") is not None and not _valid_integer(step["minutes"], 1440):
+                return False
+            after = step.get("after", [])
+            if not isinstance(after, list) or any(not isinstance(item, str) for item in after):
+                return False
+            if len(after) != len(set(after)):
+                return False
+        known = {step["id"] for step in steps}
+        if any(item not in known for step in steps for item in step.get("after", [])):
+            return False
+        return not _has_cycle(steps)
+    items = plan.get("items")
+    if not isinstance(items, list) or not 1 <= len(items) <= 24:
+        return False
+    if plan.get("unit") not in {"g", "fen", "ml"} or not _valid_integer(plan.get("limit"), 10**9):
+        return False
+    if "people" in plan and not _valid_integer(plan.get("people"), 100, minimum=1):
+        return False
+    ids: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict) or not _valid_part(item, ids):
+            return False
+        if item.get("amount") is not None and not _valid_integer(item["amount"], 10**9):
+            return False
+        if "count" in item and not _valid_integer(item["count"], 10000, minimum=1):
+            return False
+        if "fixed" in item and not isinstance(item["fixed"], bool):
+            return False
+        if "outside" in item and not isinstance(item["outside"], bool):
+            return False
+    return True
+
+
+def _valid_integer(value: object, maximum: int, *, minimum: int = 0) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and minimum <= value <= maximum
+
+
+def _valid_part(part: dict, ids: set[str]) -> bool:
+    ident, name = part.get("id"), part.get("name")
+    if not isinstance(ident, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,23}", ident):
+        return False
+    if ident in ids or not isinstance(name, str) or not 1 <= len(name.strip()) <= 48:
+        return False
+    ids.add(ident)
+    return True
+
+
+def _has_cycle(steps: list[dict]) -> bool:
+    edges = {step["id"]: set(step.get("after", [])) for step in steps}
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(ident: str) -> bool:
+        if ident in visiting:
+            return True
+        if ident in visited:
+            return False
+        visiting.add(ident)
+        if any(visit(parent) for parent in edges[ident]):
+            return True
+        visiting.remove(ident)
+        visited.add(ident)
+        return False
+
+    return any(visit(ident) for ident in edges)
+
+
 def tool() -> dict:
     travel, packing = Travel.model_json_schema(), Packing.model_json_schema()
     definitions = {**travel.pop("$defs"), **packing.pop("$defs")}
@@ -204,12 +289,14 @@ def read_call(arguments: str, said: str, *, final: bool) -> dict | None:
                 if raw.get("start") is not None:
                     plan["start"] = _clock(_quote(raw["start"], source))
                 return plan
-            return _travel(Travel.model_validate(raw), source)
+            plan = _travel(Travel.model_validate(raw), source)
+            return plan if validate_plan(plan) else None
         if "packing" in data:
             if not final:
                 _, unit, limit = _amount(_quote(data["packing"]["limit"], source))
                 return {"kind": "load", "unit": unit, "limit": limit, "items": []}
-            return _packing(Packing.model_validate(data["packing"]), source)
+            plan = _packing(Packing.model_validate(data["packing"]), source)
+            return plan if validate_plan(plan) else None
     except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
         return None
     return None

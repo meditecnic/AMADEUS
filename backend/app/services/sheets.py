@@ -7,6 +7,7 @@ import uuid
 from typing import Any
 
 from app.db import get_db, normalize_worldline
+from app.services.board.model.facts import validate_plan
 
 # Not a sheet to look at: it stays with a reply that was given with old lines about a file or a page at hand.
 RECALLED = {"kind": "recalled"}
@@ -59,6 +60,47 @@ async def for_conversation(worldline: str, conversation_id: str) -> dict[int, li
     finally:
         await db.close()
     grouped: dict[int, list[dict[str, Any]]] = {}
+    seen: dict[int, set[str]] = {}
     for row in rows:
-        grouped.setdefault(int(row["message_id"]), []).append(json.loads(row["payload"]))
+        try:
+            item = json.loads(row["payload"])
+        except (TypeError, ValueError):
+            continue
+        if not _valid_stored_sheet(item):
+            continue
+        message_id = int(row["message_id"])
+        ident = item["id"]
+        if ident in seen.setdefault(message_id, set()):
+            continue
+        seen[message_id].add(ident)
+        grouped.setdefault(message_id, []).append(item)
     return grouped
+
+
+def _valid_stored_sheet(item: object) -> bool:
+    if not isinstance(item, dict):
+        return False
+    kind = item.get("kind")
+    if kind == "board":
+        return (
+            isinstance(item.get("id"), str) and bool(item["id"]) and
+            isinstance(item.get("no"), int) and item["no"] >= 0 and
+            isinstance(item.get("title"), str) and validate_plan(item.get("plan"))
+        )
+    if kind == "sources":
+        items = item.get("items")
+        return (
+            isinstance(item.get("id"), str) and bool(item["id"]) and
+            isinstance(item.get("no"), int) and item["no"] >= 1 and
+            isinstance(item.get("title"), str) and isinstance(item.get("query"), str) and
+            item.get("untrusted") is True and isinstance(items, list) and
+            all(_valid_source_item(source) for source in items)
+        )
+    return False
+
+
+def _valid_source_item(item: object) -> bool:
+    return isinstance(item, dict) and all(
+        isinstance(item.get(key), str) and (key != "url" or bool(item[key]))
+        for key in ("title", "site", "url", "excerpt")
+    ) and ("date" not in item or isinstance(item["date"], str))

@@ -6,6 +6,7 @@ import type { MemoryFailure } from '../protocol.generated';
 import { retryFailedJob } from '../memory-space/archiveApi';
 import { BilingualMessage } from '../components/BilingualMessage';
 import type { Message } from '../hooks/useAmadeusWS';
+import { safeSheets } from '../hooks/amadeusWS/transcript';
 import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memory-space/ChatMarks';
 import { ActStatus, type Act } from './ActGlyph';
 import type { SentenceArrivals } from './arrivalMemory';
@@ -233,6 +234,7 @@ export const KurisuLine = memo(function KurisuLine({
   /** The sentence being heard, for a line without sentence alignment. */
   speakingJa?: string;
 }) {
+  const safe = safeSheets(sheets);
   const ownReplay = replay?.messageId === message.id ? replay : null;
   const stored = Boolean(message.dbId && !message.streaming);
   const marked = canStopVoice || (stored && (voiceOn || keep !== 'open' || Boolean(ownReplay)));
@@ -277,10 +279,10 @@ export const KurisuLine = memo(function KurisuLine({
           />
         ) : null}
       />
-      {sheets.map((sheet) => sheet?.kind === 'board' && sheet.plan ? (
+      {safe.map((sheet) => sheet?.kind === 'board' && sheet.plan ? (
         <BoardSlip key={sheet.id} sheet={sheet} worldline={worldline} />
       ) : null)}
-      <SourcesNote sheets={sheets.filter((sheet) => sheet?.kind === 'sources')} />
+      <SourcesNote sheets={safe.filter((sheet) => sheet?.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
       {message.ending && message.ending.reason !== 'cut_in' && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
       {!message.streaming && message.memoryRefs ? (

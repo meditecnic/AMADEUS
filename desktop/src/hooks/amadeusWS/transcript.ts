@@ -2,10 +2,49 @@ import { ALLOWED_EMOTIONS, parseLeadingEmotion, stripHistoryEmotionTags } from '
 import type { ChatSegmentReady, ChatSegmentTranslated, ReplyEnding } from '../../protocol.generated';
 import type { BoardSheet, Sheet } from '../../workstation/stage2/types';
 import type { HistoryMessageRow, LookupMiss, Message, Sentence } from './types';
+import { solve, type Plan } from '../../board/solve';
 
 /** How the transcript changes as frames arrive. Each step takes the current list and returns the next one. */
 
 export const ABORT_NOTICE = '这一问中断了，没有收到回复。请再发一次。';
+
+function record(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function validSource(value: unknown): boolean {
+  if (!record(value) || typeof value.title !== 'string' || typeof value.site !== 'string'
+    || typeof value.url !== 'string' || !value.url || typeof value.excerpt !== 'string') return false;
+  return value.date === undefined || typeof value.date === 'string';
+}
+
+function validBoard(value: unknown): value is BoardSheet {
+  if (!record(value) || typeof value.id !== 'string' || !value.id || typeof value.no !== 'number'
+    || !Number.isInteger(value.no) || value.no < 0 || typeof value.title !== 'string'
+    || value.kind !== 'board' || !record(value.plan)) return false;
+  const result = solve(value.plan as unknown as Plan);
+  return result.kind !== 'invalid' && result.kind !== 'conflict';
+}
+
+function validSources(value: unknown): value is Sheet {
+  if (!record(value) || typeof value.id !== 'string' || !value.id || typeof value.no !== 'number'
+    || !Number.isInteger(value.no) || value.no < 1 || typeof value.title !== 'string'
+    || typeof value.query !== 'string' || value.kind !== 'sources' || value.untrusted !== true
+    || !Array.isArray(value.items)) return false;
+  return value.items.every(validSource);
+}
+
+/** Keep a bad board or source from taking the transcript down with it. */
+export function safeSheets(input: unknown): Sheet[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  return input.flatMap((value) => {
+    const sheet = validBoard(value) || validSources(value) ? value as Sheet : undefined;
+    if (!sheet || seen.has(sheet.id)) return [];
+    seen.add(sheet.id);
+    return [sheet];
+  });
+}
 
 function settled(message: Message): Message {
   return { ...message, streaming: false };
@@ -31,14 +70,17 @@ export function settleMessage(messages: Message[], id: string): Message[] {
 
 /** turn.sheets: the verified boards of the running reply replace the previous frame. */
 export function withBoards(messages: Message[], id: string, sheets: BoardSheet[]): Message[] {
-  return messages.map((message) => (message.id === id ? { ...message, sheets } : message));
+  return messages.map((message) => (message.id === id
+    ? { ...message, sheets: safeSheets(sheets).filter((sheet): sheet is BoardSheet => sheet.kind === 'board') }
+    : message));
 }
 
 export function withHandover(messages: Message[], id: string, sheets: Sheet[], missed: LookupMiss[]): Message[] {
-  if (!sheets.length && !missed.length) return messages;
+  const safe = safeSheets(sheets);
+  if (!safe.length && !missed.length) return messages;
   return messages.map((message) => (message.id === id ? {
     ...message,
-    ...(sheets.length ? { sheets } : {}),
+    ...(safe.length ? { sheets: safe } : {}),
     ...(missed.length ? { lookupMissed: missed } : {}),
   } : message));
 }
@@ -200,7 +242,7 @@ export function withHistoryIds(
     if (!row) return message;
     changed = true;
     const content = message.role === 'assistant' ? stripHistoryEmotionTags(row.content) : row.content;
-    const sheets = !message.sheets && row.sheets?.length ? { sheets: row.sheets } : {};
+    const sheets = !message.sheets && row.sheets?.length ? { sheets: safeSheets(row.sheets) } : {};
     const attachments = row.attachments?.length ? row.attachments : message.attachments;
     if (message.content === content) {
       return { ...complete(message, row), dbId: row.id, ending: row.ending, ...sheets, ...(attachments ? { attachments } : {}) };
@@ -237,7 +279,7 @@ export function withHistoryIds(
           translation: row.translation ?? undefined,
           emotion: row.role === 'assistant' ? parseLeadingEmotion(row.content) : undefined,
           ...(row.attachments?.length ? { attachments: row.attachments } : {}),
-          ...(row.sheets?.length ? { sheets: row.sheets } : {}),
+          ...(row.sheets?.length ? { sheets: safeSheets(row.sheets) } : {}),
           ...(row.ending ? { ending: row.ending } : {}),
         });
       byId.delete(row.id);

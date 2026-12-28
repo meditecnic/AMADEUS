@@ -46,6 +46,8 @@ test.describe('composer', () => {
       rows.at(-1).sheets = [
         { kind: 'text', id: 'old', no: 1, title: '旧记录标题', content: '旧记录内容' },
         { kind: 'unknown' },
+        { kind: 'board', id: 'bad-plan', no: 2, title: '坏条件', plan: { kind: 'load', unit: 'g', limit: 8000 } },
+        { kind: 'sources', id: 'bad-sources', no: 2, title: '坏来源', query: '坏', untrusted: true, items: [{}] },
         {
           kind: 'board', id: 'board-1', no: 1, title: '条件',
           plan: {

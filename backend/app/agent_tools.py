@@ -58,9 +58,17 @@ WEB_FETCH_TOOL = {
 def _board_request_tool() -> dict:
     """Keep the call shape compact. The board validates labels and identifiers on receipt."""
     tool = board_tool()
+    tool["function"]["description"] = (
+        "条件で結論が変わる時だけ使う。travel は時刻と手順、packing は上限と内訳。"
+        "値は相手の原文から抜き、不明な時間と量は null。"
+    )
 
     def compact(schema: dict) -> None:
-        for key in ("title", "default", "pattern", "minLength", "maxLength"):
+        for key in (
+            "title", "description", "default", "pattern", "minLength", "maxLength",
+            "minItems", "maxItems", "minProperties", "maxProperties",
+            "additionalProperties",
+        ):
             schema.pop(key, None)
         for value in schema.values():
             if isinstance(value, dict):

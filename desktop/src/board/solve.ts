@@ -27,10 +27,15 @@ function whole(n: number | null, max = 1e9): n is number {
   return n !== null && Number.isInteger(n) && n >= 0 && n <= max
 }
 
-function valid(parts: Part[]) {
-  return parts.length > 0 && parts.length <= 24 &&
-    new Set(parts.map(p => p.id)).size === parts.length &&
-    parts.every(p => /^[a-z][a-z0-9_]{0,23}$/.test(p.id) && p.name.trim() && p.name.length <= 48)
+function valid(parts: unknown): parts is Part[] {
+  if (!Array.isArray(parts) || parts.length === 0 || parts.length > 24) return false
+  const rows = parts as unknown[]
+  return rows.every((part): part is Part => {
+    if (!part || typeof part !== 'object') return false
+    const row = part as Record<string, unknown>
+    return typeof row.id === 'string' && /^[a-z][a-z0-9_]{0,23}$/.test(row.id) &&
+      typeof row.name === 'string' && Boolean(row.name.trim()) && row.name.length <= 48
+  }) && new Set(rows.map(part => (part as Part).id)).size === rows.length
 }
 
 const invalid = { kind: 'invalid' } as const
@@ -39,6 +44,13 @@ function schedule(trip: Trip) {
   const { steps, deadline, lead = 0 } = trip
   if (!valid(steps) || !whole(deadline, 2879) || !whole(lead, 1440) ||
     (trip.start !== undefined && !whole(trip.start, 2879))) return invalid
+  const ids = new Set(steps.map(step => step.id))
+  if (steps.some(step => {
+    const after = step.after ?? []
+    return (step.after !== undefined && !Array.isArray(step.after)) ||
+      after.some(id => typeof id !== 'string' || !ids.has(id)) ||
+      new Set(after).size !== after.length
+  })) return invalid
 
   // Edges define the order. A join waits for the last incoming activity.
   const remaining = new Set(steps)
@@ -63,7 +75,12 @@ function schedule(trip: Trip) {
 }
 
 export function solve(plan: Plan) {
-  if (plan.kind === 'time') return schedule(plan)
+  if (!plan || typeof plan !== 'object' || !('kind' in plan)) return invalid
+  if (plan.kind === 'time') {
+    if (!Array.isArray(plan.steps)) return invalid
+    return schedule(plan)
+  }
+  if (plan.kind !== 'load' || !Array.isArray(plan.items)) return invalid
   const { limit, items, people = 1 } = plan
   if (!valid(items) || !whole(limit) || !whole(people, 100) || !people ||
     !['g', 'fen', 'ml'].includes(plan.unit)) return invalid
