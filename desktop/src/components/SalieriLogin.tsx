@@ -105,8 +105,9 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
   // Which field the error belongs to; the message text is localized or a raw backend detail.
   const [errorField, setErrorField] = useState<'user' | 'password' | null>(null);
   const [errorSeq, setErrorSeq] = useState(0);
-  /** The field at fault still holds what was refused; the first change to it is a new try. */
-  const [asRefused, setAsRefused] = useState(false);
+  /** The field that still holds what was refused, all of it selected, until it is written in or its selection moved. */
+  const [asRefused, setAsRefused] = useState<'user' | 'password' | null>(null);
+  const movesSelection = (e: React.KeyboardEvent) => /^(Arrow|Home$|End$|Tab$)/.test(e.key) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a');
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [backendStatus, setBackendStatus] = useState<'starting' | 'ready' | 'timeout'>(
     !isPackagedTauri || backendVerified ? 'ready' : 'starting',
@@ -228,7 +229,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
     }
     setErrorMsg(msg);
     setErrorField(field);
-    setAsRefused(true);
+    setAsRefused(field);
     setErrorSeq((n) => n + 1);
     refocusRef.current = field;
     plateRef.current?.jam();
@@ -257,6 +258,8 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
     if (!input || input.disabled) return;
     input.focus({ preventScroll: true });
     input.select();
+    // The red is laid over the writing from its start (.is-wrong), so a long one is shown from there.
+    input.scrollLeft = 0;
   }, [errorSeq, isAuthenticating]);
 
   useEffect(() => {
@@ -609,9 +612,11 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
                 ref={userRef}
                 id="salieri-user"
                 type="text"
-                className="sl-input user-id-input"
+                className={`sl-input user-id-input${asRefused === 'user' ? ' is-wrong' : ''}`}
                 value={userId}
-                onChange={(e) => { setUserId(e.target.value); setAsRefused(false); wind(); }}
+                onChange={(e) => { setUserId(e.target.value); setAsRefused(null); wind(); }}
+                onPointerDown={() => setAsRefused(null)}
+                onKeyDown={(e) => { if (movesSelection(e)) setAsRefused(null); }}
                 onFocus={() => setFocusField('user')}
                 onBlur={() => setFocusField((f) => (f === 'user' ? null : f))}
                 disabled={isAuthenticating}
@@ -620,7 +625,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
                 aria-invalid={errorField === 'user' || undefined}
               />
               <i className="sl-ul" aria-hidden="true" />
-              <Marks input={userRef} value={userId} refused={errorField === 'user' && asRefused} />
+              <Marks input={userRef} value={userId} />
             </div>
           </div>
 
@@ -631,13 +636,15 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
                 ref={pwdRef}
                 id="salieri-pwd"
                 type={peek ? 'text' : 'password'}
-                className="sl-input password-input"
+                className={`sl-input password-input${asRefused === 'password' ? ' is-wrong' : ''}`}
                 value={password}
-                onChange={(e) => { setPassword(e.target.value); setAsRefused(false); if (!e.target.value) setPeek(false); wind(); }}
+                onChange={(e) => { setPassword(e.target.value); setAsRefused(null); if (!e.target.value) setPeek(false); wind(); }}
                 onFocus={() => setFocusField('password')}
                 onBlur={() => { setFocusField((f) => (f === 'password' ? null : f)); setCapsLock(false); }}
+                onPointerDown={() => setAsRefused(null)}
                 onKeyDown={(e) => {
                   setCapsLock(e.getModifierState?.('CapsLock') ?? false);
+                  if (movesSelection(e)) setAsRefused(null);
                   // Alt+F8 shows or hides the password, as the system's own reveal button does.
                   if (e.altKey && e.key === 'F8' && password) { e.preventDefault(); setPeek((v) => !v); }
                 }}
@@ -663,7 +670,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
                 <Peek open={peek} />
               </button>
               <i className="sl-ul" aria-hidden="true" />
-              <Marks input={pwdRef} value={password} masked={!peek} refused={errorField === 'password' && asRefused} />
+              <Marks input={pwdRef} value={password} masked={!peek} />
             </div>
             <button
               type="submit"

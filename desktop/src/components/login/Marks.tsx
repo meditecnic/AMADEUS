@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type CSSProperties, type RefObject } from 'react';
+import { useLayoutEffect, useState, type RefObject } from 'react';
 
 let pen: CanvasRenderingContext2D | null = null;
 
@@ -23,13 +23,8 @@ function centres(input: HTMLInputElement, masked: boolean): { i: number; x: numb
   return out;
 }
 
-/**
- * The ruler under a field: one mark hanging under each character, the nib after the last. Refused, on Steins;Gate the
- * marks of what was written run down red from the first to the last, and go back the way they came (.sl-marks).
- */
-export function Marks({ input, value, masked = false, refused }: {
-  input: RefObject<HTMLInputElement | null>; value: string; masked?: boolean; refused: boolean;
-}) {
+/** The ruler under a field: one mark hanging under each character, the nib after the last (.sl-marks). */
+export function Marks({ input, value, masked = false }: { input: RefObject<HTMLInputElement | null>; value: string; masked?: boolean }) {
   const [marks, setMarks] = useState<{ i: number; x: number }[]>([]);
   useLayoutEffect(() => {
     const el = input.current;
@@ -45,8 +40,8 @@ export function Marks({ input, value, masked = false, refused }: {
   }, [input, value, masked]);
   const last = marks[marks.length - 1];
   return (
-    <span className={`sl-marks${refused ? ' is-refused' : ''}`} aria-hidden="true" style={{ '--beat': `${Math.min(22, 240 / marks.length)}ms` } as CSSProperties}>
-      {marks.map(({ i, x }, k) => <i key={i} style={{ left: x, '--k': k, '--back': marks.length - 1 - k } as CSSProperties} />)}
+    <span className="sl-marks" aria-hidden="true">
+      {marks.map(({ i, x }) => <i key={i} style={{ left: x }} />)}
       <b className={`nib${last ? '' : ' is-first'}`} style={last && { left: last.x + 9 }} />
     </span>
   );

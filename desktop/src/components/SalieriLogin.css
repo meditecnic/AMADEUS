@@ -316,7 +316,7 @@
 .sl-slot:focus-within::before, .sl-slot:focus-within::after { height: 15px; background: var(--ink); }
 .sl-ul { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--ink); box-shadow: 0 0 8px rgba(241, 240, 235, .5); transform: scaleX(0); transform-origin: left; transition: transform .32s cubic-bezier(.6, 0, .2, 1), box-shadow .24s ease; }
 .sl-slot:focus-within .sl-ul { transform: none; }
-/* refused, the light goes off the line, and the red is all under it */
+/* refused, the light goes off the line */
 .sl-row.is-error .sl-ul { box-shadow: none; }
 
 .sl-input {
@@ -334,17 +334,23 @@
 .sl-input::selection { background: rgba(222, 62, 66, .3); color: var(--ink); }
 .sl-input::placeholder { color: var(--ink-3); font-size: clamp(14px, .95vw, 17px); letter-spacing: .08em; opacity: .72; }
 
-/* The ruler: a mark hanging under each character where it stands (login/Marks.tsx), the nib after the last. Refused, on
-   Steins;Gate they come down longer and red one after another, left to right, and are taken back last to first. */
+/* The ruler: a mark hanging under each character where it stands (login/Marks.tsx), the nib after the last. */
 .sl-marks { position: absolute; left: 0; right: 0; bottom: -1px; height: 0; pointer-events: none; }
-.sl-marks i { position: absolute; top: 0; width: 1px; height: 5px; background: var(--ink-3); animation: sl-mark .38s cubic-bezier(.3, 1.6, .5, 1) backwards;
-  transition: height .2s cubic-bezier(.5, 0, .2, 1) calc(var(--back) * var(--beat)), background-color .2s ease calc(var(--back) * var(--beat)); }
+.sl-marks i { position: absolute; top: 0; width: 1px; height: 5px; background: var(--ink-3); animation: sl-mark .38s cubic-bezier(.3, 1.6, .5, 1) backwards; }
 @keyframes sl-mark { 0% { height: 0; background: var(--ink); } 40% { height: 12px; background: var(--ink); } }
-.sl-root:not(.wl-beta) .sl-marks.is-refused i { height: 9px; background: var(--err); transition: height .3s cubic-bezier(.3, 2.2, .5, 1) calc(var(--k) * var(--beat)), background-color .06s linear calc(var(--k) * var(--beat)); }
 .sl-marks .nib { position: absolute; top: 1px; left: 16px; width: 5px; height: 5px; margin-left: -2px; border-radius: 50%; background: var(--ink); opacity: 0; transform: scale(.4); transition: opacity .2s ease, transform .25s var(--ease-out); }
 .sl-slot:focus-within .sl-marks .nib { opacity: 1; transform: none; }
-.sl-marks.is-refused .nib.is-first, .wl-beta .sl-row.is-error .nib { background: var(--err); }
-.sl-root:not(.wl-beta) .sl-marks.is-refused .nib:not(.is-first) { opacity: 0; transform: scale(.4); }
+.sl-row.is-error .nib.is-first, .wl-beta .sl-row.is-error .nib { background: var(--err); }
+
+/* Refused, on Steins;Gate the writing itself is gone over in red, left to right at a pen's pace, and dries back to ink
+   when the refusal is over. It is all selected, to be written over, which goes without its wash here. */
+@property --wet { syntax: '<color>'; inherits: false; initial-value: #f1f0eb; }
+@property --dyed { syntax: '<percentage>'; inherits: false; initial-value: 100%; }
+.wl-sg .sl-input.is-wrong { --wet: var(--ink); color: transparent; background: linear-gradient(90deg, var(--wet) var(--dyed), var(--ink) calc(var(--dyed) + 26px)) no-repeat content-box; background-clip: text; transition: --wet .6s ease; }
+.wl-sg .sl-row.is-error .sl-input.is-wrong { --wet: #ea5553; animation: sl-dye .9s linear backwards; transition: none; }
+@keyframes sl-dye { from { --dyed: -8%; } }
+.wl-sg .sl-input.is-wrong::selection { background: transparent; color: transparent; }
+.wl-sg .sl-slot .sl-input.is-wrong ~ .sl-marks .nib:not(.is-first) { opacity: 0; transform: scale(.4); }
 
 .sl-caps { position: absolute; right: 60px; top: 50%; transform: translateY(-50%); padding: 3px 6px 2px; font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--blade-ink); background: var(--blade); clip-path: polygon(4px 0, 100% 0, 100% 100%, 0 100%, 0 4px); }
 
