@@ -183,11 +183,15 @@
 .ws2-chalk-rule path { stroke-width: 2.7; }
 .ws2-chalk-rule path + path { stroke-width: 1.9; }
 .ws2-chalk:is(.setup, .error, .closed) .ws2-chalk-rule path { stroke: #e2574c; }
-.ws2-chalk-arrow { flex: 0 1 clamp(120px, 25vh, 300px); min-height: 0; margin-top: 12px; overflow: visible; filter: url(#ws2-chalk); transition: opacity .25s ease; }
+.ws2-chalk-arrow { flex: 0 1 clamp(120px, 25vh, 300px); min-height: 0; margin-top: 12px; overflow: visible; filter: url(#ws2-chalk); }
 .ws2-chalk-arrow path { stroke-width: 2.8; }
-/* the words come down to where the composer waits; the arrow has said its piece once you write */
+/* the words come down to where the composer waits */
 .ws2-chalk[data-pointing] { align-self: end; height: 100%; justify-content: flex-end; padding-bottom: clamp(4px, 3.4vh, 56px); }
-.ws2-talk:has(.ws2-composer textarea:not(:placeholder-shown)) .ws2-chalk-arrow { opacity: 0; }
+/* It has said its piece once you write: it comes off as dust (FallingChalk.tsx), and is written again when the line is empty. */
+.ws2-chalk[data-pointing] > :is(h2, svg) { transition: opacity .12s ease; }
+.ws2-talk:has(.ws2-composer textarea:not(:placeholder-shown)) .ws2-chalk[data-pointing] > :is(h2, svg) { opacity: 0; }
+.ws2-talk:has(.ws2-composer textarea:not(:placeholder-shown)) .ws2-chalk path { animation: none; }
+.ws2-chalk-dust { position: absolute; z-index: 1; max-width: none; pointer-events: none; mask-image: linear-gradient(to right, #000 calc(100% - 110px), transparent); }
 @media (prefers-reduced-motion: no-preference) {
   .ws2-chalk path { stroke-dasharray: 1; animation: ws2-chalk-draw .34s cubic-bezier(.4, 0, .3, 1) .1s backwards; }
   .ws2-chalk-rule path + path { animation-duration: .26s; animation-delay: .36s; }

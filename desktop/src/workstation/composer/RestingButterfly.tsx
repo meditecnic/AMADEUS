@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { useReducedMotion } from '../../design-system/useReducedMotion';
-import { sandOf, type Sand } from './sand';
+import { particlesOf, type Particles } from './particles';
 import { WAKE_BOX, clearWake, drawWake, flightAt } from './wake';
 import './butterfly.css';
 
@@ -12,9 +12,9 @@ const RETURN_FROM = 0.52;
 const WORDS = { size: 46, gap: 0.12 };
 
 /** β's empty conversation: a butterfly comes in from the attractor and stands side-on on the composer's edge. At its
- *  touch the way it came (wake.ts) falls to sand, and the sand runs together into what the page has to say (sand.ts).
- *  All of it goes once there is something written, and comes back when the line is emptied. One specimen of the sheet,
- *  cut into the parts that move. */
+ *  touch the way it came (wake.ts) breaks into particles, and they come together as what the page has to say
+ *  (particles.ts). All of it goes once there is something written, and comes back when the line is emptied. One
+ *  specimen of the sheet, cut into the parts that move. */
 export function RestingButterfly({ away, hold = false, says }: {
   away: boolean;
   /** The room is not drawn yet. */
@@ -25,7 +25,7 @@ export function RestingButterfly({ away, hold = false, says }: {
   const [landing, setLanding] = useState(0);
   const reduced = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const sandRef = useRef<HTMLCanvasElement>(null);
+  const pointsRef = useRef<HTMLCanvasElement>(null);
   const sendOff = useRef<() => void>(undefined);
   const pathRef = useRef<HTMLSpanElement>(null);
   if (away && flight === 'here') setFlight('leaving');
@@ -33,20 +33,20 @@ export function RestingButterfly({ away, hold = false, says }: {
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
-    const sandCanvas = sandRef.current;
+    const pointsCanvas = pointsRef.current;
     const path = pathRef.current;
     const root = canvas?.parentElement;
     const composer = root?.closest('form');
-    if (!canvas || !sandCanvas || !path || !root || !composer || hold) return undefined;
+    if (!canvas || !pointsCanvas || !path || !root || !composer || hold) return undefined;
     const ctx = canvas.getContext?.('2d');
-    const sandCtx = sandCanvas.getContext?.('2d');
+    const pointsCtx = pointsCanvas.getContext?.('2d');
     const style = getComputedStyle(root);
     const serif = style.getPropertyValue('--ws-serif-cjk');
     const { left, right, up, down } = WAKE_BOX;
     let scale = 1;
     let drawn = 0;
     let frame = 0;
-    let sand: Sand | undefined;
+    let points: Particles | undefined;
     let touched = 0;
     let sent = 0;
     const fit = () => {
@@ -55,7 +55,7 @@ export function RestingButterfly({ away, hold = false, says }: {
       // It keeps clear of the header and of the conversation list.
       if (talk) scale = Math.max(0.42, Math.min(1.12, (at.top - talk.top - 28) / up, (at.left - talk.left - 14) / (left - 20)));
       const dpr = window.devicePixelRatio || 1;
-      for (const [sheet, pen] of [[canvas, ctx], [sandCanvas, sandCtx]] as const) {
+      for (const [sheet, pen] of [[canvas, ctx], [pointsCanvas, pointsCtx]] as const) {
         sheet.width = Math.ceil((left + right) * scale * dpr);
         sheet.height = Math.ceil((up + down) * scale * dpr);
         sheet.style.cssText = `left:${-left * scale}px;top:${-up * scale}px;width:${(left + right) * scale}px;height:${(up + down) * scale}px`;
@@ -67,41 +67,41 @@ export function RestingButterfly({ away, hold = false, says }: {
       drawn = 0;
       // Halfway between the header and the composer, as SG's stand.
       const middle: [number, number] = [0, talk ? (talk.top - at.top) / 2 / scale : -up / 2];
-      sand = undefined;
-      if (sandCtx) {
-        const pour = () => {
-          sand = sandOf({ text: says, font: serif, ...WORDS }, scale, middle, [`rgb(${style.getPropertyValue('--orbit')})`, style.getPropertyValue('--orbit-lit')], Math.max(0.72, 1 / dpr));
+      points = undefined;
+      if (pointsCtx) {
+        const gather = () => {
+          points = particlesOf({ text: says, font: serif, ...WORDS }, scale, middle, Math.max(1, 1.15 / dpr));
         };
         const words = `400 ${WORDS.size}px ${serif}`;
-        if (!document.fonts?.load || document.fonts.check(words, says)) pour();
+        if (!document.fonts?.load || document.fonts.check(words, says)) gather();
         else {
           void document.fonts.load(words, says).catch(() => undefined).then(() => {
             if (over) return;
-            pour();
-            if (whole && !frame && !sent) lie();
+            gather();
+            if (whole && !frame && !sent) stand();
           });
         }
       }
     };
-    /** The words as they lie, with nothing moving. */
-    const lie = () => {
-      if (!sandCtx || !sand) return;
-      sandCtx.clearRect(-left, -up, left + right, up + down);
-      sand.lie(sandCtx);
+    /** The words as they stand, with nothing moving. */
+    const stand = () => {
+      if (!pointsCtx || !points) return;
+      pointsCtx.clearRect(-left, -up, left + right, up + down);
+      points.stand(pointsCtx);
     };
-    /** The ribbon falling to sand, the sand to words, and the words blown away. */
-    const pourOut = (now: number) => {
+    /** The ribbon breaking up, its particles coming together as the words, and the words flying apart. */
+    const play = (now: number) => {
       frame = 0;
-      if (!sandCtx) return;
-      if (!sand) touched = now;
+      if (!pointsCtx) return;
+      if (!points) touched = now;
       else {
         const ms = now - touched;
-        const back = sand.front(ms);
+        const back = points.front(ms);
         if (ctx) clearWake(ctx, back, drawn);
         drawn = Math.min(drawn, back);
-        if (!sand.draw(sandCtx, ms, sent ? now - sent : -1)) return;
+        if (!points.draw(pointsCtx, ms, sent ? now - sent : -1)) return;
       }
-      frame = requestAnimationFrame(pourOut);
+      frame = requestAnimationFrame(play);
     };
     const pose = (t: number) => {
       const { x, y, heading, open } = flightAt(t);
@@ -120,7 +120,7 @@ export function RestingButterfly({ away, hold = false, says }: {
     let whole = reduced || typeof requestAnimationFrame === 'undefined';
     fit();
     const from = landing ? RETURN_FROM : 0;
-    if (whole) { settle(); lie(); }
+    if (whole) { settle(); stand(); }
     else {
       delete root.dataset.landed;
       const ms = landing ? RETURN_MS : FLIGHT_MS;
@@ -139,22 +139,22 @@ export function RestingButterfly({ away, hold = false, says }: {
         frame = 0;
         if (sent) return; // sent off before it was down
         touched = now;
-        sand?.reset();
-        pourOut(now);
+        points?.reset();
+        play(now);
       };
       frame = requestAnimationFrame(fly);
     }
     sendOff.current = () => {
       if (reduced || sent) return;
       sent = performance.now();
-      if (whole && !frame) frame = requestAnimationFrame(pourOut);
+      if (whole && !frame) frame = requestAnimationFrame(play);
     };
     const onResize = () => {
       if (!whole || sent) return;
       cancelAnimationFrame(frame);
       frame = 0;
       fit();
-      lie();
+      stand();
     };
     window.addEventListener('resize', onResize);
     return () => { over = true; cancelAnimationFrame(frame); window.removeEventListener('resize', onResize); };
@@ -176,7 +176,7 @@ export function RestingButterfly({ away, hold = false, says }: {
       onTransitionEnd={flown}
     >
       <canvas ref={canvasRef} className="wake" />
-      <canvas ref={sandRef} className="sand" />
+      <canvas ref={pointsRef} className="points" />
       {/* Leaving moves the outer box and flying in the inner one, so sent off in mid-air it sweeps on past. */}
       <span className="going" onAnimationEnd={flown}>
         <span ref={pathRef} className="path">

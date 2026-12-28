@@ -31,7 +31,7 @@ export function contentHasJapaneseKana(text: string): boolean {
 }
 
 /** An empty conversation. Once she can be spoken to, SG has an invitation chalked on the sheet, and β the same words in
- *  the sand a butterfly's wake falls to (RestingButterfly draws them). Before that both say what is missing. */
+ *  the light a butterfly's wake breaks into (RestingButterfly draws them). Before that both say what is missing. */
 export function EmptyNote({
   worldline, kind, setupPending, usable, connecting, needsApiKey, access, message, canReconnect,
   onOpenConnections, onReconnect,

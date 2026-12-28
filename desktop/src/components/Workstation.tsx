@@ -1131,7 +1131,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
           capabilitiesEnabled={!locked && initialSynced}
           entering={entering}
           reducedMotion={reducedMotion}
-          perched={worldline === 'beta' && sessionUsable && !providerRuntime.needsApiKey && !replyRunning
+          waiting={sessionUsable && !providerRuntime.needsApiKey && !replyRunning
             && visibleMessages.length === 0 && queuedTurns.length === 0}
           relocating={relocating}
           overlayBlocked={isSettingsOpen || memory.isOpen}

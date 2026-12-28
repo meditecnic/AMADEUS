@@ -33,6 +33,7 @@ import {
 import type { TruncateTarget } from '../MessageMenu';
 import type { LineEdit } from '../useMessageTruncate';
 import { Composer, type ComposerPreview } from './Composer';
+import { FallingChalk } from './FallingChalk';
 import { RestingButterfly } from './RestingButterfly';
 import { Speaker, type SpeakerProps } from './Speaker';
 import { keepPreviews } from './sentPreviews';
@@ -89,8 +90,8 @@ export interface WorkstationComposerProps {
   capabilitiesEnabled: boolean;
   entering: boolean;
   reducedMotion: boolean;
-  /** Nothing is said yet and she can be spoken to: β's butterfly sits on the edge. */
-  perched: boolean;
+  /** Nothing is said yet and she can be spoken to: the page asks what about, in chalk or by β's butterfly. */
+  waiting: boolean;
   relocating: boolean;
   overlayBlocked: boolean;
   activeConversationId: string | null;
@@ -144,7 +145,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
       capabilitiesEnabled,
       entering,
       reducedMotion,
-      perched,
+      waiting,
       relocating,
       overlayBlocked,
       activeConversationId,
@@ -632,7 +633,9 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     return (
       <Composer
-        onEdge={worldline === 'beta' && !opening && !editing && <RestingButterfly away={!perched || draft.inputText !== ''} hold={entering} says={INVITE} />}
+        onEdge={!opening && !editing && (worldline === 'beta'
+          ? <RestingButterfly away={!waiting || draft.inputText !== ''} hold={entering} says={INVITE} />
+          : <FallingChalk written={draft.inputText !== ''} waiting={waiting} />)}
         speaker={speaker && !opening && !editing && <Speaker {...speaker} />}
         onHearing={onHearing}
         worldline={worldline}
