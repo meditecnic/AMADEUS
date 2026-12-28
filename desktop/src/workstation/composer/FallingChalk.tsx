@@ -32,17 +32,20 @@ export function FallingChalk({ written, waiting }: {
     const page = talk.getBoundingClientRect();
     const top = note.querySelector('h2')!.getBoundingClientRect().top - 40;
     const edge = at.top - top;
-    const [width, height] = [page.width, edge + 70]; // room for what runs over the ends
+    const [width, height] = [page.width, edge + at.height + 4];
     marks.width = Math.ceil(width * FINE);
     marks.height = Math.ceil(edge * FINE);
     trace(pen, note, page.left, top);
-    const dust = dustOf(pen.getImageData(0, 0, marks.width, marks.height), { edge, ends: [at.left - page.left + 6, at.right - page.left - 2] });
+    const dust = dustOf(pen.getImageData(0, 0, marks.width, marks.height), {
+      left: at.left - page.left + 0.5, right: at.right - page.left - 0.5, top: edge + 0.5, bottom: edge + at.height - 0.5, cut: 11,
+    });
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.ceil(width * dpr);
     canvas.height = Math.ceil(height * dpr);
     canvas.style.cssText = `left:${page.left - at.left}px;top:${top - at.top}px;width:${width}px;height:${height}px`;
     ctx.scale(dpr, dpr);
     ctx.fillStyle = getComputedStyle(note).getPropertyValue('--chalk');
+    ctx.strokeStyle = ctx.fillStyle;
     dust.draw(ctx, 0);
     const began = performance.now();
     let frame = requestAnimationFrame(function fall(now) {

@@ -25,10 +25,12 @@
 .ws2-fly[data-flight='leaving'] .going { opacity: 0; }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* RestingButterfly.tsx flies it in along the wake, wings beating as the ribbon opens; standing, it breathes. */
+  /* RestingButterfly.tsx flies it in along the wake, wings beating as the ribbon opens. Down, it fans the light up into
+     words; standing, it breathes. */
   .ws2-fly .shade { opacity: 0; transition: opacity .3s ease; }
   .ws2-fly[data-landed] .shade { opacity: 1; }
-  .ws2-fly[data-landed] .wing { animation: ws2-fly-rest 6.4s ease-in-out .9s infinite; }
+  .ws2-fly[data-landed] .wing { animation: ws2-fly-fan 2.3s ease-in-out, ws2-fly-rest 6.4s ease-in-out 2.9s infinite; }
+  .ws2-fly[data-landed] .parts { animation: ws2-fly-sway 2.3s ease-in-out; }
   .ws2-fly[data-back] .wake { animation: ws2-fly-in-fade .5s ease backwards; }
   .ws2-fly[data-flight='leaving'] .wake { opacity: 0; transition: opacity .7s ease; }
 
@@ -61,6 +63,15 @@
   100% { transform: var(--stand) rotateY(calc(var(--side) * 36deg)); }
 }
 /* two slow openings, then a long stillness */
+@keyframes ws2-fly-fan {
+  0%, 100% { transform: var(--stand) rotateY(calc(var(--side) * 72deg)); }
+  17% { transform: var(--stand) rotateY(calc(var(--side) * 26deg)); }
+  36% { transform: var(--stand) rotateY(calc(var(--side) * 70deg)); }
+  54% { transform: var(--stand) rotateY(calc(var(--side) * 34deg)); }
+  73% { transform: var(--stand) rotateY(calc(var(--side) * 73deg)); }
+  86% { transform: var(--stand) rotateY(calc(var(--side) * 60deg)); }
+}
+@keyframes ws2-fly-sway { 17%, 54% { rotate: -2.4deg; } 36%, 73% { rotate: .8deg; } }
 @keyframes ws2-fly-rest {
   0%, 44%, 100% { transform: var(--stand) rotateY(calc(var(--side) * 72deg)); }
   12% { transform: var(--stand) rotateY(calc(var(--side) * 47deg)); }
