@@ -11,9 +11,9 @@ import { Blueprint, type BlueprintHandle } from './login/Blueprint';
 import { BetaKey } from './login/BetaKey';
 import { BetaScope } from './login/BetaScope';
 import { ClockHand } from './login/ClockHand';
-import { Snap } from './login/Snap';
+import { Marks } from './login/Marks';
 import { Wordmark, type WordmarkHandle } from './login/Wordmark';
-import { KeyGlyph, Plate, PressFilter, Ruler } from './drafting/parts';
+import { KeyGlyph, Plate, PressFilter } from './drafting/parts';
 
 /**
  * Beats of the entrance the app listens for. draft: the pen starts across the sheet and the workstation is
@@ -105,8 +105,8 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
   // Which field the error belongs to; the message text is localized or a raw backend detail.
   const [errorField, setErrorField] = useState<'user' | 'password' | null>(null);
   const [errorSeq, setErrorSeq] = useState(0);
-  /** How much was written in the field when it was refused: its line gives way just past that. */
-  const [refusedAt, setRefusedAt] = useState(0);
+  /** The field at fault still holds what was refused; the first change to it is a new try. */
+  const [asRefused, setAsRefused] = useState(false);
   const [isAuthenticating, setIsAuthenticating] = useState(false);
   const [backendStatus, setBackendStatus] = useState<'starting' | 'ready' | 'timeout'>(
     !isPackagedTauri || backendVerified ? 'ready' : 'starting',
@@ -228,7 +228,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
     }
     setErrorMsg(msg);
     setErrorField(field);
-    setRefusedAt((field === 'user' ? userId : password).length);
+    setAsRefused(true);
     setErrorSeq((n) => n + 1);
     refocusRef.current = field;
     plateRef.current?.jam();
@@ -604,14 +604,14 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
         <form onSubmit={handleSubmit} className="sl-form salieri-login-form" noValidate>
           <div ref={userRowRef} className={`sl-row user${errorField === 'user' ? ' is-error' : ''}`}>
             <label className={`sl-label${focusField === 'user' || errorField === 'user' ? ' is-on' : ''}`} htmlFor="salieri-user"><Plate press="sl-press" /><span>USER ID</span></label>
-            <div className="sl-slot" style={{ '--refused': refusedAt } as React.CSSProperties}>
+            <div className="sl-slot">
               <input
                 ref={userRef}
                 id="salieri-user"
                 type="text"
                 className="sl-input user-id-input"
                 value={userId}
-                onChange={(e) => { setUserId(e.target.value); wind(); }}
+                onChange={(e) => { setUserId(e.target.value); setAsRefused(false); wind(); }}
                 onFocus={() => setFocusField('user')}
                 onBlur={() => setFocusField((f) => (f === 'user' ? null : f))}
                 disabled={isAuthenticating}
@@ -620,21 +620,20 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
                 aria-invalid={errorField === 'user' || undefined}
               />
               <i className="sl-ul" aria-hidden="true" />
-              <Snap />
-              <Ruler n={userId.length} />
+              <Marks input={userRef} value={userId} refused={errorField === 'user' && asRefused} />
             </div>
           </div>
 
           <div ref={pwdRowRef} className={`sl-row pwd${errorField === 'password' ? ' is-error' : ''}`}>
             <label className={`sl-label${focusField === 'password' || errorField === 'password' ? ' is-on' : ''}`} htmlFor="salieri-pwd"><Plate press="sl-press" /><span>PASSWORD</span></label>
-            <div className={`sl-slot${capsLock ? ' has-caps' : ''}`} style={{ '--refused': refusedAt } as React.CSSProperties}>
+            <div className={`sl-slot${capsLock ? ' has-caps' : ''}`}>
               <input
                 ref={pwdRef}
                 id="salieri-pwd"
                 type={peek ? 'text' : 'password'}
                 className="sl-input password-input"
                 value={password}
-                onChange={(e) => { setPassword(e.target.value); if (!e.target.value) setPeek(false); wind(); }}
+                onChange={(e) => { setPassword(e.target.value); setAsRefused(false); if (!e.target.value) setPeek(false); wind(); }}
                 onFocus={() => setFocusField('password')}
                 onBlur={() => { setFocusField((f) => (f === 'password' ? null : f)); setCapsLock(false); }}
                 onKeyDown={(e) => {
@@ -664,8 +663,7 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
                 <Peek open={peek} />
               </button>
               <i className="sl-ul" aria-hidden="true" />
-              <Snap />
-              <Ruler n={[...password].length} />
+              <Marks input={pwdRef} value={password} masked={!peek} refused={errorField === 'password' && asRefused} />
             </div>
             <button
               type="submit"

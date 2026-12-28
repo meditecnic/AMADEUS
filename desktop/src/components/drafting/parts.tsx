@@ -3,8 +3,8 @@ import './parts.css';
 
 /*
  * Field parts of the drafting sheet, shared by the login and the workstation's composer so the two are one
- * instrument: a nameplate on the field, a ruler under it and the round key that sends it. Styles live with each
- * screen (.lp-*, .sl-ruler / .ws2-ruler, .sl-go / .ws2-send).
+ * instrument: a nameplate on the field and the round key that sends it. Styles live with each screen (.lp-*,
+ * .sl-go / .ws2-send).
  */
 
 const CUT = 9;
@@ -49,16 +49,6 @@ export function Plate({ press }: { press?: string }) {
         </>
       )}
     </svg>
-  );
-}
-
-/** A ruler under a field: one division per character (up to `max`), the nib at the end of the measurement. */
-export function Ruler({ n, max = 48, className = 'sl-ruler' }: { n: number; max?: number; className?: string }) {
-  return (
-    <span className={className} aria-hidden="true" style={{ '--n': Math.min(n, max) } as React.CSSProperties}>
-      {n > 0 && <i key={n} className="fresh" />}
-      <b className="nib" />
-    </span>
   );
 }
 

@@ -314,33 +314,10 @@
 .sl-slot::after { right: 0; }
 .sl-slot:focus-within { background: linear-gradient(to top, rgba(241, 240, 235, .075), transparent 80%); }
 .sl-slot:focus-within::before, .sl-slot:focus-within::after { height: 15px; background: var(--ink); }
-.sl-ul { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--ink); box-shadow: 0 0 8px rgba(241, 240, 235, .5); transform: scaleX(0); transform-origin: left; transition: transform .32s cubic-bezier(.6, 0, .2, 1); }
+.sl-ul { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--ink); box-shadow: 0 0 8px rgba(241, 240, 235, .5); transform: scaleX(0); transform-origin: left; transition: transform .32s cubic-bezier(.6, 0, .2, 1), box-shadow .24s ease; }
 .sl-slot:focus-within .sl-ul { transform: none; }
-
-/* Refused, the field's line snaps just past what was written: its two ends spring apart, each still held at its own
-   side, and a few chips fly off. Over, the ends come back together, the red goes out of it, and it is one line again. */
-.sl-slot { --at: clamp(30%, calc(56px + var(--refused, 0) * 11px), 66%); --mend: .34s; }
-.sl-snap { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none; opacity: 0; transition: opacity 0s var(--mend); }
-.sl-snap i { position: absolute; top: 0; height: 1px; transition: transform var(--mend) cubic-bezier(.5, 0, .2, 1), background-color var(--mend) ease; }
-.sl-snap .a { left: 0; width: var(--at); background: var(--ink); transform-origin: 0 50%; }
-.sl-snap .b { left: var(--at); right: 0; background: var(--ink); transform-origin: 100% 50%; }
-/* the cut runs slantwise through both ends */
-.sl-snap i::after { content: ''; position: absolute; top: 0; width: 7px; height: 1px; background: inherit; transform: rotate(-52deg) scaleX(0); transition: transform var(--mend) ease; }
-.sl-snap .a::after { right: 0; transform-origin: 100% 50%; }
-.sl-snap .b::after { left: 0; transform-origin: 0 50%; }
-.sl-snap svg { position: absolute; left: var(--at); top: 0; width: 1px; height: 1px; overflow: visible; fill: var(--err); }
-.sl-snap svg path { opacity: 0; }
-.sl-row.is-error .sl-snap { opacity: 1; transition: none; }
-.sl-row.is-error .sl-slot { border-bottom-color: transparent; transition: none; }
-.sl-row.is-error .sl-ul { opacity: 0; }
-.sl-row:not(.is-error) .sl-ul { transition: transform .32s cubic-bezier(.6, 0, .2, 1), opacity 0s var(--mend); }
-.sl-row.is-error .sl-snap .a { background: var(--err); transform: rotate(-2deg) scaleX(.965); animation: sl-snap-a .52s cubic-bezier(.3, 0, .3, 1); }
-.sl-row.is-error .sl-snap .b { background: var(--ink-3); transform: rotate(-1.15deg) scaleX(.985); animation: sl-snap-b .6s cubic-bezier(.3, 0, .3, 1); }
-.sl-row.is-error .sl-snap i::after { transform: rotate(-52deg); transition: transform .08s ease-out; }
-.sl-row.is-error .sl-snap svg path { animation: sl-chip .55s cubic-bezier(.15, .7, .4, 1) .03s; }
-@keyframes sl-snap-a { 0% { transform: none; background: var(--ink); } 18% { transform: rotate(-4deg) scaleX(.95); } 42% { transform: rotate(-1deg) scaleX(.97); } 68% { transform: rotate(-2.5deg) scaleX(.965); } }
-@keyframes sl-snap-b { 0% { transform: none; background: var(--ink); } 20% { transform: rotate(-2.2deg) scaleX(.975); } 46% { transform: rotate(-.6deg) scaleX(.985); } 72% { transform: rotate(-1.45deg) scaleX(.985); } }
-@keyframes sl-chip { 0% { opacity: 1; transform: none; } 55% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
+/* refused, the light goes off the line, and the red is all under it */
+.sl-row.is-error .sl-ul { box-shadow: none; }
 
 .sl-input {
   display: block; width: 100%; height: 100%; padding: 0 64px 0 16px; border: 0; outline: none; background: transparent;
@@ -357,14 +334,17 @@
 .sl-input::selection { background: rgba(222, 62, 66, .3); color: var(--ink); }
 .sl-input::placeholder { color: var(--ink-3); font-size: clamp(14px, .95vw, 17px); letter-spacing: .08em; opacity: .72; }
 
-/* The ruler: one division per character, hanging under the baseline; the nib marks the end. */
-.sl-ruler { position: absolute; left: 16px; bottom: -6px; height: 5px; width: min(calc(var(--n) * 8px), calc(100% - 32px)); pointer-events: none;
-  background: repeating-linear-gradient(90deg, var(--ink-3) 0 1px, transparent 1px 8px); transition: width .18s var(--ease-out); }
-.sl-ruler .fresh { position: absolute; top: 0; left: min(calc((var(--n) - 1) * 8px), calc(100% - 1px)); width: 1px; height: 5px; background: var(--ink); animation: sl-tick .38s cubic-bezier(.3, 1.6, .5, 1) both; }
-@keyframes sl-tick { 0% { height: 0; } 40% { height: 12px; } 100% { height: 5px; opacity: .6; } }
-.sl-ruler .nib { position: absolute; top: 2px; left: 100%; width: 5px; height: 5px; margin-left: -2px; border-radius: 50%; background: var(--ink); opacity: 0; transform: scale(.4); transition: opacity .2s ease, transform .25s var(--ease-out); }
-.sl-slot:focus-within .sl-ruler .nib { opacity: 1; transform: none; }
-.sl-row.is-error .sl-ruler .nib { background: var(--err); }
+/* The ruler: a mark hanging under each character where it stands (login/Marks.tsx), the nib after the last. Refused, on
+   Steins;Gate they come down longer and red one after another, left to right, and are taken back last to first. */
+.sl-marks { position: absolute; left: 0; right: 0; bottom: -1px; height: 0; pointer-events: none; }
+.sl-marks i { position: absolute; top: 0; width: 1px; height: 5px; background: var(--ink-3); animation: sl-mark .38s cubic-bezier(.3, 1.6, .5, 1) backwards;
+  transition: height .2s cubic-bezier(.5, 0, .2, 1) calc(var(--back) * var(--beat)), background-color .2s ease calc(var(--back) * var(--beat)); }
+@keyframes sl-mark { 0% { height: 0; background: var(--ink); } 40% { height: 12px; background: var(--ink); } }
+.sl-root:not(.wl-beta) .sl-marks.is-refused i { height: 9px; background: var(--err); transition: height .3s cubic-bezier(.3, 2.2, .5, 1) calc(var(--k) * var(--beat)), background-color .06s linear calc(var(--k) * var(--beat)); }
+.sl-marks .nib { position: absolute; top: 1px; left: 16px; width: 5px; height: 5px; margin-left: -2px; border-radius: 50%; background: var(--ink); opacity: 0; transform: scale(.4); transition: opacity .2s ease, transform .25s var(--ease-out); }
+.sl-slot:focus-within .sl-marks .nib { opacity: 1; transform: none; }
+.sl-marks.is-refused .nib.is-first, .wl-beta .sl-row.is-error .nib { background: var(--err); }
+.sl-root:not(.wl-beta) .sl-marks.is-refused .nib:not(.is-first) { opacity: 0; transform: scale(.4); }
 
 .sl-caps { position: absolute; right: 60px; top: 50%; transform: translateY(-50%); padding: 3px 6px 2px; font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--blade-ink); background: var(--blade); clip-path: polygon(4px 0, 100% 0, 100% 100%, 0 100%, 0 4px); }
 
@@ -653,7 +633,6 @@
 .wl-beta .sl-slot:focus-within { --br: rgba(var(--orbit), .95); box-shadow: 0 12px 24px -14px rgba(var(--orbit-glow), .42); }
 /* refused, its light goes out (the key has the rest of it) */
 .wl-beta .sl-row.is-error .sl-slot { --br: rgba(var(--orbit), .46); box-shadow: none; }
-.wl-beta .sl-snap { display: none; }
 .wl-beta .sl-slot::before { display: none; }
 .wl-beta .sl-slot::after, .wl-beta .sl-slot:focus-within::after {
   display: block; inset: 0; width: auto; height: auto; pointer-events: none; opacity: 0; transition: none;
@@ -664,7 +643,7 @@
 /* the light stands where the writing starts */
 .wl-beta .sl-ul { bottom: 0; background: linear-gradient(90deg, var(--orbit-lit) 22%, rgba(var(--orbit), .95) 60%); box-shadow: 0 0 9px rgba(var(--orbit-glow), .5); }
 @keyframes bt-out { 0%, 16%, 34% { opacity: 1; } 10%, 26% { opacity: .25; } 100% { opacity: 0; } }
-.wl-beta .sl-row.is-error .sl-ul { animation: bt-out .5s linear; }
+.wl-beta .sl-row.is-error .sl-ul { opacity: 0; animation: bt-out .5s linear; }
 .wl-beta .sl-row:not(.is-error) .sl-ul { transition: transform .32s cubic-bezier(.6, 0, .2, 1), opacity .4s ease; }
 .wl-beta .sl-input {
   font-family: var(--mono); font-weight: 400; letter-spacing: .1em; caret-color: var(--orbit-lit); padding-left: 18px;
@@ -673,7 +652,8 @@
 /* selected as in the composer: a wash of the line's red, the writing as it was */
 .wl-beta .sl-input::selection { background: rgba(var(--orbit), .4); color: var(--ink); }
 .wl-beta .sl-input.user-id-input { font-size: clamp(18px, 1.2vw, 22px); letter-spacing: .1em; }
-.wl-beta .sl-ruler { left: 18px; bottom: -8px; }
+.wl-beta .sl-marks { bottom: -3px; }
+.wl-beta .sl-marks .nib { left: 18px; }
 
 /* The peek: the eye in the word's light; opened, its iris is a reticle, as on the drawing behind. */
 .wl-beta .sl-peek { color: rgba(240, 198, 152, .6); }
