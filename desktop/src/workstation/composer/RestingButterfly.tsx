@@ -87,7 +87,7 @@ export function RestingButterfly({ away, hold = false, says }: {
     const lie = () => {
       if (!sandCtx || !sand) return;
       sandCtx.clearRect(-left, -up, left + right, up + down);
-      sand.draw(sandCtx, sand.still, -1);
+      sand.lie(sandCtx);
     };
     /** The ribbon falling to sand, the sand to words, and the words blown away. */
     const pourOut = (now: number) => {
@@ -99,10 +99,7 @@ export function RestingButterfly({ away, hold = false, says }: {
         const back = sand.front(ms);
         if (ctx) clearWake(ctx, back, drawn);
         drawn = Math.min(drawn, back);
-        const gust = sent ? now - sent : -1;
-        sandCtx.clearRect(-left, -up, left + right, up + down);
-        if (gust < sand.blown) sand.draw(sandCtx, ms, gust);
-        if (sent ? gust >= sand.blown : ms >= sand.still) return;
+        if (!sand.draw(sandCtx, ms, sent ? now - sent : -1)) return;
       }
       frame = requestAnimationFrame(pourOut);
     };
@@ -142,6 +139,7 @@ export function RestingButterfly({ away, hold = false, says }: {
         frame = 0;
         if (sent) return; // sent off before it was down
         touched = now;
+        sand?.reset();
         pourOut(now);
       };
       frame = requestAnimationFrame(fly);
