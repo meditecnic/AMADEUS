@@ -1,8 +1,8 @@
 /*
  * The composer console (Composer.tsx, v0.2 direction C2). After log.css, whose textarea and send key it reuses.
  *
- * The console starts on the log's ledger rule (--log-names), so the double rule her lines hang from runs on into its
- * left edge; its text still starts where her text does. SG: a hairline drafting frame on the slate, one corner cut,
+ * The console is as wide as the log above it, from her name in the one margin to yours in the other, and so stands in the
+ * middle of the column, under the way down to the latest line. SG: a hairline drafting frame on the slate, one corner cut,
  * registration ticks at the others; writing brightens the frame. β: orbit.css.
  */
 
@@ -13,7 +13,7 @@
   --c2-bar: 44px;
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto var(--c2-bar);
   grid-template-areas: 'tray tray' 'field field' 'bar send';
-  padding: 0 0 0 var(--log-names);
+  padding: 0;
 }
 
 /* ---------- the console's frame ---------- */

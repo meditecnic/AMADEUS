@@ -1,6 +1,6 @@
 /*
  * The models (ModelPicker.tsx), set out as a page of the log on the wall itself: connections in the margin where the log
- * names who speaks, the rule, and the models' names where the words on the composer start. No ground and no box of its
+ * names who speaks, the rule, and the models' names where her lines start. No ground and no box of its
  * own: the log steps back from under it. After composer.css's measures (--log-names, --c2-text-in).
  */
 
@@ -23,7 +23,7 @@
   display: grid; grid-template: 'rail body' minmax(0, 1fr) '. note' auto '. foot' 34px / var(--log-names) minmax(0, 1fr);
   max-height: min(400px, var(--room, 60vh)); outline: none;
 }
-/* the rule goes on up from the composer's edge, as beside her lines */
+/* the rule beside her lines, come down to the composer */
 .ws2 .ws2-deck::before {
   content: ''; position: absolute; left: var(--log-names); top: 0; bottom: 0; width: 1px;
   background: linear-gradient(transparent, var(--c2-edge) 34px); transform-origin: 0 100%;

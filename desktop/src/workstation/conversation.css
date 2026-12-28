@@ -66,7 +66,7 @@
 @keyframes ws2-pulse { 50% { opacity: .25; } }
 
 
-.ws2-empty { display: grid; place-items: safe center; box-sizing: border-box; width: calc(100% + 12px); height: 100%; padding-left: var(--log-names); }
+.ws2-empty { display: grid; place-items: safe center; box-sizing: border-box; width: calc(100% + 12px); height: 100%; }
 .ws2-empty-note { display: flex; flex-direction: column; align-items: center; text-align: center; animation: ds-appear .3s ease both; }
 .ws2-empty-head { margin: 0; font-family: var(--ws-serif-cjk); font-size: 34px; font-weight: 400; letter-spacing: .14em; text-indent: .14em; line-height: 1.2; color: var(--ws-ink); }
 .ws2-empty-head::after { content: ''; display: block; width: 200px; height: 1px; margin: 12px auto 0; background: var(--ws-line-2); }
