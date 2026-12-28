@@ -43,7 +43,7 @@ export function RestoreNotice({ onOpen, onDismiss }: { onOpen: () => void; onDis
       <span>上次的恢复没有做完，数据还是恢复前的样子。</span>
       <span className="ws2-notice-ways">
         <button type="button" onClick={onOpen}>查看备份</button>
-        <button type="button" onClick={onDismiss}>知道了</button>
+        <button type="button" className="quiet" onClick={onDismiss}>知道了</button>
       </span>
     </div>
   );

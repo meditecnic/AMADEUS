@@ -303,6 +303,14 @@ test.describe('look and motion in the real browser', () => {
       return toast;
     };
 
+    test('the whole header fits: the system key and the switch are not cut off at the right', async ({ page, app }) => {
+      await app.enter('streaming');
+      for (const name of [/^系统设置/, '断开连接']) {
+        const key = await box(page.getByRole('button', { name }));
+        expect(key.x + key.width).toBeLessThanOrEqual(1240);
+      }
+    });
+
     test('a toast keeps its close button at its top right end', async ({ page, app, console }) => {
       const toast = await failedSwitch(page, app, console);
       const [t, close] = [await box(toast), await box(toast.getByRole('button', { name: '关闭提示' }))];

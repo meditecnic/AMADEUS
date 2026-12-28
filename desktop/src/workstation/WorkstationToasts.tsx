@@ -15,7 +15,11 @@ export interface SessionToastError {
   code: string;
 }
 
-/** Tells the page how much of the header band the notices take, so the session title can end before them (topbar.css). */
+/** The stack's height as far as the log's top edge: its own top offset off --ws-head, and its padding below (notices.css). */
+const BAND = 78 - 12 + 26;
+
+/** Tells the page how much of the header the notices take, so the session title can end before them (topbar.css), and how
+ *  far they hang below it, so the log can fade out before them (conversation.css). */
 function useNoticeRoom() {
   const stack = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -24,13 +28,24 @@ function useNoticeRoom() {
     if (!el || !page || typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(([entry]) => {
       const { width } = entry.contentRect;
-      if (width) page.style.setProperty('--notice-room', `${Math.ceil(width) + 22}px`);
+      const under = el.getBoundingClientRect().height - BAND;
+      if (width) page.style.setProperty('--notice-room', `${Math.ceil(width) + 16}px`);
       else page.style.removeProperty('--notice-room');
+      if (width && under > 0) page.style.setProperty('--notice-under', `${Math.ceil(under) + 20}px`);
+      else page.style.removeProperty('--notice-under');
     });
     ro.observe(el);
-    return () => { ro.disconnect(); page.style.removeProperty('--notice-room'); };
+    return () => { ro.disconnect(); page.style.removeProperty('--notice-room'); page.style.removeProperty('--notice-under'); };
   }, []);
   return stack;
+}
+
+function Close({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" className="ws2-toast-close" aria-label="关闭提示" onClick={onClick}>
+      <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg>
+    </button>
+  );
 }
 
 export function WorkstationToasts({
@@ -86,14 +101,7 @@ export function WorkstationToasts({
               <span className="audio-error-msg">会话已删除，但列表刷新失败。</span>
               <button type="button" onClick={onRetryRefresh}>重试刷新</button>
             </div>
-            <button
-              type="button"
-              className="ws2-toast-close"
-              aria-label="关闭提示"
-              onClick={onDismissDeletedRefresh}
-            >
-              ×
-            </button>
+            <Close onClick={onDismissDeletedRefresh} />
           </>
         )}
       </PresenceToast>
@@ -111,14 +119,7 @@ export function WorkstationToasts({
                 <span className="audio-error-msg" data-code={err.code}>{sessionErrorText(err.code).text}</span>
               </Tip>
             </div>
-            <button
-              type="button"
-              className="ws2-toast-close"
-              aria-label="关闭提示"
-              onClick={onDismissSessionError}
-            >
-              ×
-            </button>
+            <Close onClick={onDismissSessionError} />
           </>
         ) : (
           <>
@@ -126,8 +127,8 @@ export function WorkstationToasts({
               <span className="audio-error-msg">
                 世界线切换失败，已留在原来的世界线。{WORLDLINE_ERROR_HINTS[err.code] ?? '请稍后再试。'}
               </span>
+              <button type="button" className="quiet" onClick={onDismissSessionError}>知道了</button>
             </div>
-            <button type="button" className="ws2-toast-dismiss" onClick={onDismissSessionError}>知道了</button>
           </>
         ))}
       </PresenceToast>
@@ -145,14 +146,7 @@ export function WorkstationToasts({
                 <span className="audio-error-msg">{openErrorText(code).text}</span>
               </Tip>
             </div>
-            <button
-              type="button"
-              className="ws2-toast-close"
-              aria-label="关闭提示"
-              onClick={onDismissOpenError}
-            >
-              ×
-            </button>
+            <Close onClick={onDismissOpenError} />
           </>
         )}
       </PresenceToast>
@@ -167,14 +161,7 @@ export function WorkstationToasts({
             <div className="ws2-toast-body">
               <span className="audio-error-msg">{message}</span>
             </div>
-            <button
-              type="button"
-              className="ws2-toast-close"
-              aria-label="关闭提示"
-              onClick={onDismissCreateError}
-            >
-              ×
-            </button>
+            <Close onClick={onDismissCreateError} />
           </>
         )}
       </PresenceToast>
@@ -197,14 +184,7 @@ export function WorkstationToasts({
                 </span>
               </Tip>
             </div>
-            <button
-              type="button"
-              className="ws2-toast-close"
-              aria-label="关闭提示"
-              onClick={onDismissAudioError}
-            >
-              ×
-            </button>
+            <Close onClick={onDismissAudioError} />
           </>
         )}
       </PresenceToast>
@@ -236,14 +216,7 @@ export function WorkstationToasts({
             <div className="ws2-toast-body">
               <span className="audio-error-msg">{text}</span>
             </div>
-            <button
-              type="button"
-              className="ws2-toast-close"
-              aria-label="关闭提示"
-              onClick={onDismissAssetPackError}
-            >
-              ×
-            </button>
+            <Close onClick={onDismissAssetPackError} />
           </>
         )}
       </PresenceToast>
@@ -272,14 +245,7 @@ export function WorkstationToasts({
             <div className="ws2-toast-body">
               <span className="audio-error-msg">{text}</span>
             </div>
-            <button
-              type="button"
-              className="ws2-toast-close"
-              aria-label="关闭提示"
-              onClick={onDismissMessageError}
-            >
-              ×
-            </button>
+            <Close onClick={onDismissMessageError} />
           </>
         )}
       </PresenceToast>

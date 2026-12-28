@@ -19,59 +19,112 @@
 /* the meter's tubes cool while the link is down */
 .ws2[data-link='down'] .ws2-meter { filter: saturate(.25) brightness(.6); transition: filter .6s ease; }
 
-/* ---------- toasts ---------- */
+/* ---------- notices ---------- */
 
-/* Notices live in the header band, flush right against the stage: the session title makes room for them (topbar.css),
- * they never cover the brand or the dialogue, and stay visible while the system menu blurs the column. */
+/*
+ * A notice is a stroke in the margin and the words beside it, without a box, wherever it stands: in the header, over the
+ * composer, in it, on a settings page. SG draws the stroke in pencil from the top down: red when something failed, chalk
+ * when there is something to know, faint for a note. On β it is a thread of light let down to a bright end, and burns as
+ * much as the matter weighs.
+ */
+.ws2 :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast) {
+  --stroke: rgba(241, 239, 231, .82); --over: 0px; position: relative;
+}
+.ws2 :is(.audio-error-toast.info, .ws2-notice-slot > .ws2-pending, .ws2-loc-toast.is-done) { --stroke: rgba(236, 235, 231, .36); }
+.ws2 :is(.session-error-toast, .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state.is-lost, .ws2-apply-error), .ws2-m-flag.is-bad, .ws2-loc-toast.is-bad) { --stroke: #de3e42; }
+.ws2 :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast)::before {
+  content: ''; position: absolute; left: 0; top: 0; bottom: calc(-1 * var(--over)); width: 2px; background: var(--stroke); transform-origin: 50% 0;
+  clip-path: polygon(0 0, 100% 3px, 85% 100%, 35% calc(100% - 2px)); mask: url('/assets/sheet/tooth.webp') 0 0 / 256px 256px;
+  animation: ws2-note-stroke .32s cubic-bezier(.5, 0, .2, 1) backwards;
+}
+@keyframes ws2-note-stroke { from { transform: scaleY(0); } }
+
+.ws2[data-wl='beta'] :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast) { --stroke: rgb(var(--orbit)); --end: #ffb89c; --burn: .55; }
+.ws2[data-wl='beta'] :is(.audio-error-toast.info, .ws2-notice-slot > .ws2-pending, .ws2-loc-toast.is-done) { --stroke: rgba(var(--orbit), .5); --end: rgba(255, 184, 156, .7); --burn: 0; }
+.ws2[data-wl='beta'] :is(.session-error-toast, .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state.is-lost, .ws2-apply-error), .ws2-m-flag.is-bad, .ws2-loc-toast.is-bad) { --stroke: #ff8a66; --end: #fff1e6; --burn: 1; }
+.ws2[data-wl='beta'] :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast)::before {
+  width: 1px; background: linear-gradient(transparent, var(--stroke) 45%, var(--end)); clip-path: none; mask: none;
+  box-shadow: 0 6px 9px rgba(var(--orbit-glow), calc(var(--burn) * .55));
+}
+.ws2[data-wl='beta'] :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast)::after {
+  content: ''; position: absolute; left: -2px; bottom: calc(-2px - var(--over)); width: 5px; height: 5px; border-radius: 50%; background: var(--end);
+  box-shadow: 0 0 8px 2px rgba(var(--orbit-glow), calc(var(--burn) * .8)); animation: ws2-note-end .36s ease .22s backwards;
+}
+@keyframes ws2-note-end { from { opacity: 0; scale: .2; } 55% { opacity: 1; scale: 1.9; } }
+
+/* its acts: a plate cut as the composer's frame is, and, for having read it, a word */
+.ws2 :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-tray-note, .ws2-loc-toast) button.quiet {
+  flex: none; height: 24px; padding: 0 2px; border: 0; background: none; box-shadow: none; clip-path: none;
+  font-family: var(--ws-sans); font-size: 12px; letter-spacing: .1em; color: var(--ws-ink-3); text-decoration: none;
+  transition: color var(--dur-quick) var(--ease-press);
+}
+.ws2 :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-tray-note, .ws2-loc-toast) button.quiet:is(:hover, :focus-visible) {
+  outline: none; background: none; color: var(--ws-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 5px;
+}
+
+/* In the header a notice is one more cell of the top margin: its stroke stands where the cells' hairlines do and runs a
+ * little over the frame. The session title makes room for it (topbar.css); what does not fit in the band hangs under it,
+ * and the log fades out before it (conversation.css). It stays readable while the system menu blurs the column. */
 .ws2-toasts {
-  position: absolute; top: 8px; z-index: 20; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: none;
-  /* The stack keeps 30px of air round its notices for their shadows (it scrolls, so it would clip them). */
+  position: absolute; top: 12px; z-index: 20; display: flex; flex-direction: column; gap: 14px; pointer-events: none;
+  /* it scrolls, so the light round a thread needs room inside it */
   right: calc(var(--ws-stage) - 6px); padding: 0 30px 26px;
-  /* Never narrower than a sentence: at 1240 wide with the list open the space left of the stage is only ~43px,
-   * so the floor wins and the notice may cover the date for a moment, never the brand or the composer. */
-  max-width: max(min(330px, calc(100vw - 32px)), calc(100vw - var(--ws-side) - var(--ws-stage) - 300px));
+  /* Never narrower than a sentence. */
+  max-width: max(min(300px, calc(100vw - 32px)), calc(100vw - var(--ws-side) - var(--ws-stage) - 300px));
   /* Up to seven channels can stand at once: the stack stops above the composer's band and scrolls past that. */
-  max-height: calc(100vh - 8px - 26px - 240px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+  max-height: calc(100vh - 12px - 26px - 240px); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
 }
 .ws2 .ws2-toasts .audio-error-toast {
-  position: relative; transform: none; margin: 0; pointer-events: auto; display: flex; flex-wrap: nowrap; align-items: flex-start; gap: 10px; max-width: min(520px, 100%); box-sizing: border-box; min-height: 34px;
-  padding: 6px 10px 6px 28px; border-radius: 0; border: 0; background: var(--ws-bg); line-height: 1.5;
-  box-shadow: inset 0 0 0 1px var(--ws-rule), 0 10px 30px color-mix(in srgb, var(--shadow-tone) 35%, transparent);
-  font-family: var(--ws-sans); font-size: 12.5px; letter-spacing: .02em; color: var(--ws-ink);
-  animation: amadeus-toast-in var(--dur-base) var(--ease-enter) both;
+  transform: none; margin: 0; pointer-events: auto; display: flex; flex: none; align-items: center; gap: 12px; max-width: min(520px, 100%); box-sizing: border-box;
+  padding: 0 0 0 14px; border: 0; border-radius: 0; background: none; box-shadow: none;
+  font-family: var(--ws-sans); font-size: 12.5px; line-height: 1.5; letter-spacing: .02em; color: var(--ws-ink-2);
+  animation: ws2-note-in var(--dur-base) var(--ease-enter) backwards;
 }
-.ws2 .ws2-toasts .audio-error-toast.leaving {
-  pointer-events: none;
-  animation: amadeus-toast-out var(--dur-quick) var(--ease-exit) forwards;
-}
-/* the same cut square the log's notices carry: amber for a warning, red for a failure, grey for a note */
-.ws2 .ws2-toasts .audio-error-toast::before {
-  content: ''; position: absolute; left: 11px; top: 13px; width: 8px; height: 8px; background: var(--ws-warn);
-  clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
-}
-.ws2 .ws2-toasts .audio-error-toast.info::before { background: var(--ws-ink-3); }
-.ws2 .ws2-toasts .session-error-toast::before { background: var(--ws-bad); }
-.ws2 .ws2-toasts .ws2-toast-body {
-  flex: 1 1 auto; min-width: 0; min-height: 22px;
-  display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 4px;
-}
+.ws2 .ws2-toasts .audio-error-toast:first-child { --over: 3px; min-height: 48px; padding-bottom: 8px; }
+.ws2 .ws2-toasts .session-error-toast { color: var(--ws-ink); }
+/* over a system page there is no log to fade: those under the band bring a ground of their own */
+.ws2.menu-open .ws2-toasts .audio-error-toast ~ .audio-error-toast { padding-block: 7px; padding-right: 8px; background: var(--menu-ground); }
+@keyframes ws2-note-in { from { opacity: 0; translate: 6px 0; } }
+.ws2 .ws2-toasts .audio-error-toast.leaving { pointer-events: none; animation: amadeus-toast-out var(--dur-quick) var(--ease-exit) forwards; }
+.ws2 .ws2-toasts .ws2-toast-body { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+/* a long one is run on into its answer, and keeps within the band */
+.ws2 .ws2-toasts .ws2-toast-body:has(> .quiet) { display: block; }
+.ws2 .ws2-toasts .ws2-toast-body > .quiet { height: auto; margin-left: 8px; line-height: inherit; }
 .ws2 .ws2-toasts .audio-error-msg { min-width: 0; overflow-wrap: anywhere; }
-.ws2 .ws2-toasts .audio-error-toast button {
-  height: 24px; padding: 0 10px; font-size: 12px; letter-spacing: .08em; color: var(--ws-ink-2);
-  box-shadow: inset 0 0 0 1px var(--ws-line-2);
-  transition: color var(--dur-quick) var(--ease-press), box-shadow var(--dur-quick) var(--ease-press);
+.ws2 .ws2-toasts .ws2-toast-close {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin: 0 -5px 0 auto; padding: 0; border: 0; background: none; box-shadow: none;
+  color: var(--ws-ink-3); transition: color var(--dur-quick) var(--ease-press);
 }
-.ws2 .ws2-toasts .audio-error-toast button:hover { color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-ink-3); }
-.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-dismiss {
-  flex: none; margin-left: auto; white-space: nowrap;
+.ws2 .ws2-toast-close svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.1; }
+.ws2 .ws2-toasts .ws2-toast-close:is(:hover, :focus-visible) { color: var(--ws-ink); }
+.ws2 .ws2-toasts .ws2-toast-close:focus-visible { outline: 1px solid var(--ws-line-2); outline-offset: -1px; }
+
+/* The line over the composer (NoticeSlot.tsx): one at a time. It rises in on the enter tier and leaves on the shorter
+   exit tier; reduced motion keeps only the 120ms fade (motion.css, data-reduced-fade). */
+.ws2 .ws2-notice-slot { flex: none; animation: ws2-notice-in var(--dur-base) var(--ease-enter) backwards; }
+/* On the empty page it stands clear of the two signatures over the composer (speaker.css); where β's butterfly rests
+   between them, it is set narrow, to the left of it. */
+.ws2-talk:has(.ws2-speaker) .ws2-notice-slot { margin-bottom: 26px; }
+.ws2[data-wl='beta'] .ws2-talk:has(.ws2-speaker) .ws2-notice-slot { margin-bottom: 0; }
+.ws2[data-wl='beta'] .ws2-talk:has(.ws2-speaker) .ws2-notice-slot > * { max-width: calc(50% - 74px); }
+.ws2 .ws2-notice-slot.leaving { pointer-events: none; animation: ws2-notice-out var(--dur-quick) var(--ease-exit) forwards; }
+@keyframes ws2-notice-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes ws2-notice-out { to { opacity: 0; transform: translateY(4px); } }
+/* the ways out follow the line as one group, and drop under it together when they cannot fit beside it */
+.ws2 .ws2-notice-slot > :not(.ws2-loc-restart) {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 18px; padding: 1px 0 1px 16px; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2); text-wrap: pretty;
 }
-.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close {
-  flex: none; width: 22px; height: 22px; padding: 0; margin-left: auto; display: inline-grid; place-items: center;
-  font-size: 15px; line-height: 1; letter-spacing: 0; color: var(--ws-ink-3); box-shadow: none;
-}
-.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:hover,
-.ws2 .ws2-toasts .audio-error-toast button.ws2-toast-close:focus-visible {
-  color: var(--ws-ink); box-shadow: inset 0 0 0 1px var(--ws-line-2);
+/* β's thread comes down onto the composer's own line */
+.ws2[data-wl='beta'] .ws2-notice-slot > * { --over: 12px; }
+.ws2 .ws2-notice-slot > * > span:first-child { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.ws2 .ws2-notice-slot > .ws2-apply-error { color: var(--ws-ink); }
+.ws2 .ws2-notice-ways { display: flex; flex: none; align-items: center; gap: 14px; }
+/* trying to get the link back */
+.ws2 .ws2-notice-slot > .ws2-link-state:not(.is-lost)::before { animation: ws2-note-stroke .32s cubic-bezier(.5, 0, .2, 1) backwards, ws2-note-wait 1.8s ease-in-out .4s infinite; }
+@keyframes ws2-note-wait { 50% { opacity: .3; } }
+
+@media (forced-colors: active) {
+  .ws2 :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast)::before { background: CanvasText; forced-color-adjust: none; }
 }
 .ws2-toast-code {
   font-family: var(--ws-mono); font-size: 10px; letter-spacing: .08em; color: var(--ws-ink-3);
@@ -104,7 +157,6 @@
 .ws2 .salieri-select-option.is-selected .ws2-pmark { color: inherit; border-color: currentColor; }
 
 
-/* The notice slot above the composer (NoticeSlot.tsx) is styled with the log (log.css). */
 .ws2-empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 18px; }
 .ws2-empty-action.is-quiet { color: var(--ws-ink-2); box-shadow: none; }
 

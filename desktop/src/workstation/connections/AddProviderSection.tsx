@@ -99,7 +99,7 @@ export function CatalogList({
           onChange={(e) => setQuery(e.target.value)}
           data-autofocus
         />
-        <span className="ws2-cx-regions ws2-cx-only" role="radiogroup" aria-label="只看">
+        <span className="ws2-choice" role="radiogroup" aria-label="只看">
           {(['all', ...GROUPS] as const).map((group) => (
             <button
               key={group}

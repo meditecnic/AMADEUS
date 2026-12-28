@@ -107,7 +107,7 @@ export function WorkstationNotices({
           <div className="ws2-apply-error" role="alert">
             <span>{modelApplyError}</span>
             <span className="ws2-notice-ways">
-              <button type="button" aria-label="关闭提示" onClick={onDismissModelApplyError}>知道了</button>
+              <button type="button" className="quiet" aria-label="关闭提示" onClick={onDismissModelApplyError}>知道了</button>
             </span>
           </div>
         ),
@@ -121,8 +121,8 @@ export function WorkstationNotices({
         node: (
           <div className="ws2-pending" role="status">
             <span>{LEFT_OUT[leftOut]}</span>
-            <span className="ws2-pending-actions">
-              <button type="button" onClick={onDismissLeftOut}>知道了</button>
+            <span className="ws2-notice-ways">
+              <button type="button" className="quiet" onClick={onDismissLeftOut}>知道了</button>
             </span>
           </div>
         ),

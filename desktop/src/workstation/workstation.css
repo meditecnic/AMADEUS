@@ -48,7 +48,8 @@
   --ws-side-out: var(--dur-quick);
   /* Her head starts below the header band (60px + air), so header instruments never sit on her hair or face. */
   --ws-head: 78px;
-  --ws-stage: calc(min(100vh - var(--ws-head), 930px) * .5605 + 120px);
+  /* as tall as she stands, but never so wide that list, log and stage outgrow the window (a tall one just past 1240px) */
+  --ws-stage: min(calc(min(100vh - var(--ws-head), 930px) * .5605 + 120px), calc(100vw - 256px - 440px));
 
   position: relative;
   display: grid;

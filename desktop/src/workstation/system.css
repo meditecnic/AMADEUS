@@ -503,13 +503,8 @@
 .ws2-m-label small.is-done, .ws2-m-note.is-done { color: var(--ws-ok); }
 .ws2-m-note.ws2-m-warn { color: var(--ws-ink-2); }
 .ws2-m-sec > .ws2-m-note { margin-top: 10px; }
-/* a line that needs reading, behind a cut square, as the log prints its notices */
-.ws2-m-flag { position: relative; margin: 14px 0 0; padding: 2px 0 2px 21px; font-size: 13px; line-height: 1.7; color: var(--ws-ink); }
-.ws2-m-flag::before {
-  content: ''; position: absolute; left: 4px; top: 9px; width: 8px; height: 8px; background: var(--ws-ink-2);
-  clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
-}
-.ws2-m-flag.is-bad::before { background: var(--ws-bad); }
+/* a line that needs reading, beside a stroke as every notice is (notices.css) */
+.ws2-m-flag { margin: 14px 0 0; padding: 1px 0 1px 16px; font-size: 13px; line-height: 1.7; color: var(--ws-ink); }
 .ws2-m-flag code { display: block; margin-top: 3px; font-family: var(--ws-mono); font-size: 11px; line-height: 1.6; color: var(--ws-ink-3); overflow-wrap: anywhere; }
 
 /* a short form under its row: each field a line to write on, its name beside it */
@@ -644,10 +639,7 @@
 .ws2-loc-ack input[type='checkbox']:disabled { opacity: .5; cursor: default; }
 .ws2-loc-actions { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .ws2-loc-actions .ws2-m-note { flex: 1 1 260px; }
-.ws2-loc-restart {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
-  padding: 10px 14px; border: 1px solid var(--ws-line-2); border-left: 2px solid var(--ws-warn); background: rgba(255, 255, 255, .025);
-}
+.ws2-loc-restart { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 1px 0 1px 16px; }
 .ws2-conn-relocate { margin-bottom: 18px; }
 .ws2-conn.is-split .ws2-conn-relocate { grid-column: 1 / -1; margin-bottom: 16px; }
 .ws2-talk .ws2-loc-restart { flex: none; margin-top: 0; }
@@ -659,16 +651,7 @@
 .ws2 .ws2-m-btn.is-danger:is(:hover, :focus-visible):not(:disabled) {
   --edge: var(--ws-danger-ink); background-color: color-mix(in srgb, var(--ws-danger-ink) 10%, transparent) !important;
 }
-.ws2-loc-toast {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px; position: relative;
-  margin: 12px 0 0; padding: 9px 14px 9px 26px; border: 1px solid var(--ws-rule); background: rgba(255, 255, 255, .025);
-  font-size: 12.5px; line-height: 1.6; color: var(--ws-ink);
-}
-.ws2-loc-toast::before {
-  content: ''; position: absolute; left: 10px; top: 15px; width: 7px; height: 7px; background: var(--ws-ok);
-  clip-path: polygon(2.5px 0, 100% 0, 100% 100%, 0 100%, 0 2.5px);
-}
-.ws2-loc-toast.is-bad::before { background: var(--ws-bad); }
+.ws2-loc-toast { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 14px 0 0; padding: 1px 0 1px 16px; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink); }
 @media (prefers-reduced-motion: reduce) {
   .ws2-loc-ack input[type='checkbox'] { transition: none; }
 }
@@ -901,17 +884,17 @@
 .ws2 .ws2-sheet-head small { white-space: normal; font-size: 12px; line-height: 1.6; color: var(--ws-ink-3); }
 .ws2 .ws2-sheet-x { flex: none; align-self: flex-start; width: 28px; height: 28px; border: 0; background: none; font-size: 20px; line-height: 1; color: var(--ws-ink-3); cursor: pointer; }
 .ws2 .ws2-sheet-x:hover { color: var(--ws-ink); }
-.ws2-sheet-body { min-height: 0; overflow: auto; padding: 14px 22px 20px; }
+/* a long list fades out at the foot instead of being cut through */
+.ws2-sheet-body { min-height: 0; overflow: auto; padding: 14px 22px 24px; -webkit-mask-image: linear-gradient(#000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 calc(100% - 24px), transparent); }
 .ws2 .ws2-cx-catalog .ws2-cx-search { width: 100%; margin-bottom: 4px; }
 /* the search and the chips stay put while the list scrolls under them */
-.ws2-cx-catalog > .head { position: sticky; top: -14px; z-index: 1; margin: -14px 0 0; padding: 14px 0 8px; background: var(--ws-bg); }
+.ws2-cx-catalog > .head { position: sticky; top: -14px; z-index: 1; margin: -14px 0 0; padding: 14px 0 8px; background: var(--menu-ground); }
+.ws2-cx-catalog > .head .ws2-choice { margin-top: 10px; }
 .ws2-cx-catalog h4 { margin: 18px 0 2px; padding-bottom: 6px; border-bottom: 1px solid var(--ws-rule); font-family: var(--ws-mono); font-weight: 400; font-size: 10px; letter-spacing: .2em; color: var(--ws-ink-3); }
 .ws2-cx-catalog ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 18px; margin: 0; padding: 0; list-style: none; }
 .ws2-cx-catalog li { border-bottom: 1px solid var(--ws-rule); }
 .ws2 .ws2-cx-catalog .ws2-cx-entry.is-custom { margin-top: 18px; border-top: 1px dashed var(--ws-line-2); border-bottom: 1px dashed var(--ws-line-2); }
 .ws2-cx-catalog .ws2-m-note { margin-top: 16px; }
-.ws2 .ws2-cx-only { display: flex; flex-wrap: wrap; row-gap: 6px; margin: 10px 0 0; }
-.ws2 .ws2-cx-only button { height: 26px; padding: 0 12px; }
 /* a plan's fit, or why an entry only explains itself */
 .ws2-cx-fit { margin-left: 8px; padding: 0 5px; border: 1px solid currentColor; font-family: var(--ws-mono); font-style: normal; font-size: 9.5px; line-height: 15px; letter-spacing: .12em; vertical-align: 1px; }
 .ws2-cx-fit.is-ok { color: var(--ws-ok); }
@@ -934,14 +917,6 @@
 .ws2-cx-labelled > span:first-child { font-size: 12.5px; letter-spacing: .08em; color: var(--ws-ink-2); }
 .ws2-cx-labelled > small { grid-column: 2; font-size: 11.5px; line-height: 1.6; color: var(--ws-ink-3); }
 .ws2 .ws2-cx-labelled .ws2-cx-field { width: 100%; }
-.ws2-cx-regions { display: inline-flex; }
-.ws2 .ws2-cx-regions button {
-  height: 28px; padding: 0 14px; border: 1px solid var(--ws-line-2); border-radius: 0; background: none; font-size: 12px; letter-spacing: .08em; color: var(--ws-ink-3); cursor: pointer;
-}
-.ws2 .ws2-cx-regions button + button { border-left: 0; }
-.ws2 .ws2-cx-regions button.on { border-color: var(--ws-ink-2); color: var(--ws-ink); background: rgba(255, 255, 255, .06); }
-.ws2 .ws2-cx-regions button.on + button { border-left: 1px solid var(--ws-line-2); }
-.ws2-cx-connect .ws2-cx-regions { justify-self: start; }
 .ws2-cx-get { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; margin: 0 0 0 88px; font-size: 12.5px; color: var(--ws-ink-3); }
 .ws2-cx-get small { flex-basis: 100%; font-size: 11.5px; line-height: 1.6; }
 .ws2-cx-addr { margin: 0 0 0 88px; font-size: 12px; color: var(--ws-ink-3); }
@@ -988,3 +963,24 @@
 .ws2-voice-out-field { display: flex; align-items: center; gap: 12px; max-width: 420px; font-size: 11.5px; color: var(--ws-ink-3); }
 .ws2-voice-out-field > span { flex: none; }
 .ws2 .ws2-voice-out-field .ws2-pack-input { height: 28px; }
+
+/* ---------- β's plates ---------- */
+
+/* Every outline plate, wound round at its lower right as β's composer is, in the light of its line; what cannot be
+   undone keeps its red. Last, over each plate's own rules. */
+.ws2[data-wl='beta'] :is(
+  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm, .settings-embedded .modal-footer .save-btn,
+  .settings-embedded :is(.salieri-btn, .custom-profile-create-open, .disabled-profiles-toggle, .profile-details-toggle, .profile-action-delete, .profile-action-retry),
+  .ws2-actions button, .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
+) { clip-path: none; border-radius: 2px 2px 10px 2px; background-image: none !important; }
+.ws2[data-wl='beta'] :is(
+  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm, .settings-embedded .modal-footer .save-btn,
+  .settings-embedded :is(.salieri-btn, .custom-profile-create-open, .disabled-profiles-toggle, .profile-details-toggle, .profile-action-retry),
+  .ws2-actions button, .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
+):not(.danger, .is-danger, :disabled) { --edge: rgba(var(--orbit), .72); }
+.ws2[data-wl='beta'] .ws2-dialog-cancel:not(:disabled, :hover, :focus-visible) { --edge: rgba(var(--orbit), .4); }
+.ws2[data-wl='beta'] :is(
+  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm, .settings-embedded .modal-footer .save-btn,
+  .settings-embedded :is(.salieri-btn, .custom-profile-create-open, .disabled-profiles-toggle, .profile-details-toggle, .profile-action-retry),
+  .ws2-actions button, .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
+):not(.danger, .is-danger, :disabled):is(:hover, :focus-visible) { --edge: var(--orbit-lit); background-color: rgba(var(--orbit-glow), .08) !important; }

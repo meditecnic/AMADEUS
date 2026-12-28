@@ -272,7 +272,7 @@ function KeySheet({
             ) : null}
             {entry.regions ? (
               <div className="ws2-cx-labelled"><span>区域</span>
-                <span className="ws2-cx-regions" role="radiogroup" aria-label="区域">
+                <span className="ws2-choice" role="radiogroup" aria-label="区域">
                   {entry.regions.map((r, i) => (
                     <button key={r.label} type="button" role="radio" aria-checked={region === i} className={region === i ? 'on' : undefined} onClick={() => setRegion(i)}>
                       {r.label}

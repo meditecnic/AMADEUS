@@ -45,7 +45,7 @@ export function SearchFallbackSection({
       <p className="ws2-m-note">可选，供她查资料时使用。</p>
       <div className="ws2-m-row">
         <div className="ws2-m-label"><b>搜索服务</b><small>{info?.configured ? '密钥已保存' : '还没有密钥'}</small></div>
-        <span className="ws2-cx-regions" role="radiogroup" aria-label="搜索服务">
+        <span className="ws2-choice" role="radiogroup" aria-label="搜索服务">
           {ids.map((id) => (
             <button
               key={id}

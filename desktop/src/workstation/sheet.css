@@ -112,6 +112,9 @@
 /* With her portrait on the stage the figure is only a backdrop: its captions and the β equations would sit behind her
    and run into her name card, so they go. */
 .ws2:has(.avatar-stage:not(.avatar-absent)) .ds-plate :is(.cap, .lead, .lead-dot, .eq) { display: none; }
+/* a second notice hangs under the header and reaches the caption, which goes out until it has left */
+.ds-plate .cap { transition: opacity var(--dur-base) ease; }
+.ws2:has(.ws2-toasts > :nth-child(2)) .ds-plate .cap { opacity: 0; }
 
 /* the other worldline's figure, rubbed out (DraftSheet <Trace>): fainter than anything drawn, the eraser's smear fainter still */
 .ds-plate.ds-trace { opacity: .5; }

@@ -76,10 +76,9 @@
 /* ---------- one line ---------- */
 
 .ws2 .ws2-voice-note {
-  display: flex; align-items: baseline; gap: 16px; padding: 0 12px 0 21px; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2);
+  display: flex; align-items: baseline; gap: 18px; padding: 1px 12px 1px 16px; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2);
   animation: ws2-notice-in var(--dur-base) var(--ease-enter) backwards;
 }
-.ws2 .ws2-voice-note::before { content: ''; position: absolute; left: 4px; top: 7px; width: 8px; height: 8px; background: var(--ws-warn); clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px); }
 .ws2 .ws2-voice-note span { flex: 0 1 auto; text-wrap: pretty; }
 .ws2 .ws2-voice-note button { flex: none; margin: 0; padding: 0; border: 0; box-shadow: none; background: none; font: inherit; letter-spacing: .08em; color: var(--ws-ink-2); cursor: pointer; }
 

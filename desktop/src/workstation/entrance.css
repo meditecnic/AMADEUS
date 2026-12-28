@@ -67,16 +67,13 @@
 .ws2-picker-trigger:disabled { opacity: .5; }
 .ws2-picker-trigger .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* An empty slot on the spine, as the original's save screen shows one: a hollow node, then what is missing. A list
-   that failed to load gets the notices' cut red square for its node; the retry is the log's outline plate. */
+   that failed to load has the slot's ring in red; the retry is the log's outline plate. */
 .ws2 .history-empty-tip { position: relative; padding: 9px 4px 10px 33px; text-align: left; }
 .ws2 .history-empty-tip::before {
   content: ''; position: absolute; left: 10.5px; top: 12px; width: 8px; height: 8px; border-radius: 50%; background: var(--ws-bg);
   box-shadow: none; outline: 1px dashed var(--ws-ink-3); outline-offset: -1px;
 }
-.ws2 .history-empty-tip.is-failed::before {
-  outline: 0; border-radius: 0;
-  background: var(--ws-bad); clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px);
-}
+.ws2 .history-empty-tip.is-failed::before { outline: 1px solid var(--ws-danger-ink); }
 .ws2 .history-empty-head { display: block; font-size: 13.5px; line-height: 20px; color: var(--ws-ink-2); }
 .ws2 .history-empty-tip.is-failed .history-empty-head { color: var(--ws-ink); }
 .ws2 .history-empty-sub { margin: 4px 0 0; font-size: 11px; line-height: 1.65; color: var(--ws-ink-3); text-wrap: pretty; }
