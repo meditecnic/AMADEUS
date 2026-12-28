@@ -34,7 +34,7 @@
 .ws2 .ws2-c2 .ws2-console .c.bl { bottom: -4px; left: -4px; border-width: 0 0 1px 1px; }
 .ws2 .ws2-c2 .ws2-console .c.br { bottom: -4px; right: -4px; border-width: 0 1px 1px 0; }
 /* bright while the line itself is being written, not while the focus is on a key beside it */
-.ws2:not([data-wl='beta']) .ws2-c2:not(.is-editing):has(textarea.chat-input-field:focus) { --c2-edge: rgba(236, 235, 231, .42); }
+.ws2:not([data-wl='beta']) .ws2-c2:has(textarea.chat-input-field:focus) { --c2-edge: rgba(236, 235, 231, .42); }
 
 /* ---------- the text ---------- */
 
@@ -137,8 +137,8 @@
 }
 .ws2 .ws2-c2 .ws2-tray-note > span { flex: 0 1 auto; min-width: 0; }
 .ws2 .ws2-c2 :is(.ws2-tray-note, .ws2-edit-out) .ws2-chip-x:is(:hover, :focus-visible) { color: var(--ws-ink); background: rgba(255, 255, 255, .07); outline: none; }
-/* a sent line is on the composer: a pencilled edge, and the way out in the corner */
-.ws2 .ws2-c2.is-editing { --c2-edge: color-mix(in srgb, var(--log-pencil) 62%, transparent); }
+/* a sent line is on the composer: SG keeps the frame bright, β's line parts (orbit.css); the way out is in the corner */
+.ws2:not([data-wl='beta']) .ws2-c2.is-editing { --c2-edge: rgba(236, 235, 231, .42); }
 .ws2 .ws2-c2 .ws2-edit-out { position: absolute; z-index: 1; top: 9px; right: 10px; }
 .ws2 .ws2-c2.is-editing :is(.ws2-tray, textarea.chat-input-field) { padding-right: 38px; }
 .ws2 .ws2-c2 .ws2-tray-note::before {

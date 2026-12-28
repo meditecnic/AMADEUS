@@ -7,6 +7,7 @@ import { RecordedMarks, ReferencedMarks, type MemoryOpenRequest } from '../memor
 import { ActStatus, type Act } from './ActGlyph';
 import type { SentenceArrivals } from './arrivalMemory';
 import { ChalkNote } from './ChalkNote';
+import { EditMark } from './EditMark';
 import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/SentExtras';
 import { ErrorText } from './logParts';
 import { INVITE } from './invite';
@@ -143,12 +144,14 @@ function MemoryRetry({ failure, scope }: { failure: MemoryFailure; scope: Thumbn
 }
 
 export const UserLine = memo(function UserLine({
-  message, replay, disabled, speaker, editing, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
+  message, replay, disabled, worldline, speaker, editing, extras, thumbnailScope, onCopy, onTruncateRequest, onOpenMemory,
 }: {
   message: Message;
   replay: ReplayStatus | null;
   disabled: boolean;
+  worldline: Worldline;
   speaker: string;
+  /** It is on the composer, to be changed. */
   editing: boolean;
   extras: TurnExtras | undefined;
   thumbnailScope?: ThumbnailScope;
@@ -173,6 +176,7 @@ export const UserLine = memo(function UserLine({
           {...(contentHasJapaneseKana(message.content) ? { lang: 'ja' as const } : {})}
         >
           {message.content}
+          {editing && <EditMark worldline={worldline} />}
         </p>
       )}
       {message.memoryFailure && thumbnailScope && <MemoryRetry failure={message.memoryFailure} scope={thumbnailScope} />}

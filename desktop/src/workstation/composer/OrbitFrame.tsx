@@ -38,6 +38,18 @@ function winding(w: number, h: number) {
   });
 }
 
+/** A line taken back: the way it shares with the first one, and where it goes another way, wider round the key and up past
+ *  the frame. */
+function parting(w: number, h: number) {
+  const y = h - 0.5;
+  const t = TURN - 0.5;
+  const from = w - ORBIT - 40;
+  return {
+    shared: `M${w} .5H${TURN}A${t} ${t} 0 0 0 .5 ${TURN}V${h - TURN}A${t} ${t} 0 0 0 ${TURN} ${y}H${from}`,
+    other: `M${from} ${y}H${w - 18}C${w + 4} ${y} ${w + 11} ${y - 12} ${w + 11} ${y - 34}V${Math.min(34, h * 0.4)}C${w + 11} 8 ${w + 20} -8 ${w + 21} -24`,
+  };
+}
+
 interface Light { at: number; reach: number; on: boolean }
 
 /** Where the light rests: beside the line being written, under the key the focus is on, or nowhere. */
@@ -63,6 +75,7 @@ export function OrbitFrame() {
   const [size, setSize] = useState({ w: 432, h: 116 });
   const [light, setLight] = useState<Light>({ at: 0, reach: 0, on: false });
   const path = orbit(size.w, size.h);
+  const part = parting(size.w, size.h);
 
   useLayoutEffect(() => {
     const svg = ref.current;
@@ -101,10 +114,15 @@ export function OrbitFrame() {
         <linearGradient id="ws2-orbit-go" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={size.h - ORBIT} y2="6">
           <stop offset="0" stopOpacity=".56" /><stop offset="1" stopOpacity="0" />
         </linearGradient>
+        <linearGradient id="ws2-orbit-part" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1={size.h - 20} y2="-26">
+          <stop offset="0" stopOpacity=".95" /><stop offset=".55" stopOpacity=".6" /><stop offset="1" stopOpacity="0" />
+        </linearGradient>
       </defs>
       <path className="come" d={`M${size.w} .5h34`} stroke="url(#ws2-orbit-come)" />
       <path className="way" d={path.d} />
       <path className="come" d={path.up} stroke="url(#ws2-orbit-go)" />
+      <path className="shared" d={part.shared} />
+      <path className="parting" pathLength={1} d={part.other} stroke="url(#ws2-orbit-part)" />
       <g className="winding">{winding(size.w, size.h).map((d) => <path key={d} d={d} />)}</g>
       <g className="light">
         <path className="glow" d={path.d} style={dash(light.reach * 0.8)} />

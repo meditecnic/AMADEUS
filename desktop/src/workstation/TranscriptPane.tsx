@@ -414,6 +414,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                         message={msg}
                         replay={replayStatus}
                         disabled={relocating}
+                        worldline={worldline}
                         speaker={userHudLabel}
                         editing={editingId !== null && msg.dbId === editingId}
                         extras={extrasOf(msg)}

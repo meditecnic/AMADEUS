@@ -268,9 +268,22 @@
 /* selected text: a pencil wash, not the browser's blue */
 .ws2 :is(.ws2-lines, .ws2-lines *)::selection { background: color-mix(in srgb, var(--log-pencil) 34%, transparent); color: var(--ws-ink); }
 
-/* A line on the composer to be changed: marked in pencil where it stands, and what will go with it steps back until then. */
+/* A line on the composer to be changed: marked where it stands (EditMark.tsx), and what will go with it steps back until then. */
 .ws2 .ws2-lines > .ws2-line { transition: opacity var(--dur-base) var(--ease-move); }
-.ws2 .ws2-line-user[data-editing] .ws2-user-text { text-decoration: underline; text-decoration-color: var(--log-pencil); text-decoration-thickness: 1.5px; text-underline-offset: 6px; }
+.ws2 .ws2-line-user[data-editing] .ws2-user-text { position: relative; }
+.ws2:not([data-wl='beta']) .ws2-line-user[data-editing] .ws2-user-text { color: color-mix(in srgb, var(--ws-ink) 60%, transparent); }
+.ws2-edit-mark { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; pointer-events: none; }
+.ws2-edit-mark path { stroke-linecap: round; stroke-dasharray: 1; }
+.ws2-edit-mark.is-strike { stroke: #f1efe7; stroke-width: 2; filter: url(#ws2-chalk); }
+.ws2-edit-mark.is-thread { stroke-width: 1; }
+.ws2-edit-mark .was { stroke: rgba(var(--orbit), .85); }
+.ws2-edit-mark stop { stop-color: var(--orbit-lit); }
+@media (prefers-reduced-motion: no-preference) {
+  .ws2-edit-mark.is-strike path { animation: ws2-edit-draw .3s cubic-bezier(.4, 0, .3, 1) backwards; }
+  .ws2-edit-mark.is-thread path { animation: ws2-edit-draw .8s cubic-bezier(.45, .05, .25, 1) backwards; }
+  .ws2-edit-mark.is-thread .was { animation-duration: .3s; animation-delay: .4s; }
+}
+@keyframes ws2-edit-draw { from { stroke-dashoffset: 1; stroke-opacity: 0; } 1% { stroke-opacity: 1; } }
 .ws2 .ws2-line-user[data-editing] ~ .ws2-line { opacity: .32; }
 
 /* ---------- composer ---------- */

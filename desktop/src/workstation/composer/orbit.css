@@ -7,15 +7,20 @@
 .ws2 .ws2-orbit { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; fill: none; }
 .ws2 .ws2-orbit path { stroke-width: 1; }
 .ws2 .ws2-orbit .way { stroke: var(--c2-edge); }
-/* a sent line taken back: the line is drawn as a revision, dashed in ink */
-.ws2 .ws2-c2.is-editing .ws2-orbit .way { stroke: rgba(244, 226, 208, .62); stroke-dasharray: 5 4; }
+/* A sent line taken back: the line is lit, and by the key it parts. What was goes round and up as ever; what is being
+   written instead turns wider and leaves another way. */
+.ws2 .ws2-orbit .shared { stroke: var(--orbit-lit); stroke-opacity: .95; opacity: 0; transition: opacity .4s ease; }
+.ws2 .ws2-c2.is-editing .ws2-orbit .shared { opacity: .8; }
+.ws2 .ws2-orbit .parting { stroke-dasharray: 1; stroke-dashoffset: 1; visibility: hidden; }
+.ws2 .ws2-c2.is-editing .ws2-orbit .parting { visibility: visible; stroke-dashoffset: 0; transition: stroke-dashoffset .8s cubic-bezier(.45, .05, .25, 1) .2s; }
+.ws2 .ws2-orbit #ws2-orbit-part stop { stop-color: var(--orbit-lit); }
 .ws2 .ws2-orbit .light { opacity: 0; transition: opacity .3s ease; }
 .ws2 .ws2-orbit[data-lit] .light { opacity: 1; }
 .ws2 .ws2-orbit .light path { stroke-linecap: round; transition: stroke-dashoffset .46s cubic-bezier(.3, .7, .2, 1), stroke-dasharray .46s cubic-bezier(.3, .7, .2, 1); }
 .ws2 .ws2-orbit .glow { stroke: rgba(var(--orbit-glow), .46); stroke-width: 4; filter: blur(5px); }
 .ws2 .ws2-orbit .ray { stroke: var(--orbit-lit); stroke-opacity: .36; }
 .ws2 .ws2-orbit stop { stop-color: rgb(var(--orbit)); }
-@media (prefers-reduced-motion: reduce) { .ws2 .ws2-orbit .light path { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .ws2 .ws2-orbit :is(.light path, .shared), .ws2 .ws2-c2.is-editing .ws2-orbit .parting { transition: none; } }
 .ws2 .ws2-orbit .winding path { stroke: rgba(var(--orbit), .3); stroke-width: .8; }
 .ws2 .ws2-c2:has(textarea:not(:placeholder-shown)) .ws2-orbit .winding path { stroke: rgba(var(--orbit), .5); }
 .ws2 .ws2-orbit .winding path { transition: stroke .35s ease; }
