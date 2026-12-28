@@ -342,14 +342,16 @@
 .sl-slot:focus-within .sl-marks .nib { opacity: 1; transform: none; }
 .sl-row.is-error .nib.is-first, .wl-beta .sl-row.is-error .nib { background: var(--err); }
 
-/* Refused, on Steins;Gate the writing itself is gone over in red, left to right at a pen's pace, and dries back to ink
-   when the refusal is over. It is all selected, to be written over, which goes without its wash here. */
+/* Refused, the writing itself shows it. It is all selected, to be written over, which goes without its wash here.
+   On Steins;Gate it is gone over in red, left to right at a pen's pace, and dries back to ink when the refusal is over
+   (β's is with its field, below). */
 @property --wet { syntax: '<color>'; inherits: false; initial-value: #f1f0eb; }
 @property --dyed { syntax: '<percentage>'; inherits: false; initial-value: 100%; }
-.wl-sg .sl-input.is-wrong { --wet: var(--ink); color: transparent; background: linear-gradient(90deg, var(--wet) var(--dyed), var(--ink) calc(var(--dyed) + 26px)) no-repeat content-box; background-clip: text; transition: --wet .6s ease; }
+.sl-input.is-wrong { color: transparent; background: linear-gradient(90deg, var(--wet) var(--dyed), var(--ink) calc(var(--dyed) + 26px)) no-repeat content-box; background-clip: text; }
+.sl-input.is-wrong::selection { background: transparent; color: transparent; }
+.wl-sg .sl-input.is-wrong { --wet: var(--ink); transition: --wet .6s ease; }
 .wl-sg .sl-row.is-error .sl-input.is-wrong { --wet: #ea5553; animation: sl-dye .9s linear backwards; transition: none; }
 @keyframes sl-dye { from { --dyed: -8%; } }
-.wl-sg .sl-input.is-wrong::selection { background: transparent; color: transparent; }
 .wl-sg .sl-slot .sl-input.is-wrong ~ .sl-marks .nib:not(.is-first) { opacity: 0; transform: scale(.4); }
 
 .sl-caps { position: absolute; right: 60px; top: 50%; transform: translateY(-50%); padding: 3px 6px 2px; font-family: var(--mono); font-size: 10px; letter-spacing: .14em; color: var(--blade-ink); background: var(--blade); clip-path: polygon(4px 0, 100% 0, 100% 100%, 0 100%, 0 4px); }
@@ -656,7 +658,13 @@
   text-shadow: .8px 0 rgba(255, 104, 36, .34), -.8px 0 rgba(64, 214, 206, .28);
 }
 /* selected as in the composer: a wash of the line's red, the writing as it was */
-.wl-beta .sl-input::selection { background: rgba(var(--orbit), .4); color: var(--ink); }
+.wl-beta .sl-input:not(.is-wrong)::selection { background: rgba(var(--orbit), .4); color: var(--ink); }
+/* refused, the writing goes out with the field's light, in the same flickers (bt-out), down to an ember; over, it is
+   lit again from the left, brightest where the current has got to */
+.wl-beta .sl-input.is-wrong { --wet: rgba(232, 112, 66, .5); background-image: linear-gradient(90deg, var(--ink) calc(var(--dyed) - 40px), #fff6e8 var(--dyed), var(--wet) calc(var(--dyed) + 34px)); text-shadow: none; }
+.wl-beta .sl-row:not(.is-error) .sl-input.is-wrong { --dyed: 110%; animation: sl-dye 1.2s linear backwards; }
+.wl-beta .sl-row.is-error .sl-input.is-wrong { --dyed: -40%; animation: bt-ember .5s linear; }
+@keyframes bt-ember { 0%, 16%, 34% { --wet: #f6e0c4; } 10%, 26% { --wet: rgba(236, 140, 92, .6); } }
 .wl-beta .sl-input.user-id-input { font-size: clamp(18px, 1.2vw, 22px); letter-spacing: .1em; }
 .wl-beta .sl-marks { bottom: -3px; }
 .wl-beta .sl-marks .nib { left: 18px; }
