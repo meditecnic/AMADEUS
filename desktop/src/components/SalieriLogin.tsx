@@ -8,7 +8,7 @@ import { useReducedMotion } from '../design-system/useReducedMotion';
 import { warmWorkstationFonts } from '../workstation/fontWarmup';
 import { prewarmWorkstation } from '../workstation/prewarm';
 import { Blueprint, type BlueprintHandle } from './login/Blueprint';
-import { BetaAccepted } from './login/BetaAccepted';
+import { BetaKey } from './login/BetaKey';
 import { BetaScope } from './login/BetaScope';
 import { ClockHand } from './login/ClockHand';
 import { Wordmark, type WordmarkHandle } from './login/Wordmark';
@@ -668,14 +668,9 @@ export const SalieriLogin: React.FC<SalieriLoginProps> = ({
               title="连接并进入"
               aria-label="连接并进入"
             >
-              {beta ? (
-                <KeyGlyph>
-                  <path d="M23.5 32h16M34 26.5l5.5 5.5-5.5 5.5" className="arrow" />
-                  {admitted && <BetaAccepted />}
-                </KeyGlyph>
-              ) : (
-                <KeyGlyph wound={wound}><ClockHand admitted={admitted} /></KeyGlyph>
-              )}
+              {beta
+                ? <KeyGlyph><BetaKey busy={busy} admitted={admitted} refused={errorMsg ? errorSeq : 0} /></KeyGlyph>
+                : <KeyGlyph wound={wound}><ClockHand admitted={admitted} /></KeyGlyph>}
             </button>
           </div>
 
