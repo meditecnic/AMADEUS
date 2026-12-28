@@ -150,6 +150,14 @@ test.describe('login', () => {
     await expect(page.getByRole('list', { name: '备份' })).toBeVisible();
   });
 
+  for (const worldline of ['steins_gate', 'beta'] as const) test(`${worldline}, data-restore-failed: the notice and the choice of who is speaking stand clear of each other`, async ({ page, app }) => {
+    await app.enter('data-restore-failed', { worldline });
+    const notice = page.getByRole('status').filter({ hasText: '上次的恢复没有做完' });
+    const dismiss = (await notice.getByRole('button', { name: '知道了' }).boundingBox())!;
+    const speaker = (await page.getByRole('radiogroup', { name: '以谁的身份说话' }).boundingBox())!;
+    expect(dismiss.x + dismiss.width <= speaker.x || dismiss.y + dismiss.height <= speaker.y).toBe(true);
+  });
+
   test('password visibility toggle is skipped when empty, reachable by Tab when non-empty, and toggled via Space, Enter, and Alt+F8', async ({ page, app }) => {
     await app.open('login-passcode');
     const user = page.getByRole('textbox', { name: 'USER ID' });

@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { PresenceToast } from '../design-system/PresenceToast';
 import { openErrorText, sessionErrorText } from './errorCopy';
 import { Tip } from './Tip';
@@ -12,6 +13,24 @@ const WORLDLINE_ERROR_HINTS: Record<string, string> = {
 export interface SessionToastError {
   kind: 'session' | 'worldline';
   code: string;
+}
+
+/** Tells the page how much of the header band the notices take, so the session title can end before them (topbar.css). */
+function useNoticeRoom() {
+  const stack = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = stack.current;
+    const page = el?.parentElement;
+    if (!el || !page || typeof ResizeObserver === 'undefined') return undefined;
+    const ro = new ResizeObserver(([entry]) => {
+      const { width } = entry.contentRect;
+      if (width) page.style.setProperty('--notice-room', `${Math.ceil(width) + 22}px`);
+      else page.style.removeProperty('--notice-room');
+    });
+    ro.observe(el);
+    return () => { ro.disconnect(); page.style.removeProperty('--notice-room'); };
+  }, []);
+  return stack;
 }
 
 export function WorkstationToasts({
@@ -53,8 +72,9 @@ export function WorkstationToasts({
   onDismissMessageError: () => void;
   messageInfo: { text: string } | null;
 }) {
+  const stack = useNoticeRoom();
   return (
-    <div className="ws2-toasts">
+    <div ref={stack} className="ws2-toasts">
       <PresenceToast
         open={deletedRefreshFailed}
         className="audio-error-toast session-error-toast"

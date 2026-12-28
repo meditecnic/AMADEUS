@@ -272,6 +272,24 @@ test.describe('look and motion in the real browser', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
+  test('a notice in the header does not cover the title of the conversation: the title ends before it', async ({ page, app, console }) => {
+    console.allow(/status of 500/);
+    console.allow(/Conversation pin update failed/);
+    await page.route('**/api/conversations/lab-notes?*', (route) => (route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { detail: { code: 'mock_failure' } } }) : route.fallback()));
+    await app.enter('streaming');
+    await app.session('实验记录').click();
+    const title = page.locator('header').getByText('实验记录', { exact: true });
+    const whole = await box(title);
+    await page.getByRole('button', { name: '会话操作 实验记录' }).click();
+    await page.getByRole('menuitem', { name: '置顶' }).click();
+    const close = page.getByRole('button', { name: '关闭提示' });
+    const notice = page.getByRole('alert').filter({ has: close });
+    await expect(notice).toBeVisible();
+    await expect.poll(async () => { const [t, n] = [await box(title), await box(notice)]; return t.x + t.width <= n.x; }).toBe(true);
+    await close.click();
+    await expect.poll(async () => (await box(title)).width).toBe(whole.width);
+  });
+
   test.describe('at 1240×1008', () => {
     test.use({ viewport: { width: 1240, height: 1008 } });
     const failedSwitch = async (page: Page, app: { enter: (scenario: string) => Promise<void>; session: (title: string) => Locator }, console: { allow: (pattern: RegExp) => void }) => {

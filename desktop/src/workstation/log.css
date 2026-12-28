@@ -255,6 +255,11 @@
    login prints its messages; amber for a warning, red for a failure, grey for a note. It rises in on the enter tier
    and leaves on the shorter exit tier; reduced motion keeps only the 120ms fade (motion.css, data-reduced-fade). */
 .ws2 .ws2-notice-slot { flex: none; animation: ws2-notice-in var(--dur-base) var(--ease-enter) backwards; }
+/* On the empty page it stands clear of the two signatures over the composer (speaker.css); where β's butterfly rests
+   between them, it is set narrow, to the left of it. */
+.ws2-talk:has(.ws2-speaker) .ws2-notice-slot { margin-bottom: 26px; }
+.ws2[data-wl='beta'] .ws2-talk:has(.ws2-speaker) .ws2-notice-slot { margin-bottom: 0; }
+.ws2[data-wl='beta'] .ws2-talk:has(.ws2-speaker) .ws2-notice-slot > * { max-width: calc(50% - 74px); }
 .ws2 .ws2-notice-slot.leaving { pointer-events: none; animation: ws2-notice-out var(--dur-quick) var(--ease-exit) forwards; }
 @keyframes ws2-notice-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes ws2-notice-out { to { opacity: 0; transform: translateY(4px); } }
