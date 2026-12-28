@@ -31,7 +31,7 @@ import {
   truncatedFrom,
   withCutIn,
   withAbortNotice,
-  withDrawnSheets,
+  withBoards,
   withEnding,
   withError,
   withFailedRetry,
@@ -1080,7 +1080,7 @@ export function useAmadeusWS(params: UseAmadeusWSParams): UseAmadeusWSReturn {
               msg.generation !== activeGenerationRef.current
             ) break;
             startWatchdog();
-            setMessages((prev) => withDrawnSheets(prev, activeAssistantMessageId, msg.sheets));
+            setMessages((prev) => withBoards(prev, activeAssistantMessageId, msg.sheets));
             break;
 
           case 'turn.heartbeat':

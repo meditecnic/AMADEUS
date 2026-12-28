@@ -138,11 +138,11 @@ class DeepSeek:
     def _complete(self, messages, limit, visible, thinking, json_output, temperature, tools, tool_choice):
         if tools is None and thinking != "disabled" and any(message.get("tool_calls") for message in messages):
             # The app still names its tools after a search. DeepSeek refuses such a history without the reasoning field.
-            from app.agent_tools import DRAW_SHEET_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
+            from app.agent_tools import TRY_CONDITIONS_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
             from app.services.provider_wire import shape_chat_tools, with_reasoning_content
 
             messages = with_reasoning_content(messages)
-            tools = shape_chat_tools([WEB_SEARCH_TOOL, WEB_FETCH_TOOL, DRAW_SHEET_TOOL], "deepseek")
+            tools = shape_chat_tools([WEB_SEARCH_TOOL, WEB_FETCH_TOOL, TRY_CONDITIONS_TOOL], "deepseek")
             tool_choice = "none"
         if temperature is None:
             temperature = 0.1 if json_output else 0.75

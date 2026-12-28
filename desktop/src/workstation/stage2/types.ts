@@ -1,17 +1,11 @@
-/*
- * What v0.2 Stage 2 carries beside a turn: the drafting sheets she hands over and the sources of a lookup
- * (contracts/protocol.v1.json, definitions `sheet` and `source_item`), and what you attached.
- */
-
-import type { SheetSources, SheetText } from '../../protocol.generated';
+import type { SheetBoard, SheetSources } from '../../protocol.generated';
 import type { SheetCut } from '../composer/attachmentApi';
 
 export type { Sheet, SourceItem } from '../../protocol.generated';
 
-/** A page: Markdown, or your own words copied to the letter, which are shown as they are and never parsed. */
-export type TextSheet = SheetText;
+export type BoardSheet = SheetBoard;
 
-/** Sources are numbered apart from her sheets. `via` names the service when it is not the conversation's own
+/** Sources are numbered apart from boards. `via` names the service when it is not the conversation's own
  *  (「经 DeepSeek」); `untrusted` web text is shown to you, never taken as an instruction or kept as memory. */
 export type SourcesSheet = SheetSources;
 

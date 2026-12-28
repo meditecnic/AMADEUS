@@ -356,7 +356,6 @@ describe('Workstation worldline shift WebSocket disconnect recovery', () => {
             web_search: { state: 'off', sends_to: [], reason: null },
             web_fetch: { state: 'off', sends_to: [], reason: null },
             voice_input: { state: 'off', sends_to: [], reason: null },
-            sheets: { state: 'ready', sends_to: [], reason: null },
           },
         });
       }

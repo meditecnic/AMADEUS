@@ -55,9 +55,6 @@ import {
   WorkstationComposer,
   type WorkstationComposerHandle,
 } from '../workstation/composer/WorkstationComposer';
-import { useSheetDesk } from '../workstation/sheets/useSheetDesk';
-import { SheetDesk } from '../workstation/sheets/SheetDesk';
-import '../workstation/sheets/sheets.css';
 import { SIGNAL_MS } from '../workstation/shiftFaults';
 import { ShiftSignal } from '../workstation/ShiftSignal';
 import { WorldlineShift } from '../workstation/WorldlineShift';
@@ -610,7 +607,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     credentialConfigured: providerRuntime.credentialConfigured,
     sessionState,
   });
-  const conversationSheets = visibleMessages.flatMap((msg) => msg.sheets ?? []).filter((sheet) => sheet.kind !== 'sources');
   // Drawn ahead under the login it shows what it will show the moment it is unlocked: connecting.
   const sessionConnecting = locked || status === 'CONNECTING' || (status === 'READY' && sessionState === 'unknown');
   // Between automatic attempts the socket is closed but the app is still trying; once they run out only the user can.
@@ -826,16 +822,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
     || (!activeConversationId && (replyRunning || Boolean(blankPending)));
   const speakingHere = playback.speakingSource !== null && playback.speakingSource.conversationId === activeConversationId;
   const stopMode = Boolean(turnActive || isSynthesizing || showRunningNotice || speakingHere);
-  const desk = useSheetDesk({
-    sheets: conversationSheets,
-    regions: () => [
-      transcriptRef.current?.viewportElement() ?? null,
-      document.querySelector<HTMLElement>('.ws2 [data-desk-body]'),
-      composerHandleRef.current?.fieldElement() ?? null,
-    ],
-    replyStoppable: stopMode,
-    blocked: isSettingsOpen || memory.isOpen,
-  });
   const truncate = useMessageTruncate({
     sessionId,
     relocating,
@@ -979,10 +965,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         sideToggleRef={rail.toggleRef}
         title={activeConversation?.title || undefined}
         titleNo={conv.activeConversationNo ? conversationNo(conv.activeConversationNo) : undefined}
-        sheets={conversationSheets}
-        canPinSheet={desk.canPin}
-        onJumpSheet={(sheet) => transcriptRef.current?.jumpToSheet(sheet.id)}
-        onPinSheet={(sheet) => desk.pin(sheet)}
         memoryOpen={memory.isOpen}
         relocating={relocating}
         onMemory={() => {
@@ -1034,9 +1016,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
           presentationMessages={presentationMessages}
           visibleMessages={visibleMessages}
           messages={messages}
-          pinnedSheetId={desk.sheet?.id}
-          canPinSheet={desk.canPin}
-          onPinSheet={desk.pin}
           status={status}
           sessionState={sessionState}
           isThinking={isThinking}
@@ -1191,17 +1170,6 @@ export const Workstation: React.FC<WorkstationProps> = ({
         onScopeStop={() => { playback.playSfx('ui'); handleStopVoice(); }}
         saying={isSettingsOpen ? saying() : ''}
       />
-
-      {/* A sheet out in its own window (non-modal, floating over the conversation; the stage stays clear). */}
-      {desk.sheet && !isSettingsOpen && !memory.isOpen && (
-        <SheetDesk
-          sheet={desk.sheet}
-          sheets={conversationSheets}
-          closing={desk.closing}
-          onSelect={desk.select}
-          onClose={() => desk.close()}
-        />
-      )}
 
       <WorkstationToasts
         deletedRefreshFailed={conv.deletedRefreshWorldline === worldline && conv.conversationListFailed}

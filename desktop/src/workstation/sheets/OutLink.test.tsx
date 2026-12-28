@@ -1,13 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SourcesSheet, TextSheet } from '../stage2/types';
-import { SheetBody } from './SheetBody';
+import type { SourcesSheet } from '../stage2/types';
 import { SourcesNote } from './SourcesNote';
-
-/*
- * Addresses in a sheet or a reply's sources come from web pages: only an http(s) one is a link, it opens in the
- * browser outside the app, and a sheet loads no image from anywhere.
- */
 
 const openExternal = vi.hoisted(() => vi.fn(() => Promise.resolve()));
 vi.mock('../shell', () => ({ openExternal }));
@@ -51,22 +45,5 @@ describe('links out of what she looked up', () => {
     expect(within(screen.getByRole('list', { name: '查到的来源：科技动态' })).getAllByRole('listitem')).toHaveLength(3);
     const second = within(screen.getByRole('list', { name: '查到的来源：黎曼猜想 进展' })).getAllByRole('listitem');
     expect(second.map((row) => within(row).getByRole('link').textContent)).toEqual(['第二次查到的']);
-  });
-
-  it('a drawn sheet shows no image and links only to http(s), opened outside', async () => {
-    const table: TextSheet = {
-      kind: 'text', id: 't1', no: 2, title: '链接', original: false,
-      text: '| 名 | 地址 |\n|---|---|\n| 好 | [正常](https://ok.example/page) |\n| 坏 | [脚本](javascript:alert(1)) |\n| 图 | ![追踪像素](https://tracker.example/p.png) |',
-    };
-    render(<SheetBody sheet={table} />);
-    await screen.findByRole('link', { name: '正常' }, { timeout: 5000 });
-    const grid = screen.getByRole('table', { name: '链接' });
-    expect(within(grid).getAllByRole('link').map((link) => link.textContent)).toEqual(['正常']);
-    expect(within(grid).getByText(/脚本/).closest('a')).toBeNull();
-    expect(grid.querySelector('img')).toBeNull();
-    expect(within(grid).getByText(/追踪像素/)).toBeInTheDocument();
-
-    fireEvent.click(within(grid).getByRole('link', { name: '正常' }));
-    expect(openExternal).toHaveBeenCalledWith('https://ok.example/page');
   });
 });

@@ -1,0 +1,38 @@
+{
+  "name": "composer",
+  "extends": "streaming",
+  "description": "Attachments, voice, search and model switching.",
+  "composer": true,
+  "conversations": [
+    {
+      "id": "composer-sg",
+      "worldline": "steins_gate",
+      "title": "实验日志",
+      "identity_mode": "okabe",
+      "messages": [
+        { "turn_id": "composer-sg-t1", "role": "user", "content": "早。今天先随便聊两句。" },
+        { "turn_id": "composer-sg-t1", "role": "assistant", "content": "おはよう。今日は静かね。", "translation": "早。今天挺安静的。" },
+        { "turn_id": "composer-sg-t2", "role": "user", "content": "实验日志里的读数什么时候跳变？", "attachments": [{ "id": "composer-att-1", "kind": "image", "name": "log-screenshot.png", "mime": "image/png", "size": 48213, "thumbnail": false, "delivered": false, "available": true }] },
+        { "turn_id": "composer-sg-t2", "role": "assistant", "content": "二十三時半よ。", "translation": "二十三点半。" },
+        { "turn_id": "composer-sg-t3", "role": "user", "content": "四台候选显示器，哪台合适？", "attachments": [{ "id": "composer-att-2", "kind": "image", "name": "monitors.png", "mime": "image/png", "size": 65120, "thumbnail": false, "delivered": null, "available": true }] },
+        { "turn_id": "composer-sg-t3", "role": "assistant", "content": "B で十分。", "translation": "B 就够了。" },
+        { "turn_id": "composer-sg-t4", "role": "user", "content": "好，先这样。" },
+        { "turn_id": "composer-sg-t4", "role": "assistant", "content": "了解。また何かあったら呼んで。", "translation": "明白。有事再叫我。" }
+      ]
+    },
+    {
+      "id": "composer-beta",
+      "worldline": "beta",
+      "title": "β 实验日志",
+      "identity_mode": "self",
+      "messages": [
+        { "turn_id": "composer-beta-t1", "role": "user", "content": "查一下时间晶体最近的公开报道，附上出处。" },
+        { "turn_id": "composer-beta-t1", "role": "assistant", "content": "調べてきたわ。出典は下にまとめてある。二つ目の記事は、数字が少し古いわ。", "translation": "查过了，出处都列在下面。第二篇的数字有点旧了。" },
+        { "turn_id": "composer-beta-t2", "role": "user", "content": "这是昨晚的读数，帮我整理一下。", "attachments": [{ "id": "composer-att-3", "kind": "file", "name": "readings.csv", "mime": "text/csv", "size": 18432, "thumbnail": false, "delivered": null, "available": true }] },
+        { "turn_id": "composer-beta-t2", "role": "assistant", "content": "ファイルは読んだわ。二十三時半に一度跳ねて、零時半に戻ってる。", "translation": "文件读过了。二十三点半跳了一次，零点半又回落了。" },
+        { "turn_id": "composer-beta-t3", "role": "user", "content": "谢谢，今天就到这里。" },
+        { "turn_id": "composer-beta-t3", "role": "assistant", "content": "ええ。記録は残しておくわ。", "translation": "嗯。记录我会留着。" }
+      ]
+    }
+  ]
+}

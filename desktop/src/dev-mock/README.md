@@ -44,13 +44,8 @@ arrays replace the base; `login` and `shift` merge individual fields.
 | `workstation-long` | 16 distinct sessions per worldline, 12 callable models including long IDs/labels, 24 turns in the first history, and a 30-segment bilingual reply (one untranslated segment) |
 | `ready-delay` | Open transport waits 2500ms before `session.ready`; input and empty-state copy reflect pending readiness |
 | `transport-close` | Ready after 400ms, then a real WS close (1012) after 3500ms; repeats after reconnect, independent of turn cancellation |
-| `drafting` | The composer (attachments, voice, thinking, model) and the drafting sheets. SG 「图纸样张」 and β 「β 图纸样张」 carry seeded sheets; three models that take different things |
+| `composer` | Attachments, voice input, search settings and three models with different capabilities |
 | `spoken-aloud` | Her voice as soft tones, each as long as its sentence would take to say, half a second behind the text (switch 语音 on in the settings) |
-
-In `drafting` her reply is picked from your line (`drafting.ts`): ask for code, a table, a formula or a flowchart, ask
-her to look something up, or attach a file, and a sheet comes with it; casual lines bring none. Attachments, models and
-search settings go through the same `/api` routes the shipped app uses, and a look-up spends one from the service that
-ran it.
 
 Every scenario serves `/ws/voice` and `/api/voice/input` (`voice.ts`). Recognition starts unset: the mic opens its
 setup, the model "downloads" in two seconds, and the DeepSeek fallback can be switched on instead. Once set up, each

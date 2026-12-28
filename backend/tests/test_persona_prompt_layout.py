@@ -17,7 +17,7 @@ from app.services.turn_pipeline.processor import processor_loop
 from app.services.turn_pipeline.generation import get_clean_text_stream
 from app.services.turn_pipeline.model_request import turn_tail_message
 from app import config, models
-from app.agent_tools import DRAW_SHEET_TOOL, WEB_SEARCH_TOOL
+from app.agent_tools import TRY_CONDITIONS_TOOL, WEB_SEARCH_TOOL
 from app.db import init_db, reset_initialization_cache
 from app.routers import chat_ws
 from app.services import chat_sessions
@@ -234,7 +234,7 @@ async def test_looking_something_up_leaves_what_was_sent_before_as_it_was(isolat
     provider = _provider("deepseek_service", captured, monkeypatch)
     for rows in (session.history, [*session.history, *searched("温度", "WEB BODY 温度")]):
         await get_clean_text_stream(
-            active_history=rows, memory_summary="", session=session, tools=[WEB_SEARCH_TOOL, DRAW_SHEET_TOOL],
+            active_history=rows, memory_summary="", session=session, tools=[WEB_SEARCH_TOOL, TRY_CONDITIONS_TOOL],
             provider_snapshot=SimpleNamespace(adapter=provider, model_id="layout-model", temperature=None,
                                               reasoning_effort=None, context_window=None, max_output_tokens=None),
         )

@@ -1,7 +1,7 @@
 import asyncio
-import time
+import json
 
-from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
+from app.agent_tools import RECALL_MEMORY_TOOL_NAME, TRY_CONDITIONS_TOOL_NAME
 from app.models import user_message_times
 from app.services import attachments, old_chats, one_page, sheets
 from app.services import turn_tool_orchestrator as orchestrator
@@ -22,8 +22,6 @@ MAX_TOOL_ROUNDS = 6
 CLOSING_RETRIES = 2
 # One look back takes at most this part of what a request may hold.
 LOOK_BACK_SHARE = 12
-# Seconds between two looks at a sheet that is still being written.
-DRAWING_INTERVAL = 0.1
 # What endpoints answer when a model or its host does not take tools, and when a request is too long.
 _TOOLS_REFUSED = {400, 404, 422}
 # What they answer when it is the request itself they will not take; the same pictures would be turned down again.
@@ -50,9 +48,7 @@ class TurnRequests:
         self.model_history = []
         self.left_out: set[int] = set()
         self.called = []
-        self.drawing: dict[str, dict] = {}
-        self.shown: list = []
-        self.next_look = 0.0
+        self.shown = 0
         self.first_number: int | None = None
         self.tools = None
         self.ending: ReplyEnding | None = None
@@ -96,11 +92,8 @@ class TurnRequests:
 
     async def load_history(self):
         message_id = self.turn.user_message_id
-        drawn = await sheets.with_drawn_sheets(
-            self.in_view(), self.turn.turn_worldline, self.turn.conversation_id,
-        )
         prepared_attachments = await build_attachment_history(
-            with_cuts(drawn, self.last_reply),
+            with_cuts(self.in_view(), self.last_reply),
             worldline=self.turn.turn_worldline,
             conversation_id=self.turn.conversation_id,
             provider_id=self.provider.provider_id,
@@ -183,7 +176,7 @@ class TurnRequests:
             await self.send_status()
         if broke_off:
             self.ending = broke_off[-1]
-        elif not (text.strip() or self.turn.drawn):
+        elif not (text.strip() or self.turn.boards):
             self.ending = ReplyEnding("empty")
         return said, emotion, tagged
 
@@ -233,7 +226,6 @@ class TurnRequests:
 
     async def stream(self, emotion, closing):
         message = {}
-        self.drawing = {}
         text, emotion, calls, found = await self.get_clean_text_stream(
             active_history=self.messages(),
             memory_summary="",
@@ -245,10 +237,7 @@ class TurnRequests:
             provider_snapshot=self.provider,
             before_send=self.recheck_memories,
             reply_message=message,
-            on_tool_calls=self.watch_drawing,
         )
-        if not calls:
-            await self.show_sheets([])
         await self.tell_trimming()
         return text, emotion, calls, found, message
 
@@ -262,7 +251,7 @@ class TurnRequests:
     async def run_calls(self, calls):
         """Answer every call, in order; lookups asked for together run together."""
         answers = await asyncio.gather(*(self.run_call(call) for call in calls))
-        await self.show_sheets([])
+        await self.show_boards()
         return [
             {"role": "tool", "tool_call_id": call["id"], "name": call["function"]["name"], **answer}
             for call, answer in zip(calls, answers)
@@ -286,8 +275,22 @@ class TurnRequests:
                 if result.borrowed:
                     self.turn.borrowed = True
                 return {"content": result.text, "recall": len(self.turn_record.recalls) - 1}
-        if name == DRAW_SHEET_TOOL_NAME:
-            return {"content": self.draw(call)}
+        if name == TRY_CONDITIONS_TOOL_NAME:
+            from app.services.board.model.facts import read_call
+
+            said = "\n".join(_words(row.get("content")) for row in self.model_history if row.get("role") == "user")
+            raw = call["function"]["arguments"]
+            plan = read_call(raw if isinstance(raw, str) else json.dumps(raw, ensure_ascii=False), said, final=True)
+            if plan is None:
+                return {"content": "条件没有通过核对。缺少原话里的数值或单位，先继续用口头方式回答。"}
+            self.turn.boards.append({
+                "id": sheets.new_id(),
+                "no": 0,
+                "title": "条件",
+                "kind": "board",
+                "plan": plan,
+            })
+            return {"content": json.dumps(plan, ensure_ascii=False, separators=(",", ":"))}
         if name not in WEB_TOOL_NAMES:
             return {"content": f"Error: Tool {name} not found."}
         started = None
@@ -309,48 +312,24 @@ class TurnRequests:
                 await self.send_status(tool=name, reason=exc.hint or "lookup_failed")
             return {"content": orchestrator.lookup_failed_text(exc.code)}
 
-    def draw(self, call) -> str:
-        said = [_words(row.get("content")) for row in self.model_history if row.get("role") == "user"]
-        try:
-            sheet = sheets.draw(orchestrator.call_arguments(call, orchestrator.MAX_SHEET_BYTES), said)
-        except sheets.SheetRefused as exc:
-            return sheets.not_drawn_text(str(exc))
-        self.turn.drawn.append({"id": self.drawing.get(call["id"], {}).get("id") or sheets.new_id(), **sheet})
-        return sheets.drawn_text(sheet)
-
-    async def watch_drawing(self, calls) -> None:
-        """Show each sheet while the model is still writing it."""
-        if time.monotonic() < self.next_look:
-            return
-        self.next_look = time.monotonic() + DRAWING_INTERVAL
-        for call_id, call in calls.items():
-            if call["function"]["name"] != DRAW_SHEET_TOOL_NAME:
-                continue
-            if not self.drawing:
-                await self.send_status(tool=DRAW_SHEET_TOOL_NAME)
-            known = self.drawing.setdefault(call_id, {"id": sheets.new_id()})
-            known.update(sheets.written_so_far(call["function"]["arguments"]) or {})
-        await self.show_sheets([sheet for sheet in self.drawing.values() if "text" in sheet])
-
-    async def show_sheets(self, unfinished: list) -> None:
+    async def show_boards(self) -> None:
         turn = self.turn
-        now = [*turn.drawn, *unfinished]
-        if now == self.shown or turn.delivery.segment_pipeline is None or (
+        if len(turn.boards) == self.shown or turn.delivery.segment_pipeline is None or (
             turn.session.turn is not None and turn.session.turn.replacement
         ):
             return
         if self.first_number is None:
             self.first_number = await sheets.last_number(turn.turn_worldline, turn.conversation_id) + 1
-        self.shown = [dict(sheet) for sheet in now]
+        self.shown = len(turn.boards)
         await turn.send_queue.put((turn.epoch, {
             "type": "turn.sheets", "conversation_id": turn.conversation_id, "turn_id": turn.turn_id,
             "generation": turn.delivery.segment_pipeline.identity.generation,
-            "sheets": [{**sheet, "no": number} for number, sheet in enumerate(self.shown, self.first_number)],
+            "sheets": [{**sheet, "no": number} for number, sheet in enumerate(turn.boards, self.first_number)],
         }))
 
     def handed_over(self) -> list[dict]:
-        """What the reply leaves beside its words: the sheets she drew, then where the words may come from."""
-        return [*self.turn.drawn, *self.turn.origins()]
+        """What the reply leaves beside its words: verified boards, then where the words may come from."""
+        return [*self.turn.boards, *self.turn.origins()]
 
     async def recheck_memories(self, _attempt: int):
         """Send only memories that are still there; the reply credits the ones it was sent."""

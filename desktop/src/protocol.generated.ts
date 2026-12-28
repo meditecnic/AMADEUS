@@ -109,18 +109,45 @@ export interface SheetSources {
   items: SourceItem[];
 }
 
-/** A page she wrote, in Markdown; or, with original, the user's own words copied exactly, shown as they are and never parsed. drawing marks one still being written (turn.sheets only). */
-export interface SheetText {
+export interface BoardStep {
+  id: string;
+  name: string;
+  minutes: number | null;
+  after?: string[];
+}
+
+export interface BoardItem {
+  id: string;
+  name: string;
+  amount: number | null;
+  count?: number;
+  fixed?: boolean;
+  outside?: boolean;
+}
+
+export interface BoardPlan {
+  kind: 'time' | 'load';
+  start?: number;
+  deadline?: number;
+  event?: string;
+  lead?: number;
+  steps?: BoardStep[];
+  unit?: 'g' | 'ml' | 'fen';
+  limit?: number;
+  items?: BoardItem[];
+  people?: number;
+}
+
+/** A verified, interactive set of conditions. The client computes results and never executes model code. */
+export interface SheetBoard {
   id: string;
   no: number;
   title: string;
-  kind: 'text';
-  text: string;
-  original: boolean;
-  drawing?: true;
+  kind: 'board';
+  plan: BoardPlan;
 }
 
-export type Sheet = SheetText | SheetSources;
+export type Sheet = SheetSources | SheetBoard;
 
 export interface ChatAuth {
   type: 'auth';
@@ -401,13 +428,13 @@ export interface ChatTurnHistorySaved {
   ending?: ReplyEnding;
 }
 
-/** Every sheet the running reply has drawn so far, sent again as they grow. Each frame replaces the one before; turn.completed carries the final list. */
+/** Verified boards for the running reply. Each frame replaces the previous list. turn.completed also includes lookup sources. */
 export interface ChatTurnSheets {
   type: 'turn.sheets';
   conversation_id: string;
   turn_id: string;
   generation: number;
-  sheets: SheetText[];
+  sheets: SheetBoard[];
 }
 
 export interface ChatMemoryReferenced {

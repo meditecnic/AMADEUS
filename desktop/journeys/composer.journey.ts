@@ -1,12 +1,6 @@
 import { writeFileSync } from 'node:fs';
-import type { Locator, Page } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { expect, test } from './support/fixtures';
-
-/*
- * [511] The composer's console (C2) and the drafting sheets (S3), in the `drafting` scenario.
- * Casual lines leave the log bare; code or a table grows on a sheet under her line as she writes it, which pops out into
- * a window of its own and goes back again.
- */
 
 const PNG_1PX = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
@@ -44,67 +38,43 @@ async function attach(page: Page, item: RegExp, file: string | Upload | Upload[]
   await (await chooser).setFiles(file);
 }
 
-test.describe('drafting', () => {
-  test('a casual line leaves the log bare; asking for code brings a sheet that pops out into its own window and goes back', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    // The sample conversation already carries two sheets, listed by number beside its title.
-    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
-    await expect(page.getByRole('button', { name: '图纸 2 张' })).toBeVisible();
-
-    await app.send('今天有点累。');
-    await expect(page.getByText('那么，今天想确认什么？')).toBeVisible();
-    await expect(page.getByRole('region', { name: /^图纸 03：/ })).toHaveCount(0);
-
-    await app.send('帮我写个脚本，找出读数跳变的时刻。');
-    const slip = page.getByRole('region', { name: /^图纸 03：/ });
-    // It is there while she is still writing it, and cannot be copied half done.
-    await expect(slip).toHaveAttribute('aria-busy', 'true');
-    await expect(slip.getByRole('button', { name: '复制图纸 03' })).toBeDisabled();
-    await expect(slip.getByRole('button', { name: '复制图纸 03' })).toBeEnabled();
-    await expect(slip.getByRole('button', { name: '收起图纸 03' })).toBeVisible();
-    await expect(page.getByRole('button', { name: '图纸 3 张' })).toBeVisible();
-
-    const pop = slip.getByRole('button', { name: '弹出图纸 03' });
-    await pop.click();
-    const desk = page.getByRole('complementary', { name: /^图纸 03：/ });
-    await expect(desk).toBeVisible();
-    await expect(pop).toHaveAttribute('aria-pressed', 'true');
-    await expect(desk.getByRole('heading', { name: /^图纸 03：/ })).toBeFocused();
-    // U 12-09: a window over the conversation, not over her; and the conversation stays in use under it.
-    const voice = page.getByRole('slider', { name: '角色语音音量' });
-    const clear = async () => {
-      const [w, her] = await Promise.all([desk.boundingBox(), voice.boundingBox()]);
-      expect(w!.x + w!.width).toBeLessThanOrEqual(her!.x);
-    };
-    await clear();
-    await app.composer().click();
-    await expect(app.composer()).toBeFocused();
-    await expect(desk).toBeVisible();
-    // 放大 lays it over the two left columns, still short of her; 还原 puts it back.
-    await desk.getByRole('button', { name: '放大图纸' }).click();
-    await clear();
-    await desk.getByRole('button', { name: '还原图纸' }).click();
-    await expect(desk.getByRole('button', { name: '放大图纸' })).toBeVisible();
-    // Code reads across by default; 换行 folds long lines on request.
-    const wrap = desk.getByRole('button', { name: '自动换行' });
-    await expect(wrap).toHaveAttribute('aria-pressed', 'false');
-    await wrap.click();
-    await expect(wrap).toHaveAttribute('aria-pressed', 'true');
-    await desk.getByRole('navigation', { name: '这段对话的图纸' }).getByRole('button', { name: /^图纸 01：/ }).click();
-    // Another sheet opens in the same window.
-    const first = page.getByRole('complementary', { name: /^图纸 01：/ });
-    await expect(first).toBeVisible();
-    await expect(page.getByRole('complementary', { name: /^图纸/ })).toHaveCount(1);
-
-    await first.getByRole('button', { name: '关闭图纸' }).click();
-    await expect(page.getByRole('complementary', { name: /^图纸/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '弹出图纸 01' })).toBeFocused();
+test.describe('composer', () => {
+  test('mixed history keeps messages, attachments, memory access and a working board', async ({ page, app }) => {
+    await page.route('**/api/conversations/composer-sg/messages*', async (route) => {
+      const response = await route.fetch();
+      const rows = await response.json();
+      rows.at(-1).sheets = [
+        { kind: 'text', id: 'old', no: 1, title: '旧记录标题', content: '旧记录内容' },
+        { kind: 'unknown' },
+        {
+          kind: 'board', id: 'board-1', no: 1, title: '条件',
+          plan: {
+            kind: 'time', start: 1293, deadline: 1310, event: '末班车',
+            steps: [{ id: 'queue', name: '排队', minutes: 10 }],
+          },
+        },
+      ];
+      await route.fulfill({ response, json: rows });
+    });
+    await app.enter('composer');
+    await app.session('实验日志').click();
+    await expect(app.line('好，先这样。')).toBeVisible();
+    await expect(page.getByText('明白。有事再叫我。')).toBeVisible();
+    await expect(page.getByRole('img', { name: 'log-screenshot.png' })).toBeVisible();
+    await expect(page.getByText(/旧记录/)).toHaveCount(0);
+    const slider = page.getByRole('slider', { name: '排队' });
+    await expect(slider).toBeVisible();
+    await slider.press('ArrowRight');
+    await expect(page.getByText(/21:44 到，还剩 6 分钟/)).toBeVisible();
+    await page.getByRole('button', { name: 'MEMORY' }).click();
+    await expect(page.getByRole('region', { name: 'Memory Space' })).toBeVisible();
+    await page.getByRole('navigation', { name: '记忆空间' }).getByRole('button', { name: '回到对话' }).click();
+    await expect(slider).toBeVisible();
   });
 
   test('a history picture the model never confirmed is flagged, and one from before the upgrade stays quiet', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
+    await app.enter('composer');
+    await app.session('实验日志').click();
     const unconfirmed = page.getByRole('img', { name: 'log-screenshot.png' });
     await expect(unconfirmed).toBeVisible();
     await expect(unconfirmed).toHaveAccessibleDescription('图片未确认送达');
@@ -114,40 +84,9 @@ test.describe('drafting', () => {
     await expect(page.getByText('送达状态未知')).toHaveCount(0);
   });
 
-  test('Esc puts the sheet back, F6 steps between log, window and composer, and the index jumps to a slip', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    await page.getByRole('button', { name: '弹出图纸 02' }).click();
-    const desk = page.getByRole('complementary', { name: /^图纸 02：/ });
-    await expect(desk).toBeVisible();
-
-    await expect(desk.getByRole('heading', { name: /^图纸 02：/ })).toBeFocused();
-    await page.keyboard.press('F6');
-    await expect(app.composer()).toBeFocused();
-    await page.keyboard.press('Shift+F6');
-    // Back in the window: Esc there puts the sheet back and returns to its slip.
-    await page.keyboard.press('Escape');
-    await expect(desk).toHaveCount(0);
-    await expect(page.getByRole('button', { name: '弹出图纸 02' })).toBeFocused();
-
-    // Esc while writing puts it back too, and leaves the focus in the composer.
-    await page.getByRole('button', { name: '弹出图纸 02' }).click();
-    await expect(desk).toBeVisible();
-    await app.composer().click();
-    await page.keyboard.press('Escape');
-    await expect(desk).toHaveCount(0);
-    await expect(app.composer()).toBeFocused();
-
-    await page.getByRole('button', { name: '图纸 2 张' }).click();
-    await page.getByRole('menuitem', { name: /^跳到图纸 01：/ }).click();
-    await expect(page.getByRole('heading', { name: /^图纸 01：/ })).toBeFocused();
-    await page.getByRole('button', { name: '展开图纸 01' }).click();
-    await expect(page.getByRole('button', { name: '收起图纸 01' })).toHaveAttribute('aria-expanded', 'true');
-  });
-
   test('β: with a search service set up she looks things up herself and footnotes her sources', async ({ page, app }) => {
-    await app.enter('drafting', { worldline: 'beta' });
-    await app.session('β 图纸样张').click();
+    await app.enter('composer', { worldline: 'beta' });
+    await app.session('β 实验日志').click();
     // U 12-09: no web switch on the composer.
     await expect(page.getByRole('switch', { name: '联网' })).toHaveCount(0);
 
@@ -165,13 +104,11 @@ test.describe('drafting', () => {
     await note.click();
     const sources = page.getByRole('list', { name: /^查到的来源：/ }).last();
     await expect(sources.getByRole('link').first()).toBeVisible();
-    // A look-up is hers, not a sheet for the sheet window, and not something your line claims.
-    await expect(page.getByRole('region', { name: /检索：/ })).toHaveCount(0);
     await expect(app.line(/查一下最近关于时间晶体的报道/).getByRole('list', { name: '随这句发出' })).toHaveCount(0);
   });
 
   test('the search services are tried in the order you set; a look-up spends from the service that ran it', async ({ page, app }) => {
-    await app.enter('drafting');
+    await app.enter('composer');
     await app.openSystemPage(/^连接/);
     const pool = page.getByRole('list', { name: '搜索服务（按顺序使用）' });
     const order = () => pool.getByRole('button', { name: /^调整顺序：/ }).evaluateAll((grips) => grips.map((grip) => grip.getAttribute('aria-label')));
@@ -196,8 +133,8 @@ test.describe('drafting', () => {
 
     // The next look-up goes to the service now first; Firecrawl charges two credits for one.
     await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^返回对话/ }).click();
-    await app.session('图纸样张').click();
-    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
+    await app.session('实验日志').click();
+    await expect(app.line('好，先这样。')).toBeVisible();
     await app.send('查一下最近关于时间晶体的报道。');
     await expect(page.getByRole('button', { name: /^查了 \d+ 个来源.*经 Firecrawl/ }).last()).toBeVisible();
     await app.openSystemPage(/^连接/);
@@ -205,7 +142,7 @@ test.describe('drafting', () => {
   });
 
   test('02 连接 lays out what the model in use can do in one row, and follows a model switch; the composer carries no marks', async ({ page, app }) => {
-    await app.enter('drafting');
+    await app.enter('composer');
     await expect(page.getByRole('toolbar', { name: '输入工具' }).getByRole('button', { name: '能力' })).toHaveCount(0);
     const region = page.getByRole('region', { name: /^当前模型能做什么/ });
     const ability = (name: string) => region.getByRole('list', { name: '能力' }).getByRole('listitem').filter({ hasText: new RegExp(`^${name}`) });
@@ -227,10 +164,10 @@ test.describe('drafting', () => {
   });
 
   test('an image the model cannot see holds the line, with the switch to a model that can, one step away', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
+    await app.enter('composer');
+    await app.session('实验日志').click();
     // Typing before the conversation has opened would leave the words in the draft it left.
-    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
+    await expect(app.line('好，先这样。')).toBeVisible();
     await app.composer().fill('看看这块板子');
     await attach(page, /^文件/, { name: 'bench.png', mimeType: 'image/png', buffer: PNG_1PX });
     const tray = page.getByRole('list', { name: '附件', exact: true });
@@ -259,9 +196,9 @@ test.describe('drafting', () => {
 
   test('a file left out is said on the composer until you close it or go on (U 12-23)', async ({ page, app, console }) => {
     console.allow(/status of 413/);
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
+    await app.enter('composer');
+    await app.session('实验日志').click();
+    await expect(app.line('好，先这样。')).toBeVisible();
     await attach(page, /^文件/, { name: 'DSC_8981.png', mimeType: 'image/png', buffer: Buffer.alloc(21 * 1024 * 1024) });
     const tooLarge = page.getByText('DSC_8981.png：文件太大，超过了上传上限。');
     await expect(tooLarge).toBeVisible();
@@ -277,9 +214,9 @@ test.describe('drafting', () => {
   });
 
   test('a sent picture is mounted at its own shape, however wide or tall (U 12-23)', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
+    await app.enter('composer');
+    await app.session('实验日志').click();
+    await expect(app.line('好，先这样。')).toBeVisible();
     await page.getByRole('button', { name: '模型', exact: true }).click();
     await page.getByRole('listbox', { name: '模型' }).getByRole('option', { name: 'Mock Vision' }).click();
     for (const [name, width, height] of [['wide.png', 2000, 400], ['tall.png', 400, 1200]] as const) {
@@ -301,9 +238,9 @@ test.describe('drafting', () => {
     }
   });
 
-  test('a file goes in the tray once, comes out again, and a table comes back for it', async ({ page, app }, testInfo) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
+  test('a file goes in the tray once, comes out again, and travels with the line', async ({ page, app }, testInfo) => {
+    await app.enter('composer');
+    await app.session('实验日志').click();
     // A real file on disk, so picking it twice offers the very same file.
     const csv = testInfo.outputPath('readings.csv');
     writeFileSync(csv, 'time,value\n23:30,1.02\n');
@@ -315,8 +252,7 @@ test.describe('drafting', () => {
 
     await attach(page, /^文件/, csv);
     await page.getByRole('button', { name: '发送' }).click();
-    const sheet = page.getByRole('region', { name: /^图纸 03：/ });
-    await expect(sheet.getByRole('table')).toBeVisible();
+    await expect(page.getByText(/二十三点半跳了一次/)).toBeVisible();
     // A line that is only a file shows the file, not stand-in words.
     await expect(page.getByRole('list', { name: '随这句发出' }).last()).toContainText('readings.csv');
     await expect(page.getByText('「readings.csv」')).toHaveCount(0);
@@ -329,7 +265,7 @@ test.describe('drafting', () => {
       if (route.request().method() === 'POST') await held;
       await route.continue();
     });
-    await app.enter('drafting');
+    await app.enter('composer');
     await app.composer().fill('这份读数有没有跳变');
     await attach(page, /^文件/, { name: 'readings.csv', mimeType: 'text/csv', buffer: Buffer.from('time,value\n23:30,1.02\n') });
     await page.getByRole('button', { name: '发送' }).click();
@@ -337,54 +273,22 @@ test.describe('drafting', () => {
     await expect(page.getByRole('list', { name: '附件', exact: true })).toHaveCount(0);
     await expect(page.getByText('正在发送…')).toBeVisible();
 
-    await app.session('图纸样张').click();
-    await expect(page.getByRole('region', { name: /^图纸 02：/ })).toBeVisible();
+    await app.session('实验日志').click();
+    await expect(app.line('好，先这样。')).toBeVisible();
     await expect(page.getByText('正在发送…')).toHaveCount(0);
     release();
 
     await app.session('新会话').click();
     await expect(app.line('这份读数有没有跳变')).toHaveCount(1);
-    await expect(page.getByRole('region', { name: /^图纸 01：/ }).getByRole('table')).toBeVisible();
+    await expect(page.getByText(/二十三点半跳了一次/)).toBeVisible();
     await expect(page.getByText('正在发送…')).toHaveCount(0);
   });
 
-  test('formulas come back set as mathematics, and a flowchart is drawn in the sheet window', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    await expect(page.getByRole('region', { name: /^图纸 01：/ })).toBeVisible();
-    await app.send('把跳变的判据写成公式。');
-    const formulas = page.getByRole('region', { name: /^图纸 03：/ });
-    await expect(formulas.getByRole('group', { name: '图纸内容：读数跳变的判据' }).getByRole('math')).toHaveCount(3);
-
-    await app.send('再画个流程图。');
-    await page.getByRole('region', { name: /^图纸 04：/ }).getByRole('button', { name: '弹出图纸 04' }).click();
-    const desk = page.getByRole('complementary', { name: /^图纸 04：/ });
-    await expect(desk.getByLabel('流程图', { exact: true }).locator('svg')).toBeVisible();
-    await expect(desk.getByText('记下时刻和前后读数')).toBeVisible();
-  });
-
-  test('narrowed below 1240, the window goes and a sheet opens in place instead', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    await page.getByRole('button', { name: '弹出图纸 01' }).click();
-    await expect(page.getByRole('complementary', { name: /^图纸 01：/ })).toBeVisible();
-
-    // In the window when it goes, you land on its slip's title in the log, not nowhere (Sol on #178).
-    await expect(page.getByRole('complementary', { name: /^图纸 01：/ }).getByRole('heading', { name: /^图纸 01：/ })).toBeFocused();
-    await page.setViewportSize({ width: 1180, height: 820 });
-    await expect(page.getByRole('complementary', { name: /^图纸/ })).toHaveCount(0);
-    const slip = page.getByRole('region', { name: /^图纸 01：/ });
-    await expect(slip.getByRole('heading', { name: /^图纸 01：/ })).toBeFocused();
-    await expect(slip.getByRole('button', { name: /^弹出/ })).toHaveCount(0);
-    await slip.getByRole('button', { name: '展开图纸 01' }).click();
-    await expect(slip.getByRole('button', { name: '收起图纸 01' })).toHaveAttribute('aria-expanded', 'true');
-  });
-
   test('voice: the mic sets recognition up once, then a spoken line lands in the field, is changed by one character and sent', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
+    await app.enter('composer');
+    await app.session('实验日志').click();
     // Changing conversation lets the mic go, so speak only once this one is open.
-    await expect(app.line('整理成对比表了。只说结论的话，B 就够了。')).toBeVisible();
+    await expect(app.line('好，先这样。')).toBeVisible();
     const mic = page.getByRole('button', { name: '语音输入' });
 
     await mic.click();
@@ -421,9 +325,9 @@ test.describe('drafting', () => {
   });
 
   test('voice: a line spoken after a long draft stays inside the composer, its newest words in view (U 12-21)', async ({ page, app }) => {
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    await expect(app.line('整理成对比表了。只说结论的话，B 就够了。')).toBeVisible();
+    await app.enter('composer');
+    await app.session('实验日志').click();
+    await expect(app.line('好，先这样。')).toBeVisible();
     const field = app.composer();
     await expect(field).toBeEnabled();
     const draft = Array.from({ length: 12 }, (_, i) => `第${i + 1}段草稿，写得长一点，好让输入框先长到它最高的样子。`).join('\n');
@@ -448,23 +352,5 @@ test.describe('drafting', () => {
     await mic.click();
     await expect(field).toHaveValue(`${draft}帮我查一下最近关于时间晶体的报道`);
     expect(await field.evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
-  });
-
-  test('at 1920 wide on 150% scaling a sheet\'s table keeps headings and figures on one line and scrolls to the rest', async ({ page, app }) => {
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await app.enter('drafting');
-    await app.session('图纸样张').click();
-    const table = page.getByRole('table', { name: '四台候选显示器对比' });
-    const lines = (cell: Locator) => cell.evaluate((el) => {
-      const text = document.createRange();
-      text.selectNodeContents(el);
-      return new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size;
-    });
-    for (const name of ['刷新率', '功耗（实测）', '参考价']) expect(await lines(table.getByRole('columnheader', { name }))).toBe(1);
-    expect(await lines(table.getByRole('cell', { name: '170 Hz' }))).toBe(1);
-    const last = table.getByRole('columnheader', { name: '参考价' });
-    await last.scrollIntoViewIfNeeded();
-    // a scrolled cell can land a fraction of a pixel past the edge
-    await expect(last).toBeInViewport({ ratio: 0.98 });
   });
 });

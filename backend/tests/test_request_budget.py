@@ -237,7 +237,7 @@ def test_results_yield_only_after_all_old_history_and_the_oldest_first():
 
 
 def test_a_result_shorter_than_the_cut_note_is_left_alone():
-    turn = [{"role": "user", "content": CURRENT}, *tool_exchange("draw_sheet", "{}", "ok")]
+    turn = [{"role": "user", "content": CURRENT}, *tool_exchange("try_conditions", "{}", "ok")]
     assert shorten_tool_results(turn, 5000) == turn
 
 

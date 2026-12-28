@@ -33,9 +33,9 @@ import updateAvailable from './scenarios/update-available.json';
 import updateBroken from './scenarios/update-broken.json';
 import loginPasscodeUnreadable from './scenarios/login-passcode-unreadable.json';
 import rollback from './scenarios/rollback.json';
-import drafting from './scenarios/drafting.json';
+import composer from './scenarios/composer.json';
 import spokenAloud from './scenarios/spoken-aloud.json';
-import { draftingModels } from './drafting-fixture';
+import { composerModels } from './composer-fixture';
 
 export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' | 'authError' | 'conversations' | 'memory'> & {
   conversations: Array<typeof streaming.conversations[number] & { model_id?: string }>;
@@ -70,8 +70,8 @@ export type Scenario = Omit<typeof streaming, 'errors' | 'delays' | 'chatError' 
   data?: DataSeed;
   /** What /__mock/update offers: a newer version, and where the check or the download fails. */
   update?: { version?: string; date?: string; notes?: string; fail?: string; size?: number };
-  /** Her replies are picked from the words of your line and bring sheets (drafting.ts). */
-  drafting?: boolean;
+  /** Her replies are picked from the words of your line (composer.ts). */
+  composer?: boolean;
   erasureStuck?: boolean;
 };
 /** In every scenario a line containing `trigger` gets only the first `sentences` of the reply; `ending` says why. */
@@ -88,7 +88,7 @@ type Override = Omit<Partial<Scenario>, 'login' | 'shift'> & {
 export const scenarios: Record<string, Scenario> = Object.fromEntries(
   [streaming, loginSuccess, loginFailure, sessionList, memory, memoryNew, memoryLarge, memoryHuge, memoryMid, memoryLoading, memoryUnavailable,
     memoryError, empty, error, offline, shiftFailure, shiftSlow, erasureStuck, workstationLong, readyDelay, transportClose, slice, loginPasscode,
-    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, drafting, spokenAloud]
+    dataCorrupt, dataRestoreFailed, updateAvailable, updateBroken, loginPasscodeUnreadable, rollback, composer, spokenAloud]
     .map((override: Override) => [override.name!, {
       ...streaming, ...override,
       login: { ...streaming.login, ...override.login },
@@ -96,7 +96,7 @@ export const scenarios: Record<string, Scenario> = Object.fromEntries(
       models: [model],
       transport: { readyDelayMs: 0, closeAfterReadyMs: null, ...override.transport },
       ...(override.name === 'workstation-long' ? workstationFixture : {}),
-      ...(override.name === 'drafting' ? { models: draftingModels } : {}),
+      ...(override.name === 'composer' ? { models: composerModels } : {}),
     }]),
 );
 

@@ -1,16 +1,14 @@
 import { ALLOWED_EMOTIONS, parseLeadingEmotion, stripHistoryEmotionTags } from '../../workstation/emotion';
 import type { ChatSegmentReady, ChatSegmentTranslated, ReplyEnding } from '../../protocol.generated';
-import type { Sheet, TextSheet } from '../../workstation/stage2/types';
+import type { BoardSheet, Sheet } from '../../workstation/stage2/types';
 import type { HistoryMessageRow, LookupMiss, Message, Sentence } from './types';
 
 /** How the transcript changes as frames arrive. Each step takes the current list and returns the next one. */
 
 export const ABORT_NOTICE = '这一问中断了，没有收到回复。请再发一次。';
 
-/** Over: a sheet she had not finished writing goes with it. */
 function settled(message: Message): Message {
-  const sheets = message.sheets?.filter((sheet) => sheet.kind === 'sources' || !sheet.drawing);
-  return { ...message, streaming: false, ...(message.sheets ? { sheets: sheets?.length ? sheets : undefined } : {}) };
+  return { ...message, streaming: false };
 }
 
 /** No subtitle comes any more: `never` after a stop, when a missing one needs no word; otherwise it is missing. */
@@ -31,8 +29,8 @@ export function settleMessage(messages: Message[], id: string): Message[] {
   return messages.map((message) => (message.id === id ? settled(message) : message));
 }
 
-/** turn.sheets: every sheet of the running reply as far as it is drawn, in place of the frame before. */
-export function withDrawnSheets(messages: Message[], id: string, sheets: TextSheet[]): Message[] {
+/** turn.sheets: the verified boards of the running reply replace the previous frame. */
+export function withBoards(messages: Message[], id: string, sheets: BoardSheet[]): Message[] {
   return messages.map((message) => (message.id === id ? { ...message, sheets } : message));
 }
 

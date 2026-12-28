@@ -16,7 +16,7 @@ from app.services.search import search_service
 from app.services.speech import speech_service
 from app.services.turn_tool_orchestrator import refused_tools
 
-ABILITIES = ("vision", "web_search", "web_fetch", "voice_input", "sheets")
+ABILITIES = ("vision", "web_search", "web_fetch", "voice_input")
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,18 +79,11 @@ async def _voice_input(context: AbilityContext) -> dict[str, Any]:
     return entry("unavailable", "model_absent")
 
 
-async def _sheets(context: AbilityContext) -> dict[str, Any]:
-    if not context.takes_tools:
-        return entry("off", "model_no_tools")
-    return entry("ready", sends_to=[context.provider_id])
-
-
 JUDGES: dict[str, Judge] = {
     "vision": _vision,
     "web_search": _web_search,
     "web_fetch": _web_fetch,
     "voice_input": _voice_input,
-    "sheets": _sheets,
 }
 
 

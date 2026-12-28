@@ -18,7 +18,7 @@ const reply: Message = {
 
 function kurisu(overrides: Partial<ComponentProps<typeof KurisuLine>> = {}): ComponentProps<typeof KurisuLine> {
   return {
-    message: reply,
+    message: reply,
     replay: null,
     disabled: false,
     worldline: 'steins_gate',
@@ -26,14 +26,10 @@ function kurisu(overrides: Partial<ComponentProps<typeof KurisuLine>> = {}): Com
     sentences: { ja: new Set(), zh: new Set() },
     speakingId: null,
     sheets: [],
-    pinnedSheetId: undefined,
-    canPin: false,
-    freshSheets: new Set(),
     act: null,
     activityBusy: false,
     voicing: false,
     canStopVoice: false,
-    onPin: vi.fn(),
     onReplay: vi.fn(),
     onStopReplay: vi.fn(),
     onStopVoice: vi.fn(),
@@ -103,6 +99,20 @@ describe('WorkstationTranscript', () => {
   it('says what she is doing while the reply streams', () => {
     render(<KurisuLine {...kurisu({ message: { ...reply, streaming: true }, act: 'searching', activityBusy: true })} />);
     expect(screen.getByTestId('activity-operation-label')).toBeInTheDocument();
+  });
+
+  it('renders a verified board inside the conversation and exposes its controls', async () => {
+    render(<KurisuLine {...kurisu({
+      sheets: [{
+        id: 'board-1', no: 1, title: '条件', kind: 'board',
+        plan: {
+          kind: 'time', start: 1293, deadline: 1310, event: '末班车',
+          steps: [{ id: 'queue', name: '排队', minutes: 10 }],
+        },
+      }],
+    })} />);
+    expect(await screen.findByRole('slider', { name: '排队' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('21:43 到，还剩 7 分钟');
   });
 
   it('lets a queued line be withdrawn and describes the button with its text', () => {

@@ -83,11 +83,11 @@ describe('dev-mock history shows every delivery state of a sent picture', () => 
   it('has a picture the model never confirmed (delivered: false) and a pre-upgrade one (delivered: null)', () => {
     const mock = createMockRuntime();
     const history = (id: string, worldline: string) => {
-      const reply = mock.rest(url(`/api/conversations/${id}/messages?session_id=s&worldline=${worldline}`, 'drafting'), 'GET');
+      const reply = mock.rest(url(`/api/conversations/${id}/messages?session_id=s&worldline=${worldline}`, 'composer'), 'GET');
       validateHttpResponse(CONTRACT, 'GET', '/api/conversations/{conversation_id}/messages', reply.status, reply.body, {});
       return reply.body as Array<{ attachments?: Array<{ kind: string; delivered?: boolean | null }> }>;
     };
-    const pictures = [...history('drafting-sg', 'steins_gate'), ...history('drafting-beta', 'beta')]
+    const pictures = [...history('composer-sg', 'steins_gate'), ...history('composer-beta', 'beta')]
       .flatMap((row) => row.attachments ?? [])
       .filter((item) => item.kind === 'image');
     expect(pictures.some((item) => item.delivered === false)).toBe(true);

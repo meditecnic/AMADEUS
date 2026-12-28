@@ -50,7 +50,6 @@ def test_unopened_abilities_say_so(isolated_provider_credentials, tmp_path, monk
     with _client(tmp_path, monkeypatch) as client:
         r = client.get("/api/capabilities", params={"provider_id": "deepseek", "model": "deepseek-chat"})
         capabilities = r.json()["capabilities"]
-        assert (capabilities["sheets"]["state"], capabilities["sheets"]["sends_to"]) == ("ready", ["deepseek"])
 
 
 def test_vision_follows_what_the_model_takes(isolated_provider_credentials, tmp_path, monkeypatch):

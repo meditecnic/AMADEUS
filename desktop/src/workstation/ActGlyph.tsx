@@ -9,31 +9,29 @@ import './actGlyph.css';
  *
  * - SG draws a chalk globe on the slate — meridians and parallels — and acts on its lines: it turns while thinking,
  *   a lens sweeps it while searching, its parallels are read off line by line, rings draw in to its centre while
- *   recalling, a pen writes across it.
+ *   recalling.
  * - β lights the same globe as an amber dot matrix and plays each act as a field over its cells; a long think also
  *   makes the matrix finer.
  *
  * Every act stands for something she is really doing (no state without a signal behind it). Tool names from
- * the backend are free strings (contract: ws_status_frame.tool); it sends web_search, web_fetch,
- * recall_memory and draw_sheet. Only the known ones are mapped; an unknown tool reads as thinking, and a raw tool
+ * the backend are free strings (contract: ws_status_frame.tool); it sends web_search, web_fetch and
+ * recall_memory. Only the known ones are mapped; an unknown tool reads as thinking, and a raw tool
  * name is never shown (Q14).
  */
 
-export type Act = 'thinking' | 'searching' | 'reading' | 'recalling' | 'writing';
+export type Act = 'thinking' | 'searching' | 'reading' | 'recalling';
 
 export const ACT_WORDS: Record<Act, { en: string; zh: string }> = {
   thinking: { en: 'Thinking', zh: '思考中' },
   searching: { en: 'Searching', zh: '正在搜索网页' },
   reading: { en: 'Reading', zh: '正在阅读' },
   recalling: { en: 'Recalling', zh: '正在回想' },
-  writing: { en: 'Writing', zh: '正在起草' },
 };
 
 const TOOLS: Record<string, Act> = {
   web_search: 'searching',
   web_fetch: 'reading',
   recall_memory: 'recalling',
-  draw_sheet: 'writing',
 };
 
 /** The act a known tool stands for; null for none or an unknown one. */
@@ -155,7 +153,7 @@ function chalk(act: Act): Paint {
         if (done) parallel(lat, -1, 1, 0.75);
         if (now) parallel(lat, -1, -1 + 2 * (p % 1), 1, silver);
       });
-    } else if (act === 'recalling') {
+    } else {
       rim();
       meridians(0.9, () => 0.2);
       for (let i = 0; i < 3; i += 1) {
@@ -165,24 +163,6 @@ function chalk(act: Act): Paint {
         c.beginPath(); c.arc(0, 0, Math.max(0.4, r), 0, Math.PI * 2); c.stroke();
       }
       c.fillStyle = silver(0.6 + 0.4 * Math.sin(t * 5)); c.beginPath(); c.arc(0, 0, 1.2, 0, Math.PI * 2); c.fill();
-    } else {
-      rim();
-      lats.forEach((lat) => parallel(lat, -1, 1, 0.12));
-      const span = 1.6;
-      const head = (t % span) / span;
-      c.strokeStyle = ink(0.9); c.lineWidth = 1.2;
-      c.beginPath();
-      const steps = 40;
-      for (let i = 0; i <= steps * head; i += 1) {
-        const u = i / steps;
-        const x = -R * 0.8 + u * R * 1.6;
-        const y = Math.sin(u * Math.PI * 5) * R * 0.28 + Math.sin(u * 11) * 0.8;
-        if (i === 0) c.moveTo(x, y); else c.lineTo(x, y);
-      }
-      c.stroke();
-      const u = head;
-      c.fillStyle = silver(1);
-      c.beginPath(); c.arc(-R * 0.8 + u * R * 1.6, Math.sin(u * Math.PI * 5) * R * 0.28 + Math.sin(u * 11) * 0.8, 1.5, 0, Math.PI * 2); c.fill();
     }
   };
 }
@@ -233,15 +213,9 @@ function matrix(act: Act): Paint {
         } else if (act === 'reading') {
           const p = (t * 3.2) % (N + 2);
           v = j < Math.floor(p) ? 0.75 : j === Math.floor(p) ? ((x + 1) / 2 < p % 1 ? 1 : 0.1) : 0.08;
-        } else if (act === 'recalling') {
+        } else {
           const ring = 1 - ((t * 0.7) % 1);
           v = Math.exp(-((d - ring) ** 2) * 36) + (d < 0.2 ? 0.6 + 0.4 * Math.sin(t * 6) : 0.06);
-        } else {
-          const order = j % 2 === 0 ? i : N - 1 - i;
-          const k = j * N + order;
-          const head = (t * 22) % (N * N + 12);
-          const lag = head - k;
-          v = lag >= 0 && lag < 14 ? 1 - lag / 14 : 0.06;
         }
         const lit = Math.max(0, Math.min(1, v)) * (0.35 + 0.65 * z) * weight;
         if (lit < 0.04) continue;

@@ -57,6 +57,6 @@ by default; choose `journey_repeat: 20` to repeat each 20 times and keep only th
 | `rollback.journey.ts` | Rollback, edit-and-resend, busy blocking, stop-before-delete, `pr-104` regression |
 | `memory.journey.ts` | Memory space plate, reading, archive and search, memory marks, every memory scenario |
 | `system.journey.ts` | Worldline shift (success, failure, slow), updates, 05 data, model settings, voice input |
-| `drafting.journey.ts` | [511] composer console and drafting sheets: slips, the desk and its keys, 联网, attachments, narrow window |
+| `composer.journey.ts` | Attachments, voice input, model switching and web sources |
 | `look.journey.ts` | Reduced motion (opacity-only, at most 120 ms), motion tiers and curves, worldline accents, fonts, wrapping, toasts and their stack, composer row, session list width, login verse by window size |
 | `support/fixtures.ts` | `app` helpers (open a scenario, log in, send, find lines and sessions) and the console guard |

@@ -6,7 +6,7 @@ import { CAPABILITY_NAMES, revalidateCapabilities, useCapabilities, type Capabil
 import './capabilities.css';
 
 const GLYPH: Record<CapabilityName, AbilityGlyphKind> = {
-  vision: 'vision', web_search: 'web', web_fetch: 'link', voice_input: 'mic', sheets: 'sheet',
+  vision: 'vision', web_search: 'web', web_fetch: 'link', voice_input: 'mic',
 };
 
 function destinationLabel(hint: CapabilityHint): string {

@@ -1,4 +1,7 @@
-import { memo, useState } from 'react';
+import { Board } from '../board/Board';
+import { BoardSession, type Scope } from '../board/session';
+import type { Plan } from '../board/solve';
+import { memo, useEffect, useState } from 'react';
 import type { MemoryFailure } from '../protocol.generated';
 import { retryFailedJob } from '../memory-space/archiveApi';
 import { BilingualMessage } from '../components/BilingualMessage';
@@ -11,11 +14,10 @@ import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/Sen
 import { ErrorText } from './logParts';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { ReplyEndNote, type EndingActions } from './ReplyEndNote';
-import { SheetSlip } from './sheets/SheetSlip';
 import { LookupMissNote } from './sheets/LookupMissNote';
 import { SourcesNote } from './sheets/SourcesNote';
 import type { KeepState } from './keptVoices';
-import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
+import type { BoardSheet, Sheet, TurnExtras } from './stage2/types';
 import { VoiceMarks } from './VoiceMarks';
 
 type Worldline = 'steins_gate' | 'beta';
@@ -183,9 +185,22 @@ export const UserLine = memo(function UserLine({
   );
 });
 
+function BoardSlip({ sheet, worldline }: { sheet: BoardSheet; worldline: Worldline }) {
+  const [session] = useState(() => {
+    const scope: Scope = {
+      line: worldline, identity: 'self', conversation: 'transcript', generation: 1, turn: sheet.id,
+    };
+    return new BoardSession(scope, () => undefined);
+  });
+  useEffect(() => {
+    session.receive({ seq: 0, plan: sheet.plan as Plan, complete: true });
+  }, [session, sheet.id, sheet.plan]);
+  return <Board session={session} />;
+}
+
 export const KurisuLine = memo(function KurisuLine({
-  message, lineNumber, replay, disabled, worldline, arriving, sentences, speakingId, sheets, pinnedSheetId, canPin,
-  act, actDetail, activityBusy, canStopVoice, endingActions, onPin, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
+  message, lineNumber, replay, disabled, worldline, arriving, sentences, speakingId, sheets,
+  act, actDetail, activityBusy, canStopVoice, endingActions, onRegenerate, onReplay, onStopReplay, onStopVoice, onCopy,
   onTruncateRequest, onOpenMemory, keep, voiceOn, onKeep, speakingJa,
 }: {
   message: Message;
@@ -198,15 +213,12 @@ export const KurisuLine = memo(function KurisuLine({
   sentences: SentenceArrivals;
   speakingId: number | null;
   sheets: Sheet[];
-  pinnedSheetId: string | undefined;
-  canPin: boolean;
   /** What she is doing on this reply right now, said under it while it streams. */
   act: Act | null;
   actDetail?: string | null;
   activityBusy: boolean;
   canStopVoice: boolean;
   endingActions?: EndingActions;
-  onPin: (sheet: TextSheet, from: HTMLElement) => void;
   onRegenerate?: (message: Message) => void;
   onReplay: (message: Message) => void;
   onStopReplay: () => void;
@@ -265,16 +277,10 @@ export const KurisuLine = memo(function KurisuLine({
           />
         ) : null}
       />
-      {sheets.map((sheet) => (sheet.kind === 'text' ? (
-        <SheetSlip
-          key={sheet.id}
-          sheet={sheet}
-          pinned={pinnedSheetId === sheet.id}
-          canPin={canPin}
-          onPin={onPin}
-        />
-      ) : null))}
-      <SourcesNote sheets={sheets.filter((sheet) => sheet.kind === 'sources')} />
+      {sheets.map((sheet) => sheet?.kind === 'board' && sheet.plan ? (
+        <BoardSlip key={sheet.id} sheet={sheet} worldline={worldline} />
+      ) : null)}
+      <SourcesNote sheets={sheets.filter((sheet) => sheet?.kind === 'sources')} />
       {!message.streaming && message.lookupMissed?.length ? <LookupMissNote missed={message.lookupMissed} /> : null}
       {message.ending && message.ending.reason !== 'cut_in' && <ReplyEndNote message={message} ending={message.ending} actions={endingActions} />}
       {!message.streaming && message.memoryRefs ? (

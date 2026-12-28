@@ -21,7 +21,7 @@ import { accessWords } from './providerCatalog';
 import { TranscriptMessages, copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
 import { NoReplyLine, type EndingActions } from './ReplyEndNote';
-import type { Sheet, TextSheet, TurnExtras } from './stage2/types';
+import type { Sheet, TurnExtras } from './stage2/types';
 import { EmptyNote, ErrorLine, KurisuLine, QueuedTurnNotice, UserLine } from './WorkstationTranscript';
 
 const NO_SHEETS: Sheet[] = [];
@@ -68,10 +68,8 @@ export function filterVisibleMessages(
 }
 
 export interface TranscriptPaneHandle {
-  viewportElement: () => HTMLDivElement | null;
   scrollToLatest: (options?: { smooth?: boolean }) => void;
   cancelPendingScroll: () => void;
-  jumpToSheet: (sheetId: string) => void;
   setSendOrigin: (origin: { x: number; y: number } | null) => void;
   setSentNow: (sentNow: { content: string; extras: TurnExtras } | null) => void;
   markLocalSend: (id: string) => void;
@@ -87,9 +85,6 @@ export interface TranscriptPaneProps {
   presentationMessages: readonly Message[];
   visibleMessages: readonly Message[];
   messages: readonly Message[];
-  pinnedSheetId: string | undefined;
-  canPinSheet: boolean;
-  onPinSheet: (sheet: TextSheet, from: HTMLElement) => void;
   status: WSStatus;
   sessionState: 'unknown' | 'ready' | 'rejected' | undefined;
   isThinking: boolean;
@@ -151,9 +146,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     presentationMessages,
     visibleMessages,
     messages,
-    pinnedSheetId,
-    canPinSheet,
-    onPinSheet,
     status,
     sessionState,
     isThinking,
@@ -222,7 +214,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     reducedMotion,
     paused,
   });
-  const { showJumpToLatest, scrollToLatest, cancelPending, onUserIntent } = transcriptScroll;
+  const { showJumpToLatest, scrollToLatest, cancelPending } = transcriptScroll;
 
   const arrival = useArrivalMemory(presentationScope);
 
@@ -256,20 +248,9 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     setLocalSend((current) => (current?.scope === presentationScope ? current : null));
   }, [presentationScope]);
 
-  const jumpToSheet = useCallback((sheetId: string) => {
-    const slip = document.querySelector<HTMLElement>(`.ws2-transcript [data-sheet-id="${CSS.escape(sheetId)}"]`);
-    if (!slip) return;
-    cancelPending();
-    onUserIntent();
-    slip.scrollIntoView({ block: 'center', behavior: reducedMotion ? 'auto' : 'smooth' });
-    slip.querySelector<HTMLElement>('h3')?.focus({ preventScroll: true });
-  }, [cancelPending, onUserIntent, reducedMotion]);
-
   useImperativeHandle(ref, () => ({
-    viewportElement: () => viewportRef.current,
     scrollToLatest,
     cancelPendingScroll: cancelPending,
-    jumpToSheet,
     setSendOrigin: (origin) => { sendOriginRef.current = origin; },
     setSentNow: (sentNow) => { sentNowRef.current = sentNow; },
     markLocalSend: (id) => setLocalSend({ id, scope: scopeRef.current }),
@@ -277,7 +258,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
       setLocalSend((current) => (current?.scope === scopeRef.current ? { ...current, scope: nextScope } : current));
     },
     clearLocalSend: () => setLocalSend(null),
-  }), [cancelPending, jumpToSheet, scrollToLatest]);
+  }), [cancelPending, scrollToLatest]);
 
   const handleJumpToLatest = useCallback(() => {
     scrollToLatest({ smooth: true });
@@ -312,7 +293,6 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
     stopVoice: useSteady(onStopVoice),
     truncate: useSteady(onTruncateRequest),
     openMemory: useSteady(onOpenMemory),
-    pin: useSteady(onPinSheet),
   };
   const copyLine = useSteady(handleCopyMessage);
   const canContinue = Boolean(onContinue);
@@ -435,15 +415,12 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
                         speakingId={isPlaying && replayStatus?.phase !== 'playing' && msg.id === speakingLine?.id && msg.segments?.length ? speakingId : null}
                         speakingJa={isPlaying && msg.id === speakingLine?.id && !msg.segments?.length ? speakingSource?.ja : undefined}
                         sheets={msg.sheets ?? NO_SHEETS}
-                        pinnedSheetId={pinnedSheetId}
-                        canPin={canPinSheet}
                         act={msg.streaming && isThinking && operationLabel ? actOf(activeTool, isThinking) ?? 'thinking' : null}
                         actDetail={msg.streaming ? activeQuery : null}
                         activityBusy={Boolean(msg.streaming && activityBusy)}
                         canStopVoice={(msg.id === lastAssistantId && !showRunningNotice && isSynthesizing)
                           || (msg.id === speakingLine?.id && isPlaying && !replayStatus)}
                         endingActions={msg.ending && msg.id === lastLineId ? endingActions : undefined}
-                        onPin={steady.pin}
                         onRegenerate={onRegenerate ? steady.regenerate : undefined}
                         keep={keepOf(msg)}
                         voiceOn={voiceOn}

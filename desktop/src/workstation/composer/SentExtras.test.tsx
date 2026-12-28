@@ -5,7 +5,7 @@ import * as attachmentApi from './attachmentApi';
 import { SentExtras, onlyAttachments } from './SentExtras';
 import { keepPreviews } from './sentPreviews';
 
-const extras = (attachments: TurnExtras['attachments']): TurnExtras => ({ attachments, web: false, sheets: [] });
+const extras = (attachments: TurnExtras['attachments']): TurnExtras => ({ attachments, web: false });
 
 function Line({ turn, scope }: { turn: TurnExtras; scope?: { conversationId: string; sessionId: string; worldline: string } }) {
   return <div className="ws2"><article><SentExtras extras={turn} thumbnailScope={scope} /></article></div>;

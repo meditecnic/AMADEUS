@@ -8,7 +8,6 @@ from contextvars import ContextVar
 import httpx
 
 from app.agent_tools import (
-    DRAW_SHEET_TOOL_NAME,
     FOLLOW_UP_RULE,
     MEMORY_RECALL_DECISION_RULE,
     tools_include_recall_memory,
@@ -24,7 +23,6 @@ from app.services.prompt_compiler import (
 from app.services.provider_adapters import ProviderRequestError, ProviderStallError
 from app.services.provider_registry import ProviderSnapshot
 from app.services.reply_ending import ReplyCutOff, ReplyEnding, ending_of
-from app.services.sheets import DRAWN_HEADER
 from app.services.turn_pipeline.attachments_context import ATTACHMENT_DATA_MARKER
 from app.services.turn_pipeline.log import logger
 from app.services.turn_tool_orchestrator import (
@@ -78,7 +76,7 @@ def request_system_prompt(
         prompt += "\n" + MEMORY_RECALL_DECISION_RULE
     if in_place:
         prompt += "\n" + standing_rules(
-            can_look_up=tools_offer(tools, *WEB_TOOL_NAMES), can_draw=tools_offer(tools, DRAW_SHEET_TOOL_NAME),
+            can_look_up=tools_offer(tools, *WEB_TOOL_NAMES),
         )
     return prompt
 
@@ -113,7 +111,6 @@ def turn_tail_message(
     inputs = compiled.inputs if compiled is not None else None
     results = [str(row.get("content")) for row in history if row.get("role") == "tool"]
     failed = any(result.startswith(LOOKUP_FAILED_HEADER) for result in results)
-    drawn = any(result.startswith(DRAWN_HEADER) for result in results)
     return {
         "role": "system",
         "content": render_tail_reminder(
@@ -122,7 +119,6 @@ def turn_tail_message(
             previous_user_at=getattr(session, "turn_previous_user_at", None),
             searched=any(is_web_evidence(row) for row in history),
             can_look_up=tools_offer(tools, *WEB_TOOL_NAMES) and not failed,
-            can_draw=tools_offer(tools, DRAW_SHEET_TOOL_NAME) and not drawn,
             supplement=compiled.supplement_text if compiled is not None and not again else "",
             memories="" if again else _on_her_mind(compiled),
             familiarity=inputs.familiarity if inputs is not None else None,

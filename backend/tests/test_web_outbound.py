@@ -751,13 +751,14 @@ def test_sources_come_with_the_reply_and_go_with_the_conversation(app_client, we
 
 
 @pytest.mark.timeout(15)
-def test_sources_are_numbered_apart_from_the_sheets_she_draws(app_client, web):
-    web([_call("web_search", query="一"), _call("draw_sheet", title="结果", content="- 一"), {"content": REPLY}])
+def test_sources_are_numbered_apart_from_boards(app_client, web):
+    web([_call("web_search", query="一"), _call("try_conditions", travel={"event": "末班", "deadline": "21:50",
+                                          "start": "21:33", "steps": [{"id": "q", "name": "排队", "duration": "10分钟"}]}), {"content": REPLY}])
     _key(app_client, "exa")
 
-    completed = _completed(_turn(app_client, "查一下，列出来"))
+    completed = _completed(_turn(app_client, "查一下，21:33出发，末班21:50，排队10分钟"))
 
-    assert [(sheet["kind"], sheet["no"]) for sheet in completed["sheets"]] == [("text", 1), ("sources", 1)]
+    assert [(sheet["kind"], sheet["no"]) for sheet in completed["sheets"]] == [("board", 1), ("sources", 1)]
 
 
 def test_capabilities_say_where_search_and_link_reading_go(app_client, web):

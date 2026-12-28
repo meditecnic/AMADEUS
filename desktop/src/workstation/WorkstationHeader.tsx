@@ -1,8 +1,6 @@
 import type { RefObject } from 'react';
-import type { TextSheet } from './stage2/types';
 import { DraftWord } from './DraftWord';
 import { DIVERGENCE, Nixie, WORLDLINE_NAME, type TubeState } from './Nixie';
-import { SheetIndex } from './sheets/SheetDesk';
 import { MENU_SECTIONS, type MenuSection } from './SystemMenu';
 import { Engram, GearDial, OpenSwitch, PencilRing } from './TitleStrip';
 import { Tip } from './Tip';
@@ -20,10 +18,6 @@ export function WorkstationHeader({
   sideToggleRef,
   title,
   titleNo,
-  sheets,
-  canPinSheet,
-  onJumpSheet,
-  onPinSheet,
   memoryOpen,
   relocating,
   onMemory,
@@ -53,10 +47,6 @@ export function WorkstationHeader({
   sideToggleRef: RefObject<HTMLButtonElement | null>;
   title: string | undefined;
   titleNo: string | undefined;
-  sheets: TextSheet[];
-  canPinSheet: boolean;
-  onJumpSheet: (sheet: TextSheet) => void;
-  onPinSheet: (sheet: TextSheet) => void;
   memoryOpen: boolean;
   relocating: boolean;
   onMemory: () => void;
@@ -110,12 +100,6 @@ export function WorkstationHeader({
           <>
             {titleNo ? <span className="no">{titleNo}</span> : null}
             <span className="t">{title}</span>
-            <SheetIndex
-              sheets={sheets}
-              canPin={canPinSheet}
-              onJump={onJumpSheet}
-              onPin={onPinSheet}
-            />
           </>
         ) : null}
       </span>

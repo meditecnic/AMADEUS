@@ -61,7 +61,7 @@ async def _persist_unfinished(turn, ending: ReplyEnding) -> bool:
                 translation=translation or None, ending=turn.delivery.ending,
                 delivered_image_ids=turn.offered_image_ids if content else (), cut=reply.note(cut),
                 # Words said after a lookup keep where they come from, which is also what keeps them out of memory.
-                sheets=[*turn.drawn, *(turn.origins() if content else ())],
+                sheets=[*turn.boards, *(turn.origins() if content else ())],
             )
             if message_id is not None:
                 turn.assistant_message_id = int(message_id)

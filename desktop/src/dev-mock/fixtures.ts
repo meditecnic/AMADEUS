@@ -134,7 +134,6 @@ export function capabilityManifest(providerId: string, modelId: string, search: 
       web_search: lookup(searchVia),
       web_fetch: lookup(fetchVia),
       voice_input: entry('off', 'model_absent'),
-      sheets: tools ? entry('ready', null) : entry('off', 'model_no_tools'),
     },
   };
 }

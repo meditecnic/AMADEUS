@@ -525,11 +525,11 @@ test.describe('look and motion in the real browser', () => {
 
   test('at the smallest window the app allows, the header still shows a short conversation title whole', async ({ page, app }) => {
     await page.setViewportSize({ width: 1080, height: 640 });
-    await app.enter('drafting');
+    await app.enter('composer');
     await page.getByRole('button', { name: '展开会话列表' }).first().click();
-    await app.session('图纸样张').click();
-    await expect(page.getByRole('button', { name: '图纸 2 张' })).toBeVisible();
-    const title = page.getByText('图纸样张', { exact: true });
+    await app.session('实验日志').click();
+    await expect(app.line('好，先这样。')).toBeVisible();
+    const title = page.locator('header').getByText('实验日志', { exact: true });
     await expect(title).toBeVisible();
     expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   });

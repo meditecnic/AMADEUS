@@ -16,15 +16,14 @@ import {
 import { createMemoryStore, handleMemory } from './memory';
 import { createProviderStore, handleProviders, modelsFor } from './providers';
 import { brokenReplies, scenarios, selectScenario, type Scenario } from './scenarios';
-import { createDraftingStore, type Script } from './drafting';
+import { createComposerStore, type Script } from './composer';
 import type { ReplyEnding } from '../protocol.generated';
 import type { Sheet } from '../workstation/stage2/types';
 import { createVoiceInput, type VoiceInputOptions } from './voice';
-import { draftingGemini, draftingSearch, draftingSeed } from './drafting-fixture';
+import { composerGemini, composerSearch, composerSeed } from './composer-fixture';
 
 export type Frame = Record<string, unknown>;
 const RECORDED_DELAY_MS = 1500;
-const DRAWING_STEPS = 12;
 type HistoryMessage = {
   id?: number;
   turn_id?: string;
@@ -52,10 +51,8 @@ type MockTurn = {
   cancelled?: boolean;
   hidden?: boolean;
   reported?: boolean;
-  /** drafting: her reply, picked when the line arrived (drafting.ts). */
+  /** composer: her reply, picked when the line arrived (composer.ts). */
   script?: Script;
-  /** When the sheets of the script are all drawn. */
-  drawn?: boolean;
   /** Her reply as far as it is said, and its sentences; once it has ended, the stored one. */
   reply?: HistoryMessage;
   said?: Said[];
@@ -160,7 +157,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     replayCache: Map<string, 'original' | 'synthesized'>;
     attachments: Map<string, StoredMockAttachment[]>;
     nextMessageId: number;
-    drafting: ReturnType<typeof createDraftingStore>;
+    composer: ReturnType<typeof createComposerStore>;
     voice: ReturnType<typeof createVoiceInput>;
   }>();
   const manifestFor = (current: { search: typeof searchSettings; voice: ReturnType<typeof createVoiceInput> }, providerId: string, modelId: string) => {
@@ -178,8 +175,8 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         memory: createMemoryStore(scenarios[name].memory),
         conversations: new Map(),
         selectedConversations: new Map(),
-        search: scenarios[name].drafting ? draftingSearch() : structuredClone(searchSettings),
-        providers: createProviderStore(scenarios[name].drafting ? { gemini: draftingGemini } : undefined),
+        search: scenarios[name].composer ? composerSearch() : structuredClone(searchSettings),
+        providers: createProviderStore(scenarios[name].composer ? { gemini: composerGemini } : undefined),
         assetPack: createAssetPackStore(options.assetPackMovable ?? true),
         // The passcode lives with the client, so setting one on the system page holds at the next login
         data: createDataStore(scenarios[name].data, scenarios[name].login.passcodeSet ? scenarios[name].login.password : null),
@@ -191,7 +188,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         replayCache: new Map(),
         attachments: new Map(),
         nextMessageId: 100,
-        drafting: createDraftingStore(scenarios[name].drafting ? draftingSeed : {}),
+        composer: createComposerStore(scenarios[name].composer ? composerSeed : {}),
         voice: createVoiceInput(Date.now, options.voice),
       };
       clients.set(key, current);
@@ -214,7 +211,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         messages: structuredClone(row.messages).map((msg: HistoryMessage) => ({
           ...msg,
           id: msg.id ?? ++clientState.nextMessageId,
-          ...(msg.role === 'assistant' ? withSheets(clientState.drafting.sheetsOf(row.id, msg.turn_id)) : {}),
+          ...(msg.role === 'assistant' ? withSheets(clientState.composer.sheetsOf(row.id, msg.turn_id)) : {}),
         })),
       }));
       scopes.set(key, rows);
@@ -767,7 +764,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
     }
 
     /** The reply ends where it is, or was never begun, and is kept with the reason. */
-    function leaveUnfinished(turn: MockTurn, ending: ReplyEnding, sheets: Sheet[] = []) {
+    function leaveUnfinished(turn: MockTurn, ending: ReplyEnding) {
       const { conversation } = turn;
       if (turn.replacing) {
         if (ending.reason !== 'stopped' && !turn.replacing.content) turn.replacing.ending = ending;
@@ -775,11 +772,11 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
       } else {
         trim(turn, turn.cut ?? null);
         turn.stopped = ending.reason === 'stopped';
-        const row = Object.assign(turn.reply!, withSheets(sheets), { id: ++state(name, client).nextMessageId, ending });
+        const row = Object.assign(turn.reply!, { id: ++state(name, client).nextMessageId, ending });
         conversation.messages.push(row);
         conversation.last_active_at = new Date().toISOString();
         if (row.content && ending.reason !== 'stopped' && ending.reason !== 'cut_in' && !turn.hidden) {
-          emit({ type: 'turn.completed', ...scope(turn), segment_count: 1, ending, ...withSheets(sheets) });
+          emit({ type: 'turn.completed', ...scope(turn), segment_count: 1, ending });
         } else {
           emit({ type: 'turn.history_saved', ...scope(turn), ending });
         }
@@ -815,27 +812,16 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         ? scenario.pauseAfterFirstMs ?? 0 : 0;
       const sentences = turn.script?.sentences ?? scenario.dialogue.sentences;
       // What she does before her first line is said with the contract's own status frame (its `tool` is a free
-      // string), one act after another, then cleared: a lookup searches, reads and weighs; a sheet is drafted.
+      // string), one act after another, then cleared: a lookup searches, reads and weighs.
       const lookup = turn.script ? null : mockLookup(turn.content, clientState.search, turn.id);
       if (lookup?.reason && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', tool: 'web_search', reason: lookup.reason });
       const acts = turn.script?.acts ?? (turn.script?.searchMs ? [{ tool: 'web_search', ms: turn.script.searchMs }]
         : lookup?.sheet ? [{ tool: 'web_search', ms: 400 }] : []);
-      const pages = (turn.script?.sheets ?? []).filter((sheet) => sheet.kind === 'text');
-      const draw = (part: number) => {
-        if (!running() || original) return;
-        turn.drawn = part >= 1;
-        if (turn.hidden) return;
-        emit({ type: 'turn.sheets', ...scope(turn), sheets: pages.map((sheet) => (part < 1
-          ? { ...sheet, text: sheet.text.slice(0, Math.ceil(sheet.text.length * part)), drawing: true } : sheet)) });
-      };
       acts.forEach((act, i) => {
         const say = () => {
           if (running() && !turn.hidden) emit({ type: 'status', dsk: 'thinking', state: 'thinking', ...(act.tool ? { tool: act.tool } : {}), ...(act.query ? { query: act.query } : {}) });
         };
         if (i === 0 && elapsed === 0) say(); else schedule(elapsed, say);
-        if (act.tool === 'draw_sheet') {
-          for (let step = 1; step <= DRAWING_STEPS; step += 1) schedule(elapsed + (act.ms * step) / DRAWING_STEPS, () => draw(step / DRAWING_STEPS));
-        }
         elapsed += act.ms;
       });
       if (acts.length) {
@@ -922,9 +908,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           || (typeof frame.provider_id === 'string' && frame.provider_id.trim() ? frame.provider_id.trim() : 'deepseek');
         selectedModel = existingConv?.model_id
           || (typeof frame.model === 'string' && frame.model.trim() ? frame.model.trim() : model.id);
-        // The drafting scenario's mock connection only knows its own three models: a placeholder the page
+        // The composer scenario's mock connection only knows its own three models: a placeholder the page
         // starts with (a real DeepSeek knows it) would leave the composer without the model's thinking steps.
-        if (scenario.drafting && selectedProviderId === 'deepseek' && scenario.models
+        if (scenario.composer && selectedProviderId === 'deepseek' && scenario.models
           && !scenario.models.some((row) => row.id === selectedModel)) selectedModel = model.id;
         selectedReasoningEffort = normalizeReasoningEffort(
           selectedProviderId,
@@ -1179,9 +1165,7 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
           remove(pending);
           return;
         }
-        const { drafting } = state(name, client);
-        const drawn = turn.script && !turn.replacing ? drafting.stopped(turn.conversation.id, turn.id, Boolean(turn.drawn)) : [];
-        leaveUnfinished(turn, { reason: 'stopped' }, drawn.filter((sheet) => sheet.kind === 'text'));
+        leaveUnfinished(turn, { reason: 'stopped' });
       } else if (frame.type === 'turn.withdraw') {
         for (const lane of lanes.values()) {
           const turn = lane.find(item => item.id === frame.task_id && item.generation === undefined);
@@ -1288,9 +1272,9 @@ export function createMockRuntime(options: { assetPackMovable?: boolean; voice?:
         if (broken) broken.cut = cut;
         else if (cut) cutStored(conversation, cut, 'cut_in');
         const queued = turn.queued = lane.some((item) => !item.cut);
-        if (scenario.drafting) {
-          const { attachments, drafting, search } = state(name, client);
-          turn.script = drafting.begin(conversation.id, turn.id, {
+        if (scenario.composer) {
+          const { attachments, composer, search } = state(name, client);
+          turn.script = composer.begin(conversation.id, turn.id, {
             content: turn.content, modelId: conversation.model_id, search,
             attachments: (attachments.get(conversation.id) ?? []).filter((row) => attachmentIds.includes(row.id)),
           });

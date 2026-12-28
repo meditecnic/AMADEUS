@@ -197,7 +197,7 @@ async def test_looks_asked_for_together_count_one_by_one():
     session, record = _turn(owner)
     requests = TurnRequests(
         SimpleNamespace(turn_provider=PROVIDER, active_history=[], send_queue=asyncio.Queue(), epoch=1, session=session,
-                        drawn=[], delivery=SimpleNamespace(segment_pipeline=None)),
+                        boards=[], delivery=SimpleNamespace(segment_pipeline=None)),
         execute_tool_call=None, get_clean_text_stream=None, search_service=None,
     )
     requests.turn_record = record

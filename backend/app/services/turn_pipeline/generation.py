@@ -21,7 +21,7 @@ async def _call(callback, *args):
     return await result if asyncio.iscoroutine(result) else result
 
 
-async def _read(stream_gen, session, gate: SentenceGate, tools, on_tool_calls) -> tuple[dict, dict]:
+async def _read(stream_gen, session, gate: SentenceGate, tools) -> tuple[dict, dict]:
     """Feed the gate from the stream. Returns the tool calls and the message that carries them."""
     calls: dict = {}
     replay: dict = {}
@@ -38,8 +38,6 @@ async def _read(stream_gen, session, gate: SentenceGate, tools, on_tool_calls) -
                         replay[name] = replay[name] + value if name in replay else value
                 if chunk.get("tool_calls") and tools is not None:
                     calls = assembler.ingest(list(chunk["tool_calls"]), seq=seq)
-                    if on_tool_calls is not None:
-                        await on_tool_calls(calls)
                 if content := chunk.get("content"):
                     raw.append(content)
                     await gate.feed(content)
@@ -60,7 +58,6 @@ async def get_clean_text_stream(
     provider_snapshot: ProviderSnapshot | None = None,
     before_send=None,
     reply_message: dict | None = None,
-    on_tool_calls=None,
 ):
     """
     Get one reply, publishing its text as it comes.
@@ -116,7 +113,7 @@ async def get_clean_text_stream(
             "reasoning_effort": effort,
         })
         try:
-            calls, message = await _read(stream, session, gate, tools, on_tool_calls)
+            calls, message = await _read(stream, session, gate, tools)
             # Words before a call are part of the reply. In another language they are mostly a remark
             # about looking something up, which nobody misses.
             await gate.settle(keep_foreign=not calls)

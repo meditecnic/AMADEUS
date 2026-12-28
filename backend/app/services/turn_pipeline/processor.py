@@ -363,7 +363,7 @@ class TurnState:
         self.turn_api_key: str | None = None
         self.turn_identity_mode: str | None = None
         self.active_history = []
-        self.drawn: list[dict] = []
+        self.boards: list[dict] = []
         self.sources: list[dict] = []
         # She was shown old lines that may repeat a file or a page, so what she says now may repeat it too.
         self.borrowed = False
@@ -791,7 +791,7 @@ async def processor_loop(
         # With nobody looking, the reply is not held up by its subtitles: it is stored with them.
         unwatched = session.turn is not None and (session.turn.replacement is not None or session.turn.hidden)
         await turn.delivery.finish(final_emotion, with_subtitles=unwatched)
-        if not turn.delivery.full_ja_text.strip() and not turn.drawn:
+        if not turn.delivery.full_ja_text.strip() and not turn.boards:
             raise ReplyCutOff(ending or ReplyEnding("empty"))
         replacement = session.turn.replacement if session.turn else None
         if replacement and replacement.had_reply and ending is not None and ending.reason != "length":

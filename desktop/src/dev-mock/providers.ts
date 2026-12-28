@@ -35,7 +35,7 @@ const builtin = (
   configuration_version: null, catalog_id: null, visible_models: null,
 });
 
-/** `ready`: built-ins that start with a key and this catalog (the drafting scenario's second connection). */
+/** `ready`: built-ins that start with a key and this catalog (the composer scenario's second connection). */
 export function createProviderStore(ready: Record<string, unknown[]> = {}): ProviderStore {
   const withKey = (row: Row): Row => (ready[row.id]
     ? { ...row, configured: true, catalog: structuredClone(ready[row.id]), default_model_capability: structuredClone(ready[row.id][0]) }
@@ -234,7 +234,7 @@ export function handleProviders(path: string, method: string, body: Record<strin
     if (row.credential_required && !row.configured) return fail(409, 'credential_missing');
     if (store.refused.has(row.id)) return fail(502, 'provider_unavailable');
     const ids = modelsFor(row);
-    // A built-in given a catalog of its own (the drafting scenario's Gemini) answers with it.
+    // A built-in given a catalog of its own (the composer scenario's Gemini) answers with it.
     const own = Array.isArray(row.catalog) ? row.catalog as unknown[] : [];
     return ok({
       provider_id: row.id,

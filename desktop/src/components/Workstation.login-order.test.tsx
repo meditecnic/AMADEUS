@@ -195,7 +195,6 @@ function capabilityManifest(deepseekConfigured: boolean) {
         : { state: 'off', sends_to: [], reason: 'no_search_key' },
       web_fetch: { state: 'off', sends_to: [], reason: 'no_search_key' },
       voice_input: { state: 'off', sends_to: [], reason: 'model_absent' },
-      sheets: { state: 'ready', sends_to: [], reason: null },
     },
   };
 }

@@ -7,7 +7,7 @@ describe('css layers', () => {
     expect(layerOf('C:\\a\\src\\workstation\\rail\\rail.state.css')).toBe('state');
     expect(layerOf('/a/src/memory-space/page.overlay.css')).toBe('overlay');
     expect(layerOf('/a/src/App.css')).toBe('module');
-    expect(layerOf('/a/node_modules/katex/dist/katex.min.css')).toBe('module');
+    expect(layerOf('/a/node_modules/library/dist/library.min.css')).toBe('module');
     expect(layerOf('/a/node_modules/@fontsource/eb-garamond/latin-400.css')).toBeNull();
   });
 

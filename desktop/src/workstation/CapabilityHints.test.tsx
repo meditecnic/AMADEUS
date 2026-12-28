@@ -17,7 +17,7 @@ const manifest = (providerId: string, model: string, answer: Answer) => ({
   capabilities: {
     vision: entry('unavailable', 'not_open'),
     web_search: entry('off', 'no_search_key'), web_fetch: entry('unavailable', 'not_open'),
-    voice_input: entry('unavailable', 'not_open'), sheets: entry('unavailable', 'not_open'),
+    voice_input: entry('unavailable', 'not_open'),
     ...answer,
   },
 });
@@ -69,7 +69,7 @@ describe('CapabilityGroup', () => {
   it('says what each ability does for the model in use: ready, via whom, or why it is off', async () => {
     render(<div className="ws2"><CapabilityGroup providerId="deepseek" modelId="deepseek-chat" providerName="DeepSeek" modelName="DeepSeek Chat" /></div>);
     await screen.findByRole('list', { name: '能力' });
-    expect(rows()).toHaveLength(5);
+    expect(rows()).toHaveLength(4);
     expect(row('看图')).toHaveTextContent('看图能用 · 发往 DeepSeek');
     expect(row('语音输入')).toHaveTextContent('语音输入经 DeepSeek 处理');
     expect(row('联网搜索')).toHaveTextContent('联网搜索能用 · 发往 Tavily、Firecrawl');

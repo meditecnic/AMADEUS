@@ -1,6 +1,8 @@
 # backend/app/agent_tools.py
 import re
 
+from app.services.board.model.facts import tool as board_tool
+
 RECALL_MEMORY_TOOL_NAME = "recall_memory"
 
 WEB_SEARCH_TOOL = {
@@ -52,49 +54,24 @@ WEB_FETCH_TOOL = {
     },
 }
 
-DRAW_SHEET_TOOL_NAME = "draw_sheet"
 
-DRAW_SHEET_TOOL = {
-    "type": "function",
-    "function": {
-        "name": DRAW_SHEET_TOOL_NAME,
-        "description": (
-            "Lay a sheet on the desk beside the conversation, for the user to read, copy or keep. Use it whenever they "
-            "ask for something that is better seen than heard: a comparison, list or sum, code or a command to run, a "
-            "message to send to someone else, or a passage kept word for word. Draw first and speak afterwards: do not "
-            "write any reply before this call. Not for small talk, feelings, opinions or an answer a few spoken "
-            "sentences carry, even when numbers come up. Use only facts the user gave or a lookup returned; where one "
-            "is missing, say so on the sheet. Check every sum. Make one call for each separate thing they need."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string", "description": "A short title in the language the user writes in."},
-                "content": {
-                    "type": "string",
-                    "description": (
-                        "The sheet in Markdown, in the language the user writes in (Simplified Chinese when they write "
-                        "Chinese), plain and without your own voice: a table, a "
-                        "fenced code block, a list or paragraphs. Only the finished thing, no introduction."
-                    ),
-                },
-                "copy": {
-                    "type": "object",
-                    "description": (
-                        "Instead of content, to keep the user's own text word for word: it is copied from their "
-                        "message exactly, so never retype it."
-                    ),
-                    "properties": {
-                        "first": {"type": "string", "description": "The first 6 to 12 characters of the passage."},
-                        "last": {"type": "string", "description": "The last 6 to 12 characters of the passage."},
-                    },
-                    "required": ["first", "last"],
-                },
-            },
-            "required": ["title"],
-        },
-    },
-}
+def _board_request_tool() -> dict:
+    """Keep the call shape compact. The board validates labels and identifiers on receipt."""
+    tool = board_tool()
+
+    def compact(schema: dict) -> None:
+        for key in ("title", "default", "pattern", "minLength", "maxLength"):
+            schema.pop(key, None)
+        for value in schema.values():
+            if isinstance(value, dict):
+                compact(value)
+
+    compact(tool["function"]["parameters"])
+    return tool
+
+
+TRY_CONDITIONS_TOOL_NAME = "try_conditions"
+TRY_CONDITIONS_TOOL = _board_request_tool()
 
 # Read gate shared by the system content and the tool description. The decision
 # remains with the model; the rule makes the required order and personal scope clear.
@@ -178,7 +155,7 @@ RECALL_MEMORY_TOOL = {
 
 
 _BROKEN_CALL = re.compile(
-    r"</?[^<>\s]{0,12}?(?:web_search|web_fetch|recall_memory|draw_sheet|(?:tool|function)[_▁]calls?|invoke)(?![A-Za-z0-9_])",
+    r"</?[^<>\s]{0,12}?(?:web_search|web_fetch|recall_memory|try_conditions|(?:tool|function)[_▁]calls?|invoke)(?![A-Za-z0-9_])",
     re.IGNORECASE,
 )
 

@@ -8,10 +8,10 @@ import { ApiError } from './dataApi';
  * provider and model shares a single copy.
  */
 
-export type CapabilityName = 'vision' | 'web_search' | 'web_fetch' | 'voice_input' | 'sheets';
-export const CAPABILITY_NAMES: CapabilityName[] = ['vision', 'web_search', 'web_fetch', 'voice_input', 'sheets'];
+export type CapabilityName = 'vision' | 'web_search' | 'web_fetch' | 'voice_input';
+export const CAPABILITY_NAMES: CapabilityName[] = ['vision', 'web_search', 'web_fetch', 'voice_input'];
 export const CAPABILITY_LABEL: Record<CapabilityName, string> = {
-  vision: '看图', web_search: '联网搜索', web_fetch: '读网页', voice_input: '语音输入', sheets: '图纸',
+  vision: '看图', web_search: '联网搜索', web_fetch: '读网页', voice_input: '语音输入',
 };
 
 export interface CapabilityEntry {

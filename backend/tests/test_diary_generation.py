@@ -15,7 +15,7 @@ import pytest
 
 from app.services.turn_pipeline.processor import process_queued_turn
 from app import models
-from app.agent_tools import DRAW_SHEET_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
+from app.agent_tools import TRY_CONDITIONS_TOOL, RECALL_MEMORY_TOOL, WEB_FETCH_TOOL, WEB_SEARCH_TOOL
 from app.db import get_db, init_db, reset_initialization_cache
 from app.routers.conversations import router as conversations_router
 from app.routers.system_api import router as system_router
@@ -1024,7 +1024,7 @@ async def test_7_injection_dedupes_by_sent_message_ids_and_summary_and_drops_del
     sup_tok = pc_mod.prompt_compiler.token_counter(session.turn_compiled_prompt.supplement_text)
     monkeypatch.setattr(pc_mod.prompt_compiler, "input_budget", base_tok + sup_tok + 120)
     # The window has to hold the definitions of the tools as well.
-    tools_tok = tool_definition_tokens([RECALL_MEMORY_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL, DRAW_SHEET_TOOL])
+    tools_tok = tool_definition_tokens([RECALL_MEMORY_TOOL, WEB_SEARCH_TOOL, WEB_FETCH_TOOL, TRY_CONDITIONS_TOOL])
     monkeypatch.setattr(
         type(provider_registry),
         "snapshot",

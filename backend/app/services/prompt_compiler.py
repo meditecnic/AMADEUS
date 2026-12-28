@@ -128,13 +128,7 @@ SEARCH_OPEN_RULE = (
     "この返答ではツールでネットを調べられる。調べてと頼まれた時、URLの中身を聞かれた時、"
     "今の情報が要る時は、「調べられない」と断らず、返事を書く前にツールを呼ぶ。雑談では呼ばない。"
 )
-SHEET_OPEN_HEADING = "【図面：まだ】"
-SHEET_OPEN_RULE = (
-    "比較や一覧や計算の整理、手順や順番の整理、コードやコマンド、人に送る文面、原文の控えを頼まれた時は、"
-    "口で並べず、返事を一文字も書く前に draw_sheet を呼んで机に出す。図面の題と中身は、相手が書いている言語で書く"
-    "（相手が中国語なら簡体字中国語）。雑談、気持ち、意見だけの話では呼ばない。"
-)
-SEARCH_OPEN, SHEET_OPEN = SEARCH_OPEN_HEADING + SEARCH_OPEN_RULE, SHEET_OPEN_HEADING + SHEET_OPEN_RULE
+SEARCH_OPEN = SEARCH_OPEN_HEADING + SEARCH_OPEN_RULE
 SELF_INITIAL_REGISTER_REMINDER = (
     "【口調維持】相手から口調を崩すよう頼まれた場合を除き、"
     "まだ打ち解ける前の現実の利用者に対して、"
@@ -226,10 +220,10 @@ def message_time(at: datetime, previous: datetime | None) -> str:
     return f"[{_written(at)}] "
 
 
-def standing_rules(*, can_look_up: bool, can_draw: bool) -> str:
+def standing_rules(*, can_look_up: bool) -> str:
     """The long rules that hold for every reply. They stand at the end of the system prompt."""
     return "\n".join(rule for rule in (
-        SEARCH_OPEN_RULE if can_look_up else "", SHEET_OPEN_RULE if can_draw else "", REPLY_FORMAT,
+        SEARCH_OPEN_RULE if can_look_up else "", REPLY_FORMAT,
     ) if rule)
 
 
@@ -241,7 +235,6 @@ def render_tail_reminder(
     previous_user_at: datetime | None = None,
     searched: bool = False,
     can_look_up: bool = False,
-    can_draw: bool = False,
     supplement: str = "",
     memories: str = "",
     familiarity: str | None = None,
@@ -276,7 +269,6 @@ def render_tail_reminder(
     return "\n".join(part for part in (
         clock, memories,
         "" if searched else SEARCH_NOT_RUN if not can_look_up else SEARCH_OPEN_HEADING if before_words else SEARCH_OPEN,
-        "" if not can_draw else SHEET_OPEN_HEADING if before_words else SHEET_OPEN,
         supplement, register, "" if before_words else REPLY_FORMAT,
     ) if part)
 

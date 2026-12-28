@@ -137,7 +137,7 @@ def contract_client(isolated_provider_credentials, tmp_path, monkeypatch):
     assert not validator.violations, f"Outbound ASGI WS contract violations: {validator.violations}"
 
 
-DRAWING_REQUEST = "列个清单"
+BOARD_REQUEST = "21:33出发，末班21:50，排队10分钟"
 
 
 class _StubDeepSeek:
@@ -170,9 +170,12 @@ class _StubDeepSeek:
         if self.fail_chat:
             raise RuntimeError("stubbed llm failure")
         rows = [row for row in active_history if row["role"] != "system"]
-        if rows[-1].get("content") == DRAWING_REQUEST:
+        if rows[-1].get("content") == BOARD_REQUEST:
             yield {"content": None, "tool_calls": [{"index": 0, "id": "call_1", "type": "function", "function": {
-                "name": "draw_sheet", "arguments": json.dumps({"title": "清单", "content": "- 一"})}}]}
+                "name": "try_conditions", "arguments": json.dumps({"travel": {
+                    "event": "末班", "deadline": "21:50", "start": "21:33",
+                    "steps": [{"id": "q", "name": "排队", "duration": "10分钟"}],
+                }})}}]}
             return
         yield {"content": self.reply, "tool_calls": None}
 
@@ -579,12 +582,12 @@ def test_ws_chat_all_contract_server_frames_emitted_and_validated(contract_clien
         assert any(f["type"] == "status" and f["state"] == "done" for f in turn_frames)
         conv_id = next(f["conversation_id"] for f in turn_frames if f["type"] == "turn.started")
 
-        # A sheet: turn.sheets while it is drawn, then with the finished turn.
-        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": DRAWING_REQUEST, "conversation_id": conv_id})
-        drawn_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
-        assert any(f["type"] == "turn.sheets" for f in drawn_frames)
-        assert [sheet["text"] for sheet in drawn_frames[-1]["sheets"]] == ["- 一"]
-        late_subtitles(drawn_frames, lambda: _ws_recv(ws, "/ws/chat"))
+        # A verified board travels with its reply.
+        _ws_send(ws, "/ws/chat", {"type": "chat.send", "content": BOARD_REQUEST, "conversation_id": conv_id})
+        board_frames = _recv_until(ws, "/ws/chat", {"turn.completed"})
+        assert any(f["type"] == "turn.sheets" for f in board_frames)
+        assert board_frames[-1]["sheets"][0]["plan"]["steps"][0]["minutes"] == 10
+        late_subtitles(board_frames, lambda: _ws_recv(ws, "/ws/chat"))
 
         # Stage 2 chat.send fields: another conversation, or unknown attachments.
         for extra, code in (
@@ -1878,7 +1881,7 @@ def test_contract_validator_cross_language_boundary_samples():
 
     # 4. oneOf: a sheet matches exactly one kind; a sources sheet must carry untrusted=true.
     sheet = {"$ref": "#/definitions/sheet"}
-    validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "text", "text": "x", "original": False}, sheet, definitions)
+    validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "board", "plan": {"kind": "time"}}, sheet, definitions)
     with pytest.raises(ContractViolationError):
         validate_schema({"id": "s1", "no": 1, "title": "t", "kind": "text"}, sheet, definitions)
     with pytest.raises(ContractViolationError):
