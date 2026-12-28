@@ -17,6 +17,7 @@ import { ACT_WORDS, actOf, knownAct } from './ActGlyph';
 import { sentenceArrivals, useArrivalMemory } from './arrivalMemory';
 import { SelectionCopyMenu } from './menus';
 import type { KeepState } from './keptVoices';
+import { LatestKey } from './LatestKey';
 import { accessWords } from './providerCatalog';
 import { TranscriptMessages, copyText, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { wsTransition } from './motionTokens';
@@ -498,10 +499,7 @@ export const TranscriptPane = forwardRef<TranscriptPaneHandle, TranscriptPanePro
             }
           }}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-            <path className="lozenge" d="M12 1.5 22.5 12 12 22.5 1.5 12Z" />
-            <path className="arrow" d="M12 7.2v8.6M8.6 12.6 12 16l3.4-3.4" />
-          </svg>
+          <LatestKey worldline={worldline} />
         </button>
       )}
     </div>

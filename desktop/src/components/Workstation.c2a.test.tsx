@@ -2321,6 +2321,19 @@ describe('[622] voice input: the spoken line is a preview until it is sent', () 
     expect(microphone.asked).toBe(0);
   });
 
+  it('puts voice setup away when you turn to the line, and not when you use it', async () => {
+    voiceInputHandler = (method) => json(voiceSettings({ state: 'absent' }, { enabled: method === 'PATCH' }));
+    await mountReady();
+    await act(async () => { fireEvent.click(mic()); });
+    await flush(20);
+    const setup = screen.getByRole('dialog', { name: '语音识别设置' });
+    await act(async () => { fireEvent.click(within(setup).getByRole('checkbox', { name: /改用 DeepSeek 转写/ })); });
+    await flush(20);
+    expect(screen.getByRole('dialog', { name: '语音识别设置' })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('输入消息'));
+    expect(screen.queryByRole('dialog', { name: '语音识别设置' })).toBeNull();
+  });
+
   it('keeps voice setup closed when a download request returns after dismissal', async () => {
     let finish!: () => void;
     const pending = new Promise<void>((resolve) => { finish = resolve; });

@@ -18,8 +18,9 @@
   --paper: #0a0b0c;
   --blade: #e4e3de;
   --blade-ink: #0b0c0e;
-  --err: #ff6b5e;
-  --err-ink: #ff9a90;
+  /* refused: the workstation's red pencil (--log-pencil) */
+  --err: #dc4a4c;
+  --err-ink: #ea7a78;
   --rose: #e7a4b2;
   /* The wordmark's white splits at its edges, red up and to the right, blue down and to the left. The filter works
      in the wordmark's own units (a glyph is 1000 to the em), so the split grows with the word: under a pixel each
@@ -293,9 +294,8 @@
   transition: color .16s ease;
 }
 .sl-label span { position: relative; z-index: 1; transition: text-shadow .16s ease; }
-.sl-row.is-error .sl-label { --pl: var(--err); }
 
-/* The nameplate (drafting/parts.css): focused, it is inked in paper white, red when refused. */
+/* The nameplate (drafting/parts.css): focused, it is inked in paper white. */
 .sl-label.is-on { color: var(--blade-ink); transition: color .14s ease .17s; }
 .sl-label.is-on span { text-shadow: -.6px 0 rgba(255, 46, 96, .34), .6px 0 rgba(70, 150, 255, .3), 0 0 .5px rgba(11, 12, 14, .55); transition-delay: .17s; }
 .sl-label.is-on .lp-edge { stroke-dashoffset: 0; transition: stroke-dashoffset .22s cubic-bezier(.5, 0, .3, 1), stroke .2s ease; }
@@ -316,9 +316,31 @@
 .sl-slot:focus-within::before, .sl-slot:focus-within::after { height: 15px; background: var(--ink); }
 .sl-ul { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--ink); box-shadow: 0 0 8px rgba(241, 240, 235, .5); transform: scaleX(0); transform-origin: left; transition: transform .32s cubic-bezier(.6, 0, .2, 1); }
 .sl-slot:focus-within .sl-ul { transform: none; }
-.sl-row.is-error .sl-slot { border-bottom-color: var(--err); }
-.sl-row.is-error .sl-slot::before, .sl-row.is-error .sl-slot::after { background: var(--err); }
-.sl-row.is-error .sl-ul { background: var(--err); box-shadow: 0 0 8px rgba(255, 107, 94, .6); }
+
+/* Refused, the field's line snaps just past what was written: its two ends spring apart, each still held at its own
+   side, and a few chips fly off. Over, the ends come back together, the red goes out of it, and it is one line again. */
+.sl-slot { --at: clamp(30%, calc(56px + var(--refused, 0) * 11px), 66%); --mend: .34s; }
+.sl-snap { position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; pointer-events: none; opacity: 0; transition: opacity 0s var(--mend); }
+.sl-snap i { position: absolute; top: 0; height: 1px; transition: transform var(--mend) cubic-bezier(.5, 0, .2, 1), background-color var(--mend) ease; }
+.sl-snap .a { left: 0; width: var(--at); background: var(--ink); transform-origin: 0 50%; }
+.sl-snap .b { left: var(--at); right: 0; background: var(--ink); transform-origin: 100% 50%; }
+/* the cut runs slantwise through both ends */
+.sl-snap i::after { content: ''; position: absolute; top: 0; width: 7px; height: 1px; background: inherit; transform: rotate(-52deg) scaleX(0); transition: transform var(--mend) ease; }
+.sl-snap .a::after { right: 0; transform-origin: 100% 50%; }
+.sl-snap .b::after { left: 0; transform-origin: 0 50%; }
+.sl-snap svg { position: absolute; left: var(--at); top: 0; width: 1px; height: 1px; overflow: visible; fill: var(--err); }
+.sl-snap svg path { opacity: 0; }
+.sl-row.is-error .sl-snap { opacity: 1; transition: none; }
+.sl-row.is-error .sl-slot { border-bottom-color: transparent; transition: none; }
+.sl-row.is-error .sl-ul { opacity: 0; }
+.sl-row:not(.is-error) .sl-ul { transition: transform .32s cubic-bezier(.6, 0, .2, 1), opacity 0s var(--mend); }
+.sl-row.is-error .sl-snap .a { background: var(--err); transform: rotate(-2deg) scaleX(.965); animation: sl-snap-a .52s cubic-bezier(.3, 0, .3, 1); }
+.sl-row.is-error .sl-snap .b { background: var(--ink-3); transform: rotate(-1.15deg) scaleX(.985); animation: sl-snap-b .6s cubic-bezier(.3, 0, .3, 1); }
+.sl-row.is-error .sl-snap i::after { transform: rotate(-52deg); transition: transform .08s ease-out; }
+.sl-row.is-error .sl-snap svg path { animation: sl-chip .55s cubic-bezier(.15, .7, .4, 1) .03s; }
+@keyframes sl-snap-a { 0% { transform: none; background: var(--ink); } 18% { transform: rotate(-4deg) scaleX(.95); } 42% { transform: rotate(-1deg) scaleX(.97); } 68% { transform: rotate(-2.5deg) scaleX(.965); } }
+@keyframes sl-snap-b { 0% { transform: none; background: var(--ink); } 20% { transform: rotate(-2.2deg) scaleX(.975); } 46% { transform: rotate(-.6deg) scaleX(.985); } 72% { transform: rotate(-1.45deg) scaleX(.985); } }
+@keyframes sl-chip { 0% { opacity: 1; transform: none; } 55% { opacity: 1; } 100% { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
 
 .sl-input {
   display: block; width: 100%; height: 100%; padding: 0 64px 0 16px; border: 0; outline: none; background: transparent;
@@ -399,8 +421,10 @@
 .sl-go.is-ok .ticks { transform: rotate(calc(var(--wind, 0deg) + 45deg)); stroke: var(--ink); }
 /* Steins;Gate: one hand does it all (login/ClockHand.tsx). Accepted, its turn takes .39s, 6.5ms a mark,
    and it folds into the check as it comes round. */
-.sl-go .hand { fill: var(--ink); transform: translate(32px, 32px); }
-.sl-go .hub { fill: var(--paper); stroke: var(--ink); stroke-width: 1.1; }
+.sl-go .hand { fill: var(--ink); transform: translate(32px, 32px); transition: fill .34s ease; }
+.sl-go .hub { fill: var(--paper); stroke: var(--ink); stroke-width: 1.1; transition: stroke .34s ease; }
+.sl-row.is-error .sl-go .hand { fill: var(--err); }
+.sl-row.is-error .sl-go .hub { stroke: var(--err); }
 .sl-go .short { transform: rotate(180deg) scaleX(1.29); }
 .sl-go .mark { fill: none; stroke: var(--ink); stroke-width: .6; opacity: .8; animation: sg-mark .28s ease-out calc(var(--i) * 6.5ms) backwards; }
 .sl-go.is-busy .turn { animation: sl-dial .9s steps(12) infinite; }
@@ -425,7 +449,7 @@
 .sl-msg.is-error { color: var(--err-ink); animation: sl-msg-in .26s var(--ease-out) both; }
 .sl-msg.is-note { font-size: clamp(14px, .9vw, 16px); }
 .sl-msg.sl-forgot-hint { line-height: 1.55; letter-spacing: .04em; }
-.sl-msg.is-error i { background: var(--err); }
+.sl-msg.is-error i { display: none; }
 @keyframes sl-msg-in { from { opacity: 0; transform: translateY(-4px); } }
 @keyframes sl-blink { 50% { opacity: .2; } }
 
@@ -525,8 +549,8 @@
   --blade-ink: #170d05;
   --rose: #ffb47c;
   /* a refusal keeps apart from the red of the field in use: rosier, and its plate and rule are solid */
-  --err: #f0606e;
-  --err-ink: #ff9aa3;
+  --err: #e8623a;
+  --err-ink: #f59a78;
   /* the word's misconvergence, orange up and teal down, a little wider than the Steins;Gate white's */
   --fr-r: rgba(255, 104, 36, .92);
   --fr-b: rgba(64, 214, 206, .62);
@@ -610,8 +634,6 @@
 .wl-beta .lp-inner { stroke: rgba(255, 190, 168, .2); }
 .wl-beta .lp-reg.r { fill: rgba(var(--orbit-glow), .1); }
 .wl-beta .lp-reg.b { fill: none; }
-.wl-beta .sl-row.is-error .sl-label { --pl: var(--err); }
-.wl-beta .sl-row.is-error .lp-fill { fill: rgba(240, 96, 110, .34); }
 
 .wl-beta .sl-slot {
   --br: rgba(240, 172, 108, .62);
@@ -629,7 +651,9 @@
   transition: box-shadow .25s ease;
 }
 .wl-beta .sl-slot:focus-within { --br: rgba(var(--orbit), .95); box-shadow: 0 12px 24px -14px rgba(var(--orbit-glow), .42); }
-.wl-beta .sl-row.is-error .sl-slot { --br: var(--err); box-shadow: 0 12px 22px -14px rgba(240, 96, 110, .5); }
+/* refused, its light goes out (the key has the rest of it) */
+.wl-beta .sl-row.is-error .sl-slot { --br: rgba(var(--orbit), .46); box-shadow: none; }
+.wl-beta .sl-snap { display: none; }
 .wl-beta .sl-slot::before { display: none; }
 .wl-beta .sl-slot::after, .wl-beta .sl-slot:focus-within::after {
   display: block; inset: 0; width: auto; height: auto; pointer-events: none; opacity: 0; transition: none;
@@ -639,7 +663,9 @@
 @keyframes bt-sweep { from { opacity: 1; background-position: -70% 0; } to { opacity: 1; background-position: 170% 0; } }
 /* the light stands where the writing starts */
 .wl-beta .sl-ul { bottom: 0; background: linear-gradient(90deg, var(--orbit-lit) 22%, rgba(var(--orbit), .95) 60%); box-shadow: 0 0 9px rgba(var(--orbit-glow), .5); }
-.wl-beta .sl-row.is-error .sl-ul { background: var(--err); box-shadow: 0 0 9px rgba(240, 96, 110, .6); }
+@keyframes bt-out { 0%, 16%, 34% { opacity: 1; } 10%, 26% { opacity: .25; } 100% { opacity: 0; } }
+.wl-beta .sl-row.is-error .sl-ul { animation: bt-out .5s linear; }
+.wl-beta .sl-row:not(.is-error) .sl-ul { transition: transform .32s cubic-bezier(.6, 0, .2, 1), opacity .4s ease; }
 .wl-beta .sl-input {
   font-family: var(--mono); font-weight: 400; letter-spacing: .1em; caret-color: var(--orbit-lit); padding-left: 18px;
   text-shadow: .8px 0 rgba(255, 104, 36, .34), -.8px 0 rgba(64, 214, 206, .28);
@@ -723,6 +749,13 @@
 .bt-refused .ripple path { transform-origin: 32px 32px; opacity: 0; stroke-dasharray: .3 2; animation: bt-form .24s cubic-bezier(.3, .3, .3, 1), bt-loose .4s cubic-bezier(.3, .1, .7, .8) calc(.24s + var(--k) * 14ms) backwards; }
 @keyframes bt-form { from { opacity: 1; stroke-dashoffset: .3; } to { opacity: 1; stroke-dashoffset: 0; } }
 @keyframes bt-loose { from { opacity: 1; } to { opacity: 0; transform: rotate(calc(var(--k) * 72deg + 40deg)) translate(-12px, 0) rotate(calc(var(--k) * -72deg - 10deg)) scale(1.2); } }
+/* what is left of it: off the ring as the arms let go, adrift while it lasts, then gathered in again */
+.bt-wreck { transform-origin: 32px 32px; }
+.bt-wreck path { fill: none; stroke: rgb(var(--orbit)); stroke-width: calc(1.1px - var(--k) * .16px); stroke-linecap: round; transform-origin: 32px 32px; opacity: 0; transform: rotate(var(--turn)) scale(var(--back)); transition: transform .42s cubic-bezier(.5, 0, .3, 1) calc((3 - var(--k)) * 26ms), opacity .3s ease calc(.1s + (3 - var(--k)) * 26ms); }
+.bt-wreck.is-out { animation: bt-adrift 3.4s linear; }
+.bt-wreck.is-out path { opacity: calc(.92 - var(--k) * .2); transform: none; transition: transform .62s cubic-bezier(.12, .75, .25, 1) calc(.26s + var(--k) * 34ms), opacity .2s ease calc(.26s + var(--k) * 34ms); }
+@keyframes bt-adrift { to { transform: rotate(13deg); } }
+.wl-beta .sl-row.is-error .sl-go { --key: rgba(var(--orbit), .8); --key-arrow: rgba(255, 224, 210, .5); }
 .bt-refused .light { animation: bt-light .5s cubic-bezier(.4, .3, .7, .7); }
 .wl-beta .sl-go:not(:disabled):hover .ring { filter: drop-shadow(0 0 4px rgba(var(--orbit-glow), .7)); }
 .wl-beta .sl-go:focus-visible .halo { stroke: var(--orbit-lit); }

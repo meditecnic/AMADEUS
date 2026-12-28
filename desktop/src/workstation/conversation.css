@@ -16,6 +16,7 @@
  * while content actually continues past it (seven-stop non-linear ramp), and settles to zero at the ends. */
 @property --ws-fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --ws-fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --ws-clear { syntax: '<length>'; inherits: false; initial-value: 0px; }
 .ws2-transcript {
   box-sizing: border-box; height: 100%; overflow-y: auto; overflow-x: hidden; background: none;
   --ws-margin: calc((100% - var(--ws-column, min(720px, 100% - 2 * var(--ws-talk-pad)))) / 2);
@@ -25,15 +26,17 @@
     transparent 0, rgb(0 0 0 / .051) calc(var(--ws-fade-top) * .15), rgb(0 0 0 / .149) calc(var(--ws-fade-top) * .3),
     rgb(0 0 0 / .302) calc(var(--ws-fade-top) * .45), rgb(0 0 0 / .502) calc(var(--ws-fade-top) * .6),
     rgb(0 0 0 / .702) calc(var(--ws-fade-top) * .75), rgb(0 0 0 / .851) calc(var(--ws-fade-top) * .87), #000 var(--ws-fade-top),
-    #000 calc(100% - var(--ws-fade-bottom)), rgb(0 0 0 / .851) calc(100% - var(--ws-fade-bottom) * .87),
-    rgb(0 0 0 / .702) calc(100% - var(--ws-fade-bottom) * .75), rgb(0 0 0 / .502) calc(100% - var(--ws-fade-bottom) * .6),
-    rgb(0 0 0 / .302) calc(100% - var(--ws-fade-bottom) * .45), rgb(0 0 0 / .149) calc(100% - var(--ws-fade-bottom) * .3),
-    rgb(0 0 0 / .051) calc(100% - var(--ws-fade-bottom) * .15), transparent 100%);
-  transition: --ws-fade-top var(--dur-base) var(--ease-sg), --ws-fade-bottom var(--dur-base) var(--ease-sg);
+    #000 calc(100% - var(--ws-clear) - var(--ws-fade-bottom)), rgb(0 0 0 / .851) calc(100% - var(--ws-clear) - var(--ws-fade-bottom) * .87),
+    rgb(0 0 0 / .702) calc(100% - var(--ws-clear) - var(--ws-fade-bottom) * .75), rgb(0 0 0 / .502) calc(100% - var(--ws-clear) - var(--ws-fade-bottom) * .6),
+    rgb(0 0 0 / .302) calc(100% - var(--ws-clear) - var(--ws-fade-bottom) * .45), rgb(0 0 0 / .149) calc(100% - var(--ws-clear) - var(--ws-fade-bottom) * .3),
+    rgb(0 0 0 / .051) calc(100% - var(--ws-clear) - var(--ws-fade-bottom) * .15), transparent calc(100% - var(--ws-clear)));
+  transition: --ws-fade-top var(--dur-base) var(--ease-sg), --ws-fade-bottom var(--dur-base) var(--ease-sg), --ws-clear var(--dur-base) var(--ease-sg);
 }
 /* Lines dissolve under the header once there is history above; the bottom fade grows with --ws-below (useScrollPinning.ts). */
 .ws2-transcript[data-scroll-overflow='true']:not([data-scroll-start='true']) { --ws-fade-top: 34px; }
 .ws2-transcript[data-scroll-overflow='true']:not([data-scroll-end='true']) { --ws-fade-bottom: clamp(16px, calc(var(--ws-below, 0px) * .5), 104px); }
+/* and no words run through the way back down */
+.ws2-transcript-wrap:has(> .ws2-to-latest) > .ws2-transcript[data-scroll-overflow='true']:not([data-scroll-end='true']) { --ws-clear: 38px; --ws-fade-bottom: 72px; }
 
 .ws2 .bilingual-message { background: none; border: 0; padding: 0; }
 .ws2 .bilingual-message .chinese-main { margin: 0; font-family: var(--ws-read); font-synthesis: none; font-size: 17px; line-height: 1.85; color: var(--ws-ink); letter-spacing: .01em; font-weight: 400; text-shadow: none; overflow-wrap: anywhere; }

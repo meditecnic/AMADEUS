@@ -6,8 +6,8 @@ import type { CSSProperties } from 'react';
  * from outside the ring like a ripple closing, each a golden ratio smaller for every whole turn, and the arm on the
  * field's side carries the light on; two turns in from the ring it is at 23/φ², which is where the check begins.
  * Refused, it does not: the arms get part of the way, lose hold and go to pieces outwards, and the light is thrown
- * off. The key's image is split in red and teal as a projection is; the split closes as the ripple does, and opens
- * as it breaks. Strokes start as they are mounted (SalieriLogin.css).
+ * off; the pieces hang there until the refusal is over. The key's image is split in red and teal as a projection is;
+ * the split closes as the ripple does, and opens as it breaks. Strokes start as they are mounted (SalieriLogin.css).
  */
 const PHI = (1 + Math.sqrt(5)) / 2;
 const ARMS = 5;
@@ -37,6 +37,14 @@ const light = (d: string) => (
   </g>
 );
 
+/** What is left of the ripple once it has broken: pieces of rings, each farther out the less of it there is. They
+ *  come off the ring, hang about the key for as long as it stays refused, and are gathered into the ring again. */
+const WRECK = [[27.5, 14, 82], [27.5, 151, 58], [27.5, 262, 70], [34.5, 72, 44], [34.5, 196, 62], [34.5, 318, 34], [41, 28, 30], [41, 128, 22], [41, 238, 42], [48, 100, 15], [48, 214, 20], [48, 340, 26]]
+  .map(([r, from, over]) => {
+    const at = (deg: number) => `${(32 + r * Math.cos((deg * Math.PI) / 180)).toFixed(2)} ${(32 + r * Math.sin((deg * Math.PI) / 180)).toFixed(2)}`;
+    return { d: `M${at(from)}A${r} ${r} 0 0 1 ${at(from + over)}`, ring: Math.round((r - 27.5) / 6.8), back: 23 / r, turn: over };
+  });
+
 /** `refused`: 0, or a number that is new for each refusal. */
 export function BetaKey({ busy, admitted, refused }: { busy: boolean; admitted: boolean; refused: number }) {
   return (
@@ -45,6 +53,9 @@ export function BetaKey({ busy, admitted, refused }: { busy: boolean; admitted: 
         <stop offset=".5" stopOpacity="0" /><stop offset=".68" stopOpacity=".5" /><stop offset=".84" /><stop offset=".95" /><stop offset="1" stopOpacity=".3" />
       </radialGradient>
       {busy && <g className="bt-checking">{light(ORBIT)}</g>}
+      <g className={`bt-wreck${refused ? ' is-out' : ''}`}>
+        {WRECK.map(({ d, ring: k, back, turn }) => <path key={d} d={d} style={{ '--k': k, '--back': back, '--turn': `${-turn}deg` } as CSSProperties} />)}
+      </g>
       {admitted ? (
         <g className="bt-accepted">
           {ripple}

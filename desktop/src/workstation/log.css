@@ -204,36 +204,52 @@
   .ws2-voice-marks[data-keep='leaving'] .fill { animation: none; transform: none; }
 }
 
+/* The way back down to the latest line (LatestKey.tsx). The log leaves the wall bare round it (conversation.css). */
 .ws2 .ws2-to-latest {
-  position: absolute; left: 50%; bottom: 8px; z-index: 2; translate: -50% 0;
-  display: grid; place-items: center; width: 32px; height: 32px; margin: 0; padding: 0;
-  border: 0; border-radius: 0; background: none; cursor: pointer; color: var(--ws-ink-2);
-  animation: ws2-latest-in .22s cubic-bezier(.2, .8, .2, 1) both;
+  position: absolute; left: 50%; bottom: 4px; z-index: 2; translate: -50% 0;
+  display: grid; place-items: center; width: 44px; height: 50px; margin: 0; padding: 0; border: 0; border-radius: 0; cursor: pointer; color: var(--ws-ink-2);
+  background: none;
+  animation: ws2-latest-in .22s cubic-bezier(.2, .8, .2, 1) backwards;
 }
-.ws2 .ws2-to-latest svg { display: block; width: 26px; height: 26px; overflow: visible; }
-.ws2 .ws2-to-latest .lozenge {
-  fill: color-mix(in srgb, var(--ws-bg) 84%, transparent); stroke: var(--ws-line-2); stroke-width: 1;
-  transition: fill .18s ease, stroke .18s ease;
-}
-.ws2 .ws2-to-latest .arrow {
-  fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: square;
-  transition: transform .18s cubic-bezier(.3, 1.4, .55, 1), stroke .18s ease;
-}
-.ws2 .ws2-to-latest:is(:hover, :focus-visible) { outline: none; color: var(--ws-ink); }
-.ws2 .ws2-to-latest:is(:hover, :focus-visible) .lozenge { stroke: var(--ws-ink-2); }
-.ws2 .ws2-to-latest:hover .arrow { transform: translateY(1px); }
-.ws2 .ws2-to-latest:focus-visible .lozenge { stroke: var(--ws-accent); stroke-width: 1.5; }
-.ws2 .ws2-to-latest.is-fresh { color: var(--ws-bg); }
-.ws2 .ws2-to-latest.is-fresh .lozenge { fill: var(--log-pencil); stroke: var(--log-pencil); }
-.ws2 .ws2-to-latest.is-fresh svg { animation: ws2-latest-knock .36s cubic-bezier(.3, 1.4, .55, 1); }
-@keyframes ws2-latest-in { from { opacity: 0; transform: translateY(4px); } }
-@keyframes ws2-latest-knock { 40% { transform: scale(1.14); } }
+@keyframes ws2-latest-in { from { opacity: 0; } }
+.ws2 .ws2-to-latest svg { display: block; width: 40px; height: 46px; overflow: visible; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.ws2 .ws2-to-latest:focus-visible { outline: 1px dashed var(--ws-ink-2); outline-offset: -4px; }
+.ws2 .ws2-to-latest:hover { color: var(--ws-ink); }
+
+.ws2 .ws2-to-latest .hand { transform-origin: 20px 13px; animation: ws2-latest-swing .5s cubic-bezier(.3, 1.5, .5, 1) backwards; }
+.ws2 .ws2-to-latest .hand :is(path, circle) { transition: fill .25s ease, stroke .25s ease; }
+.ws2 .ws2-to-latest .hand path { fill: currentColor; transition: fill .25s ease, transform .2s cubic-bezier(.3, 1.4, .55, 1); }
+.ws2 .ws2-to-latest .hand circle { fill: var(--ws-bg); stroke: currentColor; stroke-width: 1.2; }
+.ws2 .ws2-to-latest .ticks { stroke: var(--ws-ink-2); opacity: .7; transition: opacity .2s ease; }
+.ws2 .ws2-to-latest:hover .ticks { opacity: 1; }
+.ws2 .ws2-to-latest:is(:hover, .is-fresh) .hand { transform: translateY(1.5px); }
+.ws2 .ws2-to-latest .hand { transition: transform .25s cubic-bezier(.3, 1.6, .5, 1); }
+.ws2:not([data-wl='beta']) .ws2-to-latest.is-fresh { color: color-mix(in srgb, var(--log-pencil), #fff 8%); }
+@keyframes ws2-latest-swing { from { transform: rotate(-90deg); } }
+
+.ws2[data-wl='beta'] .ws2-to-latest stop { stop-color: rgb(var(--orbit)); }
+.ws2[data-wl='beta'] .ws2-to-latest stop.lit { stop-color: var(--orbit-lit); }
+.ws2 .ws2-to-latest .drop { opacity: .75; transition: opacity .25s ease; }
+.ws2 .ws2-to-latest .thread { stroke-width: 1.1; stroke-dasharray: 1; animation: ws2-latest-fall .42s cubic-bezier(.5, 0, .3, 1) backwards; }
+.ws2 .ws2-to-latest .tip { stroke: var(--orbit-lit); stroke-width: 1.1; animation: ws2-latest-in .2s ease .34s backwards; }
+.ws2 .ws2-to-latest .ring { stroke: rgb(var(--orbit)); stroke-width: .9; transform-origin: 20px 38.5px; opacity: var(--at); transition: opacity .25s ease; animation: ws2-latest-ripple .7s cubic-bezier(.2, .6, .3, 1) calc(.34s + var(--k) * .09s) backwards; }
+.ws2 .ws2-to-latest .ring:nth-of-type(1) { --k: 0; --at: .7; }
+.ws2 .ws2-to-latest .ring:nth-of-type(2) { --k: 1; --at: .4; }
+.ws2 .ws2-to-latest .ring:nth-of-type(3) { --k: 2; --at: 0; }
+.ws2 .ws2-to-latest:hover :is(.drop, .ring:nth-of-type(1)) { opacity: 1; }
+.ws2[data-wl='beta'] .ws2-to-latest.is-fresh svg { filter: drop-shadow(0 0 4px rgba(var(--orbit-glow), .7)); }
+.ws2 .ws2-to-latest.is-fresh .drop { opacity: 1; }
+.ws2 .ws2-to-latest.is-fresh .ring { animation: ws2-latest-again 2.4s cubic-bezier(.2, .6, .3, 1) calc(var(--k) * .16s) 3 backwards; }
+.ws2 .ws2-to-latest.is-fresh .ring:nth-of-type(1) { --at: 1; stroke: var(--orbit-lit); }
+.ws2 .ws2-to-latest.is-fresh .ring:nth-of-type(2) { --at: .75; }
+.ws2 .ws2-to-latest.is-fresh .ring:nth-of-type(3) { --at: .42; }
+@keyframes ws2-latest-fall { from { stroke-dashoffset: 1; } }
+@keyframes ws2-latest-ripple { from { opacity: 0; transform: scale(.1); } }
+@keyframes ws2-latest-again { from { opacity: 0; transform: scale(.1); } 30% { opacity: var(--at); transform: none; } }
 @media (prefers-reduced-motion: reduce) {
-  .ws2 .ws2-to-latest { animation: ws2-latest-fade var(--dur-reduced-fade) ease-out both; }
-  .ws2 .ws2-to-latest.is-fresh svg { animation: none; }
-  .ws2 .ws2-to-latest .arrow { transition: none; }
+  .ws2 .ws2-to-latest { animation: ws2-latest-in var(--dur-reduced-fade) ease-out both; }
+  .ws2 .ws2-to-latest svg * { animation: none; transition: none; }
 }
-@keyframes ws2-latest-fade { from { opacity: 0; } }
 
 /* The notice slot between the log and the composer (NoticeSlot.tsx): one line at a time, behind a cut square, as the
    login prints its messages; amber for a warning, red for a failure, grey for a note. It rises in on the enter tier

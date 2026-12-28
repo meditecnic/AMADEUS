@@ -9,8 +9,9 @@ import { PASTE_CHIP_CHARS, formatChars, formatCut, formatSize, needsEyes, toSent
 import { useAttachmentPicture, type ThumbnailScope } from './useAttachmentPicture';
 import { OrbitFrame } from './OrbitFrame';
 import { useTranscriber } from './voice';
-import { VoiceKey, VoiceSetup, VoiceStage, useHandedLineInView, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
+import { VoiceKey, VoiceStage, useHandedLineInView, useStageGrowth, useVoiceCapture, type VoiceScope } from './VoiceCapture';
 import './composer.css';
+import { VoiceSetup } from './VoiceSetup';
 import './orbit.css';
 
 /*
@@ -173,8 +174,8 @@ export function Composer({ worldline, onSubmit, field, sendKey, model, preview, 
       <div className="ws2-field-box">
         {field}
         <VoiceStage voice={voice} />
-        <VoiceSetup voice={voice} />
       </div>
+      <VoiceSetup voice={voice} />
       <div className="ws2-send-box">{sendKey}</div>
       <div ref={barRef} className="ws2-bar" role="toolbar" aria-label="输入工具" aria-orientation="horizontal">
         {preview && <AttachMenu preview={preview} />}

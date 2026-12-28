@@ -1,0 +1,90 @@
+/*
+ * Voice input that cannot start (VoiceSetup.tsx), on the wall over the composer like the models: after modelDeck.css, for
+ * the rule, its way in and out, and the log stepping back; and composer.css's measures (--log-names, --c2-text-in).
+ */
+
+.ws2 :is(.ws2-voice-setup, .ws2-voice-note) { position: absolute; left: 0; right: 0; bottom: calc(100% + 12px); z-index: 29; box-sizing: border-box; margin: 0; }
+
+/* ---------- what can turn speech into text ---------- */
+
+@property --done { syntax: '<percentage>'; inherits: true; initial-value: 0%; }
+
+.ws2 .ws2-voice-setup {
+  --mark: var(--ws-ink); --in: calc(var(--log-names) + var(--c2-text-in));
+  display: grid; gap: 18px; max-height: var(--room, 60vh); padding: 14px 12px 4px 0; overflow: hidden auto; scrollbar-width: none;
+  font-family: var(--ws-sans); color: var(--ws-ink);
+}
+.ws2[data-wl='beta'] .ws2-voice-setup { --mark: var(--ws-accent); }
+.ws2 .ws2-voice-setup.leaving { pointer-events: none; animation: ws2-deck-out var(--dur-quick) var(--ease-exit) forwards; }
+.ws2 .ws2-voice-setup::before {
+  content: ''; position: absolute; left: var(--log-names); top: 0; bottom: 0; width: 1px;
+  background: linear-gradient(transparent, var(--c2-edge) 34px); transform-origin: 0 100%;
+  animation: ws2-deck-rule var(--dur-base) var(--ease-enter) backwards;
+}
+/* it comes up off the composer, nearest first */
+.ws2 .ws2-voice-setup > * { margin: 0; animation: ws2-deck-in var(--dur-base) var(--ease-enter) 90ms backwards; }
+.ws2 .ws2-voice-setup > .close { animation-delay: 0ms; }
+.ws2 .ws2-voice-setup > label.source { animation-delay: 45ms; }
+.ws2 .ws2-voice-setup > .lead { animation-delay: 135ms; }
+
+.ws2 .ws2-voice-setup .lead { padding-left: var(--in); font-family: var(--ws-serif), var(--ws-serif-cjk); font-size: 16px; line-height: 24px; letter-spacing: .08em; text-wrap: pretty; }
+.ws2 .ws2-voice-setup .source {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; padding-left: var(--in);
+  transition: --done .7s linear;
+}
+.ws2 .ws2-voice-setup strong { min-height: 30px; font-weight: 400; font-size: 14px; line-height: 30px; letter-spacing: .06em; }
+.ws2 .ws2-voice-setup .why { grid-column: 1 / -1; font-size: 12px; line-height: 1.75; letter-spacing: .02em; color: var(--ws-ink-3); text-wrap: pretty; }
+.ws2 .ws2-voice-setup .why.is-bad { color: var(--ws-danger-ink); }
+.ws2 .ws2-voice-setup code { display: block; font-family: var(--ws-mono); font-size: 11px; line-height: 1.6; letter-spacing: 0; overflow-wrap: anywhere; color: var(--ws-ink-2); user-select: all; }
+.ws2 .ws2-voice-setup code span { display: inline-block; max-width: 100%; text-wrap: balance; }
+
+/* On the rule: a diamond each, as at her lines, whole for the one in use. It fills as the model comes down. */
+.ws2 .ws2-voice-setup .node {
+  position: absolute; left: calc(var(--log-names) - 4px); top: 10.5px; box-sizing: border-box; width: 9px; height: 9px; border: 1px solid var(--ws-ink-3); transform: rotate(45deg);
+  background: linear-gradient(-45deg, var(--mark) var(--done), var(--ws-bg) var(--done)); transition: border-color var(--dur-base) ease, background-color var(--dur-base) ease;
+}
+.ws2 .ws2-voice-setup label .node { background: var(--ws-bg); }
+.ws2 .ws2-voice-setup [data-in-use] .node { border-color: var(--mark); background: var(--mark); }
+.ws2[data-wl='beta'] .ws2-voice-setup [data-in-use] .node { box-shadow: 0 0 9px 1px rgba(var(--orbit-glow), .5); }
+
+.ws2 .ws2-voice-setup button { margin: 0; border: 0; border-radius: 0; box-shadow: none; background: none; font-family: inherit; cursor: pointer; transition: color var(--dur-quick) var(--ease-press), background-color var(--dur-quick) var(--ease-press); }
+/* the act, a plate cut as the composer's frame is */
+.ws2 .ws2-voice-setup .fetch {
+  --edge: var(--ws-ink-3); height: 30px; padding: 0 14px 0 16px; font-size: 12.5px; letter-spacing: .12em; color: var(--ws-ink);
+  box-shadow: inset 0 0 0 1px var(--edge); clip-path: polygon(8px 0, 100% 0, 100% 100%, 0 100%, 0 8px);
+  background: linear-gradient(135deg, transparent 42.8%, var(--edge) 42.8% 52.8%, transparent 52.8%) 0 0 / 9px 9px no-repeat;
+}
+.ws2[data-wl='beta'] .ws2-voice-setup .fetch { --edge: rgba(var(--orbit), .72); padding: 0 16px 0 14px; border-radius: 2px 2px 11px 2px; clip-path: none; background-image: none; }
+.ws2 .ws2-voice-setup .fetch:is(:hover, :focus-visible) { --edge: var(--ws-ink-2); background-color: rgba(255, 255, 255, .05); outline: none; }
+.ws2[data-wl='beta'] .ws2-voice-setup .fetch:is(:hover, :focus-visible) { --edge: var(--orbit-lit); background-color: rgba(var(--orbit-glow), .08); }
+.ws2 .ws2-voice-setup .state { font-size: 12.5px; letter-spacing: .06em; font-variant-numeric: tabular-nums; color: var(--ws-ink-2); }
+.ws2 .ws2-voice-setup progress { grid-column: 1 / -1; appearance: none; display: block; width: 100%; height: 5px; margin: 2px 0 8px; border: 0; background: linear-gradient(var(--ws-line-2), var(--ws-line-2)) 0 2px / 100% 1px no-repeat; }
+.ws2 .ws2-voice-setup progress::-webkit-progress-bar { background: none; }
+.ws2 .ws2-voice-setup progress::-webkit-progress-value { background: linear-gradient(var(--mark), var(--mark)) 0 2px / 100% 1px no-repeat, linear-gradient(var(--mark), var(--mark)) 100% 0 / 1px 100% no-repeat; transition: inline-size .7s linear; }
+
+/* the switch the settings use */
+.ws2 .ws2-voice-setup label { cursor: pointer; }
+.ws2 .ws2-voice-setup input { appearance: none; box-sizing: border-box; width: 13px; height: 13px; margin: 0; border: 1px solid var(--ws-ink-3); border-radius: 0; background: none; cursor: inherit; transition: box-shadow var(--dur-instant) var(--ease-press), border-color var(--dur-instant) var(--ease-press); }
+.ws2 .ws2-voice-setup label:hover input:enabled, .ws2 .ws2-voice-setup input:checked { border-color: var(--ws-ink-2); }
+.ws2 .ws2-voice-setup input:checked { box-shadow: inset 0 0 0 2px var(--ws-bg), inset 0 0 0 7px var(--ws-ink); }
+.ws2 .ws2-voice-setup input:focus-visible { outline: 1px dashed var(--ws-ink-2); outline-offset: 2px; }
+.ws2 .ws2-voice-setup label:has(input:disabled) { cursor: default; color: var(--ws-ink-3); }
+
+.ws2 .ws2-voice-setup .close { justify-self: end; height: 24px; padding: 0; font-size: 12.5px; letter-spacing: .12em; color: var(--ws-ink-3); }
+.ws2 .ws2-voice-setup .close:is(:hover, :focus-visible), .ws2 .ws2-voice-note button:is(:hover, :focus-visible) { outline: none; color: var(--ws-ink); text-decoration: underline; text-underline-offset: 5px; text-decoration-thickness: 1px; }
+
+/* ---------- one line ---------- */
+
+.ws2 .ws2-voice-note {
+  display: flex; align-items: baseline; gap: 16px; padding: 0 12px 0 21px; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2);
+  animation: ws2-notice-in var(--dur-base) var(--ease-enter) backwards;
+}
+.ws2 .ws2-voice-note::before { content: ''; position: absolute; left: 4px; top: 7px; width: 8px; height: 8px; background: var(--ws-warn); clip-path: polygon(3px 0, 100% 0, 100% 100%, 0 100%, 0 3px); }
+.ws2 .ws2-voice-note span { flex: 0 1 auto; text-wrap: pretty; }
+.ws2 .ws2-voice-note button { flex: none; margin: 0; padding: 0; border: 0; box-shadow: none; background: none; font: inherit; letter-spacing: .08em; color: var(--ws-ink-2); cursor: pointer; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 .ws2-voice-setup, .ws2 .ws2-voice-setup::before, .ws2 .ws2-voice-setup > *, .ws2 .ws2-voice-note { animation: none; }
+  .ws2 .ws2-voice-setup .source, .ws2 .ws2-voice-setup progress::-webkit-progress-value { transition: none; }
+}
+@media (forced-colors: active) { .ws2 .ws2-voice-setup [data-in-use] .node { background: CanvasText; forced-color-adjust: none; } .ws2 .ws2-voice-setup .fetch { border: 1px solid; clip-path: none; } }
