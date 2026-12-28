@@ -55,9 +55,17 @@ async def _settle_foreground(conversation_id: str, session_id: str, worldline: s
     conversation_service.repair_selection(session_id, worldline, conversation_id, neighbor or "")
 
 
-def _refuse_busy_without_queueing(slot) -> None:
-    if slot.in_use:
-        raise ErasureRefused("conversation_busy")
+async def _wait_for_ended_turns(slot) -> None:
+    """Let the turns that are over finish writing. One that is not over refuses, now or as soon as it shows up."""
+    try:
+        async with asyncio.timeout(_ERASURE_WAIT_SECONDS):
+            while slot.in_use:
+                if any(entry.in_use and not entry.ended for entry in slot.turns):
+                    raise ErasureRefused("conversation_busy")
+                await asyncio.wait(set().union(*(entry.unfinished for entry in slot.turns)),
+                                   return_when=asyncio.FIRST_COMPLETED)
+    except TimeoutError:
+        raise ErasureRefused("conversation_busy") from None
 
 
 async def erase(conversation_id: str, session_id: str, worldline: str, work, *,
@@ -65,7 +73,7 @@ async def erase(conversation_id: str, session_id: str, worldline: str, work, *,
     slot = registry.slot(worldline, session_id, conversation_id)
     checking = f"checking:{uuid4()}"
     if require_idle:
-        _refuse_busy_without_queueing(slot)
+        await _wait_for_ended_turns(slot)
     try:
         async with conversation_admission(worldline, session_id, conversation_id):
             record = await conversation_service.require_owned(conversation_id, session_id, worldline)

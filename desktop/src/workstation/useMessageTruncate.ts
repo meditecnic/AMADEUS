@@ -190,9 +190,17 @@ export function useMessageTruncate({
     setBusy(true);
     setError(null);
     try {
-      const inflight = messageIdRefreshRef.current;
-      const hasInflightRefresh = Boolean(inflight && inflight.convId === convId && inflight.epoch === entryEpoch);
-      const rows = hasInflightRefresh ? await inflight!.promise : await fetchMessageIds(convId, true);
+      let hasInflightRefresh: boolean;
+      let rows: HistoryMessageRow[] | null;
+      let readId: number;
+      do {
+        const inflight = messageIdRefreshRef.current;
+        hasInflightRefresh = Boolean(inflight && inflight.convId === convId && inflight.epoch === entryEpoch);
+        const reading = hasInflightRefresh ? inflight!.promise : fetchMessageIds(convId, true);
+        readId = messageHistoryReadRef.current;
+        rows = await reading;
+        // No rows because a newer read took its place, as when the reply just stopped has been stored: that one counts.
+      } while (!rows && readId !== messageHistoryReadRef.current);
       if (
         activeConversationIdRef.current !== convId
         || conversationEpochRef.current !== entryEpoch

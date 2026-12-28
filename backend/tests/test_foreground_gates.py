@@ -49,12 +49,7 @@ def _restart(env) -> None:
 
 def truncate(env, cid: str, rows: list[dict]):
     body = {"from_message_id": rows[0]["id"], "expected_last_message_id": rows[-1]["id"]}
-    for _ in range(100):
-        response = env.client.post(f"/api/conversations/{cid}/truncate", params=env.params(), json=body)
-        if response.status_code != 409 or response.json()["detail"]["code"] != "conversation_busy":
-            break
-        time.sleep(0.05)
-    return response
+    return env.client.post(f"/api/conversations/{cid}/truncate", params=env.params(), json=body)
 
 
 def test_c10_delete_stuck_in_history_keeps_the_conversation_sealed(env):

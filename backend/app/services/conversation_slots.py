@@ -68,6 +68,8 @@ class SlotEntry:
     on_seal: Callable[[], object] | None = None
     released: bool = False
     replied: bool = False
+    # The client has been told that the turn is over. What it still writes follows from the stored reply.
+    ended: bool = False
 
     @property
     def occupying(self) -> bool:
@@ -78,10 +80,13 @@ class SlotEntry:
         task.add_done_callback(self._settle)
 
     @property
+    def unfinished(self) -> set[asyncio.Task]:
+        """What has to be over before the lines of this turn may change."""
+        return {task for task in (self.task, *(self.children - self.droppable)) if task is not None and not task.done()}
+
+    @property
     def in_use(self) -> bool:
-        return self.task is None or not self.task.done() or any(
-            child not in self.droppable and not child.done() for child in self.children
-        )
+        return self.task is None or bool(self.unfinished)
 
     def add_child(self, task: asyncio.Task, *, droppable: bool = False) -> None:
         if self.released or task.done():

@@ -153,7 +153,7 @@ class ChatTurn:
     def _ending_settled(self, delivered: asyncio.Future) -> None:
         self.ending = None
         if not delivered.cancelled() and delivered.result():
-            self.ended = True
+            self._over()
             self.held_end = None
         elif self.held_end is not None:
             frame, self.held_end = self.held_end, None
@@ -168,8 +168,13 @@ class ChatTurn:
             if self.ending is not None:
                 self.held_end = self.held_end or frame
                 return
-            self.ended = True
+            self._over()
         self.outbox.put_nowait((None, frame))
+
+    def _over(self) -> None:
+        self.ended = True
+        if self.entry is not None:
+            self.entry.ended = True
 
     def end(self) -> None:
         if self.settling:

@@ -2455,6 +2455,7 @@
         "method": "POST",
         "path": "/api/conversations/{conversation_id}/truncate",
         "frontend_used": true,
+        "notes": "conversation_busy means that a turn of this conversation has not ended yet: it waits, answers, or is still being stopped. A turn that has ended (its turn.completed, turn.history_saved or turn.cancelled is out) is not a reason to refuse: the request waits for what that turn still writes, and drops the summary being made of the older lines. Only when those writes take more than ten seconds is the answer conversation_busy after all, with nothing deleted.",
         "query": {
           "session_id": { "type": "string", "required": true },
           "worldline": { "$ref": "#/definitions/worldline", "required": false }

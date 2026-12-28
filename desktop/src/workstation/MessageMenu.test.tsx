@@ -539,6 +539,29 @@ describe('Workstation message menu, truncate flow, replay & DataPanel', () => {
     expect(wsMock.hydrateMessageIds).toHaveBeenCalledExactlyOnceWith(newest);
   });
 
+  it.each([['first', [0, 1]], ['last', [1, 0]]])('changes a line right after Stop when the read it began with answers %s and the stored reply is read meanwhile', async (_order, order) => {
+    await mountSelected();
+    const existing = vi.mocked(fetch).getMockImplementation()!;
+    const answers: Array<(response: Response) => void> = [];
+    vi.mocked(fetch).mockImplementation((url, init) => {
+      if (!String(url).includes('/messages?')) return existing(url, init);
+      return new Promise((resolve) => answers.push(resolve));
+    });
+    const stored = SAMPLE.map((m) => ({ id: m.dbId, role: m.role, content: m.content }));
+    editLine('u2', '停下后马上改的话');
+    await waitFor(() => expect(answers).toHaveLength(1));
+    act(() => wsMock.callbacks.onTurnHistorySaved?.('conv-1'));
+    expect(answers).toHaveLength(2);
+    const bodies = [stored.slice(0, 3), stored];
+    for (const n of order) await act(async () => answers[n](Response.json(bodies[n])));
+    await act(async () => answers[2]?.(Response.json(stored)));
+    await waitFor(() => expect(wsMock.applyTruncate).toHaveBeenCalledExactlyOnceWith(12));
+    expect(callOrder.filter((call) => call.startsWith('truncate:'))).toEqual([
+      `truncate:${JSON.stringify({ from_message_id: 12, expected_last_message_id: 13 })}`,
+    ]);
+    expect(screen.queryByText('回退对话时连接失败，请稍后再试。')).not.toBeInTheDocument();
+  });
+
   it('closes stale confirmation and reloads history on conversation_changed', async () => {
     truncateStatus = 409;
     truncateBody = { detail: { code: 'conversation_changed' } };

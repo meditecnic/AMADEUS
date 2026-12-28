@@ -287,4 +287,5 @@ async def schedule_history_compression(
             identity_mode=turn_state.identity_mode,
             material_from=material_from,
         ),
+        droppable=True,
     )
