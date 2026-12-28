@@ -14,6 +14,7 @@ import { ProviderControls } from '../../components/ProviderControls';
 import { normalizeIdentityMode, type IdentityMode } from '../../components/SettingsModal';
 import type { UseAmadeusWSReturn } from '../../hooks/useAmadeusWS';
 import { useCapabilities } from '../capabilities';
+import { INVITE } from '../invite';
 import { TextFieldMenu } from '../menus';
 import { SendKey } from '../SendKey';
 import type { TurnExtras } from '../stage2/types';
@@ -631,7 +632,7 @@ export const WorkstationComposer = forwardRef<WorkstationComposerHandle, Worksta
 
     return (
       <Composer
-        onEdge={worldline === 'beta' && !opening && !editing && <RestingButterfly away={!perched || draft.inputText !== ''} hold={entering} />}
+        onEdge={worldline === 'beta' && !opening && !editing && <RestingButterfly away={!perched || draft.inputText !== ''} hold={entering} says={INVITE} />}
         speaker={speaker && !opening && !editing && <Speaker {...speaker} />}
         onHearing={onHearing}
         worldline={worldline}

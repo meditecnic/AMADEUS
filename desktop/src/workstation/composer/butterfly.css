@@ -3,10 +3,11 @@
    Body and feelers are flat cut-outs, so they face us, or they would be seen edge-on. */
 .ws2-fly { position: absolute; left: 50%; top: -9px; z-index: 1; width: 0; height: 0; pointer-events: none; }
 .ws2-fly span { position: absolute; width: 0; height: 0; }
-/* The way it came. It lies behind it, on the wall; the first of it is as faint as the attractor it comes from, and
-   where she stands on the stage it stops at her side of the page. */
-.ws2-fly .wake { position: absolute; max-width: none; pointer-events: none; }
-.ws2:has(.avatar-stage:not(.avatar-absent)) .ws2-fly .wake { mask-image: linear-gradient(to right, #000 calc(var(--talk-end) - 90px), transparent var(--talk-end)); }
+/* The way it came, and the sand it falls to. They lie behind it, on the wall; the first of the way is as faint as the
+   attractor it comes from, and where she stands on the stage it stops at her side of the page. */
+.ws2-fly :is(.wake, .sand) { position: absolute; max-width: none; pointer-events: none; }
+.ws2:has(.avatar-stage:not(.avatar-absent)) .ws2-fly :is(.wake, .sand) { mask-image: linear-gradient(to right, #000 calc(var(--talk-end) - 90px), transparent var(--talk-end)); }
+.ws2-fly .sand { filter: drop-shadow(0 0 5px rgba(var(--orbit-glow), .55)); }
 .ws2-fly[data-flight='waiting'] { visibility: hidden; }
 .ws2-fly b {
   --turn: perspective(700px) rotateY(var(--yaw, -30deg)); --stand: var(--turn) rotateX(70deg) rotateZ(90deg);

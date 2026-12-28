@@ -9,6 +9,7 @@ import type { SentenceArrivals } from './arrivalMemory';
 import { ChalkNote } from './ChalkNote';
 import { SentExtras, onlyAttachments, type ThumbnailScope } from './composer/SentExtras';
 import { ErrorText } from './logParts';
+import { INVITE } from './invite';
 import { MessageMenu, type ReplayStatus, type TruncateTarget } from './MessageMenu';
 import { ReplyEndNote, type EndingActions } from './ReplyEndNote';
 import { SheetSlip } from './sheets/SheetSlip';
@@ -20,9 +21,6 @@ import { VoiceMarks } from './VoiceMarks';
 
 type Worldline = 'steins_gate' | 'beta';
 
-/** What an empty conversation says once the line is up (audit 4.2 #3): SG plainly, β as the line's operator would. */
-const EMPTY_INVITE = { steins_gate: '要聊点什么？', beta: '链路已接通' } as const;
-
 /**
  * User message language tag: only when content includes real Japanese kana.
  * Hiragana / Katakana (incl. halfwidth). Han-only CJK (e.g. Chinese) must NOT
@@ -32,8 +30,8 @@ export function contentHasJapaneseKana(text: string): boolean {
   return /[぀-ゟ゠-ヿｦ-ﾝ]/.test(text);
 }
 
-/** An empty conversation. Once she can be spoken to, SG has an invitation chalked on the sheet, and β a butterfly on the
- *  composer's edge (RestingButterfly) and no words. Before that both say what is missing. */
+/** An empty conversation. Once she can be spoken to, SG has an invitation chalked on the sheet, and β the same words in
+ *  the sand a butterfly's wake falls to (RestingButterfly draws them). Before that both say what is missing. */
 export function EmptyNote({
   worldline, kind, setupPending, usable, connecting, needsApiKey, access, message, canReconnect,
   onOpenConnections, onReconnect,
@@ -52,7 +50,7 @@ export function EmptyNote({
   onReconnect: () => void;
 }) {
   const ready = usable && !needsApiKey;
-  const head = setupPending ? '尚未接通' : usable ? EMPTY_INVITE[worldline] : connecting ? '正在接通' : '暂时无法接通';
+  const head = setupPending ? '尚未接通' : usable ? INVITE : connecting ? '正在接通' : '暂时无法接通';
   const said = message.replace(/^>\s*/, '');
   const actions = (
     <>
