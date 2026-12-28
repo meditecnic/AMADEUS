@@ -693,7 +693,7 @@
 .bt-accepted .ripple { transform-origin: 32px 32px; animation: bt-ripple .62s cubic-bezier(.2, .5, .3, 1) backwards; }
 .bt-accepted .ripple path { stroke-width: .75; animation: bt-draw .46s cubic-bezier(.3, .3, .3, 1) backwards; }
 .bt-accepted .light { stroke: color-mix(in srgb, var(--orbit-lit) calc(var(--strong) * 100%), rgb(var(--orbit-glow))); stroke-width: 1.2; stroke-dasharray: var(--long) 2; stroke-dashoffset: calc(var(--long) - 1); opacity: 0; animation: bt-light .48s cubic-bezier(.3, .3, .45, 1); }
-.bt-accepted .mark { stroke: var(--orbit-lit); stroke-width: 1.5; filter: drop-shadow(0 0 1.8px rgba(var(--orbit-glow), .75)); animation: bt-draw .2s cubic-bezier(.3, .2, .2, 1) .42s backwards; }
+.bt-accepted .check { stroke: var(--orbit-lit); stroke-width: 1.5; filter: drop-shadow(0 0 1.8px rgba(var(--orbit-glow), .75)); animation: bt-draw .2s cubic-bezier(.3, .2, .2, 1) .42s backwards; }
 @keyframes bt-draw { from { stroke-dashoffset: 1; } }
 @keyframes bt-ripple { from { transform: rotate(50deg); } }
 @keyframes bt-light { from { stroke-dashoffset: var(--long); opacity: var(--strong); } 92% { opacity: var(--strong); } }

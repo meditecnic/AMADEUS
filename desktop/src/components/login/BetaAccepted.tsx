@@ -32,7 +32,7 @@ export function BetaAccepted() {
       </radialGradient>
       <g className="ripple">{RIPPLE.map((d, k) => <path key={k} d={d} stroke="url(#bt-ripple)" pathLength={1} />)}</g>
       {TRAIL.map(([long, strong]) => <path key={long} d={LIGHT} className="light" pathLength={1} style={{ '--long': long, '--strong': strong } as CSSProperties} />)}
-      <path d="M23.2 32.2L29 38L41.4 25.6" className="mark" pathLength={1} />
+      <path d="M23.2 32.2L29 38L41.4 25.6" className="check" pathLength={1} />
     </g>
   );
 }
