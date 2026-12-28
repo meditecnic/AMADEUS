@@ -74,7 +74,7 @@ export function EmptyNote({
   if (worldline === 'steins_gate') {
     return (
       <div className="ws2-empty">
-        <ChalkNote head={head} kind={kind} pointing={ready}>
+        <ChalkNote head={head} kind={kind} asking={ready}>
           {!ready && <p className="ws2-empty-msg">{said}</p>}
           {actions}
         </ChalkNote>
