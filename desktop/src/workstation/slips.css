@@ -6,6 +6,9 @@
  */
 
 .ws2 {
+  /* the plain select, as Memory's filter still shows it */
+  --slip-bg: color-mix(in srgb, var(--ws-bg) 95%, transparent);
+  --slip-edge: var(--ws-line-2);
   --slip-rule: var(--ws-rule);
   --slip-shadow: 0 16px 40px color-mix(in srgb, var(--shadow-tone) 48%, transparent);
   /* a menu's paper, its edge, and the light on the row pointed at */
@@ -86,7 +89,7 @@
 /* ---------- the shared select (SalieriSelect.tsx), portalled onto the sheet ---------- */
 
 .ws2 .salieri-select-menu {
-  padding: 0; border: 1px solid var(--menu-edge); border-radius: 0; background: var(--menu-ground); backdrop-filter: blur(8px); box-shadow: var(--slip-shadow);
+  padding: 0; border: 1px solid var(--slip-edge); border-radius: 0; background: var(--slip-bg); backdrop-filter: blur(8px); box-shadow: var(--slip-shadow);
   font-family: var(--ws-sans);
 }
 .ws2 .salieri-select-option {

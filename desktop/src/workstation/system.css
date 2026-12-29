@@ -969,18 +969,15 @@
 /* Every outline plate, wound round at its lower right as β's composer is, in the light of its line; what cannot be
    undone keeps its red. Last, over each plate's own rules. */
 .ws2[data-wl='beta'] :is(
-  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm, .settings-embedded .modal-footer .save-btn,
-  .settings-embedded :is(.salieri-btn, .custom-profile-create-open, .disabled-profiles-toggle, .profile-details-toggle, .profile-action-delete, .profile-action-retry),
-  .ws2-actions button, .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
+  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm,
+  .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
 ) { clip-path: none; border-radius: 2px 2px 10px 2px; background-image: none !important; }
 .ws2[data-wl='beta'] :is(
-  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm, .settings-embedded .modal-footer .save-btn,
-  .settings-embedded :is(.salieri-btn, .custom-profile-create-open, .disabled-profiles-toggle, .profile-details-toggle, .profile-action-retry),
-  .ws2-actions button, .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
+  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm,
+  .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
 ):not(.danger, .is-danger, :disabled) { --edge: rgba(var(--orbit), .72); }
 .ws2[data-wl='beta'] .ws2-dialog-cancel:not(:disabled, :hover, :focus-visible) { --edge: rgba(var(--orbit), .4); }
 .ws2[data-wl='beta'] :is(
-  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm, .settings-embedded .modal-footer .save-btn,
-  .settings-embedded :is(.salieri-btn, .custom-profile-create-open, .disabled-profiles-toggle, .profile-details-toggle, .profile-action-retry),
-  .ws2-actions button, .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
+  .ws2-m-btn, .ws2-check-btn, .ws2-dialog-cancel, .ws2-dialog-confirm,
+  .ws2-notice-ways button:not(.quiet), .ws2-toast-body button:not(.quiet), .ws2-tray-note button:not(.ws2-chip-x), .history-retry
 ):not(.danger, .is-danger, :disabled):is(:hover, :focus-visible) { --edge: var(--orbit-lit); background-color: rgba(var(--orbit-glow), .08) !important; }
