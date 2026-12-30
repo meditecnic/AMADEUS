@@ -4,7 +4,7 @@
  * carried off the mound's peak as one ribbon of motes that arcs up to the line and fans out onto the word's own
  * strokes, so the line is visibly made of what was said. The word comes up out of a blur as the motes reach it.
  *
- * - SG, chalk on slate: the mound is chalk symbols, heavier toward the core (· : ~ = + × ÷ √ ∫ Δ ∑ #), boiling as
+ * - SG, chalk on slate, with a speck of the red pencil in it: the mound is chalk symbols, heavier toward the core (· : ~ = + × ÷ √ ∫ Δ ∑ #), boiling as
  *   the voice moves, on a ruled axis with ticks; a word is written left to right, as a hand would.
  * - β, phosphor: the mound is a dot matrix that runs hot at the core, on a dotted trace; a word is scanned in line by
  *   line, as a raster would.
@@ -73,7 +73,7 @@ export function createVoiceField(canvas: HTMLCanvasElement, kind: FieldKind, ana
   let cols = 0;
   let floorY = 0;
   let maxRows = 0;
-  // glyph atlas (chalk): one row in white, one in cyan, per ramp symbol
+  // glyph atlas (chalk): one row in white, one in the red pencil, per ramp symbol
   const atlas = document.createElement('canvas');
   let glyph = 0;
   const resize = () => {
@@ -96,7 +96,7 @@ export function createVoiceField(canvas: HTMLCanvasElement, kind: FieldKind, ana
         a.textAlign = 'center'; a.textBaseline = 'middle';
         CHALK_RAMP.forEach((ch, i) => {
           a.fillStyle = 'rgb(232,236,228)'; a.fillText(ch, i * glyph + glyph / 2, glyph / 2);
-          a.fillStyle = 'rgb(143,220,255)'; a.fillText(ch, i * glyph + glyph / 2, glyph * 1.5);
+          a.fillStyle = 'rgb(216,52,59)'; a.fillText(ch, i * glyph + glyph / 2, glyph * 1.5);
         });
       }
     }
@@ -188,9 +188,9 @@ export function createVoiceField(canvas: HTMLCanvasElement, kind: FieldKind, ana
         const n = hash(bucket + c * 0.37, k * 13 + c);
         if (chalk) {
           const idx = Math.max(0, Math.min(CHALK_RAMP.length - 1, Math.round(density * (CHALK_RAMP.length - 1) + (n - 0.5) * 3)));
-          const cyan = top || n > 0.94;
+          const red = !top && n > 0.965;
           ctx.globalAlpha = 0.2 + 0.8 * density;
-          ctx.drawImage(atlas, idx * glyph, cyan ? glyph : 0, glyph, glyph, x, y, cellH, cellH);
+          ctx.drawImage(atlas, idx * glyph, red ? glyph : 0, glyph, glyph, x, y, cellH, cellH);
         } else {
           const lit = density * (0.82 + 0.36 * n);
           const r = 0.5 + 1.25 * Math.min(1, lit);
@@ -241,8 +241,8 @@ export function createVoiceField(canvas: HTMLCanvasElement, kind: FieldKind, ana
       const hx = left + (right - left) * Math.min(1, sweep);
       const fade = Math.max(0, 1 - Math.max(0, sweep - 0.85) / 0.25) * floorFade;
       const run = ctx.createLinearGradient(hx - 90, 0, hx, 0);
-      run.addColorStop(0, chalk ? 'rgba(143,220,255,0)' : 'rgba(255,154,74,0)');
-      run.addColorStop(1, chalk ? 'rgba(220,246,255,1)' : 'rgba(255,226,190,1)');
+      run.addColorStop(0, chalk ? 'rgba(236,235,231,0)' : 'rgba(255,154,74,0)');
+      run.addColorStop(1, chalk ? 'rgba(246,245,240,1)' : 'rgba(255,226,190,1)');
       ctx.globalAlpha = fade;
       ctx.fillStyle = run;
       ctx.fillRect(Math.max(left, hx - 90), floorY - 0.5, Math.min(90, hx - left), 2);
@@ -331,8 +331,8 @@ export function createVoiceField(canvas: HTMLCanvasElement, kind: FieldKind, ana
   };
 
   const drawMotes = (now: number) => {
-    const head = chalk ? 'rgb(244,252,255)' : 'rgb(255,240,214)';
-    const tail = chalk ? 'rgb(200,232,255)' : 'rgb(255,170,96)';
+    const head = chalk ? 'rgb(242,241,235)' : 'rgb(255,240,214)';
+    const tail = chalk ? 'rgb(206,210,208)' : 'rgb(255,170,96)';
     ctx.lineWidth = 1;
     ctx.strokeStyle = tail;
     for (let i = motes.length - 1; i >= 0; i -= 1) {
@@ -411,7 +411,7 @@ export function createVoiceField(canvas: HTMLCanvasElement, kind: FieldKind, ana
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = chalk ? 0.45 : 0.7;
+      ctx.globalAlpha = chalk ? 0.2 : 0.7;
       ctx.filter = `blur(${chalk ? 3 : 4}px)`;
       ctx.drawImage(glow, 0, 0, canvas.width, canvas.height);
       ctx.restore();
