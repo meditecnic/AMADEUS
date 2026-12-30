@@ -18,6 +18,7 @@ import { Atmosphere } from '../workstation/Atmosphere';
 import { DIVERGENCE, useTunedValue } from '../workstation/Nixie';
 import { WorkstationHeader } from '../workstation/WorkstationHeader';
 import { type MenuSection } from '../workstation/SystemMenu';
+import { SectionWord } from '../workstation/SectionWord';
 import { SettingsOverlay } from '../workstation/SettingsOverlay';
 import { refreshCapabilities, serviceName } from '../workstation/capabilities';
 import { rememberWorkstationFonts } from '../workstation/fontWarmup';
@@ -1202,6 +1203,8 @@ export const Workstation: React.FC<WorkstationProps> = ({
           onClose={() => desk.close()}
         />
       )}
+
+      <SectionWord section={menuSection} open={isSettingsOpen} />
 
       <WorkstationToasts
         deletedRefreshFailed={conv.deletedRefreshWorldline === worldline && conv.conversationListFailed}

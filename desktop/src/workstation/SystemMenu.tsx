@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { DraftWord } from './DraftWord';
 import { focusableTarget } from './focusHandoff';
 import { PencilRing } from './TitleStrip';
+import { WordRing } from './PenRing';
 import { VolumeNumber } from './VolumeNumber';
 
 export type MenuSection = 'worldline' | 'connections' | 'sound' | 'character' | 'data' | 'usage' | 'about';
@@ -193,7 +194,7 @@ function SystemMenuBase({
                 {String(i + 1).padStart(2, '0')}
                 {i === cur && open ? <PencilRing key={s.key} seed={`system-${s.key}`} rx={16} ry={11.5} /> : null}
               </span>
-              <span className="lbl"><span className="zh">{s.zh}</span></span>
+              <span className="lbl"><span className="zh">{s.zh}</span><span className="tryring"><WordRing seed={`word-${s.key}`} on={i === cur && open} /></span></span>
               {marks?.[s.key] ? <span className="ws2-news"><span className="ws2-sr-only">（{marks[s.key]}）</span></span> : null}
             </button>
           ))}

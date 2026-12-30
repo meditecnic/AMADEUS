@@ -1,0 +1,73 @@
+/* ---------- the page's name on the wall (SectionWord.tsx) ---------- */
+
+/* On trial: four places for it, none chosen yet. Nothing shows, and the page is as it was, unless <html> has data-word="1" to "4". */
+:root:not([data-word]) .ws2-word { display: none; }
+
+.ws2-word { --size: clamp(110px, 20vh, 190px); --slide: 46px; position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.ws2-word .defs { position: absolute; width: 0; height: 0; }
+.ws2-word > svg:not(.defs) { position: absolute; display: block; width: calc(var(--size) * var(--w)); height: calc(var(--size) * .72); overflow: visible; }
+.ws2-word path { fill: none; stroke: url(#ws2-word-sg); stroke-width: 6.6; stroke-linejoin: round; stroke-dasharray: 1 1; }
+.ws2-word :is(.b, .h) { display: none; }
+.ws2-word .l { --t: calc(var(--lead) + var(--i) * 400ms / var(--n)); --lead: 160ms; }
+.ws2-word.is-turned .l { --lead: 110ms; }
+
+/* the pen: each letter's line runs in from its start, the letter settling as it does */
+.ws2-word .l { animation: ws2-word-set .9s cubic-bezier(.16, .84, .24, 1) var(--t) backwards; }
+.ws2-word :is(.a, .b, .h) { animation: ws2-word-draw .82s cubic-bezier(.5, .05, .2, 1) var(--t) backwards; }
+@keyframes ws2-word-draw { from { stroke-dashoffset: 1; } }
+@keyframes ws2-word-set { from { transform: translate(var(--slide), 0); } }
+.ws2-word.is-back { --slide: -46px; }
+.ws2-word .is-leaving .l { --t: calc(var(--i) * 90ms / var(--n)); animation: ws2-word-go .36s cubic-bezier(.5, 0, .8, .4) var(--t) forwards; }
+.ws2-word .is-leaving path { animation: ws2-word-out .36s cubic-bezier(.5, 0, .7, .4) var(--t) forwards; }
+@keyframes ws2-word-out { to { stroke-dashoffset: -1; } }
+@keyframes ws2-word-go { 60% { opacity: 1; } to { opacity: 0; transform: translate(calc(var(--slide) * -.6), 0); } }
+
+/* beta: burnished rather than chalked; the line is hot as it is drawn and cools, and the other outline drifts in to it */
+.ws2[data-wl='beta'] .ws2-word path { stroke: url(#ws2-word-beta); }
+.ws2[data-wl='beta'] .ws2-word :is(.b, .h) { display: inline; }
+.ws2[data-wl='beta'] .ws2-word .b { opacity: .26; transform: translate(12px, -9px); animation: ws2-word-draw .82s cubic-bezier(.5, .05, .2, 1) var(--t) backwards, ws2-word-drift 1.5s cubic-bezier(.16, .84, .24, 1) var(--t) backwards; }
+@keyframes ws2-word-drift { from { transform: translate(58px, -34px); } }
+.ws2[data-wl='beta'] .ws2-word .h { stroke: #ffb084; opacity: 0; animation: ws2-word-draw .82s cubic-bezier(.5, .05, .2, 1) var(--t) backwards, ws2-word-cool 1.1s cubic-bezier(.3, 0, .5, 1) var(--t) backwards; }
+@keyframes ws2-word-cool { 0%, 30% { opacity: .8; } }
+
+/* ===== TRIAL PLACES ===== */
+.tryring { display: none; }
+:root[data-word] .ws2-sys-body > header .en { display: none; }
+/* 1 and 3: along the foot, standing on the frame's lower line, from the left and on behind her; under her name it is only a trace */
+:root:is([data-word='1'], [data-word='3']) .ws2-word { mask-image: linear-gradient(90deg, #000 calc(100% - var(--ws-stage) + 40px), rgba(0, 0, 0, .5) calc(100% - 300px)); }
+:root:is([data-word='1'], [data-word='3']) .ws2-word > svg:not(.defs) { left: 28px; bottom: calc(var(--fr-foot) - var(--size) * .02); }
+:root:is([data-word='1'], [data-word='3']) .ws2-sysmenu { padding-bottom: calc(clamp(110px, 20vh, 190px) * .65 + 30px); }
+:root:is([data-word='1'], [data-word='3']) .ws2-sys-body { padding-bottom: 84px; mask-composite: intersect; mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top))), linear-gradient(#000 calc(100% - 84px), transparent); }
+/* 3: the page's title stands on the shoulder of its name, across from hers */
+.trytitle { display: none; }
+:root[data-word='3'] .ws2-sys-body > header { display: none; }
+:root[data-word='3'] .trytitle { display: flex; align-items: baseline; gap: 13px; position: absolute; left: 32px; bottom: calc(clamp(110px, 20vh, 190px) * .65 + var(--fr-foot) + 20px); }
+.trytitle .no { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .08em; color: var(--ws-ink-3); }
+.trytitle .zh { font-family: var(--ws-serif-cjk); font-size: 25px; line-height: 1.2; letter-spacing: .18em; color: var(--ws-ink); }
+.ws2[data-wl='beta'] .trytitle .zh { color: var(--orbit-lit); }
+.trytitle .draft .ch { animation-delay: calc(.2s + var(--i) * var(--step)); animation-duration: .4s; }
+:root[data-word='3'] .ws2-sys-item.back { margin-top: 10px; }
+/* 2: up the left side; the sections run along the top */
+:root[data-word='2'] { --col: 168px; }
+:root[data-word='2'] .ws2-word > svg { --size: min(calc((var(--col) - 40px) / .65), calc((100vh - 78px - 60px) / var(--w))); }
+:root[data-word='2'] .ws2-word { right: auto; width: var(--col); top: 60px; bottom: var(--fr-foot); --slide: 60px; }
+:root[data-word='2'] .ws2-word > svg:not(.defs) { left: calc(50% + var(--size) * .345); bottom: 0; transform-origin: 0 100%; rotate: -90deg; }
+:root[data-word='2'] .ws2-sysmenu { grid-template-columns: var(--col) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); padding-top: 20px; }
+:root[data-word='2'] .ws2-sysmenu::before { content: ''; position: absolute; left: var(--col); top: -18px; bottom: var(--fr-foot); width: 1px; background: var(--ws-rule); }
+:root[data-word='2'] .ws2-sys-index { grid-column: 2; grid-row: 1; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 12px 0 40px; }
+:root[data-word='2'] .ws2-sys-item { display: block; width: auto; height: 42px; border: 0 !important; transform: translateY(-5px); }
+:root[data-word='2'] .ws2-sys-item .no, :root[data-word='2'] .ws2-sys-item.back { display: none; }
+:root[data-word='2'] .ws2-sys-item .lbl { position: relative; justify-content: center; height: 100%; }
+:root[data-word='2'] .ws2-sys-item .zh { font-size: 15px; letter-spacing: .1em; margin-right: -.1em; }
+:root[data-word='2'] .ws2-sys-item:not(.on, :hover, :focus-visible) .zh { color: var(--ws-ink-3); }
+:root[data-word='2'] .tryring { display: block; position: absolute; inset: 6px 0; }
+:root[data-word='2'] .ws2-sys-body { grid-column: 2; grid-row: 2; border-left: 0; margin-top: 18px; padding-bottom: 60px; mask-composite: intersect; mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top))), linear-gradient(#000 calc(100% - 60px), transparent); }
+:root[data-word='2'] .ws2-sys-body > header { display: none; }
+/* 4: the word is the page's title; what is scrolled up dissolves before it */
+:root[data-word='4'] .ws2-word { --size: clamp(92px, 15.5vh, 150px); }
+:root[data-word='4'] .ws2-word > svg:not(.defs) { left: 270px; top: 96px; }
+:root[data-word='4'] .ws2-word { mask-image: linear-gradient(90deg, #000 calc(100% - var(--ws-stage) + 20px), rgba(0, 0, 0, .3) calc(100% - 200px)); }
+:root[data-word='4'] .ws2.menu-open .ds-plate :is(.cap, .lead, .lead-dot, .eq) { opacity: 0; }
+:root[data-word='4'] .ws2-sys-body { --head: calc(clamp(92px, 15.5vh, 150px) * .65 + 12px); margin-top: var(--head); padding-top: 34px; padding-bottom: 50px; mask-image: linear-gradient(transparent, #000 34px); }
+:root[data-word='4'] .ws2-sys-body > header { display: none; }
+:root[data-word='3'] .ws2-sysmenu { --row: clamp(33px, calc((100vh - 350px) / 9), 50px); }
