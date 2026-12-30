@@ -272,7 +272,7 @@ test.describe('look and motion in the real browser', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   });
 
-  test('a notice in the header does not cover the title of the conversation: the title ends before it', async ({ page, app, console }) => {
+  test('a notice stands clear of the header, whose title keeps its room, and a settings page starts under it', async ({ page, app, console }) => {
     console.allow(/status of 500/);
     console.allow(/Conversation pin update failed/);
     await page.route('**/api/conversations/lab-notes?*', (route) => (route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { detail: { code: 'mock_failure' } } }) : route.fallback()));
@@ -285,9 +285,15 @@ test.describe('look and motion in the real browser', () => {
     const close = page.getByRole('button', { name: '关闭提示' });
     const notice = page.getByRole('alert').filter({ has: close });
     await expect(notice).toBeVisible();
-    await expect.poll(async () => { const [t, n] = [await box(title), await box(notice)]; return t.x + t.width <= n.x; }).toBe(true);
+    const key = await box(page.getByRole('button', { name: /^系统设置/ }));
+    expect((await box(notice)).y).toBeGreaterThan(Math.max(whole.y + whole.height, key.y + key.height));
+    expect((await box(title)).width).toBe(whole.width);
+    await page.getByRole('button', { name: /^系统设置/ }).click();
+    const heading = page.getByRole('heading', { name: '世界线', exact: true });
+    await expect(heading).toBeVisible();
+    await expect.poll(async () => { const [h, n] = [await box(heading), await box(notice)]; return h.y >= n.y + n.height; }).toBe(true);
     await close.click();
-    await expect.poll(async () => (await box(title)).width).toBe(whole.width);
+    await expect(notice).toBeHidden();
   });
 
   test.describe('at 1240×1008', () => {

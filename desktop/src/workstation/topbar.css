@@ -20,8 +20,7 @@
 .ws2-date .dow { padding-top: 5px; font-family: var(--ws-serif); font-size: 13.5px; line-height: 1; letter-spacing: .12em; color: var(--ws-ink-2); }
 .ws2[data-wl='beta'] .ws2-date .dow { color: var(--ws-accent); }
 /* The conversation on the sheet: its number in the list, then its title. */
-/* A notice may stand at its end (WorkstationToasts.tsx): a title too long for the room left ends before it. */
-.ws2-title { flex: 1; min-width: 0; gap: 9px; margin-left: -16px; padding-left: 20px; margin-right: var(--notice-room, 0); overflow: hidden; white-space: nowrap; }
+.ws2-title { flex: 1; min-width: 0; gap: 9px; margin-left: -16px; padding-left: 20px; overflow: hidden; white-space: nowrap; }
 .ws2-title .no { flex: none; padding-top: 2px; font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .1em; color: var(--ws-ink-3); font-variant-numeric: tabular-nums; }
 .ws2-title .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--ws-serif-cjk); font-size: 15px; letter-spacing: .08em; color: var(--ws-ink); }
 .ws2-title .t::before { content: '「'; color: var(--ws-ink-3); }

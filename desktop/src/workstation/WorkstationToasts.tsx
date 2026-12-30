@@ -15,33 +15,27 @@ export interface SessionToastError {
   code: string;
 }
 
-/** The stack's height as far as the log's top edge: its own top offset off --ws-head, and its padding below (notices.css). */
-const BAND = 78 - 8 + 26;
+/** Where the stack stands over the log's top edge (--ws-head), and its padding below the last notice (notices.css). */
+const OVER = 78 - 62;
+const FOOT = 14;
 
-/** Tells the page how much of the header the notices take, so the session title can end before them (topbar.css), and how
- *  far they hang below it, so the log can fade out before them (conversation.css). */
-function useNoticeRoom() {
+/** Tells the page how far down the notices reach, so the log can dissolve before them (conversation.css) and a settings
+ *  page can start under them (system.css). */
+function useNoticeReach() {
   const stack = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = stack.current;
     const page = el?.parentElement;
     if (!el || !page || typeof ResizeObserver === 'undefined') return undefined;
     const ro = new ResizeObserver(([entry]) => {
-      const { width } = entry.contentRect;
-      const under = el.getBoundingClientRect().height - BAND;
-      if (width) page.style.setProperty('--notice-room', `${Math.ceil(width) + 16}px`);
-      else page.style.removeProperty('--notice-room');
-      if (width && under > 0) page.style.setProperty('--notice-under', `${Math.ceil(under) + 20}px`);
+      if (entry.contentRect.width) page.style.setProperty('--notice-under', `${Math.ceil(el.getBoundingClientRect().height - OVER - FOOT)}px`);
       else page.style.removeProperty('--notice-under');
     });
     ro.observe(el);
-    return () => { ro.disconnect(); page.style.removeProperty('--notice-room'); page.style.removeProperty('--notice-under'); };
+    return () => { ro.disconnect(); page.style.removeProperty('--notice-under'); };
   }, []);
   return stack;
 }
-
-/** A sentence that would run to a fourth line in the header's cell is given a wider one (notices.css). */
-const said = (text: string) => `audio-error-msg${text.length > 42 ? ' is-long' : ''}`;
 
 function Close({ onClick }: { onClick: () => void }) {
   return (
@@ -90,7 +84,7 @@ export function WorkstationToasts({
   onDismissMessageError: () => void;
   messageInfo: { text: string } | null;
 }) {
-  const stack = useNoticeRoom();
+  const stack = useNoticeReach();
   return (
     <div ref={stack} className="ws2-toasts">
       <PresenceToast
@@ -119,7 +113,7 @@ export function WorkstationToasts({
           <>
             <div className="ws2-toast-body">
               <Tip label={sessionErrorText(err.code).known ? undefined : err.code} side="top" align="start">
-                <span className={said(sessionErrorText(err.code).text)} data-code={err.code}>{sessionErrorText(err.code).text}</span>
+                <span className="audio-error-msg" data-code={err.code}>{sessionErrorText(err.code).text}</span>
               </Tip>
             </div>
             <Close onClick={onDismissSessionError} />
@@ -146,7 +140,7 @@ export function WorkstationToasts({
           <>
             <div className="ws2-toast-body" data-code={code}>
               <Tip label={openErrorText(code).known ? undefined : code} side="top" align="start">
-                <span className={said(openErrorText(code).text)}>{openErrorText(code).text}</span>
+                <span className="audio-error-msg">{openErrorText(code).text}</span>
               </Tip>
             </div>
             <Close onClick={onDismissOpenError} />
@@ -162,7 +156,7 @@ export function WorkstationToasts({
         {(message) => (
           <>
             <div className="ws2-toast-body">
-              <span className={said(message)}>{message}</span>
+              <span className="audio-error-msg">{message}</span>
             </div>
             <Close onClick={onDismissCreateError} />
           </>
@@ -217,7 +211,7 @@ export function WorkstationToasts({
         {(text) => (
           <>
             <div className="ws2-toast-body">
-              <span className={said(text)}>{text}</span>
+              <span className="audio-error-msg">{text}</span>
             </div>
             <Close onClick={onDismissAssetPackError} />
           </>
@@ -246,7 +240,7 @@ export function WorkstationToasts({
         {(text) => (
           <>
             <div className="ws2-toast-body">
-              <span className={said(text)}>{text}</span>
+              <span className="audio-error-msg">{text}</span>
             </div>
             <Close onClick={onDismissMessageError} />
           </>

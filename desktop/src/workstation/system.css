@@ -59,7 +59,14 @@
   position: relative; z-index: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; max-width: 780px; padding: 0 12px 28px 40px; container-type: inline-size;
   border-left: 1px solid var(--ws-rule); opacity: 0; transition: opacity var(--dur-quick) var(--ease-exit);
 }
-.ws2-sysmenu.open .ws2-sys-body { opacity: 1; transition: opacity var(--dur-base) var(--ease-enter) var(--dur-instant); }
+.ws2-sysmenu.open .ws2-sys-body {
+  opacity: 1;
+  transition: opacity var(--dur-base) var(--ease-enter) var(--dur-instant), padding-top var(--dur-base) var(--ease-sg), --ws-under var(--dur-base) var(--ease-sg), --ws-fade-top var(--dur-base) var(--ease-sg);
+  /* a notice over the page (notices.css; it reaches --notice-under below the header, the page starts 26px below it): the
+     page starts under it, and what is scrolled up dissolves before it */
+  --ws-under: calc(var(--notice-under, 26px) - 26px); --ws-fade-top: min(34px, var(--ws-under) * 3); padding-top: calc(var(--ws-under) + min(26px, var(--ws-under)));
+  mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top)));
+}
 @keyframes ws2-body-in { from { opacity: 0; transform: translateY(6px); } }
 @keyframes ws2-sys-enter-a { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
 @keyframes ws2-sys-enter-b { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }

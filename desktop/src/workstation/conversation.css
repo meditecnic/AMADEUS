@@ -22,7 +22,7 @@
   box-sizing: border-box; height: 100%; overflow-y: auto; overflow-x: hidden; background: none;
   --ws-margin: calc((100% - var(--ws-column, min(720px, 100% - 2 * var(--ws-talk-pad)))) / 2);
   padding: 18px calc(var(--ws-margin) + 12px) 20px var(--ws-margin);
-  /* notices hanging below the header (WorkstationToasts.tsx) push the top edge down before them */
+  /* a notice at the head of the column (WorkstationToasts.tsx): the lines dissolve before it, with more above as slowly as they do over the composer */
   --ws-under: var(--notice-under, 0px); --ws-fade-top: min(34px, var(--notice-under, 0px) * 3); --ws-fade-bottom: 0px;
   mask-image: linear-gradient(180deg,
     transparent var(--ws-under), rgb(0 0 0 / .051) calc(var(--ws-under) + var(--ws-fade-top) * .15), rgb(0 0 0 / .149) calc(var(--ws-under) + var(--ws-fade-top) * .3),
@@ -35,7 +35,7 @@
   transition: --ws-under var(--dur-base) var(--ease-sg), --ws-fade-top var(--dur-base) var(--ease-sg), --ws-fade-bottom var(--dur-base) var(--ease-sg), --ws-clear var(--dur-base) var(--ease-sg);
 }
 /* Lines dissolve under the header once there is history above; the bottom fade grows with --ws-below (useScrollPinning.ts). */
-.ws2-transcript[data-scroll-overflow='true']:not([data-scroll-start='true']) { --ws-fade-top: 34px; }
+.ws2-transcript[data-scroll-overflow='true']:not([data-scroll-start='true']) { --ws-fade-top: max(34px, min(104px, var(--notice-under, 0px) * 3)); }
 .ws2-transcript[data-scroll-overflow='true']:not([data-scroll-end='true']) { --ws-fade-bottom: clamp(16px, calc(var(--ws-below, 0px) * .5), 104px); }
 /* and no words run through the way back down */
 .ws2-transcript-wrap:has(> .ws2-to-latest) > .ws2-transcript[data-scroll-overflow='true']:not([data-scroll-end='true']) { --ws-clear: 38px; --ws-fade-bottom: 72px; }
