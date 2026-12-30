@@ -106,3 +106,22 @@
 :root:is([data-word='1'], [data-word='8']) .ws2-sys-body { --foot: clamp(36px, 18.5vh - 82px, 84px); padding-bottom: var(--foot); mask-composite: intersect; mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top))), linear-gradient(#000 calc(100% - var(--foot)), transparent); }
 /* the shade behind her name ends before its own box does, or a letter that runs under it is cut at the box's edge */
 :root:is([data-word='1'], [data-word='8']) .ws2-plate::before { inset: -44px -26px -18px -96px; background: radial-gradient(ellipse 66% 64% at 66% 66%, color-mix(in srgb, var(--ws-bg) 84%, transparent) 26%, color-mix(in srgb, var(--ws-bg) 40%, transparent) 62%, transparent 100%); }
+/* SG's own beat, three ways (data-sg): a, chalk dust; b, the old name comes off as dust; c, drafted first */
+.ws2-word canvas.chalk { position: absolute; left: 0; bottom: 0; width: min(100%, 1500px); height: calc(var(--word, 0px) * .72 + 40px); }
+:root[data-sg] .ws2:not([data-wl='beta']) .ws2-word > svg.line .glow { --tail: .1; display: inline; stroke: #eef4f7; opacity: calc(.34 * clamp(0, (1 - var(--line-b)) * 9, 1)); --from: max(var(--line-a), var(--line-b) - var(--tail)); --to: var(--line-b); }
+:root[data-sg] .ws2:not([data-wl='beta']) .ws2-word > svg.line.in-back .glow { opacity: calc(.34 * clamp(0, var(--line-a) * 9, 1)); --from: var(--line-a); --to: min(1, var(--line-a) + var(--tail)); }
+:root[data-sg] .ws2:not([data-wl='beta']) .ws2-word > svg.line .glow.tip { --tail: .03; }
+:root[data-sg] .ws2:not([data-wl='beta']) .ws2-word > svg.line:is(.out-on, .out-back) .glow { display: none; }
+:root:is([data-sg='b'], [data-sg='d']) .ws2:not([data-wl='beta']) .ws2-word.is-turned > svg.line:is(.out-on, .out-back) { visibility: hidden; }
+:root:is([data-sg='b'], [data-sg='d']) .ws2:not([data-wl='beta']) .ws2-word.is-turned > svg.line { animation-delay: .34s; }
+.ws2-word .guides { display: none; }
+.ws2:not([data-wl='beta']) .ws2-word .guides { display: inline; }
+.ws2:not([data-wl='beta']) .ws2-word > svg.line .guides path { stroke: #cfdbe1; stroke-width: calc(1px * 1000px / var(--word)); stroke-dasharray: 1px 2px; stroke-dashoffset: 0; opacity: 0; animation: ws2-guide-cap 1.75s ease-out both; }
+.ws2:not([data-wl='beta']) .ws2-word > svg.line .guides .low { animation-delay: .07s; }
+.ws2:not([data-wl='beta']) .ws2-word > svg.line .guides .edge { animation: ws2-guide-edge 1.15s ease-out calc(.06s + var(--i) * .42s) both; }
+.ws2:not([data-wl='beta']) .ws2-word > svg.line.in-back .guides .edge { animation-delay: calc(.06s + (1 - var(--i)) * .42s); }
+.ws2:not([data-wl='beta']) .ws2-word > svg.line.in-back .guides .cap { animation-name: ws2-guide-cap-back; }
+.ws2-word > svg.line:is(.out-on, .out-back) .guides { display: none !important; }
+@keyframes ws2-guide-cap { 0% { opacity: .5; stroke-dashoffset: 1px; } 26% { stroke-dashoffset: 0; } 60% { opacity: .34; } 100% { opacity: 0; stroke-dashoffset: 0; } }
+@keyframes ws2-guide-edge { 0% { opacity: 0; stroke-dashoffset: 1px; } 5% { opacity: .5; } 24% { stroke-dashoffset: 0; } 55% { opacity: .3; } 100% { opacity: 0; stroke-dashoffset: 0; } }
+@keyframes ws2-guide-cap-back { 0% { opacity: .5; stroke-dashoffset: -1px; } 26% { stroke-dashoffset: 0; } 60% { opacity: .34; } 100% { opacity: 0; stroke-dashoffset: 0; } }
