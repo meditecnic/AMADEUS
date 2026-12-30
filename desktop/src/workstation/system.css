@@ -6,11 +6,6 @@
  * and its diagram, without the glow. After slips.css.
  */
 
-.ws2 {
-  /* a hand-drawn loop (drafting.ts pencilLoop, seed "choice"), stretched round a chosen word */
-  --pencil-loop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-47 -19 94 38' preserveAspectRatio='none'%3E%3Cpath d='M-31.2 9.7C-32.5 8.7 -37.8 5.6 -39.1 3.4C-40.4 1.2 -40.3 -1 -39 -3.2C-37.7 -5.3 -35.4 -7.7 -31.4 -9.5C-27.3 -11.3 -21.2 -13.1 -14.8 -14C-8.4 -15 0.3 -15.4 7.2 -15C14.2 -14.6 21.6 -13.2 26.9 -11.7C32.2 -10.1 36.3 -7.9 38.8 -5.8C41.3 -3.6 42.5 -1.2 42.1 1.1C41.6 3.3 39.7 5.8 36.3 7.8C32.9 9.8 27.8 12 21.8 13.3C15.8 14.5 7.6 15.4 0.3 15.5C-7 15.5 -15.5 14.8 -21.8 13.6C-28.2 12.4 -34.1 10.4 -37.8 8.3C-41.4 6.3 -42.6 2.5 -43.6 1.3' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E");
-}
-
 /* ---------- the page ---------- */
 
 .ws2-sysmenu {
@@ -369,18 +364,12 @@
 .ws2 .settings-embedded .salieri-checkbox[type='checkbox']:checked { border-color: var(--ws-ink-2); box-shadow: inset 0 0 0 2px var(--ws-bg), inset 0 0 0 7px var(--ws-ink); }
 .ws2 .settings-embedded .salieri-checkbox[type='checkbox']:focus-visible { outline: 1px dashed var(--ws-ink-2); outline-offset: 2px; }
 
-/* a choice among words: the chosen one ringed in pencil */
+/* a choice among words: the chosen one ringed by hand (PenRing.tsx) */
 .ws2 .settings-embedded .identity-mode-options { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px 22px; max-width: 520px; margin: 0; padding: 4px 0 2px 4px; }
 .ws2 .settings-embedded .identity-mode-option { position: relative; padding: 6px 14px; border: 0; border-radius: 0; background: none; color: var(--ws-ink-2); cursor: pointer; transition: color .15s; }
 .ws2 .settings-embedded .identity-mode-option input { position: absolute; left: 0; top: 0; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
 .ws2 .settings-embedded .identity-mode-option:hover { color: var(--ws-ink); }
 .ws2 .settings-embedded .identity-mode-option:has(input:checked) { color: var(--ws-ink); background: none; border: 0; }
-.ws2 .settings-embedded .identity-mode-option:has(input:checked)::after {
-  content: ''; position: absolute; inset: -4px -6px; pointer-events: none; background: var(--log-pencil);
-  -webkit-mask: var(--pencil-loop) center / 100% 100% no-repeat; mask: var(--pencil-loop) center / 100% 100% no-repeat;
-  animation: ws2-loop-in .28s cubic-bezier(.2, .8, .2, 1) both;
-}
-@keyframes ws2-loop-in { from { opacity: 0; transform: scale(1.1) rotate(-3deg); } }
 .ws2 .settings-embedded .identity-mode-option:has(input:focus-visible) { outline: 1px dashed var(--ws-ink-3); outline-offset: 3px; }
 
 /* the scale under a setting */
@@ -520,17 +509,12 @@
 .ws2-m-form-foot { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 14px; }
 .ws2-m-error { margin: 0; font-size: 12.5px; color: var(--ws-bad); }
 
-/* a choice among a few words: the chosen one ringed in pencil */
+/* a choice among a few words: the chosen one ringed by hand (PenRing.tsx) */
 .ws2-m-row.is-choice .ws2-m-label { min-width: 96px; }
 .ws2-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 2px 0 2px 2px; }
 .ws2 .ws2-choice button { position: relative; padding: 6px 12px; font-size: 13.5px; letter-spacing: .06em; color: var(--ws-ink-2); transition: color .15s; }
 .ws2 .ws2-choice button:hover:not(:disabled) { color: var(--ws-ink); }
 .ws2 .ws2-choice button.on { color: var(--ws-ink); }
-.ws2 .ws2-choice button.on::after {
-  content: ''; position: absolute; inset: -3px -5px; pointer-events: none; background: var(--log-pencil);
-  -webkit-mask: var(--pencil-loop) center / 100% 100% no-repeat; mask: var(--pencil-loop) center / 100% 100% no-repeat;
-  animation: ws2-loop-in .28s cubic-bezier(.2, .8, .2, 1) both;
-}
 .ws2 .ws2-choice button:disabled { color: var(--ws-ink-3); opacity: .5; }
 .ws2 .ws2-choice button.on:disabled { opacity: 1; }
 .ws2 .ws2-choice button:focus-visible { outline: 1px dashed var(--ws-ink-3); outline-offset: 3px; }
@@ -885,10 +869,13 @@
 .ws2 .ws2-sheet-x { flex: none; align-self: flex-start; width: 28px; height: 28px; border: 0; background: none; font-size: 20px; line-height: 1; color: var(--ws-ink-3); cursor: pointer; }
 .ws2 .ws2-sheet-x:hover { color: var(--ws-ink); }
 /* a long list fades out at the foot instead of being cut through */
-.ws2-sheet-body { min-height: 0; overflow: auto; padding: 14px 22px 24px; -webkit-mask-image: linear-gradient(#000 calc(100% - 24px), transparent); mask-image: linear-gradient(#000 calc(100% - 24px), transparent); }
+.ws2-sheet-body { min-height: 0; overflow: auto; padding: 14px 22px 24px; mask: linear-gradient(#000 calc(100% - 24px), transparent); }
 .ws2 .ws2-cx-catalog .ws2-cx-search { width: 100%; margin-bottom: 4px; }
-/* the search and the chips stay put while the list scrolls under them */
-.ws2-cx-catalog > .head { position: sticky; top: -14px; z-index: 1; margin: -14px 0 0; padding: 14px 0 8px; background: var(--menu-ground); }
+/* the search and the chips stay put; only the list under them scrolls, and it fades out at both ends */
+.ws2-sheet-body:has(> .ws2-cx-catalog) { display: flex; flex-direction: column; overflow: hidden; padding: 14px 0 0; mask: none; }
+.ws2-cx-catalog { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.ws2-cx-catalog > .head { flex: none; padding: 0 22px 6px; }
+.ws2-cx-catalog > .groups { flex: 1; min-height: 0; overflow: auto; padding: 0 22px 24px; mask: linear-gradient(transparent, #000 12px calc(100% - 24px), transparent); }
 .ws2-cx-catalog > .head .ws2-choice { margin-top: 10px; }
 .ws2-cx-catalog h4 { margin: 18px 0 2px; padding-bottom: 6px; border-bottom: 1px solid var(--ws-rule); font-family: var(--ws-mono); font-weight: 400; font-size: 10px; letter-spacing: .2em; color: var(--ws-ink-3); }
 .ws2-cx-catalog ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 0 18px; margin: 0; padding: 0; list-style: none; }

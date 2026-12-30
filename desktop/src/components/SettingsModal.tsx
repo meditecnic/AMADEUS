@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 
 import { type ModelCatalogEntry } from './ProviderControls';
+import { WordRing } from '../workstation/PenRing';
 
 export type CredentialStatus = 'checking' | 'configured' | 'not_configured' | 'saving' | 'error';
 
@@ -321,6 +322,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="salieri-checkbox"
                 />
                 冈部（默认）
+                <WordRing seed="identity-okabe" on={localIdentityMode === 'okabe'} />
               </label>
               <label className="checkbox-label identity-mode-option">
                 <input
@@ -336,6 +338,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="salieri-checkbox"
                 />
                 自己
+                <WordRing seed="identity-self" on={localIdentityMode === 'self'} />
               </label>
             </div>
             <p className="setting-field-hint" data-testid="identity-memory-scope-hint">

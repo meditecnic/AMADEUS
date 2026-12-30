@@ -4,6 +4,7 @@ import { SalieriSelect } from '../../components/SalieriSelect';
 import { refreshCapabilities } from '../capabilities';
 import { connect, ConnectFailure, connectError, removeProfile, updateProfile } from '../connectApi';
 import { ApiError } from '../dataApi';
+import { WordRing } from '../PenRing';
 import { baseUrlOf, canConnect, catalogEntry, chatModels, suggestModel, type CatalogEntry } from '../providerCatalog';
 import { ProviderMark } from '../ProviderMark';
 import { openExternal } from '../shell';
@@ -276,6 +277,7 @@ function KeySheet({
                   {entry.regions.map((r, i) => (
                     <button key={r.label} type="button" role="radio" aria-checked={region === i} className={region === i ? 'on' : undefined} onClick={() => setRegion(i)}>
                       {r.label}
+                      <WordRing seed={r.label} on={region === i} />
                     </button>
                   ))}
                 </span>

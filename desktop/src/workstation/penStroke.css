@@ -1,0 +1,25 @@
+/* The ring round what is current (PenRing.tsx), drawn in once on arrival. */
+.ws2-ring { position: absolute; left: 50%; top: 50%; translate: -50% -50%; overflow: visible; pointer-events: none; }
+.ws2-word-ring { position: absolute; inset: 0; pointer-events: none; }
+.ws2-ring .way { fill: none; stroke: #fff; stroke-dasharray: 1.02 2; }
+.ws2-ring[data-state='on'] .way { animation: ws2-ring-draw .38s cubic-bezier(.45, .05, .25, 1) backwards; }
+@keyframes ws2-ring-draw { from { stroke-dashoffset: 1.02; } }
+.ws2-ring[data-state='gone'] { opacity: 0; transition: opacity var(--dur-quick) var(--ease-exit); }
+
+/* SG: a red pen, and the paper's pits it skips */
+.ws2-ring .pen { fill: #d22b31; }
+.ws2-ring .metal { display: none; }
+.ws2:not([data-wl='beta']) .ws2-ring { mask: url('/assets/sheet/tooth.webp') 0 0 / 256px 256px; }
+
+/* β: burnt metal, bright while it is being drawn and cool by the time it is looked at */
+.ws2[data-wl='beta'] .ws2-ring .pen { display: none; }
+.ws2[data-wl='beta'] .ws2-ring .metal { display: inline; }
+.ws2-ring .soot { fill: none; stroke: #000; stroke-width: 2.4; opacity: .3; }
+.ws2-ring .heat { fill: #ffd9a6; opacity: 0; }
+.ws2-ring[data-state='on'] .heat { animation: ws2-ring-cool .8s ease-out backwards; }
+@keyframes ws2-ring-cool { 0%, 40% { opacity: .8; } }
+
+@media (forced-colors: active) {
+  .ws2-ring .pen, .ws2[data-wl='beta'] .ws2-ring .pen { display: inline; fill: Highlight; }
+  .ws2[data-wl='beta'] .ws2-ring .metal { display: none; }
+}

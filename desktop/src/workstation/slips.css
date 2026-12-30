@@ -12,7 +12,7 @@
   --slip-rule: var(--ws-rule);
   --slip-shadow: 0 16px 40px color-mix(in srgb, var(--shadow-tone) 48%, transparent);
   /* a menu's paper, its edge, and the light on the row pointed at */
-  --menu-edge: rgba(236, 235, 231, .3); --menu-ground: rgba(16, 21, 24, .985); --menu-lit: var(--ws-ink); --menu-wash: rgba(236, 235, 231, .085);
+  --menu-edge: rgba(236, 235, 231, .3); --menu-ground: rgba(10, 13, 15, .98); --menu-lit: var(--ws-ink); --menu-wash: rgba(236, 235, 231, .085);
   --menu-shadow: 0 12px 32px rgba(0, 0, 0, .34);
   /* red ink that still reads at 13px on the dark ground (a stamp's own ink is deeper) */
   --ws-danger-ink: #e5484e;
@@ -20,7 +20,7 @@
   --pencil-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 13 11'%3E%3Cpath d='M1.2 5.8C3.9 5.5 6.9 5.3 11 5.4M7.6 2C8.9 3.3 10 4.4 11.3 5.4C10 6.4 8.9 7.6 7.5 9' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
 .ws2[data-wl='beta'] {
-  --menu-edge: rgba(var(--orbit), .6); --menu-ground: rgba(8, 17, 15, .985); --menu-lit: var(--orbit-lit); --menu-wash: rgba(255, 220, 206, .085);
+  --menu-edge: rgba(var(--orbit), .6); --menu-ground: rgba(6, 12, 11, .98); --menu-lit: var(--orbit-lit); --menu-wash: rgba(255, 220, 206, .085);
   /* β's failures burn hotter than its line, not pink beside it */
   --ws-danger-ink: #f4694a; --ws-bad: #f7785a;
 }
@@ -139,31 +139,51 @@
 
 /* ---------- confirm dialogs (ConfirmDialog.tsx) ---------- */
 
-/* A slip laid on the sheet, which only dims under it: no blur, so what is being acted on stays in sight. */
+/* A pane of smoked stone over the sheet: the wall's own grain in it, what is under it dark but there, and a light along its
+   top edge. The sheet round it is hardly dimmed, so what is being acted on stays in sight. The fade is on the pane and
+   on what it holds, not on the slip: under a fading parent the pane would have nothing to be see-through to. */
 .ws2-dialog-scrim {
   /* one track the size of the scrim, so a sheet's height in % is of the scrim and a tall one stays centred */
   position: absolute; inset: 0; z-index: 70; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
-  background: color-mix(in srgb, var(--ws-bg) 64%, transparent); animation: ws2-scrim-in var(--dur-base) var(--ease-enter) backwards;
+  background: rgba(3, 5, 6, .38); animation: ws2-dialog-dim var(--dur-base) var(--ease-enter) backwards;
 }
+@keyframes ws2-dialog-dim { from { background-color: transparent; } }
 .ws2-dialog {
+  --pane: 6, 9, 11; --grain: url('/assets/sheet/sg-slate.webp') 38% 22% / 1000px; --rim: rgba(255, 255, 255, .6), rgba(255, 255, 255, .1);
+  --cut: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px); --mitre: linear-gradient(135deg, transparent 47.2%, var(--menu-edge) 47.2% 52.2%, transparent 52.2%);
   position: relative; isolation: isolate; width: min(430px, calc(100% - 48px)); padding: 0; border: 0; outline: none;
-  background: none; box-shadow: var(--slip-shadow); animation: ws2-dialog-in var(--dur-base) var(--ease-enter) backwards;
+  background: none; box-shadow: 0 24px 60px rgba(0, 0, 0, .5); animation: ws2-dialog-in var(--dur-base) var(--ease-enter) backwards;
 }
-/* the menus' paper and edge, the corner cut or wound to the slip's size */
+.ws2[data-wl='beta'] .ws2-dialog {
+  --pane: 4, 9, 8; --grain: url('/assets/sheet/beta-wall.webp') 60% 46% / 1000px; --rim: rgba(255, 196, 160, .8), rgba(var(--orbit), .1);
+  --cut: none; --mitre: none; border-radius: 2px 2px 22px 2px;
+}
+.ws2-dialog > :not(.ws2-stamp) { animation: ws2-dialog-show var(--dur-base) var(--ease-enter) backwards; }
+@keyframes ws2-dialog-show { from { opacity: 0; } }
+/* the pane and its edge, the corner cut or wound to the slip's size */
 .ws2-dialog::before {
-  content: ''; position: absolute; inset: 0; z-index: -1; box-shadow: inset 0 0 0 1px var(--menu-edge); clip-path: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px);
-  background: linear-gradient(135deg, transparent 47.2%, var(--menu-edge) 47.2% 52.2%, transparent 52.2%) 0 0 / 15px 15px no-repeat, var(--menu-ground);
+  content: ''; position: absolute; inset: 0; z-index: -2; border-radius: inherit; clip-path: var(--cut);
+  background: linear-gradient(rgba(var(--pane), .76), rgba(var(--pane), .88) 45%); backdrop-filter: blur(14px) brightness(.8);
+  animation: ws2-dialog-show var(--dur-base) var(--ease-enter) backwards;
 }
-.ws2[data-wl='beta'] .ws2-dialog { border-radius: 2px 2px 22px 2px; }
-.ws2[data-wl='beta'] .ws2-dialog::before { clip-path: none; border-radius: inherit; background: var(--menu-ground); }
-@keyframes ws2-dialog-in { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: scale(1); } }
+.ws2-dialog::after {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none; border-radius: inherit; clip-path: var(--cut);
+  background:
+    linear-gradient(90deg, transparent 14px, var(--rim) 70%, transparent) 0 0 / 100% 1px no-repeat,
+    var(--mitre) 0 0 / 15px 15px no-repeat,
+    linear-gradient(rgba(var(--pane), .5), rgba(var(--pane), .84) 38%, rgba(var(--pane), .9)), var(--grain);
+  box-shadow: inset 0 0 0 1px var(--menu-edge); opacity: .72; animation: ws2-dialog-show var(--dur-base) var(--ease-enter) backwards;
+}
+@keyframes ws2-dialog-in { from { transform: scale(.98); } to { transform: scale(1); } }
 /* An act that cannot be undone is stamped across the slip's top edge once it has landed. */
 .ws2-dialog > .ws2-stamp { --stamp-word: 19px; right: 18px; top: -18px; z-index: 1; animation-delay: calc(var(--dur-base) * .9); }
 /* Exit (0.6× enter = --dur-quick) plays only on the committed, inert ghost. */
-.ws2-dialog-scrim.leaving { pointer-events: none; animation: ws2-scrim-out var(--dur-quick) var(--ease-exit) forwards; }
+.ws2-dialog-scrim.leaving { pointer-events: none; animation: ws2-dialog-undim var(--dur-quick) var(--ease-exit) forwards; }
 .ws2-dialog-scrim.leaving .ws2-dialog { animation: ws2-dialog-out var(--dur-quick) var(--ease-exit) forwards; }
-@keyframes ws2-dialog-out { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(.97); } }
-@keyframes ws2-scrim-out { from { opacity: 1; } to { opacity: 0; } }
+.ws2-dialog-scrim.leaving .ws2-dialog > *, .ws2-dialog-scrim.leaving .ws2-dialog::before, .ws2-dialog-scrim.leaving .ws2-dialog::after { animation: ws2-dialog-hide var(--dur-quick) var(--ease-exit) forwards; }
+@keyframes ws2-dialog-out { from { transform: scale(1); } to { transform: scale(.98); } }
+@keyframes ws2-dialog-undim { to { background-color: transparent; } }
+@keyframes ws2-dialog-hide { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .ws2-dialog, .ws2-dialog-scrim.leaving .ws2-dialog, .ws2-dialog > .ws2-stamp { animation: none; transform: none; }
 }

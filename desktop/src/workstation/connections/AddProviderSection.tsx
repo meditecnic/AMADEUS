@@ -12,6 +12,7 @@ import {
   type CatalogGroup,
 } from '../providerCatalog';
 import { ProviderMark } from '../ProviderMark';
+import { WordRing } from '../PenRing';
 
 function entryTag(entry: CatalogEntry): { text: string; tone: 'ok' | 'warn' | 'off' } | null {
   if (entry.waiting) return { text: '暂时接不了', tone: 'off' };
@@ -110,6 +111,7 @@ export function CatalogList({
               onClick={() => { setOnly(group); setQuery(''); }}
             >
               {group === 'all' ? '全部' : GROUP_SHORT[group]}
+              <WordRing seed={group} on={!searching && only === group} />
             </button>
           ))}
         </span>

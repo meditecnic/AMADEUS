@@ -1,10 +1,11 @@
-import { useMemo } from 'react';
-import { gearOutline, pencilLoop } from './drafting';
+import { gearOutline } from './drafting';
+
+export { PencilRing } from './PenRing';
 
 /*
  * Parts of the header band, the sheet's top margin (styles in topbar.css).
  * MEMORY and SYSTEM are one pair of keys: a drawn glyph and a word. MEMORY keeps the approved engram; SYSTEM is the
- * original settings page's gear dial. The key whose page is open is ringed in pencil (PencilRing).
+ * original settings page's gear dial. The key whose page is open is ringed by hand (PenRing.tsx).
  */
 
 /** The approved memory mark: two broken rings and a point. */
@@ -42,21 +43,6 @@ export function OpenSwitch() {
       <circle cx="6.5" cy="16.5" r="1.7" />
       <circle cx="17.5" cy="16.5" r="1.7" />
       <path className="blade" d="M7.9 15.4L18.6 7.4" />
-    </svg>
-  );
-}
-
-/**
- * A pencil loop round what is current: the glyph of the open page here, the number of the open conversation in the
- * list. Centred on its parent, one unit to the pixel; drawn in once on arrival.
- */
-export function PencilRing({ seed, rx = 15.5, ry = 13.5 }: { seed: string; rx?: number; ry?: number }) {
-  const d = useMemo(() => pencilLoop(seed, rx, ry), [seed, rx, ry]);
-  const w = Math.ceil(rx + 6);
-  const h = Math.ceil(ry + 6);
-  return (
-    <svg className="ws2-ring" width={w * 2} height={h * 2} viewBox={`${-w} ${-h} ${w * 2} ${h * 2}`} aria-hidden="true" focusable="false">
-      <path d={d} pathLength={1} />
     </svg>
   );
 }

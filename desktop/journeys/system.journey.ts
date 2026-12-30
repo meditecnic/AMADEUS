@@ -404,4 +404,23 @@ test.describe('system pages', () => {
     expect(sends.y).toBeGreaterThanOrEqual(price.y + price.height);
     expect(sends.x).toBeCloseTo(name.x, 0);
   });
+
+  test('the provider list scrolls under its search and filters, down to its last entry', async ({ page, app }) => {
+    await page.setViewportSize({ width: 1080, height: 640 });
+    await app.enter('streaming');
+    await app.openSystemPage(/^连接/);
+    await page.getByRole('button', { name: /^全部服务商/ }).click();
+    const list = page.getByRole('dialog', { name: '全部服务商' });
+    const search = list.getByRole('searchbox', { name: '搜索服务商' });
+    const before = (await search.boundingBox())!;
+    const last = list.getByRole('button', { name: /^其他 OpenAI 兼容服务/ });
+    await expect(last).not.toBeInViewport();
+    await list.getByRole('button', { name: /^DeepSeek/ }).hover();
+    await page.mouse.wheel(0, 6000);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect((await search.boundingBox())!.y).toBe(before.y);
+    await list.getByRole('radio', { name: '本机' }).click();
+    await expect(list.getByRole('radio', { name: '本机' })).toBeChecked();
+    await expect(list.getByRole('button', { name: /^Ollama/ })).toBeInViewport();
+  });
 });

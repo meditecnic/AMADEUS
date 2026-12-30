@@ -1,6 +1,7 @@
 import type { KeyboardEvent } from 'react';
+import { WordRing } from './PenRing';
 
-/** A choice among a few words, the chosen one ringed in pencil (as the identity choice is). Arrow keys move it. */
+/** A choice among a few words, the chosen one ringed by hand (as the identity choice is). Arrow keys move it. */
 export function Choice<T extends string>({ label, value, options, onChange, disabled = false }: {
   label: string;
   value: T;
@@ -36,6 +37,7 @@ export function Choice<T extends string>({ label, value, options, onChange, disa
             onKeyDown={onKey}
           >
             {option.label}
+            <WordRing seed={option.value} on={on} />
           </button>
         );
       })}

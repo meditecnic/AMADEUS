@@ -24,8 +24,8 @@
 /*
  * A notice is a stroke in the margin and the words beside it, without a box, wherever it stands: in the header, over the
  * composer, in it, on a settings page. SG draws the stroke in pencil from the top down: red when something failed, chalk
- * when there is something to know, faint for a note. On β it is a thread of light let down to a bright end, and burns as
- * much as the matter weighs.
+ * when there is something to know, faint for a note. β draws the same stroke in burnt metal (assets/burnt-metal.py): it
+ * is bright as it is drawn, then cools to what the matter weighs.
  */
 .ws2 :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast) {
   --stroke: rgba(241, 239, 231, .82); --over: 0px; position: relative;
@@ -39,18 +39,15 @@
 }
 @keyframes ws2-note-stroke { from { transform: scaleY(0); } }
 
-.ws2[data-wl='beta'] :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast) { --stroke: rgb(var(--orbit)); --end: #ffb89c; --burn: .55; }
-.ws2[data-wl='beta'] :is(.audio-error-toast.info, .ws2-notice-slot > .ws2-pending, .ws2-loc-toast.is-done) { --stroke: rgba(var(--orbit), .5); --end: rgba(255, 184, 156, .7); --burn: 0; }
-.ws2[data-wl='beta'] :is(.session-error-toast, .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state.is-lost, .ws2-apply-error), .ws2-m-flag.is-bad, .ws2-loc-toast.is-bad) { --stroke: #ff8a66; --end: #fff1e6; --burn: 1; }
+.ws2[data-wl='beta'] :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast) { --glow: .9; }
+.ws2[data-wl='beta'] :is(.audio-error-toast.info, .ws2-notice-slot > .ws2-pending, .ws2-loc-toast.is-done) { --glow: .56; }
+.ws2[data-wl='beta'] :is(.session-error-toast, .ws2-notice-slot > :is(.ws2-key-missing, .ws2-link-state.is-lost, .ws2-apply-error), .ws2-m-flag.is-bad, .ws2-loc-toast.is-bad) { --glow: 1.2; }
 .ws2[data-wl='beta'] :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast)::before {
-  width: 1px; background: linear-gradient(transparent, var(--stroke) 45%, var(--end)); clip-path: none; mask: none;
-  box-shadow: 0 6px 9px rgba(var(--orbit-glow), calc(var(--burn) * .55));
+  left: -1px; width: 3px; clip-path: polygon(0 2px, 100% 0, 92% calc(100% - 2px), 14% 100%); mask: none; filter: brightness(var(--glow));
+  background: linear-gradient(rgba(226, 92, 42, .4) 0 0), url('/assets/sheet/ember.webp') -120px -178px / 420px;
+  animation: ws2-note-stroke .32s cubic-bezier(.5, 0, .2, 1) backwards, ws2-note-cool .8s ease-out;
 }
-.ws2[data-wl='beta'] :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-voice-note, .ws2-tray-note, .ws2-m-flag, .ws2-loc-restart, .ws2-loc-toast)::after {
-  content: ''; position: absolute; left: -2px; bottom: calc(-2px - var(--over)); width: 5px; height: 5px; border-radius: 50%; background: var(--end);
-  box-shadow: 0 0 8px 2px rgba(var(--orbit-glow), calc(var(--burn) * .8)); animation: ws2-note-end .36s ease .22s backwards;
-}
-@keyframes ws2-note-end { from { opacity: 0; scale: .2; } 55% { opacity: 1; scale: 1.9; } }
+@keyframes ws2-note-cool { 0%, 40% { filter: brightness(1.8); } }
 
 /* its acts: a plate cut as the composer's frame is, and, for having read it, a word */
 .ws2 :is(.audio-error-toast, .ws2-notice-slot > *, .ws2-tray-note, .ws2-loc-toast) button.quiet {
@@ -67,7 +64,6 @@
  * and the log fades out before it (conversation.css). It stays readable while the system menu blurs the column. */
 .ws2-toasts {
   position: absolute; top: 12px; z-index: 20; display: flex; flex-direction: column; gap: 14px; pointer-events: none;
-  /* it scrolls, so the light round a thread needs room inside it */
   right: calc(var(--ws-stage) - 6px); padding: 0 30px 26px;
   /* Never narrower than a sentence. */
   max-width: max(min(300px, calc(100vw - 32px)), calc(100vw - var(--ws-side) - var(--ws-stage) - 300px));
@@ -114,8 +110,6 @@
 .ws2 .ws2-notice-slot > :not(.ws2-loc-restart) {
   display: flex; flex-wrap: wrap; align-items: center; gap: 5px 18px; padding: 1px 0 1px 16px; font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2); text-wrap: pretty;
 }
-/* β's thread comes down onto the composer's own line */
-.ws2[data-wl='beta'] .ws2-notice-slot > * { --over: 12px; }
 .ws2 .ws2-notice-slot > * > span:first-child { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .ws2 .ws2-notice-slot > .ws2-apply-error { color: var(--ws-ink); }
 .ws2 .ws2-notice-ways { display: flex; flex: none; align-items: center; gap: 14px; }

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { WebSearchProviderId } from '../../components/SettingsModal';
 import { ApiError } from '../dataApi';
+import { WordRing } from '../PenRing';
 import { openExternal } from '../shell';
 import type { SearchGroupBinding } from '../useSearchSettings';
 
@@ -57,6 +58,7 @@ export function SearchFallbackSection({
               onClick={() => { if (id !== active) void run(() => onSelect(id)); }}
             >
               {providers[id]?.label ?? id}{providers[id]?.configured ? ' ·' : ''}
+              <WordRing seed={id} on={active === id} />
             </button>
           ))}
         </span>
