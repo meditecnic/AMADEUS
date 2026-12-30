@@ -4,10 +4,11 @@
 .ws2 { --word: min(clamp(92px, 32.3vh - 110px, 190px), (100vw - 412px) / 6.065); --word-line: 7.2; }
 @media (max-width: 1239px), (max-height: 759px) { .ws2 { --word-line: 11.5; } }
 /* A layer of its own: while a name is written the wall behind it need not be painted again. */
-.ws2-name-wall { position: absolute; inset: auto 0 0; z-index: 0; height: calc(var(--word) * .72 + 40px); overflow: hidden; pointer-events: none; will-change: transform; }
+.ws2-name-wall { position: absolute; inset: auto 0 0; z-index: 0; height: calc(var(--word) * .72 + 96px); overflow: hidden; pointer-events: none; will-change: transform; }
 .ws2-name-wall .defs { position: absolute; width: 0; height: 0; }
-/* Short of her caption, so what falls and what lights up stays on this side of it. */
-.ws2-name-wall canvas { position: absolute; left: 0; bottom: 0; width: calc(100% - var(--fr-side) - 322px); height: 100%; }
+/* What is left of the last name. Short of her caption, so what falls, drifts or lights up stays on this side of it. */
+.ws2-name-wall canvas { position: absolute; left: 0; bottom: 0; width: calc(100% - var(--fr-side) - 322px); height: 100%; transition: opacity var(--dur-quick) var(--ease-exit); }
+.ws2-name-wall canvas.is-shut { opacity: 0; }
 
 /* What is drawn is the stretch between --line-a and --line-b, parts of the whole way of the pen. Going down the list it is
    written from left to right, going up from right to left. */
@@ -42,8 +43,8 @@
 }
 .ws2-name-wall .is-back .fresh path { --from: var(--line-a); --to: min(1, var(--line-a) + var(--tail)); opacity: calc(var(--fresh, .34) * clamp(0, var(--line-a) * 9, 1)); }
 .ws2-name-wall .fresh .nib { --tail: .04; }
-/* SG's next name waits for the last one's dust. */
-.ws2:not([data-wl='beta']) .ws2-name-wall > svg.is-turned { --wait: .34s; }
+/* The next name waits for the last one to have come off. */
+.ws2-name-wall > svg.is-turned { --wait: .34s; }
 
 .ws2[data-wl='beta'] .ws2-name-wall path { --fresh: .5; stroke: url(#ws2-name-beta); stroke-width: calc(var(--word-line) * 1.08); }
 .ws2[data-wl='beta'] .ws2-name-wall .fresh path { stroke: #ff9a66; }
@@ -51,10 +52,3 @@
 
 @media (prefers-reduced-motion: reduce) { .ws2-name-wall > svg:not(.defs) { animation: none; } }
 @media (forced-colors: active) { .ws2-name-wall { display: none; } }
-/* TRIAL: beta's threads */
-:root[data-beta] .ws2[data-wl='beta'] .ws2-name-wall { height: calc(var(--word) * .72 + 96px); }
-.ws2-name-wall canvas.threads { height: 100%; }
-:root[data-beta='a'] .ws2[data-wl='beta'] .ws2-name-wall > svg.is-turned { --written: ws2-trial-cool .55s ease-out .92s backwards; }
-:root[data-beta='a'] .ws2[data-wl='beta'] .ws2-name-wall > svg.is-turned .fresh { display: none; }
-@keyframes ws2-trial-cool { from { opacity: 0; } }
-:root[data-beta='b'] .ws2[data-wl='beta'] .ws2-name-wall > svg.is-turned { --wait: .36s; }

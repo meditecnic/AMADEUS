@@ -19,7 +19,7 @@ const STILL_MS = RUN_MS + 40 + FLY_MS * 1.1;
 const PARTED_MS = 1950;
 const STEP_MS = 1000 / 60;
 /** What is left of a track a step after it was drawn. */
-const AFTERGLOW = 0.9;
+export const AFTERGLOW = 0.9;
 /** Between two points of a stroke, in CSS px. */
 const PITCH = 0.85;
 
@@ -118,34 +118,36 @@ const EDDIES = [[330, 0.5, 0.16, 92], [215, 2.2, -0.22, 84], [130, 3.9, 0.3, 46]
 const CELL = 24;
 const AIR = { left: -340, top: -640, across: 39, down: 30 };
 
-/** Fills `flow` with the speed of the air at every corner of a grid, `t` seconds on. No air is made or lost in it, so
- *  the tracks neither heap up nor thin out by themselves. */
+/** The speed of the air at a place, `t` seconds on. No air is made or lost in it, so the tracks neither heap up nor thin
+ *  out by themselves. */
+export function airAt(x: number, y: number, t: number): [u: number, v: number] {
+  let u = 0;
+  let v = 0;
+  for (const [size, angle, turns, speed] of EDDIES) {
+    const [kx, ky] = [Math.cos(angle), Math.sin(angle)];
+    const wave = (2 * Math.PI) / size;
+    // Two crossing waves to a size, or it would blow in stripes.
+    const one = speed * Math.cos((kx * x + ky * y) * wave + turns * 6.283 * t);
+    const two = speed * Math.cos((ky * x - kx * y) * wave * 0.87 - turns * 5.1 * t + size);
+    u += ky * one - kx * two;
+    v += -kx * one - ky * two;
+  }
+  return [u, v];
+}
+
+/** Fills `flow` with the air at every corner of a grid. */
 function stir(flow: Float32Array, t: number) {
   for (let j = 0, at = 0; j < AIR.down; j += 1) {
     for (let i = 0; i < AIR.across; i += 1, at += 2) {
-      const x = AIR.left + i * CELL;
-      const y = AIR.top + j * CELL;
-      let u = 0;
-      let v = 0;
-      for (const [size, angle, turns, speed] of EDDIES) {
-        const [kx, ky] = [Math.cos(angle), Math.sin(angle)];
-        const wave = (2 * Math.PI) / size;
-        // Two crossing waves to a size, or it would blow in stripes.
-        const one = speed * Math.cos((kx * x + ky * y) * wave + turns * 6.283 * t);
-        const two = speed * Math.cos((ky * x - kx * y) * wave * 0.87 - turns * 5.1 * t + size);
-        u += ky * one - kx * two;
-        v += -kx * one - ky * two;
-      }
-      flow[at] = u;
-      flow[at + 1] = v;
+      [flow[at], flow[at + 1]] = airAt(AIR.left + i * CELL, AIR.top + j * CELL, t);
     }
   }
 }
 
 /** From the ribbon's red to amber, by how far along a particle is. */
-const HEATS = ['196, 74, 44', '222, 92, 36', '240, 116, 38', '248, 142, 52', '252, 168, 76', '255, 194, 112'];
+export const HEATS = ['196, 74, 44', '222, 92, 36', '240, 116, 38', '248, 142, 52', '252, 168, 76', '255, 194, 112'];
 /** How many shades of faintness the tracks are drawn in. */
-const FAINT = 9;
+export const FAINT = 9;
 
 let last: { key: string; particles: Particles } | undefined;
 

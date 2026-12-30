@@ -328,6 +328,8 @@ test.describe('look and motion in the real browser', () => {
       await expect(pageName(page)).toHaveCount(1);
       await page.keyboard.press('Escape');
       await expect(pageName(page)).toHaveCount(0);
+      // Nothing of the last one goes on drifting over the conversation.
+      await expect(page.locator('[data-surface="page-name"] canvas')).toHaveCount(0);
     });
   }
 

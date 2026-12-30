@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
-import { chalkOn, type Chalk } from './sectionChalk';
+import { chalkOn } from './sectionChalk';
+import { METAL, lightOn } from './sectionLight';
 import { GROUND, LINES } from './sectionLines';
-import { Threads } from './sectionThreads';
+import type { Remains } from './sectionRemains';
 import { MENU_SECTIONS, type MenuSection } from './SystemMenu';
 import './sectionWord.css';
 
@@ -48,7 +49,8 @@ function Name({ section, back, turned, leaving, onGone }: {
 }
 
 /** The open system page's English name, along the foot of the page on the frame's line, behind everything. Going from page
- *  to page the old name leaves as the new one is written; SG's is chalk, and comes off the board as dust (sectionChalk.ts). */
+ *  to page the old name goes and the new one is written: SG's is chalk, and comes off the board as dust (sectionChalk.ts);
+ *  β's is light, and comes loose as points of it (sectionLight.ts). */
 export function SectionWord({ section, open, chalk }: { section: MenuSection; open: boolean; chalk: boolean }) {
   const now = open ? section : null;
   const [shown, setShown] = useState({ now, back: false, turned: false, old: null as MenuSection | null, oldBack: false, oldTurned: false, seq: 0 });
@@ -62,38 +64,30 @@ export function SectionWord({ section, open, chalk }: { section: MenuSection; op
   const { back, turned, seq } = shown;
   const reduced = useReducedMotion();
   const old = reduced ? null : shown.old;
+  const empty = !shown.now && !old;
   const wall = useRef<HTMLDivElement>(null);
   const board = useRef<HTMLCanvasElement>(null);
-  const dust = useRef<Chalk | null>(null);
+  const remains = useRef<Remains | null>(null);
 
   useLayoutEffect(() => {
-    const name = wall.current?.querySelector<SVGSVGElement>('svg[class*=is-gone]');
-    if (!chalk || !turned || !name || !board.current) return;
-    dust.current ??= chalkOn(board.current);
-    dust.current?.crumble(name, back);
-  }, [seq, chalk, turned, back]);
-  const threads = useRef<Threads | null>(null);
+    remains.current = board.current && (chalk ? chalkOn : lightOn)(board.current);
+    return () => remains.current?.stop();
+  }, [chalk, empty]);
   useLayoutEffect(() => {
-    const kind = document.documentElement.dataset.beta;
     const name = wall.current?.querySelector<SVGSVGElement>('svg[class*=is-gone]');
-    const canvas = wall.current?.querySelector<HTMLCanvasElement>('canvas.threads');
-    if (chalk || !turned || !name || !canvas || !kind) return;
-    threads.current ??= new Threads(canvas);
-    threads.current.loosen(name, kind === 'a' ? wall.current!.querySelector<SVGSVGElement>('svg:not(.defs, [class*=is-gone])') : null, back);
-  }, [seq, chalk, turned, back]);
-  useLayoutEffect(() => () => dust.current?.stop(), []);
+    if (turned && name) remains.current?.take(name, back);
+  }, [seq, turned, back]);
 
   return (
     <div ref={wall} className="ws2-name-wall" data-surface="page-name" aria-hidden="true">
       <svg className="defs">
         <linearGradient id="ws2-name-sg" gradientUnits="userSpaceOnUse" x1="0" y1="-690" x2="0" y2="0"><stop offset="0" stopColor="#e6eef2" stopOpacity=".56" /><stop offset="1" stopColor="#c3d2da" stopOpacity=".24" /></linearGradient>
-        <linearGradient id="ws2-name-beta" gradientUnits="userSpaceOnUse" spreadMethod="reflect" x1="0" y1="-690" x2="420" y2="0"><stop offset="0" stopColor="#f0875a" stopOpacity=".9" /><stop offset=".36" stopColor="#c44a2c" stopOpacity=".74" /><stop offset=".56" stopColor="#f29a6c" stopOpacity=".8" /><stop offset="1" stopColor="#a83a24" stopOpacity=".58" /></linearGradient>
+        <linearGradient id="ws2-name-beta" gradientUnits="userSpaceOnUse" spreadMethod="reflect" x1={METAL.from[0]} y1={METAL.from[1]} x2={METAL.to[0]} y2={METAL.to[1]}>{METAL.stops.map(([at, ink, strong]) => <stop key={at} offset={at} stopColor={`rgb(${ink.join(' ')})`} stopOpacity={strong} />)}</linearGradient>
         {/* The feet go over into the frame's line. */}
         <linearGradient id="ws2-name-fade" gradientUnits="userSpaceOnUse" x1="0" y1="-190" x2="0" y2="-13"><stop offset="0" stopColor="#fff" /><stop offset="1" stopColor="#fff" stopOpacity=".16" /></linearGradient>
         <mask id="ws2-name-foot" maskUnits="userSpaceOnUse" x="-100" y="-800" width="7000" height="900"><rect x="-100" y="-800" width="7000" height="900" fill="url(#ws2-name-fade)" /></mask>
       </svg>
-      <canvas ref={board} />
-      <canvas className="threads" />
+      {empty ? null : <canvas key={chalk ? 'chalk' : 'light'} ref={board} className={shown.now ? undefined : 'is-shut'} />}
       {old ? (
         <Name
           key={seq - 1} section={old} back={shown.oldBack} turned={shown.oldTurned} leaving={!shown.now ? 'shut' : back ? 'back' : 'on'}
