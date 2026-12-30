@@ -98,8 +98,9 @@
   }
   .ws2 .ws2-side[data-side-motion='open'] { animation: ws2-drawer var(--ws-side-in) var(--ease-move) both; }
   .ws2 .ws2-side[data-side-motion='fold'] { animation: ws2-drawer-out var(--ws-side-out) var(--ease-move) both; }
-  /* Dims the reading column under the drawer so the two layers don't read as one page; clicks still fall through to the outside-close handler. */
-  .ws2:not(.rail)::after, .ws2:has(> .ws2-side[data-side-motion='fold'])::after {
+  /* Dims the reading column under the drawer so the two layers don't read as one page; clicks still fall through to the outside-close handler.
+   * Over the system page there is no drawer and nothing to dim. */
+  .ws2:not(.rail, .menu-open)::after, .ws2:has(> .ws2-side[data-side-motion='fold'])::after {
     content: ''; position: absolute; top: 60px; right: 0; bottom: 0; left: 256px; z-index: 7; pointer-events: none;
     background: linear-gradient(90deg, rgba(3, 3, 4, .62), rgba(3, 3, 4, .34) 60%, rgba(3, 3, 4, .22));
     animation: ws2-scrim-in var(--ws-side-in) ease;

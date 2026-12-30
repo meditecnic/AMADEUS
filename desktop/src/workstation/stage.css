@@ -56,8 +56,8 @@
   display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: baseline; width: 276px;
 }
 .ws2-plate::before {
-  content: ''; position: absolute; inset: -34px -26px -18px -48px; z-index: -1; pointer-events: none;
-  background: radial-gradient(ellipse 72% 78% at 62% 66%, color-mix(in srgb, var(--ws-bg) 86%, transparent) 30%, transparent 100%);
+  content: ''; position: absolute; inset: -44px -26px -18px -96px; z-index: -1; pointer-events: none;
+  background: radial-gradient(ellipse 66% 64% at 66% 66%, color-mix(in srgb, var(--ws-bg) 84%, transparent) 26%, color-mix(in srgb, var(--ws-bg) 40%, transparent) 62%, transparent 100%);
 }
 .ws2-plate-name { font-family: var(--ws-serif-jp); font-weight: 500; font-size: 19px; line-height: 1; letter-spacing: .2em; white-space: nowrap; color: var(--ws-ink); text-shadow: 0 1px 10px rgba(0, 0, 0, .6); }
 .ws2[data-wl='beta'] .ws2-plate-name { color: var(--ws-accent); }

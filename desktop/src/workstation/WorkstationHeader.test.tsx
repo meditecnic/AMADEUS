@@ -69,15 +69,14 @@ describe('WorkstationHeader', () => {
     expect(open.onBack).toHaveBeenCalledTimes(1);
   });
 
-  it('names the conversation with its number, and the menu section while the menu is open', () => {
+  it('names the conversation with its number, and leaves the system page to name its own section', () => {
     header({ title: '实验记录', titleNo: 'No.07' });
     expect(screen.getByText('实验记录')).toBeInTheDocument();
     expect(screen.getByText('No.07')).toBeInTheDocument();
     cleanup();
     header({ menuOpen: true, menuSection: 'worldline', title: '实验记录' });
     expect(screen.queryByText('实验记录')).toBeNull();
-    expect(screen.getByText('01')).toBeInTheDocument();
-    expect(screen.getByText('世界线')).toBeInTheDocument();
+    expect(screen.queryByText('世界线')).toBeNull();
   });
 
   it('reports the memory, worldline and system controls through their own handlers', () => {

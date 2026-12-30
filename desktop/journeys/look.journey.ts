@@ -296,6 +296,58 @@ test.describe('look and motion in the real browser', () => {
     await expect(notice).toBeHidden();
   });
 
+  const SECTIONS = ['世界线', '连接', '声音', '角色与对话', '数据', '用量', '关于'];
+  const pageName = (page: Page) => page.locator('[data-surface="page-name"] svg').filter({ has: page.locator('path') });
+  for (const [width, height] of [[1080, 640], [1440, 900]]) {
+    test(`each system page's name keeps clear of the page above it and of her caption at ${width}×${height}`, async ({ page, app }) => {
+      await page.setViewportSize({ width, height });
+      await app.enter('streaming');
+      await page.getByRole('button', { name: /^系统设置/ }).click();
+      const list = page.getByRole('navigation', { name: '系统菜单' });
+      const caption = await box(page.getByText('牧瀬紅莉栖', { exact: true }));
+      for (const section of SECTIONS) {
+        await list.getByRole('button', { name: new RegExp(`^${section}`) }).click();
+        const heading = page.getByRole('heading', { name: section, exact: true });
+        await expect(heading).toBeVisible();
+        await expect(pageName(page)).toHaveCount(1);
+        const [name, form] = [await box(pageName(page).locator('path').first()), await box(page.locator('section').filter({ has: heading }))];
+        expect(form.y + form.height, section).toBeLessThanOrEqual(name.y);
+        expect(name.x + name.width, section).toBeLessThan(caption.x - 40);
+        expect(name.y + name.height, section).toBeLessThanOrEqual(height);
+      }
+    });
+  }
+
+  for (const worldline of ['steins_gate', 'beta'] as const) {
+    test(`going through the system pages quickly leaves one name, and closing them none (${worldline})`, async ({ page, app }) => {
+      await app.enter('streaming', { worldline });
+      await page.getByRole('button', { name: /^系统设置/ }).click();
+      await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^世界线/ }).focus();
+      for (let i = 0; i < 5; i += 1) await page.keyboard.press('ArrowDown');
+      await expect(page.getByRole('heading', { name: '用量', exact: true })).toBeVisible();
+      await expect(pageName(page)).toHaveCount(1);
+      await page.keyboard.press('Escape');
+      await expect(pageName(page)).toHaveCount(0);
+    });
+  }
+
+  test('a system page is not dimmed when its window is narrowed with the session list open', async ({ page, app }) => {
+    await page.setViewportSize({ width: 1300, height: 800 });
+    await app.enter('streaming');
+    await page.getByRole('button', { name: /^系统设置/ }).click();
+    const heading = page.getByRole('heading', { name: '世界线', exact: true });
+    const brightest = async () => page.evaluate(async (png) => {
+      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
+      const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d')!;
+      g.drawImage(bitmap, 0, 0);
+      return g.getImageData(0, 0, bitmap.width, bitmap.height).data.reduce((most, value, i) => (i % 4 === 1 ? Math.max(most, value) : most), 0);
+    }, (await heading.screenshot()).toString('base64'));
+    await expect.poll(brightest).toBeGreaterThan(200);
+    await page.setViewportSize({ width: 1180, height: 800 });
+    await page.waitForTimeout(400);
+    expect(await brightest()).toBeGreaterThan(200);
+  });
+
   test.describe('at 1240×1008', () => {
     test.use({ viewport: { width: 1240, height: 1008 } });
     const failedSwitch = async (page: Page, app: { enter: (scenario: string) => Promise<void>; session: (title: string) => Locator }, console: { allow: (pattern: RegExp) => void }) => {

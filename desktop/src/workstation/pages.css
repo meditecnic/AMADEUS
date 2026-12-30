@@ -1,10 +1,6 @@
 /* ---------- one page at a time: the header follows the page under it ---------- */
 /* The system page: the toggle's slot holds the way back, the title's slot says where you are. */
-.ws2-crumb { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; animation: ws2-crumb-in .24s ease-out both; }
-.ws2-crumb .root { font-family: var(--ws-serif-cjk); font-size: 15px; letter-spacing: .14em; color: var(--ws-ink-2); }
-.ws2-crumb i { font-style: normal; font-family: var(--ws-mono); font-size: 12px; color: var(--ws-ink-3); }
-.ws2-crumb .no { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .1em; color: var(--ws-ink-3); }
-.ws2-crumb .here { font-family: var(--ws-serif-cjk); font-size: 15px; letter-spacing: .14em; color: var(--ws-ink); }
+.ws2-crumb { font-family: var(--ws-serif-cjk); font-size: 15px; letter-spacing: .14em; color: var(--ws-ink-2); animation: ws2-crumb-in .24s ease-out both; }
 @keyframes ws2-crumb-in { from { opacity: 0; translate: -4px 0; } }
 /* The memory page has the whole sheet: the header band lifts away and the frame closes up to the top margin. */
 .ws2-top { transition: opacity var(--ws-mem) var(--ease-enter), translate var(--ws-mem) var(--ease-enter), visibility 0s linear 0s; }

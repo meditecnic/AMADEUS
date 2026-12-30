@@ -2,19 +2,18 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { DraftWord } from './DraftWord';
 import { focusableTarget } from './focusHandoff';
 import { PencilRing } from './TitleStrip';
-import { WordRing } from './PenRing';
 import { VolumeNumber } from './VolumeNumber';
 
 export type MenuSection = 'worldline' | 'connections' | 'sound' | 'character' | 'data' | 'usage' | 'about';
 
-export const MENU_SECTIONS: { key: MenuSection; zh: string; en: string }[] = [
-  { key: 'worldline', zh: '世界线', en: 'WORLDLINE' },
-  { key: 'connections', zh: '连接', en: 'CONNECTIONS' },
-  { key: 'sound', zh: '声音', en: 'SOUND' },
-  { key: 'character', zh: '角色与对话', en: 'CHARACTER' },
-  { key: 'data', zh: '数据', en: 'DATA' },
-  { key: 'usage', zh: '用量', en: 'USAGE' },
-  { key: 'about', zh: '关于', en: 'ABOUT' },
+export const MENU_SECTIONS: { key: MenuSection; zh: string }[] = [
+  { key: 'worldline', zh: '世界线' },
+  { key: 'connections', zh: '连接' },
+  { key: 'sound', zh: '声音' },
+  { key: 'character', zh: '角色与对话' },
+  { key: 'data', zh: '数据' },
+  { key: 'usage', zh: '用量' },
+  { key: 'about', zh: '关于' },
 ];
 
 type SystemMenuContextValue = {
@@ -194,7 +193,7 @@ function SystemMenuBase({
                 {String(i + 1).padStart(2, '0')}
                 {i === cur && open ? <PencilRing key={s.key} seed={`system-${s.key}`} rx={16} ry={11.5} /> : null}
               </span>
-              <span className="lbl"><span className="zh">{s.zh}</span><span className="tryring"><WordRing seed={`word-${s.key}`} on={i === cur && open} /></span></span>
+              <span className="lbl"><span className="zh">{s.zh}</span></span>
               {marks?.[s.key] ? <span className="ws2-news"><span className="ws2-sr-only">（{marks[s.key]}）</span></span> : null}
             </button>
           ))}
@@ -216,11 +215,10 @@ function SystemMenuBase({
           <header
             key={`${navState.openSeq}:${section}`}
             className={navState.switchedInOpen ? 'is-turned' : undefined}
-            style={{ '--glyphs': title.zh.length, '--letters': title.en.length, '--step': `${step}ms` } as CSSProperties}
+            style={{ '--step': `${step}ms` } as CSSProperties}
           >
             <span className="no">{String(cur + 1).padStart(2, '0')}</span>
             <h2>{open ? <DraftWord text={title.zh} step={step} /> : title.zh}</h2>
-            <span className="en">{title.en}</span>
           </header>
           <div
             className="ws2-sys-content"

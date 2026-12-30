@@ -1,127 +1,53 @@
-/* ---------- the page's name on the wall (SectionWord.tsx) ---------- */
+/* ---------- the open system page's name, on the frame's lower line (SectionWord.tsx) ---------- */
 
-/* On trial: four places for it, none chosen yet. Nothing shows, and the page is as it was, unless <html> has data-word. */
-:root:not([data-word]) .ws2-word { display: none; }
+/* An em of it: by the window's height, and never so large that the widest name (CHARACTER, 6.065em) comes near her caption. */
+.ws2 { --word: min(clamp(92px, 32.3vh - 110px, 190px), (100vw - 412px) / 6.065); --word-line: 7.2; }
+@media (max-width: 1239px), (max-height: 759px) { .ws2 { --word-line: 11.5; } }
+/* A layer of its own: while a name is written the wall behind it need not be painted again. */
+.ws2-name-wall { position: absolute; inset: auto 0 0; z-index: 0; height: calc(var(--word) * .72 + 40px); overflow: hidden; pointer-events: none; will-change: transform; }
+.ws2-name-wall .defs { position: absolute; width: 0; height: 0; }
+/* Short of her caption, so what falls and what lights up stays on this side of it. */
+.ws2-name-wall canvas { position: absolute; left: 0; bottom: 0; width: calc(100% - var(--fr-side) - 322px); height: 100%; }
 
-.ws2-word { --size: clamp(110px, 20vh, 190px); --slide: 46px; position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
-.ws2-word .defs { position: absolute; width: 0; height: 0; }
-.ws2-word > svg:not(.defs) { position: absolute; display: block; width: calc(var(--size) * var(--w)); height: calc(var(--size) * .72); overflow: visible; }
-.ws2-word path { fill: none; stroke: url(#ws2-word-sg); stroke-width: 6.6; stroke-linejoin: round; stroke-dasharray: 1 1; }
-.ws2-word :is(.b, .h) { display: none; }
-.ws2-word .l { --t: calc(var(--lead) + var(--i) * 400ms / var(--n)); --lead: 160ms; }
-.ws2-word.is-turned .l { --lead: 110ms; }
-
-/* the pen: each letter's line runs in from its start, the letter settling as it does */
-.ws2-word .l { animation: ws2-word-set .9s cubic-bezier(.16, .84, .24, 1) var(--t) backwards; }
-.ws2-word :is(.a, .b, .h) { animation: ws2-word-draw .82s cubic-bezier(.5, .05, .2, 1) var(--t) backwards; }
-@keyframes ws2-word-draw { from { stroke-dashoffset: 1; } }
-@keyframes ws2-word-set { from { transform: translate(var(--slide), 0); } }
-.ws2-word.is-back { --slide: -46px; }
-.ws2-word .is-leaving .l { --t: calc(var(--i) * 90ms / var(--n)); animation: ws2-word-go .36s cubic-bezier(.5, 0, .8, .4) var(--t) forwards; }
-.ws2-word .is-leaving path { animation: ws2-word-out .36s cubic-bezier(.5, 0, .7, .4) var(--t) forwards; }
-@keyframes ws2-word-out { to { stroke-dashoffset: -1; } }
-@keyframes ws2-word-go { 60% { opacity: 1; } to { opacity: 0; transform: translate(calc(var(--slide) * -.6), 0); } }
-
-/* beta: burnished rather than chalked; the line is hot as it is drawn and cools, and the other outline drifts in to it */
-.ws2[data-wl='beta'] .ws2-word path { stroke: url(#ws2-word-beta); }
-.ws2[data-wl='beta'] .ws2-word :is(.b, .h) { display: inline; }
-.ws2[data-wl='beta'] .ws2-word .b { opacity: .26; transform: translate(12px, -9px); animation: ws2-word-draw .82s cubic-bezier(.5, .05, .2, 1) var(--t) backwards, ws2-word-drift 1.5s cubic-bezier(.16, .84, .24, 1) var(--t) backwards; }
-@keyframes ws2-word-drift { from { transform: translate(58px, -34px); } }
-.ws2[data-wl='beta'] .ws2-word .h { stroke: #ffb084; opacity: 0; animation: ws2-word-draw .82s cubic-bezier(.5, .05, .2, 1) var(--t) backwards, ws2-word-cool 1.1s cubic-bezier(.3, 0, .5, 1) var(--t) backwards; }
-@keyframes ws2-word-cool { 0%, 30% { opacity: .8; } }
-
-/* ===== TRIAL PLACES ===== */
-.tryring { display: none; }
-:root[data-word] .ws2-sys-body > header .en { display: none; }
-/* 1 and 3: along the foot, standing on the frame's lower line, from the left and on behind her; under her name it is only a trace */
-:root:is([data-word='1'], [data-word='3']) .ws2-word { mask-image: linear-gradient(90deg, #000 calc(100% - var(--ws-stage) + 40px), rgba(0, 0, 0, .5) calc(100% - 300px)); }
-:root:is([data-word='1'], [data-word='3']) .ws2-word > svg:not(.defs) { left: 28px; bottom: calc(var(--fr-foot) - var(--size) * .02); }
-:root:is([data-word='1'], [data-word='3']) .ws2-sysmenu { padding-bottom: calc(clamp(110px, 20vh, 190px) * .65 + 30px); }
-:root:is([data-word='1'], [data-word='3']) .ws2-sys-body { padding-bottom: 84px; mask-composite: intersect; mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top))), linear-gradient(#000 calc(100% - 84px), transparent); }
-/* 3: the page's title stands on the shoulder of its name, across from hers */
-.trytitle { display: none; }
-:root[data-word='3'] .ws2-sys-body > header { display: none; }
-:root[data-word='3'] .trytitle { display: flex; align-items: baseline; gap: 13px; position: absolute; left: 32px; bottom: calc(clamp(110px, 20vh, 190px) * .65 + var(--fr-foot) + 20px); }
-.trytitle .no { font-family: var(--ws-mono); font-size: 10.5px; letter-spacing: .08em; color: var(--ws-ink-3); }
-.trytitle .zh { font-family: var(--ws-serif-cjk); font-size: 25px; line-height: 1.2; letter-spacing: .18em; color: var(--ws-ink); }
-.ws2[data-wl='beta'] .trytitle .zh { color: var(--orbit-lit); }
-.trytitle .draft .ch { animation-delay: calc(.2s + var(--i) * var(--step)); animation-duration: .4s; }
-:root[data-word='3'] .ws2-sys-item.back { margin-top: 10px; }
-/* 2: up the left side; the sections run along the top */
-:root[data-word='2'] { --col: 168px; }
-:root[data-word='2'] .ws2-word > svg { --size: min(calc((var(--col) - 40px) / .65), calc((100vh - 78px - 60px) / var(--w))); }
-:root[data-word='2'] .ws2-word { right: auto; width: var(--col); top: 60px; bottom: var(--fr-foot); --slide: 60px; }
-:root[data-word='2'] .ws2-word > svg:not(.defs) { left: calc(50% + var(--size) * .345); bottom: 0; transform-origin: 0 100%; rotate: -90deg; }
-:root[data-word='2'] .ws2-sysmenu { grid-template-columns: var(--col) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); padding-top: 20px; }
-:root[data-word='2'] .ws2-sysmenu::before { content: ''; position: absolute; left: var(--col); top: -18px; bottom: var(--fr-foot); width: 1px; background: var(--ws-rule); }
-:root[data-word='2'] .ws2-sys-index { grid-column: 2; grid-row: 1; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 12px 0 40px; }
-:root[data-word='2'] .ws2-sys-item { display: block; width: auto; height: 42px; border: 0 !important; transform: translateY(-5px); }
-:root[data-word='2'] .ws2-sys-item .no, :root[data-word='2'] .ws2-sys-item.back { display: none; }
-:root[data-word='2'] .ws2-sys-item .lbl { position: relative; justify-content: center; height: 100%; }
-:root[data-word='2'] .ws2-sys-item .zh { font-size: 15px; letter-spacing: .1em; margin-right: -.1em; }
-:root[data-word='2'] .ws2-sys-item:not(.on, :hover, :focus-visible) .zh { color: var(--ws-ink-3); }
-:root[data-word='2'] .tryring { display: block; position: absolute; inset: 6px 0; }
-:root[data-word='2'] .ws2-sys-body { grid-column: 2; grid-row: 2; border-left: 0; margin-top: 18px; padding-bottom: 60px; mask-composite: intersect; mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top))), linear-gradient(#000 calc(100% - 60px), transparent); }
-:root[data-word='2'] .ws2-sys-body > header { display: none; }
-/* 4: the word is the page's title; what is scrolled up dissolves before it */
-:root[data-word='4'] .ws2-word { --size: clamp(92px, 15.5vh, 150px); }
-:root[data-word='4'] .ws2-word > svg:not(.defs) { left: 270px; top: 96px; }
-:root[data-word='4'] .ws2-word { mask-image: linear-gradient(90deg, #000 calc(100% - var(--ws-stage) + 20px), rgba(0, 0, 0, .3) calc(100% - 200px)); }
-:root[data-word='4'] .ws2.menu-open .ds-plate :is(.cap, .lead, .lead-dot, .eq) { opacity: 0; }
-:root[data-word='4'] .ws2-sys-body { --head: calc(clamp(92px, 15.5vh, 150px) * .65 + 12px); margin-top: var(--head); padding-top: 34px; padding-bottom: 50px; mask-image: linear-gradient(transparent, #000 34px); }
-:root[data-word='4'] .ws2-sys-body > header { display: none; }
-:root[data-word='3'] .ws2-sysmenu { --row: clamp(33px, calc((100vh - 350px) / 9), 50px); }
-/* second round, all on the first place: shorter names, and other ways to set them */
-:root:is([data-word='1'], [data-word='5'], [data-word='8']) .ws2-crumb > :is(i, .no, .here) { display: none; }
-:root:is([data-word='5']) .ws2-word > svg:not(.defs) { left: 28px; bottom: calc(var(--fr-foot) - var(--size) * .02); }
-:root:is([data-word='5'], [data-word='8']) .ws2-sysmenu { padding-bottom: calc(clamp(110px, 20vh, 190px) * .65 + 30px); }
-:root:is([data-word='5'], [data-word='8']) .ws2-sys-body { padding-bottom: 84px; mask-composite: intersect; mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top))), linear-gradient(#000 calc(100% - 84px), transparent); }
-/* 8: one line, and it is the frame's. The name leaves the frame's lower line and comes back down to it. What is drawn is the
-   stretch between --line-a and --line-b; turning a page forward the pen goes left to right, turning back right to left. */
+/* What is drawn is the stretch between --line-a and --line-b, parts of the whole way of the pen. Going down the list it is
+   written from left to right, going up from right to left. */
 @property --line-a { syntax: '<number>'; inherits: true; initial-value: 0; }
 @property --line-b { syntax: '<number>'; inherits: true; initial-value: 1; }
-:root:is([data-word='1'], [data-word='8']) .ws2 { --word: min(clamp(92px, 32.3vh - 110px, 190px), (100vw - 412px) / 6.335); }
-:root:is([data-word='1'], [data-word='8']) .ws2-word { --size: var(--word); mask-image: none; }
-.ws2-word > svg.line:not(.defs) { left: 32px; bottom: calc(var(--fr-foot) + .5px); width: 1px; height: 1px; }
-.ws2-word > svg.line > * { transform: translateY(1px) scale(calc(var(--word) / 1000px)) translateY(13px); }
-.ws2-word > svg.line path { --at: 0; --len: 1; animation: none; opacity: 1; stroke-width: calc(1.25px * 1000px / var(--word));
+.ws2-name-wall > svg:not(.defs) {
+  --written: ws2-name-on 1.3s cubic-bezier(.42, .02, .16, 1) var(--wait, .1s) backwards;
+  /* the ground, .013em over the baseline, lies along the middle of the frame's line */
+  position: absolute; left: 32px; bottom: calc(var(--fr-foot) + .5px - .013em); width: 1em; height: 1em; overflow: visible; font-size: var(--word);
+  animation: var(--written);
+}
+.ws2-name-wall > svg.is-back { --written: ws2-name-back 1.3s cubic-bezier(.42, .02, .16, 1) var(--wait, .1s) backwards; }
+.ws2-name-wall > svg.is-gone-on { animation: var(--written), ws2-name-gone-on 1s cubic-bezier(.42, .02, .16, 1) forwards; }
+.ws2-name-wall > svg.is-gone-back { animation: var(--written), ws2-name-gone-back 1s cubic-bezier(.42, .02, .16, 1) forwards; }
+.ws2-name-wall > svg.is-gone-shut { animation: var(--written), ws2-name-gone-shut var(--dur-quick) var(--ease-exit) forwards; }
+@keyframes ws2-name-on { from { --line-b: 0; } }
+@keyframes ws2-name-back { from { --line-a: 1; } }
+@keyframes ws2-name-gone-on { to { --line-a: 1; } }
+@keyframes ws2-name-gone-back { to { --line-b: 0; } }
+@keyframes ws2-name-gone-shut { to { opacity: 0; } }
+
+.ws2-name-wall path {
+  --at: 0; --len: 1;
   --from: clamp(0, (var(--line-a) - var(--at)) / var(--len), 1); --to: clamp(0, (var(--line-b) - var(--at)) / var(--len), 1);
-  stroke-dasharray: calc(max(0, var(--to) - var(--from)) * 1px) 2px; stroke-dashoffset: calc(var(--from) * -1px); }
-.ws2-word > svg.line { --pen: cubic-bezier(.42, .02, .16, 1); animation: ws2-line-on 1.3s var(--pen) .1s backwards; }
-.ws2-word > svg.line.in-back { animation-name: ws2-line-back; }
-.ws2-word > svg.line.out-on { animation: ws2-line-gone 1s var(--pen) forwards; }
-.ws2-word > svg.line.out-back { animation: ws2-line-gone-back 1s var(--pen) forwards; }
-/* beta: burnished, and hot for the moment behind the pen, which runs on a little along the frame */
-.ws2[data-wl='beta'] .ws2-word > svg.line path { stroke: url(#ws2-line-beta); stroke-width: calc(1.35px * 1000px / var(--word)); }
-.ws2-word > svg.line .glow { display: none; }
-.ws2[data-wl='beta'] .ws2-word > svg.line .glow { --tail: .12; display: inline; stroke: #ff9a66; opacity: calc(.5 * clamp(0, (1 - var(--line-b)) * 9, 1)); --from: max(var(--line-a), var(--line-b) - var(--tail)); --to: var(--line-b); }
-.ws2[data-wl='beta'] .ws2-word > svg.line.in-back .glow { opacity: calc(.5 * clamp(0, var(--line-a) * 9, 1)); --from: var(--line-a); --to: min(1, var(--line-a) + var(--tail)); }
-.ws2[data-wl='beta'] .ws2-word > svg.line .glow.tip { --tail: .045; stroke: #ffc9a4; }
-.ws2[data-wl='beta'] .ws2-word > svg.line:is(.out-on, .out-back) .glow { display: none; }
-@keyframes ws2-line-on { from { --line-b: 0; } }
-@keyframes ws2-line-back { from { --line-a: 1; } }
-@keyframes ws2-line-gone { to { --line-a: 1; } }
-@keyframes ws2-line-gone-back { to { --line-b: 0; } }
-:root:is([data-word='1'], [data-word='8']) .ws2-sysmenu { padding-bottom: calc(var(--word) * .65 + var(--fr-foot) + 16px); }
-:root:is([data-word='1'], [data-word='8']) .ws2-sys-body { --foot: clamp(36px, 18.5vh - 82px, 84px); padding-bottom: var(--foot); mask-composite: intersect; mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top))), linear-gradient(#000 calc(100% - var(--foot)), transparent); }
-/* the shade behind her name ends before its own box does, or a letter that runs under it is cut at the box's edge */
-:root:is([data-word='1'], [data-word='8']) .ws2-plate::before { inset: -44px -26px -18px -96px; background: radial-gradient(ellipse 66% 64% at 66% 66%, color-mix(in srgb, var(--ws-bg) 84%, transparent) 26%, color-mix(in srgb, var(--ws-bg) 40%, transparent) 62%, transparent 100%); }
-/* SG's own beat, three ways (data-sg): a, chalk dust; b, the old name comes off as dust; c, drafted first */
-.ws2-word canvas.chalk { position: absolute; left: 0; bottom: 0; width: min(100%, 1500px); height: calc(var(--word, 0px) * .72 + 40px); }
-:root[data-sg] .ws2:not([data-wl='beta']) .ws2-word > svg.line .glow { --tail: .1; display: inline; stroke: #eef4f7; opacity: calc(.34 * clamp(0, (1 - var(--line-b)) * 9, 1)); --from: max(var(--line-a), var(--line-b) - var(--tail)); --to: var(--line-b); }
-:root[data-sg] .ws2:not([data-wl='beta']) .ws2-word > svg.line.in-back .glow { opacity: calc(.34 * clamp(0, var(--line-a) * 9, 1)); --from: var(--line-a); --to: min(1, var(--line-a) + var(--tail)); }
-:root[data-sg] .ws2:not([data-wl='beta']) .ws2-word > svg.line .glow.tip { --tail: .03; }
-:root[data-sg] .ws2:not([data-wl='beta']) .ws2-word > svg.line:is(.out-on, .out-back) .glow { display: none; }
-:root:is([data-sg='b'], [data-sg='d']) .ws2:not([data-wl='beta']) .ws2-word.is-turned > svg.line:is(.out-on, .out-back) { visibility: hidden; }
-:root:is([data-sg='b'], [data-sg='d']) .ws2:not([data-wl='beta']) .ws2-word.is-turned > svg.line { animation-delay: .34s; }
-.ws2-word .guides { display: none; }
-.ws2:not([data-wl='beta']) .ws2-word .guides { display: inline; }
-.ws2:not([data-wl='beta']) .ws2-word > svg.line .guides path { stroke: #cfdbe1; stroke-width: calc(1px * 1000px / var(--word)); stroke-dasharray: 1px 2px; stroke-dashoffset: 0; opacity: 0; animation: ws2-guide-cap 1.75s ease-out both; }
-.ws2:not([data-wl='beta']) .ws2-word > svg.line .guides .low { animation-delay: .07s; }
-.ws2:not([data-wl='beta']) .ws2-word > svg.line .guides .edge { animation: ws2-guide-edge 1.15s ease-out calc(.06s + var(--i) * .42s) both; }
-.ws2:not([data-wl='beta']) .ws2-word > svg.line.in-back .guides .edge { animation-delay: calc(.06s + (1 - var(--i)) * .42s); }
-.ws2:not([data-wl='beta']) .ws2-word > svg.line.in-back .guides .cap { animation-name: ws2-guide-cap-back; }
-.ws2-word > svg.line:is(.out-on, .out-back) .guides { display: none !important; }
-@keyframes ws2-guide-cap { 0% { opacity: .5; stroke-dashoffset: 1px; } 26% { stroke-dashoffset: 0; } 60% { opacity: .34; } 100% { opacity: 0; stroke-dashoffset: 0; } }
-@keyframes ws2-guide-edge { 0% { opacity: 0; stroke-dashoffset: 1px; } 5% { opacity: .5; } 24% { stroke-dashoffset: 0; } 55% { opacity: .3; } 100% { opacity: 0; stroke-dashoffset: 0; } }
-@keyframes ws2-guide-cap-back { 0% { opacity: .5; stroke-dashoffset: -1px; } 26% { stroke-dashoffset: 0; } 60% { opacity: .34; } 100% { opacity: 0; stroke-dashoffset: 0; } }
+  fill: none; stroke: url(#ws2-name-sg); stroke-width: var(--word-line); stroke-linejoin: round;
+  stroke-dasharray: calc(max(0, var(--to) - var(--from)) * 1px) 2px; stroke-dashoffset: calc(var(--from) * -1px);
+}
+/* The moment behind the pen: SG's chalk is whiter while it is fresh, beta's metal is hot. */
+.ws2-name-wall .fresh path {
+  --tail: .11; --from: max(var(--line-a), var(--line-b) - var(--tail)); --to: var(--line-b);
+  stroke: #eef4f7; opacity: calc(var(--fresh, .34) * clamp(0, (1 - var(--line-b)) * 9, 1));
+}
+.ws2-name-wall .is-back .fresh path { --from: var(--line-a); --to: min(1, var(--line-a) + var(--tail)); opacity: calc(var(--fresh, .34) * clamp(0, var(--line-a) * 9, 1)); }
+.ws2-name-wall .fresh .nib { --tail: .04; }
+/* SG's next name waits for the last one's dust. */
+.ws2:not([data-wl='beta']) .ws2-name-wall > svg.is-turned { --wait: .34s; }
+
+.ws2[data-wl='beta'] .ws2-name-wall path { --fresh: .5; stroke: url(#ws2-name-beta); stroke-width: calc(var(--word-line) * 1.08); }
+.ws2[data-wl='beta'] .ws2-name-wall .fresh path { stroke: #ff9a66; }
+.ws2[data-wl='beta'] .ws2-name-wall .fresh .nib { stroke: #ffc9a4; }
+
+@media (prefers-reduced-motion: reduce) { .ws2-name-wall > svg:not(.defs) { animation: none; } }
+@media (forced-colors: active) { .ws2-name-wall { display: none; } }

@@ -1204,7 +1204,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         />
       )}
 
-      <SectionWord section={menuSection} open={isSettingsOpen} />
+      <SectionWord section={menuSection} open={isSettingsOpen} chalk={worldline !== 'beta'} />
 
       <WorkstationToasts
         deletedRefreshFailed={conv.deletedRefreshWorldline === worldline && conv.conversationListFailed}

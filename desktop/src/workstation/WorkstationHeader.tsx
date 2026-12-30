@@ -3,7 +3,7 @@ import type { TextSheet } from './stage2/types';
 import { DraftWord } from './DraftWord';
 import { DIVERGENCE, Nixie, WORLDLINE_NAME, type TubeState } from './Nixie';
 import { SheetIndex } from './sheets/SheetDesk';
-import { MENU_SECTIONS, type MenuSection } from './SystemMenu';
+import type { MenuSection } from './SystemMenu';
 import { Engram, GearDial, OpenSwitch, PencilRing } from './TitleStrip';
 import { Tip } from './Tip';
 
@@ -100,12 +100,7 @@ export function WorkstationHeader({
       </span>
       <span className="ws2-title">
         {menuOpen ? (
-          <span className="ws2-crumb" key={menuSection}>
-            <span className="root">系统</span>
-            <i aria-hidden="true">/</i>
-            <span className="no">{String(Math.max(0, MENU_SECTIONS.findIndex((s) => s.key === menuSection)) + 1).padStart(2, '0')}</span>
-            <span className="here">{MENU_SECTIONS.find((s) => s.key === menuSection)?.zh}</span>
-          </span>
+          <span className="ws2-crumb">系统</span>
         ) : title ? (
           <>
             {titleNo ? <span className="no">{titleNo}</span> : null}
