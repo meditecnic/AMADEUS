@@ -1,16 +1,4 @@
-/* TRIAL (:root[data-trial]): 1 beta's page title, 3 the word lit from the globe, 5 the update's line, 6 the waiting lights */
-:root[data-trial] .ws2[data-wl='beta'] .ws2-sys-body > header .draft::before,
-:root[data-trial] .ws2[data-wl='beta'] .ws2-sys-body > header .draft::after,
-:root[data-trial] .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::after { content: none; }
-:root[data-trial] .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch {
-  animation: ws2-ch-heat calc(var(--ink) * 2.4) cubic-bezier(.3, .2, .3, 1) calc(var(--lead) + var(--i) * var(--step)) both;
-  -webkit-mask: linear-gradient(100deg, #000 42%, transparent 58%) 0 0 / 260% 100% no-repeat; mask: linear-gradient(100deg, #000 42%, transparent 58%) 0 0 / 260% 100% no-repeat;
-}
-@keyframes ws2-ch-heat {
-  0% { color: #ffd2ab; text-shadow: 0 0 10px rgba(255, 132, 66, .7); -webkit-mask-position: 100% 0; mask-position: 100% 0; }
-  38% { color: #ffb585; text-shadow: 0 0 9px rgba(255, 116, 56, .5); -webkit-mask-position: 0 0; mask-position: 0 0; }
-  100% { color: var(--draft-ink); text-shadow: 0 0 9px rgba(255, 116, 56, 0); -webkit-mask-position: 0 0; mask-position: 0 0; }
-}
+/* TRIAL (:root[data-trial]): 3 the word lit from the globe, 5 the update's line, 6 the waiting lights */
 :root[data-trial] .ws2 .ws2-act-label .en { animation: ws2-act-word 300ms var(--ease-main) both, ws2-act-pass var(--round, 2.992s) linear var(--first, 0s) infinite; }
 :root[data-trial] .ws2[data-wl='beta'] .ws2-act-label[data-act='thinking'] .en { --first: 1.42s; }
 :root[data-trial] .ws2 .ws2-act-label[data-act='searching'] .en { --round: 2.856s; --first: .55s; }
