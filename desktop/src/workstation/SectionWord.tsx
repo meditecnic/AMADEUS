@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { chalkOn, type Chalk } from './sectionChalk';
 import { GROUND, LINES } from './sectionLines';
+import { Threads } from './sectionThreads';
 import { MENU_SECTIONS, type MenuSection } from './SystemMenu';
 import './sectionWord.css';
 
@@ -71,6 +72,15 @@ export function SectionWord({ section, open, chalk }: { section: MenuSection; op
     dust.current ??= chalkOn(board.current);
     dust.current?.crumble(name, back);
   }, [seq, chalk, turned, back]);
+  const threads = useRef<Threads | null>(null);
+  useLayoutEffect(() => {
+    const kind = document.documentElement.dataset.beta;
+    const name = wall.current?.querySelector<SVGSVGElement>('svg[class*=is-gone]');
+    const canvas = wall.current?.querySelector<HTMLCanvasElement>('canvas.threads');
+    if (chalk || !turned || !name || !canvas || !kind) return;
+    threads.current ??= new Threads(canvas);
+    threads.current.loosen(name, kind === 'a' ? wall.current!.querySelector<SVGSVGElement>('svg:not(.defs, [class*=is-gone])') : null, back);
+  }, [seq, chalk, turned, back]);
   useLayoutEffect(() => () => dust.current?.stop(), []);
 
   return (
@@ -83,6 +93,7 @@ export function SectionWord({ section, open, chalk }: { section: MenuSection; op
         <mask id="ws2-name-foot" maskUnits="userSpaceOnUse" x="-100" y="-800" width="7000" height="900"><rect x="-100" y="-800" width="7000" height="900" fill="url(#ws2-name-fade)" /></mask>
       </svg>
       <canvas ref={board} />
+      <canvas className="threads" />
       {old ? (
         <Name
           key={seq - 1} section={old} back={shown.oldBack} turned={shown.oldTurned} leaving={!shown.now ? 'shut' : back ? 'back' : 'on'}

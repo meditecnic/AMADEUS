@@ -51,3 +51,10 @@
 
 @media (prefers-reduced-motion: reduce) { .ws2-name-wall > svg:not(.defs) { animation: none; } }
 @media (forced-colors: active) { .ws2-name-wall { display: none; } }
+/* TRIAL: beta's threads */
+:root[data-beta] .ws2[data-wl='beta'] .ws2-name-wall { height: calc(var(--word) * .72 + 96px); }
+.ws2-name-wall canvas.threads { height: 100%; }
+:root[data-beta='a'] .ws2[data-wl='beta'] .ws2-name-wall > svg.is-turned { --written: ws2-trial-cool .55s ease-out .92s backwards; }
+:root[data-beta='a'] .ws2[data-wl='beta'] .ws2-name-wall > svg.is-turned .fresh { display: none; }
+@keyframes ws2-trial-cool { from { opacity: 0; } }
+:root[data-beta='b'] .ws2[data-wl='beta'] .ws2-name-wall > svg.is-turned { --wait: .36s; }

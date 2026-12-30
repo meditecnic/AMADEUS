@@ -30,7 +30,7 @@ export interface Chalk {
 interface Grain { x: number; y: number; u: number; v: number; wait: number; drag: number; glow: number; size: number }
 
 /** Places along an outline made of M, L, Q, C and Z, `apart` from one to the next; `from` and `to` are parts of its length. */
-function placesOn(path: SVGPathElement, apart: number, from: number, to: number, box: DOMRect): [number, number][] {
+export function placesOn(path: SVGPathElement, apart: number, from: number, to: number, box: DOMRect): [number, number][] {
   const m = path.getScreenCTM();
   if (!m || to <= from) return [];
   const flat: [number, number, number][] = [];
