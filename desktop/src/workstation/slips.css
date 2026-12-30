@@ -149,13 +149,13 @@
 }
 @keyframes ws2-dialog-dim { from { background-color: transparent; } }
 .ws2-dialog {
-  --pane: 6, 9, 11; --grain: url('/assets/sheet/sg-slate.webp') 38% 22% / 1000px; --rim: rgba(255, 255, 255, .6), rgba(255, 255, 255, .1);
+  --pane: 6, 9, 11; --grain: url('/assets/sheet/sg-slate.webp') 38% 22% / 1000px; --rim: rgba(255, 255, 255, .2), rgba(255, 255, 255, 0);
   --cut: polygon(14px 0, 100% 0, 100% 100%, 0 100%, 0 14px); --mitre: linear-gradient(135deg, transparent 47.2%, var(--menu-edge) 47.2% 52.2%, transparent 52.2%);
   position: relative; isolation: isolate; width: min(430px, calc(100% - 48px)); padding: 0; border: 0; outline: none;
   background: none; box-shadow: 0 24px 60px rgba(0, 0, 0, .5); animation: ws2-dialog-in var(--dur-base) var(--ease-enter) backwards;
 }
 .ws2[data-wl='beta'] .ws2-dialog {
-  --pane: 4, 9, 8; --grain: url('/assets/sheet/beta-wall.webp') 60% 46% / 1000px; --rim: rgba(255, 196, 160, .8), rgba(var(--orbit), .1);
+  --pane: 4, 9, 8; --grain: url('/assets/sheet/beta-wall.webp') 60% 46% / 1000px; --rim: rgba(255, 176, 136, .3), rgba(var(--orbit), 0);
   --cut: none; --mitre: none; border-radius: 2px 2px 22px 2px;
 }
 .ws2-dialog > :not(.ws2-stamp) { animation: ws2-dialog-show var(--dur-base) var(--ease-enter) backwards; }
@@ -163,7 +163,7 @@
 /* the pane and its edge, the corner cut or wound to the slip's size */
 .ws2-dialog::before {
   content: ''; position: absolute; inset: 0; z-index: -2; border-radius: inherit; clip-path: var(--cut);
-  background: linear-gradient(rgba(var(--pane), .76), rgba(var(--pane), .88) 45%); backdrop-filter: blur(14px) brightness(.8);
+  background: rgba(var(--pane), .88); backdrop-filter: blur(14px) brightness(.7);
   animation: ws2-dialog-show var(--dur-base) var(--ease-enter) backwards;
 }
 .ws2-dialog::after {
@@ -171,7 +171,7 @@
   background:
     linear-gradient(90deg, transparent 14px, var(--rim) 70%, transparent) 0 0 / 100% 1px no-repeat,
     var(--mitre) 0 0 / 15px 15px no-repeat,
-    linear-gradient(rgba(var(--pane), .5), rgba(var(--pane), .84) 38%, rgba(var(--pane), .9)), var(--grain);
+    linear-gradient(rgba(var(--pane), .8), rgba(var(--pane), .9) 40%), var(--grain);
   box-shadow: inset 0 0 0 1px var(--menu-edge); opacity: .72; animation: ws2-dialog-show var(--dur-base) var(--ease-enter) backwards;
 }
 @keyframes ws2-dialog-in { from { transform: scale(.98); } to { transform: scale(1); } }
