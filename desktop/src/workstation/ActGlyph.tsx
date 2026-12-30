@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import './actGlyph.css';
+import './motionTrial.css';
 
 /*
  * What she is doing while a reply is under way, as one small globe that moves differently for each act
@@ -254,6 +255,87 @@ function matrix(act: Act): Paint {
   };
 }
 
+/** Points of light on the globe, evenly spread. */
+const SPREAD = Array.from({ length: 170 }, (_, i) => {
+  const y = 1 - 2 * ((i * 0.7548777 + 0.5) % 1);
+  const turn = Math.PI * 2 * ((i * 0.5698403 + 0.5) % 1);
+  const r = Math.sqrt(1 - y * y);
+  return [Math.cos(turn) * r, y, Math.sin(turn) * r] as const;
+});
+
+function lights(act: Act): Paint {
+  return (c, t, age) => {
+    const [deep1, deep2, deep3] = depthOf(age);
+    const dot = (x: number, y: number, v: number, size = 0.42 + 0.3 * Math.min(1, v)) => {
+      if (v < 0.03) return;
+      const a = Math.min(1, v);
+      c.fillStyle = `rgba(255,${(132 + 96 * a * a) | 0},${(66 + 124 * a * a * a) | 0},${a.toFixed(3)})`;
+      c.beginPath(); c.arc(x * R, y * R, size, 0, Math.PI * 2); c.fill();
+    };
+    c.strokeStyle = 'rgba(232,112,58,.38)'; c.lineWidth = 0.5;
+    c.beginPath(); c.arc(0, 0, R, 0, Math.PI * 2); c.stroke();
+    if (act === 'thinking') {
+      // The globe turns with its points and a light goes round it; the longer she thinks the more of them there are.
+      const turn = t * (0.5 + 0.35 * deep1);
+      const [lx, lz] = [-Math.cos(t * 2.1), Math.sin(t * 2.1)];
+      const many = 100 + 34 * deep2 + 36 * deep3;
+      const spark = Math.floor(t * 8);
+      SPREAD.forEach(([px, py, pz], i) => {
+        if (i >= many) return;
+        const x = px * Math.cos(turn) + pz * Math.sin(turn);
+        const z = pz * Math.cos(turn) - px * Math.sin(turn);
+        let v = Math.max(0, x * lx + z * lz) ** 4;
+        if (deep1 > 0) v = Math.max(v, deep1 * 0.7 * Math.max(0, py * Math.cos(t * 1.3) + x * Math.sin(t * 1.3)) ** 6);
+        if (deep2 > 0 && sparkHash(spark, i) < 0.05 * deep2) v = 1;
+        dot(x, py, (0.42 + 0.58 * v) * (z > 0 ? 0.68 + 0.32 * z : 0.36));
+      });
+    } else if (act === 'searching') {
+      // One meridian is lit, and goes from side to side.
+      const lit = Math.sin(t * 2.2) * 1.2;
+      SPREAD.forEach(([px, py, pz]) => {
+        if (pz < 0) return;
+        dot(px, py, 0.22 + 0.78 * Math.exp(-((Math.atan2(px, pz) - lit) ** 2) * 22));
+      });
+      for (let i = 0; i <= 16; i += 1) {
+        const lat = (i / 16 - 0.5) * 2.7;
+        dot(Math.cos(lat) * Math.sin(lit), Math.sin(lat), 0.85 * Math.cos(lat * 0.7), 0.5);
+      }
+    } else if (act === 'reading') {
+      const rows = 5;
+      const p = (t * 0.9) % rows;
+      for (let j = 0; j < rows; j += 1) {
+        const y = -0.7 + j * 0.35;
+        const w = Math.sqrt(1 - y * y) * 0.86;
+        const n = Math.round(w * 12);
+        for (let i = 0; i <= n; i += 1) {
+          const u = i / n;
+          const read = j < Math.floor(p) || (j === Math.floor(p) && u < p % 1);
+          const now = j === Math.floor(p) ? Math.exp(-((u - (p % 1)) ** 2) * 50) : 0;
+          dot(-w + 2 * w * u, y, (read ? 0.55 : 0.2) + 0.5 * now);
+        }
+      }
+    } else if (act === 'recalling') {
+      // They wind in to the middle along two arms, as round the attractor.
+      SPREAD.slice(0, 72).forEach(([px, py], i) => {
+        const far = 1 - ((t * 0.3 + i * 0.618034) % 1);
+        const angle = (i % 2) * Math.PI + 3.1 * (1 - far) + t * 0.5 + 0.07 * px;
+        dot(Math.cos(angle) * far * (0.92 + 0.03 * py), Math.sin(angle) * far * (0.92 + 0.03 * py), (0.25 + 0.6 * (1 - far)) * Math.min(1, (1 - far) * 7) * Math.min(1, far * 5));
+      });
+      dot(0, 0, 0.8 + 0.2 * Math.sin(t * 3), 1.15);
+    } else {
+      const span = 1.6;
+      const head = (t % span) / span;
+      const many = 40;
+      for (let i = 0; i <= many; i += 1) {
+        const u = i / many;
+        const lag = head - u;
+        const y = Math.sin(u * Math.PI * 5) * 0.28 + Math.sin(u * 11) * 0.08;
+        dot(-0.76 + 1.52 * u, y, lag < 0 ? 0.26 : 0.45 + 0.55 * Math.exp(-lag * 12));
+      }
+    }
+  };
+}
+
 /** The globe alone; the words beside it are the caller's (ActStatus). */
 export function ActGlyph({ act, worldline, since }: { act: Act; worldline: 'steins_gate' | 'beta'; since?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -267,7 +349,7 @@ export function ActGlyph({ act, worldline, since }: { act: Act; worldline: 'stei
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     canvas.width = SIZE * dpr;
     canvas.height = SIZE * dpr;
-    const paint = worldline === 'beta' ? matrix(act) : chalk(act);
+    const paint = worldline === 'beta' ? (document.documentElement.dataset.trial ? lights(act) : matrix(act)) : chalk(act);
     let raf = 0;
     const start = performance.now();
     const from = since ?? start;

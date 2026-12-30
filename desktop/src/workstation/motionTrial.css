@@ -1,0 +1,30 @@
+/* TRIAL (:root[data-trial]): 1 beta's page title, 3 the word lit from the globe, 5 the update's line, 6 the waiting lights */
+:root[data-trial] .ws2[data-wl='beta'] .ws2-sys-body > header .draft::before,
+:root[data-trial] .ws2[data-wl='beta'] .ws2-sys-body > header .draft::after,
+:root[data-trial] .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::after { content: none; }
+:root[data-trial] .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch {
+  animation: ws2-ch-heat calc(var(--ink) * 2.4) cubic-bezier(.3, .2, .3, 1) calc(var(--lead) + var(--i) * var(--step)) both;
+  -webkit-mask: linear-gradient(100deg, #000 42%, transparent 58%) 0 0 / 260% 100% no-repeat; mask: linear-gradient(100deg, #000 42%, transparent 58%) 0 0 / 260% 100% no-repeat;
+}
+@keyframes ws2-ch-heat {
+  0% { color: #ffd2ab; text-shadow: 0 0 10px rgba(255, 132, 66, .7); -webkit-mask-position: 100% 0; mask-position: 100% 0; }
+  38% { color: #ffb585; text-shadow: 0 0 9px rgba(255, 116, 56, .5); -webkit-mask-position: 0 0; mask-position: 0 0; }
+  100% { color: var(--draft-ink); text-shadow: 0 0 9px rgba(255, 116, 56, 0); -webkit-mask-position: 0 0; mask-position: 0 0; }
+}
+:root[data-trial] .ws2 .ws2-act-label .en { animation: ws2-act-word 300ms var(--ease-main) both, ws2-act-pass var(--round, 2.992s) linear var(--first, 0s) infinite; }
+:root[data-trial] .ws2[data-wl='beta'] .ws2-act-label[data-act='thinking'] .en { --first: 1.42s; }
+:root[data-trial] .ws2 .ws2-act-label[data-act='searching'] .en { --round: 2.856s; --first: .55s; }
+:root[data-trial] .ws2 .ws2-act-label[data-act='reading'] .en { --round: 2.222s; --first: 1s; }
+:root[data-trial] .ws2 .ws2-act-label[data-act='recalling'] .en { --round: 2.381s; }
+:root[data-trial] .ws2 .ws2-act-label[data-act='writing'] .en { --round: 3.2s; --first: 1.45s; }
+@keyframes ws2-act-pass { 0% { background-position: 100% 0; } 44%, 100% { background-position: 0 0; } }
+:root[data-trial] .ws2-update-progress .dim { border: 0; }
+:root[data-trial] .ws2-update-progress .dim i { top: 4px; height: 1px; background: var(--ws-ink); }
+:root[data-trial] .ws2-update-progress .dim i::after { content: ''; position: absolute; right: 0; top: -2px; width: 1px; height: 5px; background: inherit; }
+:root[data-trial] .ws2[data-wl='beta'] .ws2-update-progress .dim i { background: var(--ws-accent); }
+:root[data-trial] .ws2 { --waiting: ws2-wait-tick 1s cubic-bezier(.2, .6, .3, 1) infinite; }
+:root[data-trial] .ws2[data-wl='beta'] { --waiting: ws2-wait-breathe 2.6s ease-in-out infinite; }
+:root[data-trial] .ws2 :is(.ws2-online:is(.is-pending, .is-sync) .ws2-online-dot, .ws2-cx-lamp.is-checking i, .ws2-cx-steps li.is-doing i, .ws2-lamp.busy) { animation: var(--waiting); }
+@keyframes ws2-wait-tick { from { opacity: 1; } to { opacity: .22; } }
+@keyframes ws2-wait-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+:root[data-trial] .ws2[data-wl='beta'] .ws2-act-glyph { filter: drop-shadow(0 0 2px rgba(255, 132, 66, .4)); }
