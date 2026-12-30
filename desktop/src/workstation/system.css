@@ -91,6 +91,27 @@
 .ws2-sysmenu.open .ws2-sys-body > header .no { animation: ws2-title-letter var(--dur-base) steps(2) backwards; }
 .ws2-sys-body > header .draft .ch { animation-delay: calc(var(--lead) + var(--i) * var(--step)); animation-duration: var(--ink); }
 .ws2-sys-body > header .draft .ch::after { animation-delay: calc(var(--lead) + var(--i) * var(--step)); animation-duration: var(--ink); }
+/* β finds the word as a rangefinder does: two outlines of it stand apart, slide together, run a hair past each other and
+   lock, and it is inked where they met. */
+.ws2[data-wl='beta'] .ws2-sys-body > header .draft::before, .ws2[data-wl='beta'] .ws2-sys-body > header .draft::after { content: none; }
+.ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch, .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::before, .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::after {
+  animation: ws2-title-ink calc(var(--ink) * 2.1) linear calc(var(--lead) + var(--i) * var(--step) * .3) both;
+}
+.ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::before, .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::after {
+  content: attr(data-ch); position: absolute; inset: 0 auto auto 0; width: auto; background: none; color: transparent; opacity: 0;
+}
+.ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::before { --off: 7px; -webkit-text-stroke: .6px #e8703e; animation-name: ws2-title-find, ws2-title-second; }
+.ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::after { --off: -3px; -webkit-text-stroke: .6px var(--draft-ink); animation-name: ws2-title-find, ws2-title-first; }
+@keyframes ws2-title-find {
+  0% { transform: translate(calc(var(--off) * 1.3), calc(var(--off) * -.7)); animation-timing-function: cubic-bezier(.3, .1, .3, 1); }
+  20% { transform: translate(var(--off), calc(var(--off) * -.5)); animation-timing-function: cubic-bezier(.55, 0, .2, 1); }
+  52% { transform: translate(calc(var(--off) * -.16), calc(var(--off) * .06)); animation-timing-function: cubic-bezier(.4, 0, .4, 1); }
+  64%, 100% { transform: none; }
+}
+@keyframes ws2-title-first { 0% { opacity: 0; } 10%, 80% { opacity: .92; } 100% { opacity: 0; } }
+@keyframes ws2-title-second { 0% { opacity: 0; } 12% { opacity: .72; } 46%, 60% { opacity: .92; } 76%, 100% { opacity: 0; } }
+@keyframes ws2-title-ink { 0%, 60% { color: transparent; } 92%, 100% { color: var(--draft-ink); } }
+@media (forced-colors: active) { .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::before, .ws2[data-wl='beta'] .ws2-sys-body > header .draft .ch::after { content: none; } }
 @keyframes ws2-title-rule { from { transform: scaleX(0); } }
 @keyframes ws2-title-letter { from { clip-path: inset(-2px 100% -2px 0); } to { clip-path: inset(-2px 0 -2px 0); } }
 

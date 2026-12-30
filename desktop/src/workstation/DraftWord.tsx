@@ -6,7 +6,7 @@ export function DraftWord({ text, className = '', step = 70 }: { text: string; c
     <span className={`draft ${className}`} style={{ '--step': `${step}ms`, '--len': text.length } as CSSProperties}>
       <span className="ws2-sr-only">{text}</span>
       {[...text].map((c, i) => (
-        <span key={i} aria-hidden="true" className="ch" style={{ '--i': i } as CSSProperties}>{c === ' ' ? '\u00a0' : c}</span>
+        <span key={i} aria-hidden="true" className="ch" data-ch={c} style={{ '--i': i } as CSSProperties}>{c === ' ' ? '\u00a0' : c}</span>
       ))}
     </span>
   );
