@@ -1,6 +1,6 @@
 /* ---------- the page's name on the wall (SectionWord.tsx) ---------- */
 
-/* On trial: four places for it, none chosen yet. Nothing shows, and the page is as it was, unless <html> has data-word="1" to "4". */
+/* On trial: four places for it, none chosen yet. Nothing shows, and the page is as it was, unless <html> has data-word. */
 :root:not([data-word]) .ws2-word { display: none; }
 
 .ws2-word { --size: clamp(110px, 20vh, 190px); --slide: 46px; position: absolute; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
@@ -71,3 +71,35 @@
 :root[data-word='4'] .ws2-sys-body { --head: calc(clamp(92px, 15.5vh, 150px) * .65 + 12px); margin-top: var(--head); padding-top: 34px; padding-bottom: 50px; mask-image: linear-gradient(transparent, #000 34px); }
 :root[data-word='4'] .ws2-sys-body > header { display: none; }
 :root[data-word='3'] .ws2-sysmenu { --row: clamp(33px, calc((100vh - 350px) / 9), 50px); }
+/* second round, all on the first place: shorter names, and other ways to set them */
+:root:is([data-word='1'], [data-word='5'], [data-word='8']) .ws2-crumb > :is(i, .no, .here) { display: none; }
+:root:is([data-word='5']) .ws2-word > svg:not(.defs) { left: 28px; bottom: calc(var(--fr-foot) - var(--size) * .02); }
+:root:is([data-word='5'], [data-word='8']) .ws2-sysmenu { padding-bottom: calc(clamp(110px, 20vh, 190px) * .65 + 30px); }
+:root:is([data-word='5'], [data-word='8']) .ws2-sys-body { padding-bottom: 84px; mask-composite: intersect; mask-image: linear-gradient(transparent var(--ws-under), #000 calc(var(--ws-under) + var(--ws-fade-top))), linear-gradient(#000 calc(100% - 84px), transparent); }
+/* 8: one line. It comes in at the window's edge, writes the name and runs on into the line under hers. What is drawn is the
+   stretch between --line-a and --line-b; turning a page forward the pen goes left to right, turning back it comes from her. */
+@property --line-a { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --line-b { syntax: '<number>'; inherits: true; initial-value: 1; }
+:root[data-word='8'] .ws2-word { right: calc(var(--fr-side) + 22px + 276px); }
+.ws2-word > svg.line:not(.defs) { left: 0; bottom: calc(var(--fr-foot) + 28px); box-sizing: border-box; width: 100%; height: 1px; padding-left: 32px; font-size: var(--size); }
+.ws2-word > svg.line path { stroke-width: calc(var(--px) * 1.25px); animation: none; opacity: 1;
+  --from: clamp(0, (var(--line-a) - var(--at)) / var(--len), 1); --to: clamp(0, (var(--line-b) - var(--at)) / var(--len), 1);
+  stroke-dasharray: calc(max(0, var(--to) - var(--from)) * 1px) 2px; stroke-dashoffset: calc(var(--from) * -1px); }
+.ws2-word > svg.line { --pen: cubic-bezier(.42, .02, .16, 1); animation: ws2-line-on 1.35s var(--pen) .1s backwards; }
+.ws2-word > svg.line.in-back { animation-name: ws2-line-back; }
+.ws2-word > svg.line.out-on { animation: ws2-line-gone 1.05s var(--pen) forwards; }
+.ws2-word > svg.line.out-back { animation: ws2-line-gone-back 1.05s var(--pen) forwards; }
+/* beta: burnished, and hot for the moment behind the pen */
+.ws2[data-wl='beta'] .ws2-word > svg.line path { stroke: url(#ws2-line-beta); stroke-width: calc(var(--px) * 1.35px); }
+.ws2-word > svg.line .glow { display: none; }
+.ws2[data-wl='beta'] .ws2-word > svg.line .glow { --tail: .12; display: inline; stroke: #ff9a66; opacity: calc(.5 * clamp(0, (1 - var(--line-b)) * 10, 1)); --from: max(var(--line-a), var(--line-b) - var(--tail)); --to: var(--line-b); }
+.ws2[data-wl='beta'] .ws2-word > svg.line.in-back .glow { opacity: calc(.5 * clamp(0, var(--line-a) * 10, 1)); --from: var(--line-a); --to: min(1, var(--line-a) + var(--tail)); }
+.ws2[data-wl='beta'] .ws2-word > svg.line .glow.tip { --tail: .045; stroke: #ffc9a4; }
+.ws2[data-wl='beta'] .ws2-word > svg.line:is(.out-on, .out-back) .glow { display: none; }
+@keyframes ws2-line-on { from { --line-b: 0; } }
+@keyframes ws2-line-back { from { --line-a: 1; } }
+@keyframes ws2-line-gone { to { --line-a: 1; } }
+@keyframes ws2-line-gone-back { to { --line-b: 0; } }
+:root[data-word='8'] .ws2-sysmenu { padding-bottom: calc(clamp(110px, 20vh, 190px) * .65 + 60px); }
+/* the shade behind her name ends before its own box does, or the line would change colour at the box's edge */
+:root[data-word='8'] .ws2-plate::before { inset: -44px -26px -18px -96px; background: radial-gradient(ellipse 66% 64% at 66% 66%, color-mix(in srgb, var(--ws-bg) 84%, transparent) 26%, color-mix(in srgb, var(--ws-bg) 40%, transparent) 62%, transparent 100%); }
