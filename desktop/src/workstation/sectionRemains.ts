@@ -59,11 +59,12 @@ function placesOn(path: SVGPathElement, apart: number, from: number, to: number,
   return out;
 }
 
-/** What is written of the name just now, in CSS px of the canvas. */
+/** What is written of the name just now, in CSS px of the canvas; nothing where the wall is not shown (forced colours). */
 export function outlineOf(name: SVGSVGElement, canvas: HTMLCanvasElement, apart: number): Outline | null {
   const wall = name.getScreenCTM();
   if (!wall) return null;
   const box = canvas.getBoundingClientRect();
+  if (!box.width || !box.height) return null;
   const style = getComputedStyle(name);
   const [a, b] = ['--line-a', '--line-b'].map((part) => Number(style.getPropertyValue(part)));
   const places: Place[] = [];

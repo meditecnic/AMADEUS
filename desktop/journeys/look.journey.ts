@@ -331,6 +331,14 @@ test.describe('look and motion in the real browser', () => {
       // Nothing of the last one goes on drifting over the conversation.
       await expect(page.locator('[data-surface="page-name"] canvas')).toHaveCount(0);
     });
+
+    test(`the system pages turn where the system sets the colours (${worldline})`, async ({ page, app }) => {
+      await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'no-preference' });
+      await app.enter('streaming', { worldline });
+      await page.getByRole('button', { name: /^系统设置/ }).click();
+      await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^数据/ }).click();
+      await expect(page.getByRole('heading', { name: '数据', exact: true })).toBeVisible();
+    });
   }
 
   test('a system page is not dimmed when its window is narrowed with the session list open', async ({ page, app }) => {
