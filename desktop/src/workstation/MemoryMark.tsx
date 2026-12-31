@@ -36,6 +36,10 @@ export function MemoryMark({ winding, onWound }: { winding: boolean; onWound: ()
       onAnimationEnd={(event) => { if (event.animationName === 'ws2-engram-wound') onWound(); }}
     >
       <defs>
+        <radialGradient id={`${id}l`}>
+          <stop offset=".24" stopColor="#eef4f1" stopOpacity=".62" /><stop offset=".45" stopColor="#eef4f1" stopOpacity=".29" />
+          <stop offset=".7" stopColor="#eef4f1" stopOpacity=".08" /><stop offset="1" stopColor="#eef4f1" stopOpacity="0" />
+        </radialGradient>
         <radialGradient id={`${id}a`} gradientUnits="userSpaceOnUse" cx="0" cy="0" r="138">
           <stop offset=".36" stopColor="#ffc894" /><stop offset=".62" stopColor="#ea8a4a" /><stop offset="1" stopColor="#a9603a" />
         </radialGradient>
@@ -48,8 +52,9 @@ export function MemoryMark({ winding, onWound }: { winding: boolean; onWound: ()
         <clipPath id={`${id}c`}>{BURNT.map((stroke) => <path key={stroke.shape} d={stroke.shape} />)}</clipPath>
       </defs>
       <g className="eg-printed">
-        <g className="eg-plate teal"><path className="eg-arms" d={PRINTED[1].shape} /></g>
-        <g className="eg-plate wine"><path className="eg-arms" d={PRINTED[0].shape} /></g>
+        <circle className="eg-light" r="50" fill={`url(#${id}l)`} />
+        <g className="eg-plate teal"><path className="eg-arms" d={PRINTED[1].shape} /><circle r="17" /></g>
+        <g className="eg-plate wine"><path className="eg-arms" d={PRINTED[0].shape} /><circle r="17" /></g>
         <g className="eg-arms">{PRINTED.map((stroke) => <path key={stroke.shape} d={stroke.shape} />)}</g>
       </g>
       <g className="eg-burnt">
