@@ -47,7 +47,7 @@ function UpdateRows({ state }: { state: UpdateState }) {
           </div>
         ) : null}
         <div className="ws2-m-foot">
-          {state.phase === 'installing' ? <p className="ws2-m-note is-done" role="status">正在安装。AMADEUS 马上会关闭，装好后再打开即可。</p>
+          {state.phase === 'installing' ? <p className="ws2-m-note is-live" role="status">正在安装。AMADEUS 马上会关闭，装好后再打开即可。</p>
             : launchFailed ? <p className="ws2-m-note is-bad" role="alert">安装程序没能启动，AMADEUS 的本地服务已经停了。请重开 AMADEUS，再试一次更新。</p>
               : state.phase === 'failed' ? <p className="ws2-m-note is-bad" role="alert">下载没有完成。可以再试一次。</p>
                 : <p className="ws2-m-note ws2-m-warn">安装时 AMADEUS 会自动关闭；正在进行的对话会中断，记录不会丢。</p>}

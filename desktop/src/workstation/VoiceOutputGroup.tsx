@@ -172,7 +172,7 @@ export function VoiceOutputGroup({ address, onAddress, volume, voiceOn, relocati
       <div className="ws2-m-row">
         <div className="ws2-m-label">
           <b>1 语音服务</b>
-          <small role="status" className={statusError || (voiceOn && service && service !== 'ready') ? 'is-bad' : service === 'ready' ? 'is-done' : undefined}>
+          <small role="status" className={statusError || (voiceOn && service && service !== 'ready') ? 'is-bad' : service === 'ready' ? 'is-live' : undefined}>
             {statusError ?? (busy === 'load' ? '正在加载声音模型，第一次会久一些…' : service === null ? '正在检查…' : service === 'ready' ? '已连上' : FAILURES[service])}
           </small>
           <label className="ws2-voice-out-field" htmlFor={addressId}>
@@ -199,7 +199,7 @@ export function VoiceOutputGroup({ address, onAddress, volume, voiceOn, relocati
       <div className="ws2-m-row">
         <div className="ws2-m-label">
           <b>2 参考录音</b>
-          <small className={ready ? 'is-done' : undefined}>
+          <small className={ready ? 'is-live' : undefined}>
             {!status ? '正在检查…' : ready ? `${ready} / ${total} 种语气${ready < total ? '，缺的用平静语气代替' : ''}` : '还没有'}
           </small>
           <small>

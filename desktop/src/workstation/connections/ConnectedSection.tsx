@@ -242,7 +242,7 @@ function ConnectedRow({
           <div className="ws2-m-row">
             <div className="ws2-m-label">
               <b>连接测试</b>
-              <small>
+              <small className={check?.status === 'ok' ? 'is-done' : undefined}>
                 {check?.status === 'checking' ? '正在用 ' + model + ' 试说一句…'
                   : check?.status === 'ok' ? `通过 · ${model} 能正常回复`
                     : check?.status === 'failed' ? chatCheckMessage(check.code)

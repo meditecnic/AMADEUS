@@ -1,0 +1,36 @@
+/*
+ * What came of it, without a colour of its own (U 12-31): what is done is ticked, in the pen that rings what is chosen
+ * (penStroke.css); what is on has its lamp lit, in the light that falls on ONLINE (linkMeter.css). The words stay ink.
+ */
+.ws2 {
+  --tick: linear-gradient(#de343a 0 0); --tick-tooth: url('/assets/sheet/tooth.webp') 0 0 / 190px;
+  --lamp: radial-gradient(circle at 50% 42%, #fffdf6 30%, #dcdedb); --lamp-halo: rgba(255, 209, 154, .42);
+}
+.ws2[data-wl='beta'] {
+  --tick: linear-gradient(rgba(238, 106, 53, .5) 0 0), url('/assets/sheet/ember.webp') -120px -178px / 420px; --tick-tooth: linear-gradient(#000 0 0);
+  --lamp: radial-gradient(circle at 50% 42%, #ffe2cd 30%, #f0875a); --lamp-halo: rgba(240, 92, 40, .62);
+}
+
+.ws2 :is(.ws2-m-label small.is-done, .ws2-m-note.is-done, .ws2-cx-fit.is-ok, .ws2-cx-plan.is-ok, .ws2-pack-badge.is-passed, .settings-saved:not(:empty))::before {
+  content: ''; display: inline-block; flex: none; width: 15px; height: 13px; margin: 0 6px 0 0; vertical-align: -2px; background: var(--tick);
+  clip-path: path('M1.39 7.01L1.72 7.23L2.02 7.49L2.33 7.8L2.63 8.15L2.94 8.55L3.25 8.99L3.55 9.48L3.86 10.01L4.16 10.59L5.17 11.7L6.48 10.65L6.71 10.17L6.96 9.69L7.22 9.21L7.49 8.75L7.77 8.29L8.07 7.84L8.37 7.39L8.69 6.96L9.03 6.53L9.37 6.11L9.73 5.69L10.1 5.28L10.48 4.88L10.87 4.49L11.28 4.1L11.7 3.72L12.13 3.35L12.57 2.99L13.03 2.63L13.5 2.28L13.99 1.93A0.52 0.52 0 0 0 13.41 1.07L12.89 1.38L12.38 1.71L11.88 2.05L11.39 2.4L10.91 2.76L10.44 3.12L9.98 3.5L9.53 3.88L9.1 4.28L8.67 4.68L8.26 5.09L7.85 5.52L7.46 5.95L7.08 6.39L6.71 6.84L6.35 7.3L6.01 7.77L5.67 8.25L5.35 8.73L5.03 9.23L4.73 9.74L5.53 9.7L5.8 9.58L5.37 9L4.94 8.48L4.51 7.99L4.09 7.55L3.66 7.15L3.24 6.8L2.82 6.48L2.41 6.21L2.01 5.99A0.6 0.6 0 0 0 1.39 7.01Z');
+  /* the stroke only ever goes to the right, so uncovering it from the left is drawing it */
+  mask: linear-gradient(90deg, #000 50%, transparent 50%) 0 0 / 200% 100% no-repeat, var(--tick-tooth); mask-composite: intersect;
+  animation: ws2-tick-draw .32s cubic-bezier(.45, .05, .25, 1) backwards;
+}
+.ws2 .ws2-pack-sec .ws2-pack-badge.is-passed::before { margin: 0 -2px 0 0; }
+@keyframes ws2-tick-draw { from { mask-position: 100% 0, 0 0; } }
+/* β: hot from the stroke, then cool */
+.ws2[data-wl='beta'] :is(.ws2-m-label small.is-done, .ws2-m-note.is-done, .ws2-cx-fit.is-ok, .ws2-cx-plan.is-ok, .ws2-pack-badge.is-passed, .settings-saved:not(:empty))::before {
+  animation: ws2-tick-draw .32s cubic-bezier(.45, .05, .25, 1) backwards, ws2-tick-cool .9s ease-out backwards;
+}
+@keyframes ws2-tick-cool { 0%, 35% { filter: brightness(1.4); } }
+
+.ws2 :is(.ws2-m-label small.is-live, .ws2-m-note.is-live) { color: var(--ws-ok); }
+.ws2 :is(.ws2-m-label small.is-live, .ws2-m-note.is-live)::before { content: ''; display: inline-block; margin: 0 8px 0 1px; vertical-align: 1px; }
+.ws2 :is(.ws2-m-label small.is-live, .ws2-m-note.is-live, .ws2-pack-badge.is-ok)::before,
+.ws2 .ws2-cx-lamp.is-ok i { width: 6px; height: 6px; border-radius: 50%; background: var(--lamp); box-shadow: 0 0 6px 1px var(--lamp-halo); }
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2 :is(.is-done, .is-ok, .is-passed, .settings-saved)::before { animation: none !important; }
+}

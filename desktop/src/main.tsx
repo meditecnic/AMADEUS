@@ -31,6 +31,7 @@ import "./workstation/slips.css";
 import "./workstation/danger.state.css";
 // The system page: an index of its sections and a ruled form for each.
 import "./workstation/system.css";
+import "./workstation/marks.css";
 // Loaded at the end of the workstation layer stack so its input focus overrides the workstation styles.
 import "./workstation/AssetPackGroup.css";
 

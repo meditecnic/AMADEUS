@@ -21,12 +21,8 @@
   background: var(--ws-ink-3);
 }
 
-.ws2-pack-badge.is-ok {
+.ws2-pack-badge:is(.is-ok, .is-passed) {
   color: var(--ws-ok);
-}
-
-.ws2-pack-badge.is-ok::before {
-  background: var(--ws-ok);
 }
 
 .ws2-pack-badge.is-warn {

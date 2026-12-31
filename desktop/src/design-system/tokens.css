@@ -14,7 +14,6 @@
   --font-display: var(--font-brand);
   --scale-black: #000;
   --scale-white: #fff;
-  --scale-ok: #43d68a;
   --scale-error: #ff6b5e;
   --scale-warning: #e8b04a;
   --scale-danger: #c94f3f;
@@ -24,6 +23,8 @@
   --scale-sg-surface-1: #121316;
   --scale-sg-surface-2: #1a1c20;
   --scale-sg-surface-3: #23262b;
+  --scale-sg-ok: #ecebe4;
+  --scale-beta-ok: #f3dccb;
   --scale-beta-error: #ff7886;
   --scale-beta-surface-1: #12100d;
   --scale-beta-surface-2: #1a1510;
@@ -131,7 +132,7 @@
   --surface-1: var(--scale-sg-surface-1);
   --surface-2: var(--scale-sg-surface-2);
   --surface-3: var(--scale-sg-surface-3);
-  --status-ok: var(--scale-ok);
+  --status-ok: var(--scale-sg-ok);
   --status-error: var(--scale-error);
   --status-danger: var(--scale-danger);
   --status-danger-dim: var(--scale-danger-dim);
@@ -172,7 +173,7 @@
   --surface-1: var(--scale-beta-surface-1);
   --surface-2: var(--scale-beta-surface-2);
   --surface-3: var(--scale-beta-surface-3);
-  --status-ok: var(--scale-ok);
+  --status-ok: var(--scale-beta-ok);
   --status-error: var(--scale-beta-error);
   --status-danger: var(--scale-danger);
   --status-danger-dim: var(--scale-danger-dim);

@@ -584,7 +584,7 @@ export function AssetPackGroup({
               检查结果：{inspectState.result.name || inspectState.label}
               {inspectState.result.version ? ` (${formatVersion(inspectState.result.version) || inspectState.result.version})` : ''}
             </h4>
-            <span className={`ws2-pack-badge ${inspectState.result.valid ? 'is-ok' : 'is-warn'}`}>
+            <span className={`ws2-pack-badge ${inspectState.result.valid ? 'is-passed' : 'is-warn'}`}>
               {inspectState.result.valid ? '校验通过' : '存在阻塞问题'}
             </span>
           </div>
