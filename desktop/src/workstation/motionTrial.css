@@ -1,9 +1,0 @@
-/* TRIAL (:root[data-trial]): the word lit from the globe */
-:root[data-trial] .ws2 .ws2-act-label .en { animation: ws2-act-word 300ms var(--ease-main) both, ws2-act-pass var(--round, 2.992s) linear var(--first, 0s) infinite; }
-:root[data-trial] .ws2[data-wl='beta'] .ws2-act-label[data-act='thinking'] .en { --first: 1.42s; }
-:root[data-trial] .ws2 .ws2-act-label[data-act='searching'] .en { --round: 2.856s; --first: .55s; }
-:root[data-trial] .ws2 .ws2-act-label[data-act='reading'] .en { --round: 2.222s; --first: 1s; }
-:root[data-trial] .ws2 .ws2-act-label[data-act='recalling'] .en { --round: 2.381s; }
-:root[data-trial] .ws2 .ws2-act-label[data-act='writing'] .en { --round: 3.2s; --first: 1.45s; }
-@keyframes ws2-act-pass { 0% { background-position: 100% 0; } 44%, 100% { background-position: 0 0; } }
-:root[data-trial] .ws2[data-wl='beta'] .ws2-act-glyph { filter: drop-shadow(0 0 2px rgba(255, 132, 66, .4)); }
