@@ -14,13 +14,6 @@ import {
 import { ProviderMark } from '../ProviderMark';
 import { WordRing } from '../PenRing';
 
-function entryTag(entry: CatalogEntry): { text: string; tone: 'ok' | 'warn' | 'off' } | null {
-  if (entry.waiting) return { text: '暂时接不了', tone: 'off' };
-  if (entry.plan?.fit === 'coding') return { text: '面向编程', tone: 'warn' };
-  if (entry.plan?.fit === 'ok') return { text: '可在这里用', tone: 'ok' };
-  return null;
-}
-
 export function AddProviderSection({
   addable,
   relocating,
@@ -122,14 +115,13 @@ export function CatalogList({
             <h4>{GROUP_LABEL[group]}</h4>
             <ul>
               {entries.map((entry) => {
-                const tag = entryTag(entry);
                 const open = canConnect(entry);
                 return (
                   <li key={entry.id}>
                     <button type="button" className={`ws2-cx-entry${open ? '' : ' is-closed'}`} onClick={() => onPick(entry)}>
                       <ProviderMark provider={{ id: entry.builtin ?? entry.id, display_name: entry.name, base_url: baseUrlOf(entry) }} />
                       <span className="txt">
-                        <b><span className="nm">{entry.name}</span>{tag ? <em className={`ws2-cx-fit is-${tag.tone}`}>{tag.text}</em> : null}</b>
+                        <b><span className="nm">{entry.name}</span>{entry.waiting ? <em className="ws2-cx-fit">暂时接不了</em> : null}</b>
                         <small>{entry.blurb}</small>
                       </span>
                       <span className={`go${taken.has(entry.id) || !open ? ' is-taken' : ''}`} aria-hidden="true">

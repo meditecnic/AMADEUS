@@ -15,7 +15,6 @@
   --scale-black: #000;
   --scale-white: #fff;
   --scale-error: #ff6b5e;
-  --scale-warning: #e8b04a;
   --scale-danger: #c94f3f;
   --scale-danger-dim: #7a2e26;
   --scale-nixie: #ffb36b;
@@ -177,7 +176,7 @@
   --status-error: var(--scale-beta-error);
   --status-danger: var(--scale-danger);
   --status-danger-dim: var(--scale-danger-dim);
-  --status-warning: var(--scale-warning);
+  --status-warning: var(--ink-primary);
   --selection-blade: var(--scale-beta-blade);
   --selection-ink: var(--scale-beta-blade-ink);
   --selection-tick: transparent;

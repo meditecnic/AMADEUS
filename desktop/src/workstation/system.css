@@ -890,17 +890,15 @@
 .ws2-cx-catalog li { border-bottom: 1px solid var(--ws-rule); }
 .ws2 .ws2-cx-catalog .ws2-cx-entry.is-custom { margin-top: 18px; border-top: 1px dashed var(--ws-line-2); border-bottom: 1px dashed var(--ws-line-2); }
 .ws2-cx-catalog .ws2-m-note { margin-top: 16px; }
-/* a plan's fit, or why an entry only explains itself */
-.ws2-cx-fit { margin-left: 8px; padding: 0 5px; border: 1px solid currentColor; font-family: var(--ws-mono); font-style: normal; font-size: 9.5px; line-height: 15px; letter-spacing: .12em; vertical-align: 1px; }
-.ws2-cx-fit.is-ok { padding: 0; border-color: transparent; font-size: 10.5px; letter-spacing: .08em; color: var(--ws-ok); }
-.ws2-cx-fit.is-warn { color: var(--ws-warn); }
-.ws2-cx-fit.is-off { color: var(--ws-ink-3); }
+/* why an entry only explains itself */
+.ws2-cx-fit { margin-left: 8px; padding: 0 5px; border: 1px solid currentColor; font-family: var(--ws-mono); font-style: normal; font-size: 9.5px; line-height: 15px; letter-spacing: .12em; vertical-align: 1px; color: var(--ws-ink-3); }
 .ws2 .ws2-cx-entry.is-closed .txt b { color: var(--ws-ink-2); }
 .ws2 .ws2-cx-catalog .txt b { display: flex; align-items: center; min-width: 0; }
 .ws2-cx-catalog .txt b .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws2-cx-catalog .txt b .ws2-cx-fit { flex: none; }
 .ws2-cx-plan { margin: 0; padding-left: 12px; border-left: 2px solid var(--ws-line-2); font-size: 12.5px; line-height: 1.7; color: var(--ws-ink-2); }
-.ws2-cx-plan.is-coding { border-left-color: var(--ws-warn); }
+/* the list says nothing of it, so this line has to be read */
+.ws2 .ws2-cx-plan.is-coding { border-left-color: var(--ws-warn); color: var(--ws-ink); }
 .ws2-cx-plan .ws2-m-link { margin-left: 8px; }
 .ws2-cx-terms { margin: 6px 0 0 21px; font-size: 12.5px; }
 .ws2-cx-connect > .ws2-m-note { margin-top: 14px; }

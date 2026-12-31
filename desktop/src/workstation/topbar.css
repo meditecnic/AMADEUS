@@ -40,6 +40,7 @@
 .ws2-tool .glyph > svg:first-child { display: block; width: 100%; height: 100%; overflow: visible; }
 .ws2-tool .word { font-family: var(--ws-serif-cjk); font-size: 14px; line-height: 1; letter-spacing: .2em; margin-right: -.2em; }
 .ws2-tool :is(.eg-a, .eg-b, .dl-teeth) { transform-box: fill-box; transform-origin: center; transition: transform .5s cubic-bezier(.3, 1.4, .5, 1); }
+.ws2[data-wl='beta'] .ws2-engram > circle { fill: var(--orbit-lit); }
 .ws2-tool:hover .eg-a { transform: rotate(-30deg); }
 .ws2-tool:hover .eg-b { transform: rotate(45deg); }
 .ws2-tool:hover .dl-teeth { transform: rotate(22.5deg); }

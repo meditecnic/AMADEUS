@@ -117,6 +117,18 @@ describe('ConnectionsPanel custom service onboarding', () => {
     expect(within(dialog).getByRole('button', { name: '下一步' })).toBeEnabled();
   });
 
+  it('leaves a plan untagged in the list and says before the key is given what its terms are for', () => {
+    render(<ConnectionsPanel {...makePanelProps()} />);
+    fireEvent.click(screen.getByRole('button', { name: /全部服务商/ }));
+    const list = within(screen.getByRole('dialog', { name: '全部服务商' }));
+    expect(list.queryByText(/^(可在这里用|面向编程)$/)).toBeNull();
+    expect(list.getByText('暂时接不了')).toBeInTheDocument();
+    fireEvent.click(list.getByRole('button', { name: /^OpenCode Go/ }));
+    const dialog = within(screen.getByRole('dialog', { name: '接入 OpenCode Go' }));
+    expect(dialog.getByText(/会监测不像编程工具发出的流量/)).toBeInTheDocument();
+    expect(dialog.getByLabelText(/^API 密钥/)).toHaveValue('');
+  });
+
   it('uses the checked model when a built-in key cannot access the default', async () => {
     const onUse = vi.fn();
     const onCheck = vi.fn(async () => ({ status: 'ok' as const, at: 1 }));
