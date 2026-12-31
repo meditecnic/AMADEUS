@@ -210,7 +210,7 @@ function ConnectedRow({
   };
 
   return (
-    <li className={`ws2-cx-row${active ? ' is-active' : ''}${open ? ' is-open' : ''}`} data-provider-id={row.id}>
+    <li className={`ws2-cx-row${open ? ' is-open' : ''}`} data-provider-id={row.id}>
       <div className="head">
         <button type="button" className="main" aria-expanded={open} aria-controls={detailId} onClick={onToggle}>
           <ProviderMark provider={row} />
