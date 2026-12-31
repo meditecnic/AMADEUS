@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { DraftWord } from './DraftWord';
+import { TornWord } from './TornWord';
 import { focusableTarget } from './focusHandoff';
 import { PencilRing } from './TitleStrip';
 import { VolumeNumber } from './VolumeNumber';
@@ -66,9 +67,10 @@ function SystemMenuPane({ section, children }: { section: MenuSection; children:
 /** The system page: an index of its sections on the left (the current one's number ringed in pencil), the section's
  *  form on the right. The conversation stays mounted underneath. */
 function SystemMenuBase({
-  open, section, onSection, onClose, returnFocusRef, marks, children,
+  open, worldline = 'steins_gate', section, onSection, onClose, returnFocusRef, marks, children,
 }: {
   open: boolean;
+  worldline?: 'steins_gate' | 'beta';
   /** A pencil dot by a section that has news (a new version under 关于), with words for screen readers. */
   marks?: Partial<Record<MenuSection, string>>;
   section: MenuSection;
@@ -218,7 +220,7 @@ function SystemMenuBase({
             style={{ '--step': `${step}ms` } as CSSProperties}
           >
             <span className="no">{String(cur + 1).padStart(2, '0')}</span>
-            <h2>{open ? <DraftWord text={title.zh} step={step} /> : title.zh}</h2>
+            <h2>{!open ? title.zh : worldline === 'beta' ? <TornWord text={title.zh} /> : <DraftWord text={title.zh} step={step} />}</h2>
           </header>
           <div
             className="ws2-sys-content"

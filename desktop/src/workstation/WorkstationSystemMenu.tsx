@@ -63,6 +63,7 @@ export function WorkstationSystemMenu({
   return (
     <SystemMenu
       open={open}
+      worldline={worldline.worldline}
       section={section}
       onSection={onSection}
       onClose={onClose}

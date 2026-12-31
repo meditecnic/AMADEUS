@@ -1,0 +1,28 @@
+/* β's page title (TornWord.tsx). Each outline is drawn twice: ::before without the strip that tears, ::after the strip alone.
+   --a, --b, --c and --d are where it stands from step to step. */
+.ws2-torn { position: relative; display: inline-flex; white-space: nowrap; --torn: 640ms; }
+.ws2-torn .ch { position: relative; --from: calc(var(--lead) - 30ms + var(--i) * 14ms); animation: ws2-torn-ink var(--torn) linear var(--from) backwards; }
+.ws2-torn i::before, .ws2-torn i::after { content: attr(data-ch); position: absolute; left: 0; top: 0; font-style: normal; color: transparent; opacity: 0; -webkit-text-stroke: .65px var(--stroke); animation: ws2-torn-shift var(--torn) linear var(--from), ws2-torn-rest var(--torn) steps(1) var(--from), ws2-torn-on var(--torn) linear var(--from); }
+.ws2-torn i::after { animation-name: ws2-torn-shift, ws2-torn-strip, ws2-torn-on; }
+.ws2-torn .far::before { --stroke: rgba(214, 40, 72, .42); --a: -6px; --b: -3px; --c: -5px; --d: -1.5px; }
+.ws2-torn .far::after { --stroke: rgba(112, 190, 178, .9); --a: -12px; --b: 5px; --c: -9px; --d: -7.5px; }
+.ws2-torn .near::before { --stroke: rgba(240, 122, 68, .95); --a: 8px; --b: 4px; --c: 9px; --d: 2.5px; }
+.ws2-torn .near::after { --stroke: rgba(240, 122, 68, .95); --a: 12px; --b: -1px; --c: 9px; --d: 7.5px; }
+.ws2-torn .own { --stroke: rgba(240, 232, 220, .92); --a: 0px; --b: 0px; --c: 0px; --d: 0px; }
+.ws2-torn .own::after { --a: 6px; --b: -5px; --d: 4px; }
+.ws2-torn .own::before { animation-name: ws2-torn-shift, ws2-torn-rest, ws2-torn-hold; }
+.ws2-torn .own::after { animation-name: ws2-torn-shift, ws2-torn-strip, ws2-torn-hold; }
+@keyframes ws2-torn-shift {
+  0% { transform: translateX(var(--a)); animation-timing-function: steps(1); }
+  13.28% { transform: translateX(var(--b)); animation-timing-function: steps(1); }
+  21.09% { transform: translateX(var(--c)); animation-timing-function: cubic-bezier(.5, 0, .15, 1); }
+  51.56% { transform: none; animation-timing-function: steps(1); }
+  55.47% { transform: translateX(var(--d)); animation-timing-function: steps(1); }
+  61.72%, 100% { transform: none; }
+}
+@keyframes ws2-torn-rest { 0%, 21.09% { clip-path: polygon(-60% -30%, 160% -30%, 160% 30%, -60% 30%, -60% 52%, 160% 52%, 160% 130%, -60% 130%); } 13.28% { clip-path: polygon(-60% -30%, 160% -30%, 160% 58%, -60% 58%, -60% 74%, 160% 74%, 160% 130%, -60% 130%); } 55.47%, 100% { clip-path: polygon(-60% -30%, 160% -30%, 160% 62%, -60% 62%, -60% 82%, 160% 82%, 160% 130%, -60% 130%); } }
+@keyframes ws2-torn-strip { 0%, 21.09% { clip-path: polygon(-60% 30%, 160% 30%, 160% 52%, -60% 52%); } 13.28% { clip-path: polygon(-60% 58%, 160% 58%, 160% 74%, -60% 74%); } 55.47%, 100% { clip-path: polygon(-60% 62%, 160% 62%, 160% 82%, -60% 82%); } }
+@keyframes ws2-torn-on { 0% { opacity: 0; animation-timing-function: steps(1); } 3.12%, 67.19% { opacity: 1; } 78.12%, 100% { opacity: 0; } }
+@keyframes ws2-torn-hold { 0% { opacity: 0; animation-timing-function: steps(1); } 7.03%, 80% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes ws2-torn-ink { 0%, 64% { color: transparent; } 94% { color: var(--ws-ink); } }
+@media (forced-colors: active) { .ws2-torn i { display: none; } }
