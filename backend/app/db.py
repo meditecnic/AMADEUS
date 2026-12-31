@@ -17,6 +17,13 @@ from typing import Literal, NotRequired, TypedDict
 
 import aiosqlite
 
+from app.services.history_search_index import (
+    HISTORY_SEARCH_INDEX_DDL,
+    HISTORY_SEARCH_INDEX_STATEMENTS,
+    SEARCH_INDEX_VERSION,
+    populate_fts_sync,
+)
+
 try:
     import portalocker
 except ImportError:  # surfaced as a readiness/startup error, never silently ignored
@@ -53,7 +60,8 @@ EMBEDDING_DIMENSION = 768
 # v12: jina 768-dimension stable-fact version embeddings. Legacy tables unchanged.
 # v13: content-free model invocation accounting in the control store.
 # v20: saved voices have their own lifetime in each history store.
-SCHEMA_VERSION = 20
+# v21: persistent FTS5 search index for old_chats.find.
+SCHEMA_VERSION = 21
 FIRST_RELEASED_SCHEMA = 17  # v0.1.0
 
 DEFAULT_IDENTITY_MODE: IdentityMode = "okabe"
@@ -378,7 +386,7 @@ CREATE TRIGGER IF NOT EXISTS exchange_vectors_outdated
 AFTER UPDATE OF content, translation ON messages BEGIN
   DELETE FROM exchange_vectors WHERE message_id=new.id OR reply_id=new.id;
 END;
-"""
+""" + HISTORY_SEARCH_INDEX_DDL
 
 ERASURE_REQUEST_DDL = """
 CREATE TABLE IF NOT EXISTS conversation_erasure_requests (
@@ -981,7 +989,11 @@ def _is_current_schema_ready(
     if not _expected_schema_objects(schema).issubset(existing_objects):
         return False
     if kind == "history":
-        return (_column_exists(connection, "attachments", "delivered")
+        fts_ver = connection.execute(
+            "SELECT value FROM schema_meta WHERE key='messages_fts_version'"
+        ).fetchone()
+        return (bool(fts_ver and str(fts_ver[0]) == SEARCH_INDEX_VERSION)
+                and _column_exists(connection, "attachments", "delivered")
                 and _column_exists(connection, "attachments", "offered_to")
                 and _column_exists(connection, "attachments", "cut")
                 and _column_exists(connection, "memory_summaries", "through_message_id")
@@ -1212,7 +1224,20 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
                     connection.execute("DROP TABLE old_requests")
                 connection.execute("UPDATE schema_meta SET value='19' WHERE key='schema_version'")
             current = 19
-        if current not in (None, 19, SCHEMA_VERSION):
+        if current == 20:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                if kind == "history":
+                    for statement in HISTORY_SEARCH_INDEX_STATEMENTS:
+                        connection.execute(statement)
+                    populate_fts_sync(connection)
+                connection.execute("UPDATE schema_meta SET value='21' WHERE key='schema_version'")
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
+            current = 21
+        if current not in (None, 19, 20, SCHEMA_VERSION):
             raise RuntimeError(f"unsupported {kind} schema version at {path}: {current}")
 
         connection.executescript(schema)
@@ -1231,6 +1256,12 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN ending TEXT")
         if kind == "history" and not _column_exists(connection, "messages", "cut"):
             connection.execute("ALTER TABLE messages ADD COLUMN cut TEXT")
+        if kind == "history":
+            fts_ver = connection.execute(
+                "SELECT value FROM schema_meta WHERE key='messages_fts_version'"
+            ).fetchone()
+            if not fts_ver or str(fts_ver[0]) != SEARCH_INDEX_VERSION:
+                populate_fts_sync(connection)
         if kind == "control":
             _ensure_provider_selector_admission(connection)
         if kind == "memory":

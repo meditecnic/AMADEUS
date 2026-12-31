@@ -17,6 +17,7 @@ from itertools import chain, groupby, repeat
 from typing import Any, Literal
 
 from app.db import checkpoint_erased, get_db
+from app.services.history_search_index import optimize_fts, upsert_message_fts
 
 logger = logging.getLogger(__name__)
 
@@ -649,6 +650,10 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
             )
             if inserted.rowcount != 1:
                 raise ErasurePending(request)
+            assert inserted.lastrowid is not None
+            await upsert_message_fts(
+                db, int(inserted.lastrowid), "assistant", str(staged["content"] or ""), staged["translation"],
+            )
             await db.execute(
                 """UPDATE attachments SET delivered=1
                    WHERE session_id=? AND conversation_id=? AND kind='image'
@@ -671,6 +676,8 @@ async def _erase_history(request: dict, worldline: str) -> dict[str, int]:
                 (DEFAULT_CONVERSATION_TITLE, NEW_CONVERSATION_TITLE, request['created_at'],
                  request['conversation_id'], request['session_id']),
             )
+        if messages.rowcount > 0:
+            await optimize_fts(db)
         await db.execute('INSERT INTO conversation_erasure_commits(request_id) VALUES(?)', (request['request_id'],))
         await db.commit()
         return {'messages_deleted': max(0, messages.rowcount), 'summaries_deleted': max(0, summaries.rowcount)}
