@@ -1,10 +1,11 @@
 import type { RefObject } from 'react';
 import type { TextSheet } from './stage2/types';
 import { DraftWord } from './DraftWord';
-import { DIVERGENCE, Nixie, WORLDLINE_NAME, type TubeState } from './Nixie';
+import { LinkSwitch, LinkTubes, LinkWord, meterName, useShownLink, type Link } from './LinkMeter';
+import { DIVERGENCE, type TubeState } from './Nixie';
 import { SheetIndex } from './sheets/SheetDesk';
 import type { MenuSection } from './SystemMenu';
-import { Engram, GearDial, OpenSwitch, PencilRing } from './TitleStrip';
+import { Engram, GearDial, PencilRing } from './TitleStrip';
 import { Tip } from './Tip';
 
 export function WorkstationHeader({
@@ -30,10 +31,10 @@ export function WorkstationHeader({
   eggNote,
   meter,
   onMeter,
-  online,
-  awaitingWorldline,
-  linkPending,
+  entering,
+  link,
   linkStatus,
+  connectionWord,
   connectionLabel,
   updateMark,
   updateVersion,
@@ -63,10 +64,11 @@ export function WorkstationHeader({
   eggNote: boolean;
   meter: TubeState;
   onMeter: () => void;
-  online: boolean;
-  awaitingWorldline: boolean;
-  linkPending: boolean;
+  entering: boolean;
+  link: Link;
   linkStatus: string;
+  /** The state as the meter writes it, and as it is read out. */
+  connectionWord: string;
   connectionLabel: string;
   updateMark: boolean;
   updateVersion: string | undefined;
@@ -74,6 +76,7 @@ export function WorkstationHeader({
   systemButtonRef: RefObject<HTMLButtonElement | null>;
   onUnplug: () => void;
 }) {
+  const shown = useShownLink(link, connectionWord);
   return (
     <header className="ws2-top" inert={memoryOpen || undefined}>
       {menuOpen ? (
@@ -115,7 +118,7 @@ export function WorkstationHeader({
         ) : null}
       </span>
 
-      <div className="ws2-top-right">
+      <div className="ws2-top-right" data-power={shown.power}>
         <Tip label={memoryOpen ? '回到对话（Esc）' : '记忆'}>
         <button
           type="button"
@@ -147,20 +150,16 @@ export function WorkstationHeader({
           <button
             type="button"
             className="ws2-meter"
-            aria-label={`世界线 ${WORLDLINE_NAME[worldline]} · ${DIVERGENCE[worldline]}%`}
+            aria-label={meterName(worldline)}
             aria-expanded={menuOpen && menuSection === 'worldline'}
             onClick={onMeter}
           >
-            <span className="ws2-wl-tag" aria-hidden="true">{worldline === 'beta' ? 'β WORLDLINE' : 'STEINS;GATE'}</span>
-            <Nixie value={meter.text} state={meter} label={DIVERGENCE[worldline]} size="sm" />
+            <LinkTubes meter={meter} power={shown.power} worldline={worldline} entering={entering} />
           </button>
           </Tip>
-          <div
-            className={`ws2-online${online ? ' is-online' : ''}${awaitingWorldline ? ' is-sync' : linkPending ? ' is-pending' : ''}`}
-            role="status"
-            data-status={linkStatus}
-          >
-            <span className="ws2-online-dot" aria-hidden="true" />{connectionLabel}
+          <div className="ws2-online" role="status" data-status={linkStatus}>
+            <span className="ws2-sr-only">{connectionLabel}</span>
+            <LinkWord shown={shown} worldline={worldline} />
           </div>
         </div>
         <div className="ws2-booth-end">
@@ -179,7 +178,7 @@ export function WorkstationHeader({
         </Tip>
         <Tip label="断开连接">
         <button type="button" className="ws2-icon-btn ws2-unplug" onClick={onUnplug} aria-label="断开连接" aria-haspopup="dialog">
-          <OpenSwitch />
+          <LinkSwitch power={shown.power} worldline={worldline} />
         </button>
         </Tip>
         </div>

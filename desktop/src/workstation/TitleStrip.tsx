@@ -35,18 +35,6 @@ export function GearDial() {
   );
 }
 
-/** Disconnect, as a circuit draws it: a switch standing open between two contacts. */
-export function OpenSwitch() {
-  return (
-    <svg className="ws2-switch" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path className="lead" d="M1 16.5H4.8M19.2 16.5H23" />
-      <circle cx="6.5" cy="16.5" r="1.7" />
-      <circle cx="17.5" cy="16.5" r="1.7" />
-      <path className="blade" d="M7.9 15.4L18.6 7.4" />
-    </svg>
-  );
-}
-
 /** A new node on the worldline: a ring on the spine with a cross in it. */
 export function NewNode() {
   return (

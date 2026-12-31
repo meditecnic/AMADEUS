@@ -141,10 +141,17 @@ export function useTunedValue(value: string, opts: { hold?: boolean; duration?: 
   return state;
 }
 
-function Glyph({ c, g, ghost }: { c: string; g: Geometry; ghost?: boolean }) {
+function Glyph({ c, g, ghost, cold }: { c: string; g: Geometry; ghost?: boolean; cold?: boolean }) {
   const t = `translate(${g.glyph.x} ${g.glyph.y}) scale(${g.glyph.s})`;
   if (ghost) {
     return <g transform={t} className="nx-stack">{CATHODE_SVG.map((d, i) => <path key={i} d={d.body} />)}</g>;
+  }
+  if (cold) {
+    return (
+      <g transform={t} className="nx-cold">
+        {c === '.' ? <circle cx="66" cy="138" r="5" /> : <path d={CATHODE_SVG[Number(c)]?.body} />}
+      </g>
+    );
   }
   if (c === '.') return <g transform={t}><circle cx="66" cy="138" r="5.5" className="nx-dot" /></g>;
   const d = CATHODE_SVG[Number(c)];
@@ -158,13 +165,15 @@ function Glyph({ c, g, ghost }: { c: string; g: Geometry; ghost?: boolean }) {
   );
 }
 
-export function Nixie({ value, size = 'md', label, state, title, ariaLabel, unlit = false, blueprint: drawBlueprint }: {
+export function Nixie({ value, size = 'md', label, state, title, ariaLabel, unlit = false, cold = false, blueprint: drawBlueprint }: {
   value: string;
   size?: Size;
   /** Replaces the default accessible name (e.g. for a labelled preview). */
   ariaLabel?: string;
   /** Glass and cathode stack only: an instrument waiting for a reading. */
   unlit?: boolean;
+  /** Draws each filament unlit too, to be read when the current is off (linkMeter.css shows it). */
+  cold?: boolean;
   /** Settled reading for assistive tech while the visible digits tune. */
   label?: string;
   /** Live tuning state from useTunedValue; its text is what the tubes show. */
@@ -201,11 +210,12 @@ export function Nixie({ value, size = 'md', label, state, title, ariaLabel, unli
         )}
         <path d={`M-4 ${g.base}H${ROW_W + 4}`} className="nx-plinth" />
         {Array.from({ length: N }, (_, i) => (
-          <g key={i} transform={`translate(${i * PITCH} 0)`} className="nx-tube">
+          <g key={i} transform={`translate(${i * PITCH} 0)`} className="nx-tube" style={{ '--n': i } as CSSProperties}>
             <path d={g.envelope} className="nx-glass" />
             {g.extras && <path d={g.extras} className="nx-mica" />}
             {g.socket && <path d={g.socket} className="nx-socket" />}
             <Glyph c="" g={g} ghost />
+            {cold && <Glyph c={text[i] ?? ''} g={g} cold />}
           </g>
         ))}
       </svg>

@@ -16,8 +16,6 @@
 @keyframes ws2-stamp-in { from { opacity: 0; scale: 1.25; } 70% { opacity: .9; scale: .97; } to { opacity: .78; scale: 1; } }
 .ws2-link-stamp { left: 34px; top: 118px; z-index: 2; }
 @media (prefers-reduced-motion: reduce) { .ws2-stamp { animation: none; } }
-/* the meter's tubes cool while the link is down */
-.ws2[data-link='down'] .ws2-meter { filter: saturate(.25) brightness(.6); transition: filter .6s ease; }
 
 /* ---------- notices ---------- */
 

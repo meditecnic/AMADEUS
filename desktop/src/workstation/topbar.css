@@ -43,13 +43,8 @@
 .ws2-tool:hover .eg-a { transform: rotate(-30deg); }
 .ws2-tool:hover .eg-b { transform: rotate(45deg); }
 .ws2-tool:hover .dl-teeth { transform: rotate(22.5deg); }
-/* disconnect: the switch opens a little further when pointed at */
-.ws2-switch { width: 24px; height: 24px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; }
-.ws2-switch circle { fill: var(--ws-bg); }
-.ws2-switch .blade { transform-box: view-box; transform-origin: 7.9px 15.4px; transition: transform .3s cubic-bezier(.3, 1.4, .5, 1); }
-.ws2-unplug:hover .ws2-switch .blade { transform: rotate(-14deg); }
 @media (prefers-reduced-motion: reduce) {
-  .ws2-tool :is(.eg-a, .eg-b, .dl-teeth), .ws2-switch .blade { transition: none; }
+  .ws2-tool :is(.eg-a, .eg-b, .dl-teeth) { transition: none; }
 }
 @keyframes ws2-spin { to { transform: rotate(360deg); } }
 
@@ -97,13 +92,6 @@
 .ws2-tip.is-meter small { font-size: 10.5px; letter-spacing: .12em; color: var(--ws-ink-3); }
 @media (prefers-reduced-motion: reduce) { .ws2-tip { animation: none; } }
 .ws2-wl-tag { font-family: var(--ws-mono); font-size: 10px; line-height: 1; letter-spacing: .16em; color: var(--ws-ink-3); }
-.ws2-online { display: flex; align-items: center; gap: 5px; font-family: var(--ws-mono); font-size: 10px; line-height: 1; letter-spacing: .12em; color: var(--ws-bad); white-space: nowrap; }
-.ws2-online-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; box-shadow: 0 0 8px currentColor; }
-.ws2-online.is-online { color: var(--ws-ok); }
-.ws2-online.is-sync { color: var(--ws-warn); }
-/* on its way (connecting, reconnecting): amber and blinking, not the red of a link that is down */
-.ws2-online.is-pending { color: var(--ws-warn); }
-.ws2-online:is(.is-pending, .is-sync) .ws2-online-dot { animation: var(--waiting); }
 /* Every lamp that waits for something: SG's ticks with the second, β's breathes. */
 .ws2 { --waiting: ws2-wait-tick 1s cubic-bezier(.2, .6, .3, 1) infinite; }
 .ws2[data-wl='beta'] { --waiting: ws2-wait-breathe 2.6s ease-in-out infinite; }

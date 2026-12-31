@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { createRef, type ComponentProps } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WorkstationHeader } from './WorkstationHeader';
@@ -39,10 +39,10 @@ const header = (overrides: Partial<ComponentProps<typeof WorkstationHeader>> = {
     eggNote: false,
     meter: { text: '1.048596', locked: Array(8).fill(true), volt: Array(8).fill(1), run: 0, tuning: false },
     onMeter: vi.fn(),
-    online: true,
-    awaitingWorldline: false,
-    linkPending: false,
+    entering: false,
+    link: 'up',
     linkStatus: 'READY',
+    connectionWord: 'ONLINE',
     connectionLabel: '已连接',
     updateMark: false,
     updateVersion: undefined,
@@ -51,8 +51,8 @@ const header = (overrides: Partial<ComponentProps<typeof WorkstationHeader>> = {
     onUnplug: vi.fn(),
     ...overrides,
   };
-  render(<WorkstationHeader {...props} />);
-  return props;
+  const view = render(<WorkstationHeader {...props} />);
+  return { ...props, change: (next: Partial<typeof props>) => view.rerender(<WorkstationHeader {...props} {...next} />) };
 };
 
 describe('WorkstationHeader', () => {
@@ -99,10 +99,45 @@ describe('WorkstationHeader', () => {
     expect(screen.getByRole('button', { name: 'MEMORY' })).toBeEnabled();
   });
 
-  it('shows the link state in words with its status code', () => {
-    header({ online: false, linkStatus: 'SETUP', connectionLabel: '未连接 · 待配置' });
+  /** The word under the tubes; the sentence beside it is for screen readers. */
+  const written = () => screen.getByRole('status').querySelector('[aria-hidden="true"]')?.textContent;
+
+  it('writes the link state as one word, and reads it out as a sentence with its status code', () => {
+    header({ link: 'setup', linkStatus: 'SETUP', connectionWord: 'NO KEY', connectionLabel: '未连接 · 待配置' });
     const link = screen.getByRole('status');
+    expect(written()).toBe('NO\u00a0KEY');
     expect(link).toHaveTextContent('未连接 · 待配置');
     expect(link).toHaveAttribute('data-status', 'SETUP');
+  });
+
+  describe('when the link goes', () => {
+    beforeEach(() => { vi.useFakeTimers(); });
+    afterEach(() => { vi.useRealTimers(); });
+    const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
+    const lost = { link: 'connecting', linkStatus: 'CLOSED', connectionWord: 'RECONNECTING', connectionLabel: '重连中… 1/5' } as const;
+
+    it('keeps ONLINE through a link that is renewed at once', () => {
+      const { change } = header();
+      change(lost);
+      pass(300);
+      expect(written()).toBe('ONLINE');
+      change({});
+      pass(3000);
+      expect(written()).toBe('ONLINE');
+    });
+
+    it.each(['steins_gate', 'beta'] as const)('%s: says it is reconnecting, then ONLINE once it is back', (worldline) => {
+      const { change } = header({ worldline });
+      change({ worldline, ...lost });
+      expect(screen.getByRole('status')).toHaveTextContent('重连中… 1/5');
+      pass(500);
+      pass(1000);
+      expect(written()).toBe('RECONNECTING');
+      pass(1000);
+      change({ worldline });
+      pass(50);
+      pass(200);
+      expect(written()).toBe('ONLINE');
+    });
   });
 });

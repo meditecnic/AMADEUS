@@ -36,7 +36,8 @@
 .ws2[data-entrance] .ws2-top > :nth-child(6) { --t: .52s; }
 .ws2[data-entrance] .ws2-top > :nth-child(n + 7) { --t: .56s; }
 .ws2[data-entrance] .ws2-top > .ws2-wordmark { animation: none; }
-.ws2[data-entrance] .ws2-meter .nx-lit { animation: ws2-ignite .55s steps(1) calc(420ms + var(--n, 0) * 55ms) both; }
+.ws2[data-entrance] .ws2-meter :is(.nx-lit, .ws2-tubes-fall i) { animation: ws2-ignite .55s steps(1) calc(420ms + var(--n, 0) * 55ms) both; }
+.ws2[data-entrance] .ws2-link-word.is-up i { animation-delay: calc(640ms + var(--n) * 55ms); }
 .ws2[data-entrance] .ws2-side { animation: ws2-ent-side .6s cubic-bezier(.22, 1, .36, 1) .1s backwards; }
 .ws2[data-entrance] .ws2-transcript-wrap { animation: ws2-ent-rise .66s cubic-bezier(.22, 1, .36, 1) .24s backwards; }
 .ws2[data-entrance] .ws2-composer { animation: ws2-ent-rise .66s cubic-bezier(.22, 1, .36, 1) .3s backwards; }

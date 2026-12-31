@@ -783,15 +783,15 @@ export const Workstation: React.FC<WorkstationProps> = ({
   // The shift animation ends on its own clock; until the server confirms the target line we say so.
   const awaitingWorldline = conv.conversationBusy && committedWorldlineRef.current !== worldline;
   const online = status === 'READY' && !providerRuntime.needsApiKey && !sessionRejected && !sessionPending && !awaitingWorldline;
-  // C11: a working link keeps its one word, ONLINE; every other state is said plainly.
-  const connectionLabel = reconnectStopped ? '未连接 · 已停止重连'
-    : awaitingWorldline ? '等待世界线确认…'
-    : online ? 'ONLINE'
-    : reconnecting ? `重连中… ${retryCount}`
-    : linkLost ? '未连接 · 重连失败'
-    : showSetupStatus ? '未连接 · 待配置'
-    : sessionRejected ? '未连接 · 会话被拒绝'
-    : status === 'CONNECTING' || sessionPending ? '连接中…' : '未连接';
+  // One English word on the meter (U 12-31); the plain sentence is for screen readers, and the notices give the reason.
+  const [connectionWord, connectionLabel] = reconnectStopped ? ['OFFLINE', '未连接 · 已停止重连']
+    : awaitingWorldline ? ['SYNCING', '等待世界线确认…']
+    : online ? ['ONLINE', 'ONLINE']
+    : reconnecting ? ['RECONNECTING', `重连中… ${retryCount}`]
+    : linkLost ? ['OFFLINE', '未连接 · 重连失败']
+    : showSetupStatus ? ['NO KEY', '未连接 · 待配置']
+    : sessionRejected ? ['REFUSED', '未连接 · 会话被拒绝']
+    : status === 'CONNECTING' || sessionPending ? ['CONNECTING', '连接中…'] : ['OFFLINE', '未连接'];
   // Her voice goes on in the conversation you left: the list marks it, and her corner says where and goes back there.
   const speakingId = speakingConversationId && speakingConversationId !== activeConversationId ? speakingConversationId : undefined;
   const speakingRow = conv.conversations.find((conversation) => conversation.id === speakingId);
@@ -997,10 +997,10 @@ export const Workstation: React.FC<WorkstationProps> = ({
         eggNote={eggNote}
         meter={meter}
         onMeter={() => { if (isSettingsOpen && menuSection === 'worldline') closeMenu(); else openMenu('worldline'); }}
-        online={online}
-        awaitingWorldline={awaitingWorldline}
-        linkPending={linkState === 'connecting'}
+        entering={entering}
+        link={linkState}
         linkStatus={showSetupStatus ? 'SETUP' : awaitingWorldline ? 'SYNC' : sessionRejected ? 'REJECTED' : status}
+        connectionWord={connectionWord}
         connectionLabel={connectionLabel}
         updateMark={updateMark}
         updateVersion={updateMark && 'update' in updates && updates.update ? updates.update.version : undefined}

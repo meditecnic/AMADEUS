@@ -1,0 +1,121 @@
+/* The link's instrument (LinkMeter.tsx). `data-power` on the booth band says which way the current is: up, seek, down. */
+.ws2-top-right {
+  --lit-top: #ffd19a; --lit: #f1e8da; --lit-foot: rgba(196, 201, 200, .85);
+  --wait: #ced4d4; --lost: #f25252; --fresh: #faf9f5;
+  --fall: 255, 197, 150; --fall-edge: 255, 154, 86;
+  --die: .42s; --die-ease: cubic-bezier(.16, 1, .3, 1);
+}
+.ws2[data-wl='beta'] .ws2-top-right {
+  --lit-top: #ff9f6c; --lit: #f6d9c4; --lit-foot: rgba(214, 194, 178, .9);
+  --wait: #d4c8bc; --lost: #fa4a3e; --fresh: #fff0e2;
+  --fall: 255, 148, 96; --fall-edge: 242, 92, 40;
+  --die: 1s;
+}
+
+/* ---------- tubes ---------- */
+
+.ws2-tubes { position: relative; display: block; line-height: 0; }
+.ws2-tubes .nixie { --w: 12.9px; }
+/* at this size the larger meters' halo would blur the digits: the light goes to the wall below instead */
+.ws2-tubes .nx-glow { filter: drop-shadow(0 0 .4px rgba(var(--nixie-glow), .6)) drop-shadow(0 0 2px rgba(var(--nixie-glow), .16)); }
+.ws2-wl-tag { transition: opacity .5s ease; }
+.ws2-tubes :is(.nx-glass, .nx-plinth, .nx-body) { transition: stroke .4s ease; }
+.ws2-tubes .nx-dot { transition: fill .4s ease; }
+.ws2-tubes :is(.nx-stack, .nx-core, .nx-cold) { transition: opacity .4s ease; }
+.ws2-tubes .nixie.is-tuning .nx-stack path { stroke: rgba(255, 196, 150, .06); }
+.ws2-tubes .nx-cold { opacity: 0; }
+.ws2-tubes .nx-cold > * { stroke: #a4abad; stroke-width: .7px; }
+.ws2-tubes .nx-lit { transition: opacity .3s ease; }
+/* a digit found flares once */
+.ws2-tubes .nx-v.lock { animation: ws2-tube-found .55s cubic-bezier(.2, .6, .3, 1); }
+@keyframes ws2-tube-found { from { filter: brightness(1.35) drop-shadow(0 0 4px rgba(var(--nixie-glow), .8)); } to { filter: brightness(1) drop-shadow(0 0 0 rgba(var(--nixie-glow), 0)); } }
+
+/* What each tube throws on the wall under it, lit and lost with the tube. */
+.ws2-tubes-fall { position: absolute; left: 0; right: 0; top: 100%; display: flex; justify-content: space-between; height: 11px; margin: -1px -2px 0; pointer-events: none; }
+.ws2-tubes-fall i {
+  flex: 1; margin: 0 -3px; background: radial-gradient(ellipse 10px 10px at 50% 0, rgba(var(--fall), .3), rgba(var(--fall-edge), .12) 35%, rgba(var(--fall-edge), 0));
+  transition: opacity .25s ease var(--lock);
+}
+.ws2-tubes-fall .is-point { scale: .7 .6; transform-origin: 50% 0; }
+
+[data-power='down'] .ws2-wl-tag { opacity: .6; }
+[data-power='down'] :is(.nx-glass, .nx-plinth) { stroke: rgba(172, 178, 180, .3); }
+[data-power='down'] .nx-stack { opacity: 0; }
+/* the end by the switch goes first; the filament reddens as it goes, and stays to be read cold */
+[data-power='down'] :is(.nx-lit, .ws2-tubes-fall i) { opacity: 0; transition: opacity var(--die) var(--die-ease) calc((7 - var(--n)) * 40ms); }
+[data-power='down'] .nx-body { stroke: #a82e14; transition: stroke var(--die) var(--die-ease) calc((7 - var(--n, 4)) * 40ms); }
+[data-power='down'] .nx-cold { opacity: .42; transition: opacity .35s ease calc((7 - var(--n)) * 40ms + 60ms); }
+
+[data-power='seek'] .ws2-wl-tag { opacity: .8; }
+[data-power='seek'] .nx-body { stroke: #cd6a3c; }
+[data-power='seek'] .nx-dot { fill: #cd6a3c !important; }
+[data-power='seek'] .nx-core { opacity: .16; }
+[data-power='seek'] .nx-stack { opacity: .3; }
+[data-power='seek'] .nx-lit { opacity: .5; animation: ws2-seek-tick 1s cubic-bezier(.1, .7, .3, 1) infinite; }
+[data-power='seek'] .ws2-tubes-fall i { opacity: .3; transition-delay: 0s; }
+.ws2[data-wl='beta'] [data-power='seek'] .nx-lit { animation: ws2-seek-breathe 2.6s ease-in-out calc(var(--n) * .23s - 2.6s) infinite; }
+@keyframes ws2-seek-tick { from { opacity: .6; } to { opacity: .42; } }
+@keyframes ws2-seek-breathe { 0%, 100% { opacity: .3; } 50% { opacity: .62; } }
+
+/* ---------- the word under them ---------- */
+
+.ws2-online { position: relative; height: 10px; font-family: var(--ws-mono); font-size: 10px; line-height: 1; letter-spacing: .16em; white-space: nowrap; }
+.ws2-link-word { display: block; margin-right: -.16em; }
+.ws2-link-word i { display: inline-block; font-style: normal; }
+/* chalk (β: bone), with the tubes' light along its upper edge */
+.ws2-link-word.is-up i {
+  color: transparent; background: linear-gradient(var(--lit-top) 14%, var(--lit) 52%, var(--lit-foot) 92%); -webkit-background-clip: text; background-clip: text;
+  animation: ws2-word-lit .35s ease var(--lock) backwards;
+}
+.ws2-link-word.is-up.is-going i { opacity: 0; transition: opacity var(--die) var(--die-ease) calc((7 - var(--n)) * 40ms); }
+.ws2-link-word.is-down i { color: var(--lost); animation: ws2-word-written .18s ease-out calc(var(--i) * 42ms) backwards; }
+.ws2-link-word.is-seek i { color: var(--wait); animation: ws2-word-written .18s ease-out calc(var(--i) * 42ms) backwards, ws2-word-tick 1s cubic-bezier(.2, .6, .3, 1) infinite; }
+.ws2-link-word:is(.is-down, .is-seek).is-going { opacity: 0; transition: opacity .1s linear; }
+.ws2[data-wl='beta'] .ws2-link-word.is-down i { animation: ws2-word-burnt .6s ease-out calc(var(--i) * 50ms) backwards; }
+.ws2[data-wl='beta'] .ws2-link-word.is-seek i {
+  animation: ws2-word-burnt .6s ease-out calc(var(--i) * 50ms) backwards, ws2-word-breathe 2.6s ease-in-out calc(var(--i) * .13s) infinite;
+}
+@keyframes ws2-word-lit { from { opacity: 0; } }
+@keyframes ws2-word-written { from { visibility: hidden; color: var(--fresh); } 1% { visibility: visible; } }
+@keyframes ws2-word-burnt { from { opacity: 0; color: var(--fresh); } 10% { opacity: 1; } }
+@keyframes ws2-word-tick { from { opacity: 1; } to { opacity: .66; } }
+@keyframes ws2-word-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .5; } }
+
+/* ---------- the switch ---------- */
+
+.ws2-switch { width: 24px; height: 24px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.3; stroke-linecap: round; transition: opacity .4s ease; }
+.ws2-switch circle { fill: var(--ws-bg); }
+.ws2-switch .blade { transform-box: view-box; transform-origin: 7.9px 15.4px; }
+[data-power='up'] .blade {
+  transform: rotate(32deg);
+  transition: transform .5s linear(0, .04, .16, .36, .64, 1, .863, .813, .825, .872, .929, .979, .986, .969, .966, .972, .981, .992, .999, .996, .994, .994, .996, .997, .999, 1);
+}
+[data-power='down'] .ws2-switch { opacity: .72; }
+[data-power='down'] .blade {
+  transition: transform .6s linear(0, .364, .829, 1.188, 1.348, 1.323, 1.188, 1.033, .923, .88, .897, .946, .996, 1.03, 1.041, 1.032, 1.015, .999, .989, .986, .99, .996, 1.001, 1.004, 1);
+}
+[data-power='seek'] .blade { transform: rotate(18deg); transition: transform .4s ease; animation: ws2-blade-tick 1s cubic-bezier(.1, .7, .3, 1) .4s infinite; }
+@keyframes ws2-blade-tick { from { transform: rotate(16.4deg); } to { transform: rotate(18deg); } }
+.ws2[data-wl='beta'] [data-power='up'] .blade {
+  transition-timing-function: linear(0, .04, .16, .36, .64, 1, .918, .888, .895, .923, .958, .987, .992, .981, .979, .983, .989, .995, 1, .997, .996, .996, .997, .998, 1, 1);
+}
+.ws2[data-wl='beta'] [data-power='down'] .blade {
+  transition: transform .8s linear(0, .309, .716, 1.071, 1.288, 1.351, 1.291, 1.167, 1.036, .938, .89, .889, .921, .965, 1.005, 1.03, 1.038, 1.033, 1.02, 1.005, .994, .988, .988, .991, 1);
+}
+.ws2[data-wl='beta'] [data-power='seek'] .blade { animation: ws2-blade-breathe 2.6s ease-in-out .4s infinite; }
+@keyframes ws2-blade-breathe { 0%, 100% { transform: rotate(18deg); } 50% { transform: rotate(15.4deg); } }
+/* pointed at, it lifts off its contact; already open, it opens a little further */
+.ws2 [data-power] .ws2-unplug:hover .blade { transform: rotate(-14deg); transition: transform .3s cubic-bezier(.3, 1.4, .5, 1); animation: none; }
+.ws2 [data-power='up'] .ws2-unplug:hover .blade { transform: rotate(14deg); }
+
+.ws2-sparks circle { fill: #ff8a4a; stroke: none; animation: ws2-spark .4s cubic-bezier(.1, .5, .5, 1) both; }
+@keyframes ws2-spark {
+  from { fill: #ffecd2; }
+  60% { transform: translate(calc(var(--x) * .75), calc(var(--y) * .62)) scale(.6); }
+  to { transform: translate(var(--x), calc(var(--y) * .4)) scale(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ws2-top-right :is(.ws2-tubes, .ws2-tubes *, .ws2-wl-tag, .ws2-link-word, .ws2-link-word i, .ws2-switch, .ws2-switch *) { transition: none !important; animation: none !important; }
+  .ws2-sparks { display: none; }
+}
