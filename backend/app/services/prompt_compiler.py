@@ -408,6 +408,8 @@ class CompiledPrompt:
     # the message, so that the text above stays the same from one request to the next.
     fresh_text: str = ""
     fresh_fact_ids: tuple[str, ...] = ()
+    static_prefix: str = ""
+    dynamic_suffix: str = ""
     inputs: PromptInputs | None = field(default=None, repr=False, compare=False)
 
     @property
@@ -479,9 +481,9 @@ class PromptCompiler:
         self.token_counter = token_counter or self._estimate_tokens
         self.input_budget = input_budget
 
-    SECTION_ORDER = (
-        "identity", "persona", "core", "episodic", "diaries", "history", "principles", "examples",
-    )
+    STATIC_PREFIX_SECTIONS = ("identity", "persona", "principles", "examples")
+    DYNAMIC_SUFFIX_SECTIONS = ("core", "episodic", "diaries", "history")
+    SECTION_ORDER = STATIC_PREFIX_SECTIONS + DYNAMIC_SUFFIX_SECTIONS
 
     def compile(self, inputs: PromptInputs) -> str:
         return self.compile_with_report(inputs).text
@@ -636,7 +638,13 @@ class PromptCompiler:
                 sections["core"] = ""
                 continue
             break
-        text = "\n\n".join(sections[name] for name in self.SECTION_ORDER if sections[name].strip())
+        static_prefix = "\n\n".join(
+            sections[name] for name in self.STATIC_PREFIX_SECTIONS if sections[name].strip()
+        )
+        dynamic_suffix = "\n\n".join(
+            sections[name] for name in self.DYNAMIC_SUFFIX_SECTIONS if sections[name].strip()
+        )
+        text = "\n\n".join(part for part in (static_prefix, dynamic_suffix) if part)
         resident_ids = tuple(str(row["fact_id"]) for row in resident_items)
         supplement_ids = tuple(str(item["fact_id"]) for item in supplement_items)
         # Reproduce section fitting after global shrinking without changing text.
@@ -661,6 +669,8 @@ class PromptCompiler:
             supplement_text=supplement_text,
             fresh_text="\n".join(part for part in (learned_text, moments_text) if part),
             fresh_fact_ids=tuple(str(row["fact_id"]) for row in learned_items),
+            static_prefix=static_prefix,
+            dynamic_suffix=dynamic_suffix,
             resident_fact_ids=resident_ids,
             supplement_fact_ids=supplement_ids,
             resident_complete=facts_complete,
