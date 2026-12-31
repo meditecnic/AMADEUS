@@ -205,7 +205,12 @@ async def compress_and_update_history(
         from app.services.model_usage import usage_scope
         from app.services.working_summary import normalize_generated_working_summary
 
-        with usage_scope(source="compression", worldline=worldline, conversation_id=conversation_id):
+        with usage_scope(
+            source="compression",
+            worldline=worldline,
+            conversation_id=conversation_id,
+            context_window=provider_snapshot.context_window,
+        ):
             raw = await method(**kwargs)
         success, summary = normalize_generated_working_summary(raw)
         compression_succeeded = bool(success)

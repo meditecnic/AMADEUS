@@ -734,7 +734,7 @@
       "properties": {
         "provider_id": { "type": "string" },
         "model_id": { "type": "string" },
-        "purpose": { "type": "string", "enum": ["chat", "background", "search", "fetch", "ocr", "asr"] },
+        "purpose": { "type": "string", "minLength": 1 },
         "billing_tier": { "type": "string", "enum": ["free_pool", "paid", "unknown"] },
         "calls": { "type": "integer", "minimum": 0 },
         "input_tokens": { "type": ["integer", "null"], "minimum": 0 },
