@@ -4,8 +4,9 @@ import { DraftWord } from './DraftWord';
 import { LinkSwitch, LinkTubes, LinkWord, meterName, useShownLink, type Link } from './LinkMeter';
 import { DIVERGENCE, type TubeState } from './Nixie';
 import { SheetIndex } from './sheets/SheetDesk';
+import { MemoryMark, useWinding } from './MemoryMark';
 import type { MenuSection } from './SystemMenu';
-import { Engram, GearDial, PencilRing } from './TitleStrip';
+import { GearDial, PencilRing } from './TitleStrip';
 import { Tip } from './Tip';
 
 export function WorkstationHeader({
@@ -77,6 +78,7 @@ export function WorkstationHeader({
   onUnplug: () => void;
 }) {
   const shown = useShownLink(link, connectionWord);
+  const { winding, onWound, over } = useWinding();
   return (
     <header className="ws2-top" inert={memoryOpen || undefined}>
       {menuOpen ? (
@@ -127,8 +129,9 @@ export function WorkstationHeader({
           aria-pressed={memoryOpen}
           disabled={!memoryOpen && relocating}
           onClick={onMemory}
+          {...over}
         >
-          <span className="glyph"><Engram />{memoryOpen ? <PencilRing seed="memory" /> : null}</span>
+          <span className="glyph"><MemoryMark winding={winding} onWound={onWound} />{memoryOpen ? <PencilRing seed="memory" /> : null}</span>
           <span className="word" aria-hidden="true">记忆</span>
         </button>
         </Tip>

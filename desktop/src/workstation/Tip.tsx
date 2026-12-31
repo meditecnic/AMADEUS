@@ -23,9 +23,11 @@ function isTruncated(el: Element | null | undefined): boolean {
 /** Keyboard focus shows the tip; focus handed back by the app after a click (a menu closing, a field finishing)
  *  does not, just as :focus-visible would not draw a ring there. A prevented event skips Radix's own handler. */
 function skipQuietFocus(event: FocusEvent<HTMLElement>) {
-  let visible = true;
-  try { visible = event.currentTarget.matches(':focus-visible'); } catch { /* selector unsupported: show */ }
-  if (!visible) event.preventDefault();
+  if (!focusShows(event.currentTarget)) event.preventDefault();
+}
+
+export function focusShows(el: HTMLElement) {
+  try { return el.matches(':focus-visible'); } catch { return true; /* selector unsupported: show */ }
 }
 
 /** Replaces the native title tooltip. The trigger keeps its own accessible name; Radix links the tip as its description.

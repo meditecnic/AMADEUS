@@ -4,20 +4,9 @@ export { PencilRing } from './PenRing';
 
 /*
  * Parts of the header band, the sheet's top margin (styles in topbar.css).
- * MEMORY and SYSTEM are one pair of keys: a drawn glyph and a word. MEMORY keeps the approved engram; SYSTEM is the
+ * MEMORY and SYSTEM are one pair of keys: a drawn glyph and a word. MEMORY's is in MemoryMark.tsx; SYSTEM is the
  * original settings page's gear dial. The key whose page is open is ringed by hand (PenRing.tsx).
  */
-
-/** The approved memory mark: two broken rings and a point. */
-export function Engram() {
-  return (
-    <svg className="ws2-engram" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-      <g className="eg-a"><circle cx="16" cy="16" r="13" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="62 20" transform="rotate(-40 16 16)" /></g>
-      <g className="eg-b"><circle cx="16" cy="16" r="8.5" fill="none" stroke="var(--ws-accent)" strokeWidth="1.2" strokeDasharray="36 18" transform="rotate(130 16 16)" /></g>
-      <circle cx="16" cy="16" r="2.2" fill="var(--ws-accent-2)" />
-    </svg>
-  );
-}
 
 const DIAL = gearOutline(16, 11.2);
 

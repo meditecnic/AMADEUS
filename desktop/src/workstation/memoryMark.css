@@ -1,0 +1,40 @@
+/* The memory key's mark (MemoryMark.tsx): two strokes and the point they come in to. */
+.ws2:not([data-wl='beta']) .eg-burnt, .ws2[data-wl='beta'] .eg-printed { display: none; }
+.ws2-engram .eg-point { fill: #f5922a; }
+.ws2[data-wl='beta'] .ws2-engram .eg-point { fill: #fff0e2; }
+
+/* SG: a print out of register. What is remembered falls into place, and slips again when it is let go. */
+.ws2-engram .eg-printed { fill: #e9e7e2; }
+.ws2-engram .eg-plate { transition: transform .7s cubic-bezier(.45, 0, .2, 1); }
+.ws2-engram .teal { fill: #1f6a70; transform: translate(-6.2px, -7.8px); }
+.ws2-engram .wine { fill: #74304f; transform: translate(6.2px, 7.8px); }
+.ws2-tool:is(:hover, :focus-visible, .is-on):not(:disabled) .eg-plate { transform: none; transition: transform .26s cubic-bezier(.3, 0, .1, 1) .74s; }
+
+/* Once back round, a touch past and home, as the dial beside it seats a tooth; the two inks come after the plaster. */
+.ws2-engram.is-winding .eg-arms { animation: ws2-engram-wind 1.05s cubic-bezier(.45, .04, .32, 1); }
+.ws2-engram.is-winding .teal .eg-arms { animation-delay: .014s; }
+.ws2-engram.is-winding .wine .eg-arms { animation-delay: .028s; }
+.ws2-engram.is-winding .eg-point { animation: ws2-engram-wound .52s ease-out .72s; }
+@keyframes ws2-engram-wind { 82% { transform: rotate(-367deg); } to { transform: rotate(-1turn); } }
+@keyframes ws2-engram-wound { 0% { transform: none; } 32% { transform: scale(1.42); } to { transform: none; } }
+
+/* β: fire runs up both strokes as they wind in, hottest at its head; the heart takes it, and it cools */
+.ws2-engram .eg-spark { fill: none; stroke-width: 34; filter: blur(3px); }
+.ws2-engram .glow { --long: .44px; stroke: #ff8a4c; opacity: .55; }
+.ws2-engram .fire { --long: .26px; stroke: #ffb877; opacity: .6; }
+.ws2-engram .head { --long: .11px; stroke: #fff2e0; opacity: .85; }
+.ws2-engram .eg-spark path { stroke-dasharray: var(--long) 3px; stroke-dashoffset: calc(var(--long) + .03px); }
+.ws2-engram .eg-halo { transition: scale .5s ease; }
+.ws2-tool:is(:hover, :focus-visible, .is-on):not(:disabled) .eg-halo { scale: 1.2; }
+.ws2[data-wl='beta'] .ws2-engram.is-winding .eg-arms { animation-duration: 1.25s; }
+.ws2[data-wl='beta'] .ws2-engram.is-winding .eg-spark path { animation: ws2-engram-run .94s cubic-bezier(.4, .15, .6, .9) .06s; }
+.ws2[data-wl='beta'] .ws2-engram.is-winding .eg-halo { animation: ws2-engram-flare 1.2s ease-out .7s; }
+.ws2[data-wl='beta'] .ws2-engram.is-winding .eg-point { animation-duration: 1.2s; animation-delay: .7s; }
+@keyframes ws2-engram-run { to { stroke-dashoffset: calc(var(--long) - 1.45px); } }
+@keyframes ws2-engram-flare { 22% { transform: scale(1.75); } to { transform: none; } }
+
+@media (forced-colors: active) {
+  .ws2-engram .eg-printed, .ws2[data-wl='beta'] .ws2-engram .eg-printed { display: inline; fill: ButtonText; }
+  .ws2-engram .eg-plate, .ws2[data-wl='beta'] .ws2-engram .eg-burnt { display: none; }
+  .ws2-engram .eg-point, .ws2[data-wl='beta'] .ws2-engram .eg-point { fill: Highlight; }
+}
