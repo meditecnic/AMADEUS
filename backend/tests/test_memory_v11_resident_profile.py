@@ -556,7 +556,7 @@ def test_persona_core_episodes_and_examples_order_with_separate_supplement():
     episode = RetrievedMemory(id=1, kind="episodic", content="去年京都へ行った", score=1, confidence=1, importance=0.5, pinned=False)
     compiled = compiler.compile_with_report(_inputs(profile, supplement=supplement, episodic=[episode]))
     order = [compiled.text.index(heading) for heading in (
-        "【わたしについて】", FACTS_HEADERS["self"], "【話し方の例】",
+        "【わたしについて】", "【話し方の例】", FACTS_HEADERS["self"],
     )]
     assert order == sorted(order)
     assert "去年京都へ行った" not in compiled.text

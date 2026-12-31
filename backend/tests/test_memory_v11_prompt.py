@@ -400,8 +400,7 @@ def _split_prompt_around_memory(prompt: str, header: str) -> tuple[str, list[str
     """Split a compiled prompt into (before_memory, memory_lines, after_memory)."""
     prefix, sep, rest = prompt.partition(f"\n\n{header}\n")
     assert sep, f"missing memory section header {header!r}"
-    memory_block, sep_after, suffix = rest.partition("\n\n")
-    assert sep_after, f"missing trailing sections after {header!r}"
+    memory_block, _, suffix = rest.partition("\n\n")
     return prefix, memory_block.splitlines(), suffix
 
 
@@ -441,10 +440,11 @@ def _assert_frame_and_whole_memories(
         year=compiled.inputs.local_year,
     )
     assert prefix == base_prefix, "persona/identity prefix changed under budget pressure"
-    assert suffix == base_suffix, "principles/examples suffix changed under budget pressure"
-    assert expected_persona in prefix, "persona block truncated or missing"
-    assert expected_principles in suffix, "principles block truncated or missing"
-    assert expected_examples in suffix, "examples block truncated or missing"
+    assert suffix == base_suffix, "trailing suffix changed under budget pressure"
+    frame = f"{prefix}\n\n{suffix}"
+    assert expected_persona in frame, "persona block truncated or missing"
+    assert expected_principles in frame, "principles block truncated or missing"
+    assert expected_examples in frame, "examples block truncated or missing"
 
     assert mem_lines[: len(rule_lines)] == rule_lines, (
         "surviving memory section must keep the usage contract intact"

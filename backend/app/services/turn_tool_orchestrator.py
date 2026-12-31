@@ -490,17 +490,21 @@ def compute_request_budget(
     tools: list | None = None,
     message_count: int = 0,
     budget_override: int | None = None,
+    base_budget: tuple[int, Any] | None = None,
 ) -> RequestBudget:
     """Compute dynamic request budget from window, tool definitions, output reserve, and wire framing."""
-    base_budget, source = effective_request_budget(provider_snapshot)
+    if base_budget is not None:
+        resolved_budget, source = int(base_budget[0]), str(base_budget[1])
+    else:
+        resolved_budget, source = effective_request_budget(provider_snapshot)
     window = _known_window(provider_snapshot)
     if window is None and provider_snapshot is not None and source == "model_name":
         window = current_catalog().window_by_name(provider_snapshot.model_id)
     if budget_override is not None and budget_override > 0:
-        total_input_budget = min(base_budget, int(budget_override))
+        total_input_budget = min(resolved_budget, int(budget_override))
         source = f"{source}:retry"
     else:
-        total_input_budget = base_budget
+        total_input_budget = resolved_budget
     raw_output = (provider_snapshot.max_output_tokens if provider_snapshot is not None else None) or 4096
     output_cap = (window // 4) if window is not None else (total_input_budget // 4)
     output_reserve = min(raw_output, max(256, output_cap))

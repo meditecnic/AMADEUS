@@ -217,20 +217,20 @@ class TurnRequests:
             if self.tools is not None:
                 orchestrator.tools_taken(self.provider, True)
             return reply
-        is_too_long = (
-            refusal.status_code == 413
-            or refusal.ending.reason == "too_long"
-            or (
-                refusal.status_code in _TOO_LONG
-                and orchestrator.may_be_too_long(self.provider, self.turn_record.request_tokens)
-            )
+        explicit_too_long = refusal.status_code == 413 or refusal.ending.reason == "too_long"
+        ambiguous_too_long = (
+            refusal.status_code in _TOO_LONG
+            and orchestrator.may_be_too_long(self.provider, self.turn_record.request_tokens)
         )
+        is_too_long = explicit_too_long or ambiguous_too_long
         offered = (
             self.tools is not None and not self.called
             and refusal.status_code in _TOOLS_REFUSED and refusal.may_drop_tools
         )
         if is_too_long:
-            reply = await self._retry_too_long(emotion, closing)
+            reply = await self._retry_too_long(
+                emotion, closing, stop_on_ambiguous_400=offered and not explicit_too_long,
+            )
             if reply is not None:
                 return reply
         if offered:
@@ -241,17 +241,26 @@ class TurnRequests:
             try:
                 reply = await self.stream(emotion, closing)
             except ProviderRequestError as exc:
-                self.tools = tools
-                if exc.status_code == 413 or exc.ending.reason == "too_long":
+                retry_too_long = (
+                    exc.status_code == 413
+                    or exc.ending.reason == "too_long"
+                    or (
+                        exc.status_code in _TOO_LONG
+                        and orchestrator.may_be_too_long(self.provider, self.turn_record.request_tokens)
+                    )
+                )
+                if retry_too_long:
                     retry_reply = await self._retry_too_long(emotion, closing)
                     if retry_reply is not None:
+                        orchestrator.tools_taken(self.provider, False)
                         return retry_reply
+                self.tools = tools
                 raise exc
             orchestrator.tools_taken(self.provider, False)
             return reply
         raise refusal
 
-    async def _retry_too_long(self, emotion, closing):
+    async def _retry_too_long(self, emotion, closing, *, stop_on_ambiguous_400: bool = False):
         """Iteratively trim wire payload strictly below the rejected size; never resend an over-limit payload."""
         unknown_window = orchestrator.may_be_too_long(self.provider, self.turn_record.request_tokens)
         rejected = max(1, int(self.turn_record.request_tokens))
@@ -280,6 +289,11 @@ class TurnRequests:
                     return None
                 except ProviderRequestError as exc:
                     if exc.status_code == 413 or exc.ending.reason == "too_long":
+                        rejected = min(rejected - 1, max(1, int(self.turn_record.request_tokens)))
+                        continue
+                    if exc.status_code in _TOO_LONG and unknown_window:
+                        if stop_on_ambiguous_400:
+                            return None
                         rejected = min(rejected - 1, max(1, int(self.turn_record.request_tokens)))
                         continue
                     raise

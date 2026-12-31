@@ -32,6 +32,7 @@ from app.services.turn_tool_orchestrator import (
     _ANSWER_LANGUAGE_HARD_REQUIREMENT,
     compact_recoverable_attachments,
     compute_request_budget,
+    effective_request_budget,
     provider_message_builder,
     request_envelope_tokens,
     shorten_tool_results,
@@ -177,6 +178,7 @@ async def fit_request(
         tools=tools,
         message_count=len(history) + 2,
         budget_override=budget_override,
+        base_budget=effective_request_budget(snapshot),
     )
     budget = req_budget.total_input_budget
     budget_source = req_budget.source
