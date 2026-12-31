@@ -782,7 +782,28 @@ SHARED_USER_FACTS_REQUIRED_INDEXES = frozenset({
     "idx_shared_current_fact", "idx_shared_fact_hot",
 })
 
-MODEL_USAGE_DDL = """
+MODEL_USAGE_RECEIPT_COLUMNS = {
+    "turn_id": "TEXT",
+    "attempt_no": "INTEGER",
+    "context_window": "INTEGER",
+    "estimated_input_tokens": "INTEGER",
+    "thinking_tokens": "INTEGER",
+    "cache_write_tokens": "INTEGER",
+    "tool_definition_tokens": "INTEGER",
+    "history_tokens": "INTEGER",
+    "memory_tokens": "INTEGER",
+    "sheet_tokens": "INTEGER",
+    "attachment_tokens": "INTEGER",
+    "compressed_before_send": "INTEGER CHECK(compressed_before_send IN (0,1))",
+    "dropped_history_messages": "INTEGER",
+    "price_version": "TEXT",
+    "unit_price_snapshot_json": "TEXT",
+    "estimated_cost_snapshot": "TEXT",
+    "currency": "TEXT",
+    "anomaly_flags": "TEXT",
+}
+
+MODEL_USAGE_TABLE_DDL = """
 CREATE TABLE IF NOT EXISTS model_usage (
     id INTEGER PRIMARY KEY,
     time_utc TEXT NOT NULL,
@@ -796,12 +817,32 @@ CREATE TABLE IF NOT EXISTS model_usage (
     output_tokens INTEGER,
     cached_tokens INTEGER,
     reported INTEGER NOT NULL CHECK(reported IN (0,1)),
-    purpose TEXT NOT NULL DEFAULT 'chat'
-        CHECK(purpose IN ('chat','background','search','fetch','ocr','asr')),
+    purpose TEXT NOT NULL DEFAULT 'chat' CHECK(length(trim(purpose)) > 0),
     billing_tier TEXT NOT NULL DEFAULT 'unknown' CHECK(billing_tier IN ('free_pool','paid','unknown')),
     pages INTEGER,
-    duration_seconds REAL
+    duration_seconds REAL,
+    turn_id TEXT,
+    attempt_no INTEGER,
+    context_window INTEGER,
+    estimated_input_tokens INTEGER,
+    thinking_tokens INTEGER,
+    cache_write_tokens INTEGER,
+    tool_definition_tokens INTEGER,
+    history_tokens INTEGER,
+    memory_tokens INTEGER,
+    sheet_tokens INTEGER,
+    attachment_tokens INTEGER,
+    compressed_before_send INTEGER CHECK(compressed_before_send IN (0,1)),
+    dropped_history_messages INTEGER,
+    price_version TEXT,
+    unit_price_snapshot_json TEXT,
+    estimated_cost_snapshot TEXT,
+    currency TEXT,
+    anomaly_flags TEXT
 );
+"""
+
+MODEL_USAGE_DDL = MODEL_USAGE_TABLE_DDL + """
 CREATE INDEX IF NOT EXISTS idx_model_usage_time ON model_usage(time_utc);
 CREATE INDEX IF NOT EXISTS idx_model_usage_conversation ON model_usage(conversation_id);
 """
@@ -990,9 +1031,16 @@ def _is_current_schema_ready(
                 and _column_exists(connection, "messages", "ending")
                 and _column_exists(connection, "messages", "cut"))
     if kind == "control":
-        return all(
-            _column_exists(connection, "model_usage", column) for column in MODEL_USAGE_V18_COLUMNS
-        ) and _column_exists(connection, "provider_configurations", "selector_admission")
+        table_sql = connection.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name='model_usage'"
+        ).fetchone()
+        has_legacy_purpose_check = bool(table_sql and table_sql[0] and "CHECK(purpose IN" in table_sql[0])
+        return (
+            not has_legacy_purpose_check
+            and all(_column_exists(connection, "model_usage", column) for column in MODEL_USAGE_V18_COLUMNS)
+            and all(_column_exists(connection, "model_usage", column) for column in MODEL_USAGE_RECEIPT_COLUMNS)
+            and _column_exists(connection, "provider_configurations", "selector_admission")
+        )
     if kind == "memory":
         if ("table", "memory_deleted_sources") not in existing_objects:
             return False
@@ -1019,6 +1067,38 @@ def _ensure_provider_selector_admission(connection: sqlite3.Connection) -> None:
                selector_admission TEXT NOT NULL DEFAULT 'admitted'
                CHECK(selector_admission IN ('pending','admitted','manual'))"""
         )
+
+
+def _ensure_model_usage_receipt_schema(connection: sqlite3.Connection) -> None:
+    row = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='model_usage'"
+    ).fetchone()
+    if row is None or not row[0]:
+        return
+    if "CHECK(purpose IN" in row[0]:
+        existing_cols = [info[1] for info in connection.execute("PRAGMA table_info(model_usage)")]
+        connection.execute("PRAGMA secure_delete=ON")
+        connection.execute(
+            MODEL_USAGE_TABLE_DDL.replace(
+                "CREATE TABLE IF NOT EXISTS model_usage",
+                "CREATE TABLE model_usage_new",
+                1,
+            )
+        )
+        new_cols = {info[1] for info in connection.execute("PRAGMA table_info(model_usage_new)")}
+        common = [col for col in existing_cols if col in new_cols]
+        col_list = ", ".join(common)
+        connection.execute(
+            f"INSERT INTO model_usage_new ({col_list}) SELECT {col_list} FROM model_usage"
+        )
+        connection.execute("DROP TABLE model_usage")
+        connection.execute("ALTER TABLE model_usage_new RENAME TO model_usage")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_model_usage_time ON model_usage(time_utc)")
+        connection.execute("CREATE INDEX IF NOT EXISTS idx_model_usage_conversation ON model_usage(conversation_id)")
+        return
+    for column, definition in MODEL_USAGE_RECEIPT_COLUMNS.items():
+        if not _column_exists(connection, "model_usage", column):
+            connection.execute(f"ALTER TABLE model_usage ADD COLUMN {column} {definition}")
 
 
 _LEGACY_EMBEDDING = ("intfloat/multilingual-e5-small", "384")
@@ -1233,6 +1313,7 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             connection.execute("ALTER TABLE messages ADD COLUMN cut TEXT")
         if kind == "control":
             _ensure_provider_selector_admission(connection)
+            _ensure_model_usage_receipt_schema(connection)
         if kind == "memory":
             _ensure_experiences_is_pinned(connection)
             _ensure_memory_ingest_jobs_retryable(connection)

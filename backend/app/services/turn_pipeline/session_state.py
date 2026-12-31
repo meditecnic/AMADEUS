@@ -90,6 +90,7 @@ class SessionState:
         self.turn_message_times: dict[int, datetime] = {}
         self.turn_compiled_prompt: CompiledPrompt | None = None
         self.turn_execution: TurnExecutionRecord | None = None
+        self.turn_receipt_meta: dict[str, int | bool | None] | None = None
         self.turn_injected_fact_ids: tuple[str, ...] = ()
         # What she has beside the person's new line, for this turn only (one_page.py).
         self.turn_page = ""

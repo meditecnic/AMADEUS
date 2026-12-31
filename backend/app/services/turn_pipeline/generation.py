@@ -4,6 +4,7 @@ import asyncio
 from contextlib import aclosing
 
 from app.services.llm_interface import REPLAY_FIELDS
+from app.services.model_usage import usage_receipt_context
 from app.services.provider_registry import ProviderSnapshot
 from app.services.provider_runtime import deepseek_service
 from app.services.turn_events import ToolCallAssembler
@@ -104,28 +105,34 @@ async def get_clean_text_stream(
             tools=tools,
             picky=attempt == 0,
         )
-        stream = open_stream(provider, {
-            "active_history": messages,
-            "memory_summary": memory_summary,
-            "api_key": session.api_key,
-            "system_prompt": system_prompt,
-            "temperature": temperature,
-            "tools": tools,
-            "tool_choice": tool_choice,
-            "model": model,
-            "reasoning_effort": effort,
-        })
-        try:
-            calls, message = await _read(stream, session, gate, tools, on_tool_calls)
-            # Words before a call are part of the reply. In another language they are mostly a remark
-            # about looking something up, which nobody misses.
-            await gate.settle(keep_foreign=not calls)
-        except Exception:
-            # The service broke off. What had come from it by then is still hers.
-            await gate.settle(keep_foreign=True)
-            raise
-        finally:
-            gate.abandon()
+        receipt_meta = getattr(session, "turn_receipt_meta", None) or {}
+        with usage_receipt_context(
+            turn_id=getattr(session, "active_turn_id", None),
+            attempt_no=attempt + 1,
+            **receipt_meta,
+        ):
+            stream = open_stream(provider, {
+                "active_history": messages,
+                "memory_summary": memory_summary,
+                "api_key": session.api_key,
+                "system_prompt": system_prompt,
+                "temperature": temperature,
+                "tools": tools,
+                "tool_choice": tool_choice,
+                "model": model,
+                "reasoning_effort": effort,
+            })
+            try:
+                calls, message = await _read(stream, session, gate, tools, on_tool_calls)
+                # Words before a call are part of the reply. In another language they are mostly a remark
+                # about looking something up, which nobody misses.
+                await gate.settle(keep_foreign=not calls)
+            except Exception:
+                # The service broke off. What had come from it by then is still hers.
+                await gate.settle(keep_foreign=True)
+                raise
+            finally:
+                gate.abandon()
         logger.debug("Reply attempt=%d chars=%d stopped=%s calls=%d", attempt + 1, len(gate.said), gate.stopped, len(calls))
         if calls and reply_message is not None:
             reply_message.update(message)

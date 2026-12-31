@@ -427,7 +427,7 @@ class TurnState:
         self.conversation_id = conversation_id
         from app.services.model_usage import set_chat_context
 
-        set_chat_context(self.turn_worldline, conversation_id)
+        set_chat_context(self.turn_worldline, conversation_id, turn_id=self.turn_id)
         self.turn_api_key = session.api_key
         self.turn_identity_mode = session.identity_mode
         try:

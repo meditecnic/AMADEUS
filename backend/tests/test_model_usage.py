@@ -94,10 +94,16 @@ async def test_every_paid_path_records_exact_provider_usage(kind, method, usage_
         with accounting.usage_scope(source='compression'):
             assert await adapter.compress_history([], api_key='test-credential', model='test-model')
     record, = rows(usage_store)
-    assert (record['input_tokens'], record['output_tokens'], record['cached_tokens'], record['reported']) == (100, 20, 25, 1)
+    expected_output = 16 if kind == 'gemini' else 20
+    expected_thinking = 4 if kind == 'gemini' else None
+    assert (record['input_tokens'], record['output_tokens'], record['thinking_tokens'], record['cached_tokens'], record['reported']) == (
+        100, expected_output, expected_thinking, 25, 1,
+    )
     assert record['worldline'] == 'beta' and record['conversation_id'] == 'conversation-1'
     assert record['category'] == ('chat' if method == 'stream' else 'background')
-    assert record['source'] == {'stream': 'chat', 'json': 'memory', 'translation': 'translation', 'compression': 'compression'}[method]
+    expected_source = {'stream': 'chat', 'json': 'memory', 'translation': 'translation', 'compression': 'compression'}[method]
+    assert record['source'] == expected_source
+    assert record['purpose'] == expected_source
     assert record['model_id'] == 'test-model'
     if kind == 'compatible':
         assert 'stream_options' not in requests[0]
