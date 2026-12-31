@@ -10,13 +10,13 @@ const BINARY = (() => {
 /**
  * Same room, different light, on the same drafting sheet as the login: SG gets cool slate paper and a clock movement,
  * β teal-black paper, the Lorenz attractor, phosphor grain and the Amadeus screen's binary. `still` stops the sheet's
- * clock and the β pair while the link is down.
+ * clock and the β pair while the link is down; `covered` says that another page is over all of it.
  */
-export function Atmosphere({ worldline, still = false }: { worldline: 'steins_gate' | 'beta'; still?: boolean }) {
+export function Atmosphere({ worldline, still = false, covered = false }: { worldline: 'steins_gate' | 'beta'; still?: boolean; covered?: boolean }) {
   return (
     <div className="ws2-atmo" aria-hidden="true">
       <div className="ws2-atmo-light" />
-      <DraftSheet worldline={worldline} still={still} />
+      <DraftSheet worldline={worldline} still={still} covered={covered} />
       {worldline === 'beta' && (
         <>
           <div className="ws2-atmo-bin">{BINARY}</div>

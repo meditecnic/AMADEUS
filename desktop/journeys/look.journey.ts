@@ -170,6 +170,47 @@ test.describe('look and motion in the real browser', () => {
       expect(await loginOverTime(page, app, worldline, 6000)).toBeGreaterThan(400);
     });
 
+    test('β: the points on the attractor move beside the settings, stand still under Memory, and go on from there', async ({ page, app }) => {
+      const head = page.locator('.ds-pair circle').first();
+      const at = async () => [Number(await head.getAttribute('cx')), Number(await head.getAttribute('cy'))];
+      const travelled = async (ms: number) => { const [x, y] = await at(); await page.waitForTimeout(ms); const [u, v] = await at(); return Math.hypot(u - x, v - y); };
+      await app.enter('streaming', { worldline: 'beta' });
+      await app.openSystemPage('连接');
+      await expect.poll(() => travelled(200)).toBeGreaterThan(0);
+      await page.keyboard.press('Escape');
+
+      await page.getByRole('button', { name: 'MEMORY' }).click();
+      await expect.poll(() => travelled(400)).toBe(0);
+      const [x, y] = await at();
+      await page.waitForTimeout(1500);
+      expect(await at()).toEqual([x, y]);
+      await page.getByRole('navigation', { name: '记忆空间' }).getByRole('button', { name: '回到对话' }).click();
+      await expect.poll(() => travelled(200)).toBeGreaterThan(0);
+      await expect(page.locator('.ds-pair g')).not.toHaveCSS('opacity', '0');
+    });
+
+    test('β: the attractor\'s points give way to her portrait only when there is a picture to see', async ({ page, app, console }) => {
+      let picture = true;
+      const dot = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+      await page.route('**/api/asset-pack/**', (route) => {
+        if (route.request().url().includes('manifest.json')) return route.fulfill({ json: { installed: true, files: ['normal1', 'normal2', 'normal3', 'eyes_closed1'].map((name) => `assets/images/kurisu_${name}.png`) } });
+        return picture ? route.fulfill({ contentType: 'image/png', body: dot }) : route.fulfill({ status: 404 });
+      });
+      console.allow(/Failed to load resource/);
+      await app.enter('streaming', { worldline: 'beta' });
+      await expect(page.getByAltText('Kurisu Calm')).toBeVisible();
+      await expect(page.locator('.ds-pair')).toBeHidden();
+      await page.waitForTimeout(600);
+      expect(await page.locator('.ds-pair polyline').first().getAttribute('points')).toBeNull();
+
+      picture = false;
+      await page.reload();
+      await app.submitLogin();
+      await expect(page.locator('.ds-pair')).toBeVisible();
+      await expect(page.getByAltText('Kurisu Calm')).toHaveCount(0);
+      await expect(page.locator('.ds-pair polyline').first()).toHaveAttribute('points', / /);
+    });
+
     test('a slow start: the waiting dot only breathes in opacity, then the login takes over', async ({ page, app }) => {
       const motion = await recordMotion(page);
       await slowStart(page);

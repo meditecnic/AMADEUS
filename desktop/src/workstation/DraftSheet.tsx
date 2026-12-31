@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { DIVERGENCE } from './Nixie';
 import { arc, escapeWheel, f1, gearOutline, lorenzPath, polar, ticks } from './drafting';
@@ -221,14 +221,18 @@ const Butterfly = memo(function Butterfly() {
 /*
  * Sensitive dependence, shown rather than told: two points integrated on the attractor live, from starts 10⁻⁴ apart
  * in x. They run as one for about a minute, then come apart; a while later both fade and set out again from a new
- * point. One is the β sheet's red, the other the silver of Steins;Gate. Not run under reduced motion; the frame
- * loop stops by itself while the window is hidden.
+ * point. One is the β sheet's red, the other the silver of Steins;Gate. Not run under reduced motion.
+ *
+ * They keep their own time, whatever the screen refreshes at: a point of the tail is a sixtieth of a second, so a tail
+ * is 1.82 s long, and it is drawn on the frame nearest each. While they cannot be seen they stand still, clock and all,
+ * and go on from there.
  */
-const RATE = 0.2;            // time units of the system per second
-const H = 0.004;             // integration step
-const TAIL = 110;            // points kept in each tail (one a frame)
+const STEP = 1000 / 60;      // ms from one point of a tail to the next
+const H = 0.2 / 60;          // the same in the system's own time, which runs at a fifth of ours
+const TAIL = 110;            // points kept in each tail
 const NEAR = 36;             // the stronger stretch behind the head
 const RUN = 150;             // seconds from one start to the next
+const STALL = 100;           // ms; a longer gap between frames is not made up for
 type V3 = [number, number, number];
 const lorenz = ([x, y, z]: V3): V3 => [10 * (y - x), x * (28 - z) - y, x * y - (8 / 3) * z];
 function rk4(p: V3, h: number): V3 {
@@ -245,51 +249,89 @@ function startPoint(): V3 {
 }
 const plot = (p: V3) => `${f1(p[0] * 13)},${f1(-(p[2] - 25) * 13)}`;
 
-function Divergence({ still }: { still: boolean }) {
-  const ref = useRef<SVGGElement>(null);
-  const [moving, setRun] = useState(() => !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
-  const run = moving && !still;
+/** One of the two: the points it has passed, and the two its head is between. */
+class Mover {
+  private to: V3;
+  tail: string[];
+  constructor(private from: V3) { this.to = rk4(from, H); this.tail = [plot(from)]; }
+  step() {
+    this.from = this.to; this.to = rk4(this.from, H);
+    this.tail.push(plot(this.from));
+    if (this.tail.length > TAIL) this.tail.shift();
+  }
+  head(part: number) { return plot(this.from.map((v, i) => v + (this.to[i] - v) * part) as V3); }
+}
+/** Where the two of them are: `age` in seconds, `owed` in ms since the last whole step. */
+function setOut() {
+  const from = startPoint();
+  return { movers: [new Mover(from), new Mover([from[0] + 1e-4, from[1], from[2]])], age: 0, owed: 0 };
+}
+
+/** Whether the figure is on the screen: not while the window is minimised, nor while her portrait has its place (sheet.css). */
+function useShown(ref: RefObject<Element | null>) {
+  const [shown, setShown] = useState(false);
   useEffect(() => {
-    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    if (!mq) return;
-    const on = () => setRun(!mq.matches);
-    mq.addEventListener('change', on);
-    return () => mq.removeEventListener('change', on);
-  }, []);
+    let drawn = typeof IntersectionObserver === 'undefined';
+    const look = () => setShown(drawn && !document.hidden);
+    const observer = drawn ? null : new IntersectionObserver((seen) => { drawn = seen[seen.length - 1].isIntersecting; look(); });
+    observer?.observe(ref.current!);
+    document.addEventListener('visibilitychange', look);
+    look();
+    return () => { observer?.disconnect(); document.removeEventListener('visibilitychange', look); };
+  }, [ref]);
+  return shown;
+}
+
+/** Whether another page has come all the way over the sheet, which fades out under it. */
+function useBuried(ref: RefObject<Element | null>, covered: boolean) {
+  const [buried, setBuried] = useState(false);
   useEffect(() => {
-    const g = ref.current;
-    if (!run || !g) return;
-    const tails = g.querySelectorAll<SVGPolylineElement>('polyline');
-    const heads = g.querySelectorAll<SVGCircleElement>('circle');
-    let a: V3, b: V3, ta: string[], tb: string[], born = 0, last = 0, owed = 0, raf = 0;
-    const reset = (now: number) => {
-      a = startPoint(); b = [a[0] + 1e-4, a[1], a[2]]; ta = []; tb = []; born = now; owed = 0;
-    };
+    if (!covered) return undefined;
+    let current = true;
+    const fades = ref.current?.getAnimations?.() ?? [];
+    void Promise.allSettled(fades.map((fade) => fade.finished)).then(() => { if (current) setBuried(true); });
+    return () => { current = false; setBuried(false); };
+  }, [ref, covered]);
+  return covered && buried;
+}
+
+function Divergence({ covered }: { covered: boolean }) {
+  const ref = useRef<SVGSVGElement>(null);
+  const pair = useRef<ReturnType<typeof setOut>>(null);
+  const shown = useShown(ref);
+  const buried = useBuried(ref, covered);
+  const run = shown && !buried;
+  useEffect(() => {
+    if (!run || !ref.current) return undefined;
+    const g = ref.current.querySelector('g')!;
+    const tails = g.querySelectorAll('polyline');
+    const heads = g.querySelectorAll('circle');
+    let raf = 0, last = 0, since = 0;
     const frame = (now: number) => {
-      if (!last || now - last > 500) { last = now; if (!born) reset(now); }
-      owed += ((now - last) / 1000) * RATE; last = now;
-      while (owed >= H) { a = rk4(a, H); b = rk4(b, H); owed -= H; }
-      ta.push(plot(a)); tb.push(plot(b));
-      if (ta.length > TAIL) { ta.shift(); tb.shift(); }
-      const age = (now - born) / 1000;
-      const fade = Math.min(1, age / 3, Math.max(0, (RUN - age) / 4));
-      g.style.opacity = String(fade);
-      // each tail twice: the whole of it faint, its last stretch stronger
-      tails[0].setAttribute('points', ta.join(' ')); tails[1].setAttribute('points', ta.slice(-NEAR).join(' '));
-      tails[2].setAttribute('points', tb.join(' ')); tails[3].setAttribute('points', tb.slice(-NEAR).join(' '));
-      const [ax, ay] = ta[ta.length - 1].split(','), [bx, by] = tb[tb.length - 1].split(',');
-      heads[0].setAttribute('cx', ax); heads[0].setAttribute('cy', ay);
-      heads[1].setAttribute('cx', bx); heads[1].setAttribute('cy', by);
-      if (age > RUN) reset(now);
       raf = requestAnimationFrame(frame);
+      const passed = last ? Math.min(now - last, STALL) : 0;
+      last = now; since += passed;
+      if (since + passed / 2 < STEP) return;
+      let at = pair.current ??= setOut();
+      if (at.age > RUN) at = pair.current = setOut();
+      at.age += since / 1000; at.owed += since; since = 0;
+      for (; at.owed >= STEP; at.owed -= STEP) at.movers.forEach((mover) => mover.step());
+      g.style.opacity = String(Math.min(1, at.age / 3, Math.max(0, (RUN - at.age) / 4)));
+      at.movers.forEach((mover, i) => {
+        const head = mover.head(at.owed / STEP);
+        const [x, y] = head.split(',');
+        // each tail twice: the whole of it faint, its last stretch stronger
+        tails[i * 2].setAttribute('points', [...mover.tail, head].join(' '));
+        tails[i * 2 + 1].setAttribute('points', [...mover.tail.slice(-NEAR), head].join(' '));
+        heads[i].setAttribute('cx', x); heads[i].setAttribute('cy', y);
+      });
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
   }, [run]);
-  if (!run) return null;
   return (
-    <svg className="ds-plate ds-pair" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMin slice">
-      <g ref={ref} transform={`translate(${L.x} ${L.y})`} style={{ opacity: 0 }}>
+    <svg ref={ref} className="ds-plate ds-pair" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMin slice">
+      <g transform={`translate(${L.x} ${L.y})`} style={{ opacity: 0 }}>
         <polyline className="tail sg" /><polyline className="tail sg near" />
         <polyline className="tail beta" /><polyline className="tail beta near" />
         <circle className="head sg" r={3.2} /><circle className="head beta" r={3.6} />
@@ -351,7 +393,8 @@ const MOTHS: { n: number; at: CSSProperties; w: string; r: number; o: number }[]
 const ROWS = ['A', 'B', 'C', 'D', 'E', 'F'];
 const COLS = [1, 2, 3, 4, 5, 6, 7, 8];
 
-export function DraftSheet({ worldline, still = false }: { worldline: 'steins_gate' | 'beta'; still?: boolean }) {
+export function DraftSheet({ worldline, still = false, covered = false }: { worldline: 'steins_gate' | 'beta'; still?: boolean; covered?: boolean }) {
+  const reducedMotion = useReducedMotion();
   return (
     <div className={`ds-sheet ds-${worldline === 'beta' ? 'beta' : 'sg'}`} aria-hidden="true">
       <div className="ds-paper" />
@@ -362,7 +405,7 @@ export function DraftSheet({ worldline, still = false }: { worldline: 'steins_ga
         {worldline === 'beta' ? <Butterfly /> : <Movement still={still} />}
       </svg>
       {worldline !== 'beta' && <ClockParts still={still} layer="hands" />}
-      {worldline === 'beta' && <Divergence still={still} />}
+      {worldline === 'beta' && !still && !reducedMotion && <Divergence covered={covered} />}
       {/* one soda-can ring left on the SG sheet, by the clock */}
       {worldline !== 'beta' && <img className="ds-ring" src="/assets/sheet/ring-3.webp" alt="" draggable={false} decoding="async" />}
       {worldline === 'beta' && (

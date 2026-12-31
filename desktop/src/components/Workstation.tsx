@@ -954,7 +954,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
         if (root.scrollTop || root.scrollLeft) root.scrollTo(0, 0);
       }}
     >
-      <Atmosphere worldline={worldline} still={locked || linkState === 'down'} />
+      <Atmosphere worldline={worldline} still={locked || linkState === 'down'} covered={memory.isOpen} />
       {entering && (
         <>
           <i

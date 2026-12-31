@@ -65,8 +65,11 @@ const AvatarViewer: React.FC<AvatarViewerProps> = ({
     () => assetPackMod.getAssetPackRevision?.() ?? 0,
   );
   const [imgError, setImgError] = useState<{ 1?: boolean; 2?: boolean; 3?: boolean; blink?: boolean }>({});
+  // The pack lists her portrait, but the picture itself cannot be drawn: then she is not there.
+  const [broken, setBroken] = useState(false);
   useEffect(() => {
     setImgError({});
+    setBroken(false);
   }, [packRevision, emotion]);
 
   const [isBlinking, setIsBlinking] = useState(false);
@@ -118,11 +121,12 @@ const AvatarViewer: React.FC<AvatarViewerProps> = ({
   if (glitchState === 'heavy') glitchClass = 'glitch-heavy';
   else if (glitchState === 'light') glitchClass = 'glitch-light';
 
-  const hasMainSprite = assetPackMod.hasPackFile
+  const hasMainSprite = !broken && (assetPackMod.hasPackFile
     ? assetPackMod.hasPackFile('assets/images/kurisu_normal1.png')
-    : Boolean(assetPackMod.packAsset?.('assets/images/kurisu_normal1.png'));
+    : Boolean(assetPackMod.packAsset?.('assets/images/kurisu_normal1.png')));
 
-  const img1 = imgError[1] ? art('/assets/images/kurisu_normal1.png') : art(`${config.base}1.png`);
+  const plain = art('/assets/images/kurisu_normal1.png');
+  const img1 = imgError[1] ? plain : art(`${config.base}1.png`);
   const img2 = imgError[2] ? art('/assets/images/kurisu_normal2.png') : art(`${config.base}2.png`);
   const img3 = imgError[3] ? art('/assets/images/kurisu_normal3.png') : art(`${config.base}3.png`);
   const imgBlink = imgError.blink ? art('/assets/images/kurisu_eyes_closed1.png') : art(config.blink);
@@ -201,7 +205,8 @@ const AvatarViewer: React.FC<AvatarViewerProps> = ({
           className="avatar-sprite-layer"
           ref={img1Ref}
           onError={() => {
-            setImgError((prev) => (prev[1] ? prev : { ...prev, 1: true }));
+            if (img1 === plain) setBroken(true);
+            else setImgError((prev) => ({ ...prev, 1: true }));
           }}
         />
 
