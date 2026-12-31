@@ -8,6 +8,7 @@ import json
 import sqlite3
 
 from app.db import get_db, normalize_identity_mode, normalize_worldline
+from app.services.history_search_index import upsert_message_fts
 from app.services.reply_ending import ReplyEnding
 from app.services.working_summary import decode_working_summary, encode_working_summary
 
@@ -69,6 +70,7 @@ async def save_message(
         )
         message_id = cur.lastrowid
         assert message_id is not None
+        await upsert_message_fts(db, int(message_id), role, content, translation)
         if attachment_ids:
             unique_ids = list(dict.fromkeys(attachment_ids))
             bound = await db.execute(
@@ -154,6 +156,8 @@ async def cut_reply(
             "UPDATE messages SET content=?,translation=?,ending=COALESCE(?,ending),cut=? WHERE id=? AND role='assistant'",
             (content, translation, ending.as_json() if ending else None, _cut_json(cut), message_id),
         )
+        if updated.rowcount == 1:
+            await upsert_message_fts(db, message_id, "assistant", content, translation)
         await db.commit()
         return updated.rowcount == 1
     finally:
@@ -179,11 +183,16 @@ async def update_message_translation(
         cur = await db.execute(
             """UPDATE messages SET translation=?
                WHERE id=? AND session_id=? AND conversation_id=? AND role='assistant'
-                     AND (? OR cut IS NULL OR ending IS NULL)""",
+                     AND (? OR cut IS NULL OR ending IS NULL)
+               RETURNING content""",
             (translation, message_id, session_id, conversation_id, cut_short),
         )
+        updated_row = await cur.fetchone()
+        await cur.close()
+        if updated_row is not None:
+            await upsert_message_fts(db, message_id, "assistant", str(updated_row[0] or ""), translation)
         await db.commit()
-        return cur.rowcount == 1
+        return updated_row is not None
     finally:
         await db.close()
 

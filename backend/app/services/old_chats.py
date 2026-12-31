@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import re
-import unicodedata
+import sqlite3
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Iterable, Iterator, Sequence
@@ -22,10 +23,18 @@ from typing import Any, Literal
 from app.db import get_db
 from app.domain.emotion_tags import strip_emotion_tags
 from app.services.conversation_slots import registry
+from app.services.history_search_index import (
+    fts_match_query,
+    normalize_plain,
+    rebuild_fts_index,
+    sync_pending_fts,
+)
 from app.services.memory_v11.deleted_sources import forgotten_sources, with_replies
 from app.services.memory_v11.jobs import redact_user_text
 from app.services.memory_v11.material import BORROWED_KINDS, said_with_material
 from app.services.memory_v11.recall import MemoryScope
+
+logger = logging.getLogger(__name__)
 
 MAX_WORDS = 16
 MAX_PASSAGES = 4
@@ -57,6 +66,9 @@ CLOSEST_SHOWN, AFTER_CLOSEST = 3, 3
 MAX_TERMS = 48
 # A term in more than one exchange out of this many says little, and is not counted.
 COMMON = 100
+# Per-word candidate cap on FTS5 queries and bounded fallback scan cap if FTS5 cannot be used.
+MAX_HITS_PER_WORD = 2000
+FALLBACK_MAX_MESSAGES = 5000
 
 RULES = (
     "OLD CONVERSATIONS\n"
@@ -205,16 +217,556 @@ async def find(
     history = await get_db(scope.worldline, "history")
     try:
         await _read_material(history, scope, limits, ())
-        talks = await _read_talks(history, scope, conversation_id, in_view_from)
-        look = _Look(scope, history, limits, talks, earlier)
-        if passages := await look.matching(lookup):
-            return [*passages, *await look.how_it_went_on()]
-        if not lookup.words or lookup.narrow:
-            # The right day with the wrong words: what was said then is the better answer.
-            return _days(talks, await look.still_open(talks.within(lookup)))
-        return await look.closest((*lookup.words, *needs))
+        try:
+            return await _find_indexed(history, scope, limits, lookup, conversation_id, in_view_from, earlier, needs)
+        except (sqlite3.DatabaseError, sqlite3.OperationalError) as exc:
+            logger.warning("old_chats FTS index error (%s); attempting rebuild", type(exc).__name__)
+            try:
+                await rebuild_fts_index(history)
+                return await _find_indexed(history, scope, limits, lookup, conversation_id, in_view_from, earlier, needs)
+            except (sqlite3.DatabaseError, sqlite3.OperationalError) as rebuild_exc:
+                logger.warning("old_chats FTS rebuild unavailable (%s); using bounded fallback", type(rebuild_exc).__name__)
+                return await _fallback_find(history, scope, limits, lookup, conversation_id, in_view_from, earlier, needs)
     finally:
         await history.close()
+
+
+async def _find_indexed(
+    history: Any,
+    scope: MemoryScope,
+    limits: _Limits,
+    lookup: Lookup,
+    conversation_id: str,
+    in_view_from: int | None,
+    earlier: Sequence[Passage],
+    needs: Sequence[str],
+) -> list[Passage]:
+    await sync_pending_fts(history)
+    talks = _IndexedTalks(history, scope, conversation_id, in_view_from)
+    look = _IndexedLook(scope, history, limits, talks, earlier)
+    if passages := await look.matching(lookup):
+        return [*passages, *await look.how_it_went_on()]
+    if not lookup.words or lookup.narrow:
+        return _days_indexed(talks, await look.still_open(await talks.within(lookup)))
+    return await look.closest((*lookup.words, *needs))
+
+
+async def _fallback_find(
+    history: Any,
+    scope: MemoryScope,
+    limits: _Limits,
+    lookup: Lookup,
+    conversation_id: str,
+    in_view_from: int | None,
+    earlier: Sequence[Passage],
+    needs: Sequence[str],
+) -> list[Passage]:
+    talks = await _read_talks_bounded(history, scope, conversation_id, in_view_from, lookup)
+    look = _Look(scope, history, limits, talks, earlier)
+    if passages := await look.matching(lookup):
+        return [*passages, *await look.how_it_went_on()]
+    if not lookup.words or lookup.narrow:
+        return _days(talks, await look.still_open(talks.within(lookup)))
+    return await look.closest((*lookup.words, *needs))
+
+
+class _IndexedTalks:
+    """Indexed SQLite/FTS5 view of earlier conversations in one scope."""
+
+    def __init__(self, history: Any, scope: MemoryScope, conversation_id: str, in_view_from: int | None):
+        self.history = history
+        self.scope = scope
+        self.conversation_id = conversation_id
+        self.in_view_from = in_view_from or 0
+        self.rows: dict[int, Any] = {}
+        self._plain_cache: dict[int, str] = {}
+        self._turn_cache: dict[int, int] = {}
+        self._exchange_cache: dict[int, list[int]] = {}
+        self._total_turns: int | None = None
+        self.rarity: dict[str, float] = {}
+        self.enough: float = 1.0
+        self.pointing: set[int] = set()
+
+    def _cache_row(self, row: Any) -> int:
+        mid = int(row["id"])
+        if mid not in self.rows:
+            self.rows[mid] = row
+        return mid
+
+    def _row_plain(self, mid: int) -> str:
+        cached = self._plain_cache.get(mid)
+        if cached is None:
+            row = self.rows[mid]
+            cached = _plain(f"{row['content']}\n{row['translation'] or ''}")
+            self._plain_cache[mid] = cached
+        return cached
+
+    def conversation(self, mid: int) -> str:
+        return str(self.rows[mid]["conversation_id"])
+
+    def at(self, mid: int) -> datetime:
+        return _local(str(self.rows[mid]["created_at"]))
+
+    def days_between(self, one: int, other: int) -> int:
+        return abs((self.at(one) - self.at(other)).days)
+
+    def passage(self, mids: list[int], words: tuple[str, ...], kind: Kind = "match") -> Passage:
+        return Passage(self.conversation(mids[0]), tuple(mids), words, kind)
+
+    def _date_bounds(self, lookup: Lookup) -> tuple[str | None, str | None]:
+        first = _utc(lookup.first_day) if lookup.first_day else None
+        last = _utc(lookup.last_day + timedelta(days=1)) if lookup.last_day else None
+        return first, last
+
+    async def _query_word(
+        self,
+        word: str,
+        *,
+        first: str | None,
+        last: str | None,
+        limit: int,
+    ) -> tuple[list[int], int]:
+        match_expr = fts_match_query(word)
+        params: list[Any] = []
+        if match_expr is not None:
+            where = [
+                "messages_fts MATCH ?",
+                "m.session_id=?",
+                "c.identity_mode=?",
+                "m.role IN ('user','assistant')",
+                "(m.conversation_id!=? OR m.id<?)",
+            ]
+            params.extend([match_expr, self.scope.session_id, self.scope.identity_mode, self.conversation_id, self.in_view_from])
+            from_clause = (
+                "FROM messages_fts "
+                "JOIN messages m ON m.id=messages_fts.rowid "
+                "JOIN conversations c ON c.id=m.conversation_id"
+            )
+        else:
+            where = [
+                "m.session_id=?",
+                "c.identity_mode=?",
+                "m.role IN ('user','assistant')",
+                "(m.conversation_id!=? OR m.id<?)",
+                "instr(lower(m.content || char(10) || coalesce(m.translation, '')), ?) > 0",
+            ]
+            params.extend([self.scope.session_id, self.scope.identity_mode, self.conversation_id, self.in_view_from, word])
+            from_clause = "FROM messages m JOIN conversations c ON c.id=m.conversation_id"
+        if first is not None:
+            where.append("m.created_at>=?")
+            params.append(first)
+        if last is not None:
+            where.append("m.created_at<?")
+            params.append(last)
+        where_sql = " AND ".join(where)
+        order_col = "messages_fts.rowid DESC" if match_expr is not None else "m.id DESC"
+        raw_rows = list(await (await self.history.execute(
+            f"""SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.created_at
+                {from_clause}
+                WHERE {where_sql}
+                ORDER BY {order_col} LIMIT ?""",
+            (*params, limit),
+        )).fetchall())
+        verified: list[int] = []
+        for row in raw_rows:
+            mid = self._cache_row(row)
+            if word in self._row_plain(mid):
+                verified.append(mid)
+        spread = max(len(verified), limit) if len(raw_rows) == limit else len(verified)
+        return verified, spread
+
+    async def within(self, lookup: Lookup) -> list[int]:
+        first, last = self._date_bounds(lookup)
+        where = [
+            "m.session_id=?",
+            "c.identity_mode=?",
+            "m.role IN ('user','assistant')",
+            "(m.conversation_id!=? OR m.id<?)",
+        ]
+        params: list[Any] = [self.scope.session_id, self.scope.identity_mode, self.conversation_id, self.in_view_from]
+        if first is not None:
+            where.append("m.created_at>=?")
+            params.append(first)
+        if last is not None:
+            where.append("m.created_at<?")
+            params.append(last)
+        rows = await (await self.history.execute(
+            f"""SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.created_at
+                  FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                 WHERE {' AND '.join(where)}
+                 ORDER BY m.id""",
+            params,
+        )).fetchall()
+        return [self._cache_row(row) for row in rows]
+
+    async def _fetch_handed_ids(self, ids: list[int], first: str | None, last: str | None) -> list[int]:
+        if not ids:
+            return []
+        marks = ",".join("?" * len(ids))
+        where = [
+            f"m.id IN ({marks})",
+            "m.session_id=?",
+            "c.identity_mode=?",
+            "m.role IN ('user','assistant')",
+            "(m.conversation_id!=? OR m.id<?)",
+        ]
+        params: list[Any] = [*ids, self.scope.session_id, self.scope.identity_mode, self.conversation_id, self.in_view_from]
+        if first is not None:
+            where.append("m.created_at>=?")
+            params.append(first)
+        if last is not None:
+            where.append("m.created_at<?")
+            params.append(last)
+        rows = await (await self.history.execute(
+            f"""SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.created_at
+                  FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                 WHERE {' AND '.join(where)}
+                 ORDER BY m.id""",
+            params,
+        )).fetchall()
+        return [self._cache_row(row) for row in rows]
+
+    async def matching(self, lookup: Lookup, handed: dict[int, str]) -> tuple[dict[int, tuple[str, ...]], dict[str, int]]:
+        first, last = self._date_bounds(lookup)
+        candidate_ids: set[int] = set()
+        spread_hint: dict[str, int] = {}
+        handed_by_word: dict[str, set[int]] = defaultdict(set)
+        for word in lookup.words:
+            mids, spread = await self._query_word(word, first=first, last=last, limit=MAX_HITS_PER_WORD)
+            candidate_ids.update(mids)
+            spread_hint[word] = spread
+            for kind, names in _HANDED_AS.items():
+                if word in names and handed:
+                    kind_ids = [mid for mid, what in handed.items() if what == kind]
+                    matched_handed = await self._fetch_handed_ids(kind_ids, first, last)
+                    candidate_ids.update(matched_handed)
+                    handed_by_word[word].update(matched_handed)
+        found: dict[int, tuple[str, ...]] = {}
+        for mid in sorted(candidate_ids):
+            plain = self._row_plain(mid)
+            matched_words = tuple(
+                word for word in lookup.words
+                if word in plain or mid in handed_by_word.get(word, ())
+            )
+            if matched_words:
+                found[mid] = matched_words
+        return found, spread_hint
+
+    async def turn_of(self, mid: int) -> int:
+        cached = self._turn_cache.get(mid)
+        if cached is not None:
+            return cached
+        row = self.rows[mid]
+        if row["role"] == "user":
+            self._turn_cache[mid] = mid
+            return mid
+        conv_id = str(row["conversation_id"])
+        prev = await (await self.history.execute(
+            """SELECT id, conversation_id, role, content, translation, created_at
+                 FROM messages
+                WHERE conversation_id=? AND role='user' AND id<?
+                ORDER BY id DESC LIMIT 1""",
+            (conv_id, mid),
+        )).fetchone()
+        if prev is None:
+            prev = await (await self.history.execute(
+                """SELECT id, conversation_id, role, content, translation, created_at
+                     FROM messages
+                    WHERE conversation_id=? AND role IN ('user','assistant') AND id<=?
+                    ORDER BY id ASC LIMIT 1""",
+                (conv_id, mid),
+            )).fetchone()
+        turn_id = self._cache_row(prev) if prev is not None else mid
+        self._turn_cache[mid] = turn_id
+        self._turn_cache[turn_id] = turn_id
+        return turn_id
+
+    async def exchange(self, mid: int) -> list[int]:
+        turn_id = await self.turn_of(mid)
+        cached = self._exchange_cache.get(turn_id)
+        if cached is not None:
+            return cached
+        conv_id = self.conversation(turn_id)
+        cap = self.in_view_from if conv_id == self.conversation_id else None
+        next_user = await (await self.history.execute(
+            """SELECT id FROM messages
+                WHERE conversation_id=? AND role='user' AND id>?
+                  AND (? IS NULL OR id<?)
+                ORDER BY id ASC LIMIT 1""",
+            (conv_id, turn_id, cap, cap),
+        )).fetchone()
+        upper = int(next_user[0]) if next_user is not None else cap
+        rows = await (await self.history.execute(
+            """SELECT id, conversation_id, role, content, translation, created_at
+                 FROM messages
+                WHERE conversation_id=? AND role IN ('user','assistant') AND id>=?
+                  AND (? IS NULL OR id<?)
+                ORDER BY id ASC""",
+            (conv_id, turn_id, upper, upper),
+        )).fetchall()
+        mids = [self._cache_row(row) for row in rows]
+        for item in mids:
+            self._turn_cache[item] = turn_id
+        self._exchange_cache[turn_id] = mids
+        return mids
+
+    async def around(self, mid: int, before: int, after: int) -> list[int]:
+        conv_id = self.conversation(mid)
+        cap = self.in_view_from if conv_id == self.conversation_id else None
+        prev_rows = list(await (await self.history.execute(
+            """SELECT id, conversation_id, role, content, translation, created_at
+                 FROM messages
+                WHERE conversation_id=? AND role IN ('user','assistant') AND id<?
+                ORDER BY id DESC LIMIT ?""",
+            (conv_id, mid, before),
+        )).fetchall())
+        prev_rows.reverse()
+        next_rows = list(await (await self.history.execute(
+            """SELECT id, conversation_id, role, content, translation, created_at
+                 FROM messages
+                WHERE conversation_id=? AND role IN ('user','assistant') AND id>=?
+                  AND (? IS NULL OR id<?)
+                ORDER BY id ASC LIMIT ?""",
+            (conv_id, mid, cap, cap, after + 1),
+        )).fetchall())
+        mids = [self._cache_row(row) for row in (*prev_rows, *next_rows)]
+        if mids:
+            last_id = mids[-1]
+            # Not without her answer: include trailing assistant replies of the final turn.
+            next_user = await (await self.history.execute(
+                """SELECT id FROM messages
+                    WHERE conversation_id=? AND role='user' AND id>?
+                      AND (? IS NULL OR id<?)
+                    ORDER BY id ASC LIMIT 1""",
+                (conv_id, last_id, cap, cap),
+            )).fetchone()
+            upper = int(next_user[0]) if next_user is not None else cap
+            tail_rows = await (await self.history.execute(
+                """SELECT id, conversation_id, role, content, translation, created_at
+                     FROM messages
+                    WHERE conversation_id=? AND role='assistant' AND id>?
+                      AND (? IS NULL OR id<?)
+                    ORDER BY id ASC""",
+                (conv_id, last_id, upper, upper),
+            )).fetchall()
+            mids.extend(self._cache_row(row) for row in tail_rows)
+        return mids
+
+    async def _count_turns(self) -> int:
+        if self._total_turns is None:
+            row = await (await self.history.execute(
+                """SELECT COUNT(*) FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                    WHERE m.session_id=? AND c.identity_mode=? AND m.role='user'
+                      AND (m.conversation_id!=? OR m.id<?)""",
+                (self.scope.session_id, self.scope.identity_mode, self.conversation_id, self.in_view_from),
+            )).fetchone()
+            self._total_turns = int(row[0]) if row is not None else 0
+        return self._total_turns
+
+    async def _ensure_rows(self, mids: Iterable[int]) -> None:
+        missing = [mid for mid in set(mids) if mid not in self.rows]
+        if not missing:
+            return
+        marks = ",".join("?" * len(missing))
+        rows = await (await self.history.execute(
+            f"""SELECT id, conversation_id, role, content, translation, created_at
+                  FROM messages WHERE id IN ({marks})""",
+            missing,
+        )).fetchall()
+        for row in rows:
+            self._cache_row(row)
+
+    async def about(self, terms: dict[str, float], shown: set[int], after: int | None) -> list[int]:
+        total_turns = await self._count_turns()
+        self.rarity = {}
+        scores: dict[int, float] = defaultdict(float)
+        most = max(20, total_turns // COMMON)
+        row_limit = most * 2 + 10
+        turn_expr = (
+            "CASE WHEN m.role='user' THEN m.id "
+            "ELSE COALESCE("
+            "(SELECT MAX(u.id) FROM messages u WHERE u.conversation_id=m.conversation_id AND u.role='user' AND u.id<m.id), "
+            "(SELECT MIN(u.id) FROM messages u WHERE u.conversation_id=m.conversation_id AND u.role IN ('user','assistant') AND u.id<=m.id), "
+            "m.id) END"
+        )
+        for term, weight in sorted(terms.items(), key=lambda item: -item[1])[:MAX_TERMS]:
+            match_expr = fts_match_query(term)
+            if match_expr is None:
+                continue
+            needs_verify = len(term) > 2 or not _HAN.match(term)
+            if needs_verify:
+                raw_rows = list(await (await self.history.execute(
+                    f"""SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.created_at, {turn_expr} AS turn_id
+                          FROM messages_fts
+                          JOIN messages m ON m.id=messages_fts.rowid
+                          JOIN conversations c ON c.id=m.conversation_id
+                         WHERE messages_fts MATCH ?
+                           AND m.session_id=? AND c.identity_mode=? AND m.role IN ('user','assistant')
+                           AND (m.conversation_id!=? OR m.id<?)
+                         ORDER BY messages_fts.rowid ASC LIMIT ?""",
+                    (match_expr, self.scope.session_id, self.scope.identity_mode, self.conversation_id, self.in_view_from, row_limit),
+                )).fetchall())
+            else:
+                raw_rows = list(await (await self.history.execute(
+                    f"""SELECT m.id, {turn_expr} AS turn_id
+                          FROM messages_fts
+                          JOIN messages m ON m.id=messages_fts.rowid
+                          JOIN conversations c ON c.id=m.conversation_id
+                         WHERE messages_fts MATCH ?
+                           AND m.session_id=? AND c.identity_mode=? AND m.role IN ('user','assistant')
+                           AND (m.conversation_id!=? OR m.id<?)
+                         ORDER BY messages_fts.rowid ASC LIMIT ?""",
+                    (match_expr, self.scope.session_id, self.scope.identity_mode, self.conversation_id, self.in_view_from, row_limit),
+                )).fetchall())
+            turns: set[int] = set()
+            too_common = False
+            for row in raw_rows:
+                if needs_verify:
+                    mid = self._cache_row(row)
+                    if term not in self._row_plain(mid):
+                        continue
+                turn_id = int(row["turn_id"])
+                turns.add(turn_id)
+                if len(turns) > most:
+                    too_common = True
+                    break
+            if too_common:
+                continue
+            self.rarity[term] = weight * math.log((total_turns + 20) / (len(turns) + 1))
+            for turn in turns:
+                scores[turn] += self.rarity[term]
+        self.enough = math.log((total_turns + 20) / 2) * min(1, total_turns / 50)
+        self.pointing = set() if after is None else await self._pointing_back(after)
+        for turn in self.pointing:
+            scores[turn] += self.enough
+        ranked = sorted(((score, turn) for turn, score in scores.items() if turn not in shown), reverse=True)
+        top = [turn for _, turn in ranked[:CANDIDATES]]
+        await self._ensure_rows(top)
+        return top
+
+    def weigh(self, text: str, turn: int) -> tuple[float, tuple[str, ...]]:
+        found = tuple(term for term in self.rarity if term in text)
+        score = sum(self.rarity[term] for term in found) / self.enough / (0.7 + 0.3 * len(text) / 60)
+        return score + (turn in self.pointing and bool(_POINTS_BACK.search(text))), found
+
+    async def _pointing_back(self, mid: int) -> set[int]:
+        start_at = self.at(mid)
+        until = start_at + timedelta(days=SOON_DAYS)
+        yesterday = start_at + timedelta(days=YESTERDAY_DAYS)
+        start_utc = str(self.rows[mid]["created_at"])
+        until_utc = (until + timedelta(days=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        base_turn = await self.turn_of(mid)
+        turn_expr = (
+            "CASE WHEN m.role='user' THEN m.id "
+            "ELSE COALESCE("
+            "(SELECT MAX(u.id) FROM messages u WHERE u.conversation_id=m.conversation_id AND u.role='user' AND u.id<m.id), "
+            "(SELECT MIN(u.id) FROM messages u WHERE u.conversation_id=m.conversation_id AND u.role IN ('user','assistant') AND u.id<=m.id), "
+            "m.id) END"
+        )
+        rows = await (await self.history.execute(
+            f"""SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.created_at, {turn_expr} AS turn_id
+                  FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                 WHERE m.session_id=? AND c.identity_mode=? AND m.role IN ('user','assistant')
+                   AND (m.conversation_id!=? OR m.id<?)
+                   AND m.id>? AND m.created_at>=? AND m.created_at<=?
+                 ORDER BY m.created_at ASC, m.id ASC
+                 LIMIT 2000""",
+            (self.scope.session_id, self.scope.identity_mode, self.conversation_id, self.in_view_from, mid, start_utc, until_utc),
+        )).fetchall()
+        found: set[int] = set()
+        for row in rows:
+            later = self._cache_row(row)
+            at = self.at(later)
+            if at > until:
+                break
+            later_turn = int(row["turn_id"])
+            self._turn_cache[later] = later_turn
+            plain = self._row_plain(later)
+            if later_turn != base_turn and _POINTS_BACK.search(plain) and (
+                at <= yesterday or not _POINTS_TO_YESTERDAY.search(plain)
+            ):
+                found.add(later_turn)
+        return found
+
+
+class _IndexedLook:
+    """Indexed counterpart to _Look operating directly on message IDs."""
+
+    def __init__(self, scope: MemoryScope, history: Any, limits: _Limits, talks: _IndexedTalks, earlier: Sequence[Passage]):
+        self.scope, self.history, self.limits, self.talks = scope, history, limits, talks
+        self.shown = {message for passage in earlier if passage.kind != "glimpse" for message in passage.message_ids}
+        self.glimpsed = {passage.message_ids[0] for passage in earlier if passage.kind == "glimpse"}
+        self.found: list[int] = []
+        self.weak: dict[int, float] = {}
+
+    async def still_open(self, mids: Iterable[int]) -> list[int]:
+        mid_list = list(mids)
+        if self.limits.forgotten:
+            conversations = {self.talks.conversation(mid) for mid in mid_list}
+            await _forget_replies(self.history, self.limits, conversations)
+        return [mid for mid in mid_list if _open(self.talks.rows[mid], self.limits) and mid not in self.shown]
+
+    def take(self, mids: list[int], words: tuple[str, ...], kind: Kind) -> Passage:
+        passage = self.talks.passage(mids, words, kind)
+        self.shown.update(passage.message_ids)
+        return passage
+
+    async def matching(self, lookup: Lookup) -> list[Passage]:
+        talks, limits = self.talks, self.limits
+        hits, spread_hint = await talks.matching(lookup, limits.handed)
+        open_ids = await self.still_open(hits)
+        ranked = _ranked_indexed(talks, {mid: hits[mid] for mid in open_ids}, spread_hint)
+        passages: list[Passage] = []
+        for mid, words, own, together in ranked:
+            if len(self.weak) == CANDIDATES:
+                break
+            if mid in self.shown or not _shows(talks.rows[mid], words, limits):
+                continue
+            if len(passages) < MAX_PASSAGES and together >= WEAK:
+                passages.append(self.take(await talks.around(mid, BEFORE, AFTER), words, "match"))
+                self.found.append(mid)
+            else:
+                turn_id = await talks.turn_of(mid)
+                self.weak[turn_id] = max(own, self.weak.get(turn_id, 0))
+        return passages
+
+    async def about(self, terms: dict[str, float], after: int | None) -> list[tuple[float, int, tuple[str, ...]]]:
+        talks = self.talks
+        likely = [*dict.fromkeys([*await talks.about(terms, self.shown, after), *self.weak])]
+        exchanges = {first: await talks.exchange(first) for first in likely}
+        readable = set(await self.still_open(mid for mids in exchanges.values() for mid in mids))
+        weighed = []
+        for first in likely:
+            text = _plain(" ".join(_visible(talks.rows[mid]) for mid in exchanges[first] if mid in readable))
+            score, found = talks.weigh(text, first)
+            score += 2 * self.weak.get(first, 0)
+            if after is not None:
+                score *= 1 + math.exp(-talks.days_between(after, first) / FADES_DAYS)
+            if score > 0 and first in readable and first not in self.shown:
+                weighed.append((score, first, found))
+        return sorted(weighed, reverse=True)
+
+    async def closest(self, wanted: Iterable[str]) -> list[Passage]:
+        results: list[Passage] = []
+        for score, first, words in (await self.about(_terms(" ".join(wanted)), None))[:CLOSEST_SHOWN]:
+            if score >= 1:
+                results.append(self.take(await self.talks.around(first, 0, AFTER_CLOSEST), words, "perhaps"))
+        return results
+
+    async def how_it_went_on(self) -> list[Passage]:
+        talks, first_found = self.talks, min(self.found)
+        terms: dict[str, float] = {}
+        for mid in self.found[:SEEDS]:
+            for part in await talks.exchange(mid):
+                if _open(talks.rows[part], self.limits):
+                    terms = _terms(_visible(talks.rows[part])) | terms
+        others = await self.about(terms, first_found)
+        best = others[0][0] if others else 0
+        results: list[Passage] = []
+        for score, first, words in others[:GLIMPSES]:
+            if score >= max(FAINT, FAINT_SHARE * best) and first not in self.glimpsed:
+                results.append(self.take((await talks.exchange(first))[:2], words, "glimpse"))
+        return results
 
 
 class _Look:
@@ -370,13 +922,9 @@ async def directory(scope: MemoryScope, *, conversation_id: str | None) -> list[
         await history.close()
 
 
-# Letters that are written in more than one way: wide, half-width, circled, or squeezed into one.
-_VARIANTS = re.compile(r"[\u2100-\u214f\u2460-\u24ff\u3300-\u33ff\uff10-\uff5a\uff61-\uffdc]+")
-
-
 def _plain(text: str) -> str:
     """As it is compared. NFKC throughout would take most of the time a look needs."""
-    return _VARIANTS.sub(lambda found: unicodedata.normalize("NFKC", found[0]), unicodedata.normalize("NFC", text)).lower()
+    return normalize_plain(text)
 
 
 def _local(stamp: str) -> datetime:
@@ -445,16 +993,36 @@ def _borrowed(row: Any, limits: _Limits) -> bool:
     return row["role"] == "assistant" and said_with_material(limits.material.get(str(row["conversation_id"])), row["id"])
 
 
-async def _read_talks(history: Any, scope: MemoryScope, conversation_id: str, in_view_from: int | None) -> _Talks:
-    # What this conversation still carries word for word is in front of her already.
-    rows = await (await history.execute(
-        """SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.created_at
-             FROM messages m JOIN conversations c ON c.id=m.conversation_id
-            WHERE m.session_id=? AND c.identity_mode=? AND m.role IN ('user','assistant')
-              AND (m.conversation_id!=? OR m.id<?) ORDER BY m.id""",
-        (scope.session_id, scope.identity_mode, conversation_id, in_view_from or 0),
-    )).fetchall()
-    return await asyncio.to_thread(_Talks, list(rows))
+async def _read_talks_bounded(
+    history: Any,
+    scope: MemoryScope,
+    conversation_id: str,
+    in_view_from: int | None,
+    lookup: Lookup,
+) -> _Talks:
+    # Bounded fallback when the FTS5 index is unavailable: still enforces scope, identity, and date filters.
+    where = [
+        "m.session_id=?",
+        "c.identity_mode=?",
+        "m.role IN ('user','assistant')",
+        "(m.conversation_id!=? OR m.id<?)",
+    ]
+    params: list[Any] = [scope.session_id, scope.identity_mode, conversation_id, in_view_from or 0]
+    if lookup.first_day:
+        where.append("m.created_at>=?")
+        params.append(_utc(lookup.first_day))
+    if lookup.last_day:
+        where.append("m.created_at<?")
+        params.append(_utc(lookup.last_day + timedelta(days=1)))
+    rows = list(await (await history.execute(
+        f"""SELECT m.id, m.conversation_id, m.role, m.content, m.translation, m.created_at
+              FROM messages m JOIN conversations c ON c.id=m.conversation_id
+             WHERE {' AND '.join(where)}
+             ORDER BY m.id DESC LIMIT ?""",
+        (*params, FALLBACK_MAX_MESSAGES),
+    )).fetchall())
+    rows.reverse()
+    return await asyncio.to_thread(_Talks, rows)
 
 
 class _Talks:
@@ -604,6 +1172,42 @@ def _terms(text: str) -> dict[str, float]:
         terms |= {letter: 0.8 * value for letter, value in zip(run, worth)}
         terms |= {run[at:at + 2]: (worth[at] + worth[at + 1]) / 2 for at in range(len(run) - 1)}
     return {term: worth for term, worth in terms.items() if worth > 0.35}
+
+
+def _ranked_indexed(
+    talks: _IndexedTalks,
+    hits: dict[int, tuple[str, ...]],
+    spread_hint: dict[str, int],
+) -> list[tuple[int, tuple[str, ...], float, float]]:
+    spread: dict[str, int] = defaultdict(int)
+    together: dict[str, set[str]] = defaultdict(set)
+    for mid, words in hits.items():
+        together[talks.conversation(mid)].update(words)
+        for word in words:
+            spread[word] += 1
+    for word, count in spread_hint.items():
+        if word in spread:
+            spread[word] = max(spread[word], count)
+
+    def weight(words: Iterable[str]) -> float:
+        return sum(spread[word] ** -0.5 for word in words)
+
+    ranked = sorted(hits.items(), key=lambda item: (
+        weight(item[1]) + weight(together[talks.conversation(item[0])]) / 2, item[0]), reverse=True)
+    if len(ranked) > 2:
+        rarest = min(ranked[0][1], key=spread.__getitem__)
+        newest = max((item for item in ranked if rarest in item[1]), key=lambda item: item[0])
+        ranked = list(dict.fromkeys([ranked[0], newest, *ranked]))
+    best = max((weight(words) for words in together.values()), default=1.0)
+    return [(mid, words, weight(words) / best, weight(together[talks.conversation(mid)]) / best) for mid, words in ranked]
+
+
+def _days_indexed(talks: _IndexedTalks, mids: list[int]) -> list[Passage]:
+    days: dict[str, list[int]] = defaultdict(list)
+    for mid in mids:
+        days[talks.conversation(mid)].append(mid)
+    newest = sorted(days.values(), key=lambda said: said[-1], reverse=True)[:MAX_PASSAGES]
+    return [talks.passage(said[:DAY_LINES], ()) for said in newest]
 
 
 def _ranked(talks: _Talks, hits: dict[int, tuple[str, ...]]) -> list[tuple[int, tuple[str, ...], float, float]]:
