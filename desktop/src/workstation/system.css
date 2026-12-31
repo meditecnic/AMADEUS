@@ -484,11 +484,10 @@
 .ws2-conn-lamp i { width: 6px; height: 6px; border-radius: 50%; background: var(--ws-ink-3); }
 .ws2-conn-lamp.is-ok i { background: var(--ws-ok); box-shadow: 0 0 6px var(--ws-ok); }
 .ws2-conn-lamp.is-manual i { background: transparent; box-shadow: inset 0 0 0 1px var(--ws-ok); }
-.ws2-conn-lamp.is-checking i { background: var(--ws-accent); animation: ws2-lamp-blink .8s steps(2) infinite; }
+.ws2-conn-lamp.is-checking i { background: var(--ws-accent); animation: var(--waiting); }
 .ws2-conn-lamp:is(.is-bad, .is-key) { color: var(--ws-bad); }
 .ws2-conn-lamp:is(.is-bad, .is-key) i { background: var(--ws-bad); box-shadow: 0 0 6px var(--ws-bad); }
 .ws2-conn-lamp.is-off i { background: transparent; box-shadow: inset 0 0 0 1px var(--ws-ink-3); }
-@keyframes ws2-lamp-blink { 50% { opacity: .25; } }
 .ws2-conn-tag, .ws2-conn-use { grid-column: 3; grid-row: 1 / span 2; font-family: var(--ws-mono); font-size: 9.5px; letter-spacing: .2em; }
 .ws2-conn-tag { color: var(--ws-ink-2); }
 .ws2-conn-use { color: var(--ws-ink-3); opacity: 0; transition: opacity .12s; }
@@ -718,9 +717,11 @@
 .ws2-update-notes li::before { content: ''; position: absolute; left: 2px; top: 12px; width: 7px; height: 1px; background: var(--ws-ink-3); }
 /* the download as a dimension line drawn out to its length */
 .ws2-update-progress { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 14px; margin-top: 16px; }
-.ws2-update-progress .dim { position: relative; height: 9px; border-left: 1px solid var(--ws-ink-3); border-right: 1px solid var(--ws-line-2); }
+.ws2-update-progress .dim { position: relative; height: 9px; }
 .ws2-update-progress .dim::before { content: ''; position: absolute; left: 0; right: 0; top: 4px; height: 1px; background: var(--ws-line-2); }
-.ws2-update-progress .dim i { position: absolute; left: 0; top: 2px; height: 5px; background: var(--log-pencil); transition: width .12s linear; }
+.ws2-update-progress .dim i { position: absolute; left: 0; top: 4px; height: 1px; background: var(--ws-ink); transition: width .12s linear; }
+.ws2-update-progress .dim i::after { content: ''; position: absolute; right: 0; top: -2px; width: 1px; height: 5px; background: inherit; }
+.ws2[data-wl='beta'] .ws2-update-progress .dim i { background: var(--ws-accent); }
 .ws2-update-progress .num { font-family: var(--ws-mono); font-size: 11px; letter-spacing: .04em; color: var(--ws-ink-2); font-variant-numeric: tabular-nums; }
 .ws2-credits { margin: 0; padding: 0; list-style: none; }
 .ws2-credits li { display: grid; gap: 3px; padding: 11px 0; border-bottom: 1px solid var(--ws-rule); }
@@ -825,7 +826,7 @@
 .ws2-cx-lamp.is-ok { color: var(--ws-ink-2); }
 .ws2-cx-lamp.is-ok i { background: var(--ws-ok); box-shadow: 0 0 6px var(--ws-ok); }
 .ws2-cx-lamp.is-manual i { background: transparent; box-shadow: inset 0 0 0 1px var(--ws-ok); }
-.ws2-cx-lamp.is-checking i { background: var(--ws-accent); animation: ws2-lamp-blink .8s steps(2) infinite; }
+.ws2-cx-lamp.is-checking i { background: var(--ws-accent); animation: var(--waiting); }
 .ws2-cx-lamp:is(.is-bad, .is-key) { color: var(--ws-bad); }
 .ws2-cx-lamp:is(.is-bad, .is-key) i { background: var(--ws-bad); box-shadow: 0 0 6px var(--ws-bad); }
 .ws2-cx-lamp.is-pending i { background: transparent; box-shadow: inset 0 0 0 1px var(--ws-accent); }
@@ -944,7 +945,7 @@
 .ws2-cx-steps li i::after { content: counter(step); position: absolute; inset: 0; display: grid; place-items: center; font-family: var(--ws-mono); font-style: normal; font-size: 8.5px; color: var(--ws-ink-3); }
 .ws2-cx-steps li small { justify-self: end; font-size: 11.5px; color: var(--ws-ink-3); }
 .ws2-cx-steps li.is-doing { color: var(--ws-ink); }
-.ws2-cx-steps li.is-doing i { border-color: var(--ws-accent); animation: ws2-lamp-blink .8s steps(2) infinite; }
+.ws2-cx-steps li.is-doing i { border-color: var(--ws-accent); animation: var(--waiting); }
 .ws2-cx-steps li.is-done { color: var(--ws-ink-2); }
 .ws2-cx-steps li.is-done i { border-color: transparent; }
 .ws2-cx-steps li.is-done i::after { content: ''; inset: -3px 2px 2px 3px; border: solid var(--log-pencil); border-width: 0 2px 2px 0; transform: rotate(40deg) scale(.6, 1); }

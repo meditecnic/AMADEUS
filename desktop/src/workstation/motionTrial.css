@@ -1,4 +1,4 @@
-/* TRIAL (:root[data-trial]): 3 the word lit from the globe, 5 the update's line, 6 the waiting lights */
+/* TRIAL (:root[data-trial]): the word lit from the globe */
 :root[data-trial] .ws2 .ws2-act-label .en { animation: ws2-act-word 300ms var(--ease-main) both, ws2-act-pass var(--round, 2.992s) linear var(--first, 0s) infinite; }
 :root[data-trial] .ws2[data-wl='beta'] .ws2-act-label[data-act='thinking'] .en { --first: 1.42s; }
 :root[data-trial] .ws2 .ws2-act-label[data-act='searching'] .en { --round: 2.856s; --first: .55s; }
@@ -6,13 +6,4 @@
 :root[data-trial] .ws2 .ws2-act-label[data-act='recalling'] .en { --round: 2.381s; }
 :root[data-trial] .ws2 .ws2-act-label[data-act='writing'] .en { --round: 3.2s; --first: 1.45s; }
 @keyframes ws2-act-pass { 0% { background-position: 100% 0; } 44%, 100% { background-position: 0 0; } }
-:root[data-trial] .ws2-update-progress .dim { border: 0; }
-:root[data-trial] .ws2-update-progress .dim i { top: 4px; height: 1px; background: var(--ws-ink); }
-:root[data-trial] .ws2-update-progress .dim i::after { content: ''; position: absolute; right: 0; top: -2px; width: 1px; height: 5px; background: inherit; }
-:root[data-trial] .ws2[data-wl='beta'] .ws2-update-progress .dim i { background: var(--ws-accent); }
-:root[data-trial] .ws2 { --waiting: ws2-wait-tick 1s cubic-bezier(.2, .6, .3, 1) infinite; }
-:root[data-trial] .ws2[data-wl='beta'] { --waiting: ws2-wait-breathe 2.6s ease-in-out infinite; }
-:root[data-trial] .ws2 :is(.ws2-online:is(.is-pending, .is-sync) .ws2-online-dot, .ws2-cx-lamp.is-checking i, .ws2-cx-steps li.is-doing i, .ws2-lamp.busy) { animation: var(--waiting); }
-@keyframes ws2-wait-tick { from { opacity: 1; } to { opacity: .22; } }
-@keyframes ws2-wait-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 :root[data-trial] .ws2[data-wl='beta'] .ws2-act-glyph { filter: drop-shadow(0 0 2px rgba(255, 132, 66, .4)); }

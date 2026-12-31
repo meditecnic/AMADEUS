@@ -183,7 +183,7 @@
 .ws2-lamp { width: 8px; height: 8px; flex: none; border-radius: 50%; }
 .ws2-lamp.ok { background: var(--ws-ok); box-shadow: 0 0 8px var(--ws-ok); }
 .ws2-lamp.bad { background: var(--ws-bad); box-shadow: 0 0 8px var(--ws-bad); }
-.ws2-lamp.busy { background: var(--ws-accent); animation: ws2-pulse 1s ease-in-out infinite; }
+.ws2-lamp.busy { background: var(--ws-accent); animation: var(--waiting); }
 .ws2-lamp.idle { box-shadow: inset 0 0 0 1.5px var(--ws-ink-3); }
 .ws2-check-standing { margin-left: 8px; padding: 1px 7px; border-radius: 0; border: 1px dashed var(--ws-line-2); font-family: var(--ws-sans); font-size: 10.5px; font-weight: 400; color: var(--ws-ink-2); vertical-align: 1px; }
 .ws2-check.is-pending { padding: 4px 12px 8px; border: 1px dashed var(--ws-line-2); border-radius: 0; }

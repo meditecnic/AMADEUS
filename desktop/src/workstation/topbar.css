@@ -103,8 +103,11 @@
 .ws2-online.is-sync { color: var(--ws-warn); }
 /* on its way (connecting, reconnecting): amber and blinking, not the red of a link that is down */
 .ws2-online.is-pending { color: var(--ws-warn); }
-.ws2-online.is-pending .ws2-online-dot { animation: ws2-blink 1s steps(2) infinite; }
-.ws2-online.is-sync .ws2-online-dot { animation: ws2-blink 1s steps(2) infinite; }
-@keyframes ws2-blink { 50% { opacity: .25; } }
+.ws2-online:is(.is-pending, .is-sync) .ws2-online-dot { animation: var(--waiting); }
+/* Every lamp that waits for something: SG's ticks with the second, β's breathes. */
+.ws2 { --waiting: ws2-wait-tick 1s cubic-bezier(.2, .6, .3, 1) infinite; }
+.ws2[data-wl='beta'] { --waiting: ws2-wait-breathe 2.6s ease-in-out infinite; }
+@keyframes ws2-wait-tick { from { opacity: 1; } to { opacity: .22; } }
+@keyframes ws2-wait-breathe { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 
 /* Header carries no sound key: BGM/SFX live in the system menu, her voice lives on the stage (VoiceScope). */
