@@ -30,13 +30,16 @@ from app.services.turn_pipeline.log import logger
 from app.services.turn_tool_orchestrator import (
     LOOKUP_FAILED_HEADER,
     _ANSWER_LANGUAGE_HARD_REQUIREMENT,
+    compact_recoverable_attachments,
+    compute_request_budget,
     effective_request_budget,
     provider_message_builder,
     request_envelope_tokens,
     shorten_tool_results,
     split_current_turn,
-    tool_definition_tokens,
+    trim_dynamic_system_blocks,
     trim_request_history,
+    wire_payload_tokens,
 )
 from app.services.web_outbound import WEB_TOOL_NAMES
 
@@ -44,6 +47,15 @@ from app.services.web_outbound import WEB_TOOL_NAMES
 PROVIDER_FAILURES = (ReplyCutOff, ProviderRequestError, ProviderStallError, httpx.TransportError)
 # Where the running turn wants to be told why its last answer stopped before it was whole.
 reply_broke_off: ContextVar[list[ReplyEnding] | None] = ContextVar("reply_broke_off", default=None)
+
+
+class RequestTooLongToShrinkError(RuntimeError):
+    """Raised when a 413 retry cannot reduce the wire payload below the rejected size."""
+
+    def __init__(self, current_tokens: int, rejected_tokens: int) -> None:
+        super().__init__(f"wire payload {current_tokens} cannot shrink below rejected {rejected_tokens}")
+        self.current_tokens = current_tokens
+        self.rejected_tokens = rejected_tokens
 
 
 def _user_needs_japanese_reminder(history: list) -> bool:
@@ -154,11 +166,23 @@ async def fit_request(
 ) -> tuple[str, list]:
     """The system prompt and the messages of this attempt, oldest turns dropped until they fit."""
     builder = provider_message_builder(provider)
-    budget, budget_source = effective_request_budget(snapshot)
-    definitions = tool_definition_tokens(tools)
-    room = budget - definitions
+    record = getattr(session, "turn_execution", None)
+    budget_override = getattr(record, "budget_override", None) if record is not None else None
+    emergency_trim = bool(getattr(record, "emergency_trim", False)) if record is not None else False
+    rejected_wire_tokens = getattr(record, "rejected_wire_tokens", None) if record is not None else None
+
     in_place = getattr(provider, "reads_notes_in_place", False)
     old, current = split_current_turn(with_message_times(session, history))
+    req_budget = compute_request_budget(
+        snapshot,
+        tools=tools,
+        message_count=len(history) + 2,
+        budget_override=budget_override,
+        base_budget=effective_request_budget(snapshot),
+    )
+    budget = req_budget.total_input_budget
+    budget_source = req_budget.source
+    room = req_budget.available_message_budget
 
     def trimmed(rows: list) -> tuple[str, list, int]:
         prompt = request_system_prompt(session, history, tools, attempt, in_place=in_place)
@@ -183,9 +207,8 @@ async def fit_request(
             else:
                 session.system_prompt, session.turn_compiled_prompt = before
                 set_turn_injected_fact_ids(session, fact_ids)
-                if getattr(session, "turn_execution", None) is not None:
-                    session.turn_execution.injected_fact_ids = session.turn_injected_fact_ids
-    record = getattr(session, "turn_execution", None)
+                if record is not None:
+                    record.injected_fact_ids = session.turn_injected_fact_ids
     if record is not None:
         stored_old, _ = split_current_turn(session.history)
         dropped += max(0, len(stored_old) - len(old))
@@ -194,15 +217,27 @@ async def fit_request(
         record.in_view_from = min(
             _extract_persisted_ids(messages), default=max(_extract_persisted_ids(session.history), default=0) + 1,
         )
-    total = definitions + request_envelope_tokens(messages, prompt, memory_summary, builder)
-    if record is not None:
-        record.request_tokens = total
-    logger.info("[RequestBudget] session=%s dropped=%d tokens=%d budget=%d source=%s",
-                session.session_id, dropped, total, budget, budget_source)
+    total = wire_payload_tokens(messages, prompt, memory_summary, builder, tools)
     if total > budget:
         logger.warning("[RequestBudget] session=%s tokens=%d budget=%d source=%s current content exceeds budget",
                        session.session_id, total, budget, budget_source)
         messages = shorten_tool_results(messages, total - budget)
+        total = wire_payload_tokens(messages, prompt, memory_summary, builder, tools)
+        if emergency_trim and total > budget:
+            prompt = trim_dynamic_system_blocks(prompt, total - budget)
+            total = wire_payload_tokens(messages, prompt, memory_summary, builder, tools)
+        if emergency_trim and total > budget:
+            messages = compact_recoverable_attachments(messages, total - budget)
+            total = wire_payload_tokens(messages, prompt, memory_summary, builder, tools)
+    if record is not None:
+        record.request_tokens = total
+    logger.info(
+        "[RequestBudget] session=%s dropped=%d tokens=%d budget=%d source=%s tools=%d framing=%d reserve=%d",
+        session.session_id, dropped, total, budget, budget_source,
+        req_budget.tool_definition_tokens, req_budget.wire_framing_margin, req_budget.output_reserve,
+    )
+    if rejected_wire_tokens is not None and total >= rejected_wire_tokens:
+        raise RequestTooLongToShrinkError(total, rejected_wire_tokens)
     return prompt, messages
 
 

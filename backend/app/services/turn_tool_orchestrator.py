@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, TypeVar
@@ -106,6 +107,10 @@ class TurnExecutionRecord:
     # The oldest line of this conversation the model still gets word for word.
     in_view_from: int | None = None
     look_back_budget: int = old_chats.RESULT_BUDGET
+    # Tightened ceiling and emergency-trim state during 413 / context-length retries.
+    budget_override: int | None = None
+    emergency_trim: bool = False
+    rejected_wire_tokens: int | None = None
 
     def __post_init__(self) -> None:
         self.injected_fact_ids = tuple(
@@ -175,11 +180,44 @@ def set_small_window(provider: Any, small: bool) -> None:
     (_SMALL_WINDOW.add if small else _SMALL_WINDOW.discard)(_model_key(provider))
 
 
-def turn_tools(provider: Any, *, web: bool, recall: bool) -> list | None:
+_SHEET_INTENT_RE = re.compile(
+    r"(?:表格|列表|清单|列出|列出来|列个|对比|比较|汇总|排版|整理成|写一份|草稿|模板|计划表|日程表?"
+    r"|步骤|原样|留一份|照抄|摘录|抄下来|图纸|画板|白板|流程图|架构图|代码块"
+    r"|(?:写|生成|给|贴|放|展示|改|一段|一份|一个|条)[^。！？\n]{0,6}(?:代码|脚本|命令|公式)"
+    r"|算一下|帮我算|计算"
+    r"|画第?\d*张|上一张|改一下|那张表|这张表|那张图|这张图"
+    r"|一覧|リスト|まとめ|比較|図面|シート|ボード|手順|書き出|書き留|そのまま残|原文|テンプレート|下書き"
+    r"|コード|スクリプト|コマンド|計算|描いて|表に|表を"
+    r"|\b(?:sheet|board|diagram|table|chart|markdown|checklist|bullet\s+list|list\s+out|compare|comparison"
+    r"|draft|template|verbatim|code\s+block|snippet|command|script|draw|spreadsheet|outline)\b)",
+    re.IGNORECASE,
+)
+
+
+def should_inject_sheet_tool(
+    user_text: str,
+    *,
+    has_active_sheet: bool = False,
+    has_attachments: bool = False,
+) -> bool:
+    """Gate draw_sheet so ordinary casual chat pays zero board-tool definition tokens."""
+    if has_active_sheet or has_attachments:
+        return True
+    text = str(user_text or "").strip()
+    if not text:
+        return False
+    return bool(_SHEET_INTENT_RE.search(text))
+
+
+def turn_tools(provider: Any, *, web: bool, recall: bool, sheet: bool = True) -> list | None:
     if not provider_tool_capable(provider):
         return None
-    return [*([RECALL_MEMORY_TOOL] if recall else []), *([WEB_SEARCH_TOOL, WEB_FETCH_TOOL] if web else []),
-            DRAW_SHEET_TOOL]
+    tools = [
+        *([RECALL_MEMORY_TOOL] if recall else []),
+        *([WEB_SEARCH_TOOL, WEB_FETCH_TOOL] if web else []),
+        *([DRAW_SHEET_TOOL] if sheet else []),
+    ]
+    return tools or None
 
 
 def tool_status_payload(name: str) -> dict[str, str]:
@@ -391,6 +429,48 @@ def _known_window(provider_snapshot: ProviderSnapshot | None) -> int | None:
     return window if type(window) is int and window > 0 else None
 
 
+_WIRE_BASE_FRAMING_TOKENS = 64
+_WIRE_PER_MESSAGE_FRAMING_TOKENS = 8
+_WIRE_MAX_FRAMING_TOKENS = 512
+_MIN_AVAILABLE_MESSAGE_BUDGET = 256
+
+
+@dataclass(frozen=True, slots=True)
+class RequestBudget:
+    """Dynamic input budget decomposed into window, output reserve, tools, and wire framing."""
+
+    context_window: int | None
+    total_input_budget: int
+    tool_definition_tokens: int
+    output_reserve: int
+    wire_framing_margin: int
+    available_message_budget: int
+    source: str
+
+
+def wire_framing_tokens(message_count: int) -> int:
+    """Estimate JSON/wire wrapper overhead for serialized chat payloads."""
+    count = max(0, int(message_count))
+    return min(_WIRE_MAX_FRAMING_TOKENS, _WIRE_BASE_FRAMING_TOKENS + count * _WIRE_PER_MESSAGE_FRAMING_TOKENS)
+
+
+def wire_payload_tokens(
+    history: list,
+    system_prompt: str | None,
+    memory_summary: str,
+    message_builder: Any,
+    tools: list | None = None,
+) -> int:
+    """Full serialized wire payload token estimate including tool definitions and JSON framing."""
+    from app.services.llm_interface import build_stream_messages
+
+    messages = build_stream_messages(
+        message_builder, history, memory_summary, system_prompt or "", isolated=False,
+    )
+    msg_tokens = sum(_message_estimated_tokens(row) for row in messages)
+    return msg_tokens + tool_definition_tokens(tools) + wire_framing_tokens(len(messages))
+
+
 def effective_request_budget(provider_snapshot: ProviderSnapshot | None = None) -> tuple[int, str]:
     window, source = _known_window(provider_snapshot), "context_window"
     if window is None and provider_snapshot is not None:
@@ -402,6 +482,47 @@ def effective_request_budget(provider_snapshot: ProviderSnapshot | None = None) 
     # Many models list an output limit as large as the whole window; a reply never needs that much of it.
     reserve = min(provider_snapshot.max_output_tokens or 4096, window // 4)
     return max(2048, min(config.REQUEST_INPUT_BUDGET, window - reserve - 1024)), source
+
+
+def compute_request_budget(
+    provider_snapshot: ProviderSnapshot | None = None,
+    *,
+    tools: list | None = None,
+    message_count: int = 0,
+    budget_override: int | None = None,
+    base_budget: tuple[int, Any] | None = None,
+) -> RequestBudget:
+    """Compute dynamic request budget from window, tool definitions, output reserve, and wire framing."""
+    if base_budget is not None:
+        resolved_budget, source = int(base_budget[0]), str(base_budget[1])
+    else:
+        resolved_budget, source = effective_request_budget(provider_snapshot)
+    window = _known_window(provider_snapshot)
+    if window is None and provider_snapshot is not None and source == "model_name":
+        window = current_catalog().window_by_name(provider_snapshot.model_id)
+    if budget_override is not None and budget_override > 0:
+        total_input_budget = min(resolved_budget, int(budget_override))
+        source = f"{source}:retry"
+    else:
+        total_input_budget = resolved_budget
+    raw_output = (provider_snapshot.max_output_tokens if provider_snapshot is not None else None) or 4096
+    output_cap = (window // 4) if window is not None else (total_input_budget // 4)
+    output_reserve = min(raw_output, max(256, output_cap))
+    definitions = tool_definition_tokens(tools)
+    framing = wire_framing_tokens(message_count)
+    # On very small windows, cap framing so usable message budget stays positive.
+    max_framing = max(32, total_input_budget // 16)
+    framing = min(framing, max_framing)
+    available = max(_MIN_AVAILABLE_MESSAGE_BUDGET, total_input_budget - definitions - framing)
+    return RequestBudget(
+        context_window=window,
+        total_input_budget=total_input_budget,
+        tool_definition_tokens=definitions,
+        output_reserve=output_reserve,
+        wire_framing_margin=framing,
+        available_message_budget=available,
+        source=source,
+    )
 
 
 def trim_request_history(
@@ -458,8 +579,110 @@ def trim_request_history(
     return kept + list(turn_messages), len(old_history) - len(kept)
 
 
+_DROPPABLE_SYSTEM_HEADERS = (
+    "【これまでの流れ】",
+    "【最近の手記】",
+    "【最近のやりとりと気になっていること】",
+)
+
+_ATTACHMENT_BLOCK_RE = re.compile(
+    r'(<attachment\s+id="(?P<id>[^"]+)"\s+name="(?P<name>[^"]*)"\s+kind="(?P<kind>[^"]*)"(?P<extra>[^>]*)>)'
+    r'(?P<body>.*?)(?P<close></attachment\s+id="(?P=id)">)',
+    re.DOTALL,
+)
+
+
+def trim_dynamic_system_blocks(system_prompt: str, excess: int) -> str:
+    """Drop non-essential dynamic suffix sections under 413 pressure while keeping static prefix intact."""
+    if excess <= 0 or not system_prompt:
+        return system_prompt
+    current = system_prompt
+    for header in _DROPPABLE_SYSTEM_HEADERS:
+        if excess <= 0:
+            break
+        marker = f"\n\n{header}"
+        idx = current.find(marker)
+        if idx == -1:
+            continue
+        next_break = current.find("\n\n【", idx + len(marker))
+        next_rule = current.find("\n[", idx + len(marker))
+        candidates = [pos for pos in (next_break, next_rule) if pos != -1]
+        end = min(candidates) if candidates else len(current)
+        removed = current[idx:end]
+        saved = _content_estimated_tokens(removed)
+        if saved <= 0:
+            continue
+        current = current[:idx] + current[end:]
+        excess -= saved
+    return current
+
+
+def compact_recoverable_attachments(messages: list, excess: int) -> list:
+    """Compact oversized attachment bodies while preserving explicit recoverable markers and user words."""
+    if excess <= 0:
+        return messages
+    compacted = list(messages)
+    for index, message in enumerate(compacted):
+        if excess <= 0:
+            break
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str):
+            new_text, saved = _compact_attachment_text(content, excess)
+            if saved > 0:
+                compacted[index] = {**message, "content": new_text}
+                excess -= saved
+        elif isinstance(content, list):
+            parts = list(content)
+            changed = False
+            for part_idx, part in enumerate(parts):
+                if excess <= 0:
+                    break
+                if isinstance(part, dict) and part.get("type") in {"text", "input_text"}:
+                    new_text, saved = _compact_attachment_text(str(part.get("text") or ""), excess)
+                    if saved > 0:
+                        parts[part_idx] = {**part, "text": new_text}
+                        excess -= saved
+                        changed = True
+            if changed:
+                compacted[index] = {**message, "content": parts}
+    return compacted
+
+
+def _compact_attachment_text(text: str, excess: int) -> tuple[str, int]:
+    if "<attachment " not in text or excess <= 0:
+        return text, 0
+    saved_total = 0
+
+    def _replace(match: re.Match[str]) -> str:
+        nonlocal saved_total
+        if saved_total >= excess:
+            return match.group(0)
+        body = match.group("body")
+        body_tokens = _content_estimated_tokens(body)
+        if body_tokens <= 48:
+            return match.group(0)
+        att_id = match.group("id")
+        att_name = match.group("name")
+        att_kind = match.group("kind")
+        placeholder = (
+            f"\n[附件正文因上下文长度限制已折叠，原文件仍保留可恢复: "
+            f"id={att_id}, name={att_name}, kind={att_kind}]\n"
+        )
+        replacement = f"{match.group(1)}{placeholder}{match.group('close')}"
+        saved = _content_estimated_tokens(match.group(0)) - _content_estimated_tokens(replacement)
+        if saved <= 0:
+            return match.group(0)
+        saved_total += saved
+        return replacement
+
+    updated = _ATTACHMENT_BLOCK_RE.sub(_replace, text)
+    return updated, saved_total
+
+
 def shorten_tool_results(messages: list, excess: int) -> list:
-    """Cut the oldest results first when the current turn alone is over budget."""
+    """Cut the oldest results first when the current turn alone is over budget, preserving source headers."""
     shortened = list(messages)
     for index, message in enumerate(messages):
         if excess <= 0:
@@ -468,8 +691,21 @@ def shorten_tool_results(messages: list, excess: int) -> list:
             continue
         content = str(message.get("content") or "")
         tokens = _content_estimated_tokens(content)
-        keep = max(0, tokens - excess - _content_estimated_tokens(_RESULT_CUT))
-        text = content[: len(content) * keep // max(tokens, 1)].rstrip() + _RESULT_CUT
+        # Preserve source header block (query/URL/marker) when shortening web evidence.
+        prefix = ""
+        body = content
+        if content.startswith(SEARCH_EXECUTED_HEADER) and "\n\n" in content:
+            header, rest = content.split("\n\n", 1)
+            prefix = header + "\n\n"
+            body = rest
+        prefix_tokens = _content_estimated_tokens(prefix) if prefix else 0
+        cut_tokens = _content_estimated_tokens(_RESULT_CUT)
+        body_tokens = _content_estimated_tokens(body)
+        keep_body = max(0, tokens - excess - prefix_tokens - cut_tokens)
+        if keep_body >= body_tokens:
+            continue
+        trimmed_body = body[: len(body) * keep_body // max(body_tokens, 1)].rstrip()
+        text = f"{prefix}{trimmed_body}{_RESULT_CUT}"
         saved = tokens - _content_estimated_tokens(text)
         if saved <= 0:
             continue

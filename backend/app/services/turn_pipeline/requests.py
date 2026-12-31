@@ -1,6 +1,7 @@
 import asyncio
 import time
 
+from app import config
 from app.agent_tools import DRAW_SHEET_TOOL_NAME, RECALL_MEMORY_TOOL_NAME
 from app.models import user_message_times
 from app.services import attachments, old_chats, one_page, sheets
@@ -15,11 +16,16 @@ from app.services.turn_pipeline.attachments_context import (
     VISION_DEGRADED_NOTICE,
     build_attachment_history,
 )
-from app.services.turn_pipeline.model_request import PROVIDER_FAILURES, reply_broke_off
+from app.services.turn_pipeline.model_request import (
+    PROVIDER_FAILURES,
+    RequestTooLongToShrinkError,
+    reply_broke_off,
+)
 from app.services.web_outbound import WEB_TOOL_NAMES, LookupFailed, TurnOutbound
 
 MAX_TOOL_ROUNDS = 6
 CLOSING_RETRIES = 2
+MAX_TOO_LONG_RETRIES = 4
 # One look back takes at most this part of what a request may hold.
 LOOK_BACK_SHARE = 12
 # Seconds between two looks at a sheet that is still being written.
@@ -134,10 +140,25 @@ class TurnRequests:
         self.turn.session.turn_execution = self.turn_record
         self.page = await self.turn.page if self.turn.page is not None else None
         compiled = self.turn.compiled_prompt
+        has_active_sheet = bool(self.turn.drawn) or any(
+            sheets.SHOWN_AGAIN_HEADER in _words(row.get("content"))
+            for row in self.model_history
+            if row.get("role") == "user"
+        )
+        current_user_text = str(getattr(self.turn, "user_msg", "") or "") or next(
+            (_words(row.get("content")) for row in reversed(self.turn.active_history) if row.get("role") == "user"),
+            "",
+        )
+        inject_sheet = orchestrator.should_inject_sheet_tool(
+            current_user_text,
+            has_active_sheet=has_active_sheet,
+            has_attachments=prepared_attachments.current_has_attachments or prepared_attachments.has_external_data,
+        )
         self.tools = orchestrator.turn_tools(
             self.provider,
             web=self.search_service.is_enabled(),
             recall=compiled is not None and compiled.can_look_back,
+            sheet=inject_sheet,
         )
 
     async def note_offered(self, provider_id: str | None) -> None:
@@ -196,40 +217,93 @@ class TurnRequests:
             if self.tools is not None:
                 orchestrator.tools_taken(self.provider, True)
             return reply
-        long = refusal.status_code in _TOO_LONG and orchestrator.may_be_too_long(
-            self.provider, self.turn_record.request_tokens,
+        explicit_too_long = refusal.status_code == 413 or refusal.ending.reason == "too_long"
+        ambiguous_too_long = (
+            refusal.status_code in _TOO_LONG
+            and orchestrator.may_be_too_long(self.provider, self.turn_record.request_tokens)
         )
+        is_too_long = explicit_too_long or ambiguous_too_long
         offered = (
             self.tools is not None and not self.called
             and refusal.status_code in _TOOLS_REFUSED and refusal.may_drop_tools
         )
-        # A refusal does not say which of the two it was, so only what then gets an answer is remembered.
-        tools = self.tools
-        for shorter, toolless in ((True, False), (False, True), (True, True)):
-            if (shorter and not long) or (toolless and not offered):
-                continue
-            self.tools = None if toolless else tools
-            if toolless:
-                recompile_without_tools(self.turn.session)
+        if is_too_long:
+            reply = await self._retry_too_long(
+                emotion, closing, stop_on_ambiguous_400=offered and not explicit_too_long,
+            )
+            if reply is not None:
+                return reply
+        if offered:
+            tools = self.tools
+            self.tools = None
+            recompile_without_tools(self.turn.session)
             self.turn_record.dropped_history_messages = 0
-            if long:
-                orchestrator.set_small_window(self.provider, shorter)
-            answered = False
             try:
                 reply = await self.stream(emotion, closing)
-                answered = True
             except ProviderRequestError as exc:
-                if exc.status_code not in _TOOLS_REFUSED | _TOO_LONG:
-                    raise
-                refusal = exc
-                continue
-            finally:
-                if long and not answered:
-                    orchestrator.set_small_window(self.provider, False)
-            if toolless:
-                orchestrator.tools_taken(self.provider, False)
+                retry_too_long = (
+                    exc.status_code == 413
+                    or exc.ending.reason == "too_long"
+                    or (
+                        exc.status_code in _TOO_LONG
+                        and orchestrator.may_be_too_long(self.provider, self.turn_record.request_tokens)
+                    )
+                )
+                if retry_too_long:
+                    retry_reply = await self._retry_too_long(emotion, closing)
+                    if retry_reply is not None:
+                        orchestrator.tools_taken(self.provider, False)
+                        return retry_reply
+                self.tools = tools
+                raise exc
+            orchestrator.tools_taken(self.provider, False)
             return reply
         raise refusal
+
+    async def _retry_too_long(self, emotion, closing, *, stop_on_ambiguous_400: bool = False):
+        """Iteratively trim wire payload strictly below the rejected size; never resend an over-limit payload."""
+        unknown_window = orchestrator.may_be_too_long(self.provider, self.turn_record.request_tokens)
+        rejected = max(1, int(self.turn_record.request_tokens))
+        answered = False
+        try:
+            for _ in range(MAX_TOO_LONG_RETRIES):
+                if unknown_window and rejected > config.SMALL_WINDOW_INPUT_BUDGET:
+                    target = min(config.SMALL_WINDOW_INPUT_BUDGET, max(1024, int(rejected * 0.7)))
+                else:
+                    target = max(512, int(rejected * 0.7))
+                if target >= rejected:
+                    target = rejected - 1
+                if target < 512:
+                    break
+                self.turn_record.budget_override = target
+                self.turn_record.emergency_trim = True
+                self.turn_record.rejected_wire_tokens = rejected
+                self.turn_record.dropped_history_messages = 0
+                try:
+                    reply = await self.stream(emotion, closing)
+                    answered = True
+                    if unknown_window and target <= config.SMALL_WINDOW_INPUT_BUDGET:
+                        orchestrator.set_small_window(self.provider, True)
+                    return reply
+                except RequestTooLongToShrinkError:
+                    return None
+                except ProviderRequestError as exc:
+                    if exc.status_code == 413 or exc.ending.reason == "too_long":
+                        rejected = min(rejected - 1, max(1, int(self.turn_record.request_tokens)))
+                        continue
+                    if exc.status_code in _TOO_LONG and unknown_window:
+                        if stop_on_ambiguous_400:
+                            return None
+                        rejected = min(rejected - 1, max(1, int(self.turn_record.request_tokens)))
+                        continue
+                    raise
+        finally:
+            self.turn_record.budget_override = None
+            self.turn_record.emergency_trim = False
+            self.turn_record.rejected_wire_tokens = None
+            if unknown_window and not answered:
+                orchestrator.set_small_window(self.provider, False)
+        return None
 
     async def stream(self, emotion, closing):
         message = {}

@@ -142,6 +142,7 @@ async def compress_and_update_history(
     api_key: str | None,
     identity_mode: str,
     material_from: int | None | _UnsetType = _MATERIAL_UNSET,
+    rebuild: bool = False,
 ) -> None:
     worldline, session_id, conversation_id = slot.key
     request_epoch = cache.content_epoch
@@ -149,7 +150,9 @@ async def compress_and_update_history(
     # A conversation that waited long for this goes in pieces, one a turn.
     to_compress = oldest(old, 2 * config.HISTORY_COMPRESS_TOKENS)
     first_id = to_compress[0].get("id") if to_compress else None
+    last_id = to_compress[-1].get("id") if to_compress else None
     count = len(to_compress)
+    summary_source = "rebuild" if rebuild else "compression"
 
     def current() -> bool:
         return slot.cache is cache and cache.content_epoch == request_epoch and not slot.sealed
@@ -164,7 +167,11 @@ async def compress_and_update_history(
             worldline=worldline,
             conversation_id=conversation_id,
             expected_epoch=request_epoch,
-            through_message_id=to_compress[-1].get("id") or 0,
+            through_message_id=int(last_id or 0),
+            first_message_id=int(first_id or 0),
+            last_message_id=int(last_id or 0),
+            covered_message_count=count,
+            summary_source=summary_source,
         )
         if not kept or not current():
             return False

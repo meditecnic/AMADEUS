@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 import json
 import sqlite3
+from typing import Any
 
 from app.db import get_db, normalize_identity_mode, normalize_worldline
 from app.services.reply_ending import ReplyEnding
@@ -314,13 +315,19 @@ async def save_memory_summary(
     *,
     expected_epoch: int | None = None,
     through_message_id: int = 0,
+    first_message_id: int | None = None,
+    last_message_id: int | None = None,
+    covered_message_count: int = 0,
+    summary_source: str = "compression",
+    summary_version: int | None = None,
+    parent_summary_id: int | None = None,
 ) -> bool:
-    """Persist a working summary (D38).
+    """Persist a working summary (D38) with traceable compression lineage.
 
     Accepts decoded/runtime PLAIN text and encodes internally before INSERT so
     the storage marker can never escape through this API. Callers never encode
     DB strings manually. A stale generated result returns False without writing.
-    `through_message_id` is the last message the summary stands for.
+    `through_message_id` / `last_message_id` is the last message the summary stands for.
     """
     wl = normalize_worldline(worldline)
     cid = await _resolve_conversation_id(session_id, wl, conversation_id)
@@ -336,12 +343,95 @@ async def save_memory_summary(
             if current_epoch != expected_epoch:
                 await db.rollback()
                 return False
+        prev = await (await db.execute(
+            """SELECT id, first_message_id, covered_message_count, summary_version
+                 FROM memory_summaries
+                WHERE session_id=? AND conversation_id=?
+                ORDER BY id DESC LIMIT 1""",
+            (session_id, cid),
+        )).fetchone()
+        effective_last = int(last_message_id) if last_message_id is not None else int(through_message_id)
+        effective_source = str(summary_source or "compression")
+        effective_parent = (
+            parent_summary_id
+            if parent_summary_id is not None
+            else (int(prev["id"]) if prev is not None else None)
+        )
+        effective_version = (
+            int(summary_version)
+            if summary_version is not None
+            else ((int(prev["summary_version"]) + 1) if prev is not None else 1)
+        )
+        raw_first = int(first_message_id) if first_message_id is not None else 0
+        if effective_source == "rebuild":
+            effective_first = raw_first
+            effective_count = max(0, int(covered_message_count))
+        else:
+            prev_first = int(prev["first_message_id"]) if prev is not None else 0
+            if prev_first > 0 and raw_first > 0:
+                effective_first = min(prev_first, raw_first)
+            else:
+                effective_first = raw_first or prev_first
+            prev_count = int(prev["covered_message_count"]) if prev is not None else 0
+            effective_count = prev_count + max(0, int(covered_message_count))
         await db.execute(
-            "INSERT INTO memory_summaries(session_id,conversation_id,summary,through_message_id) VALUES(?,?,?,?)",
-            (session_id, cid, encode_working_summary(summary), through_message_id),
+            """INSERT INTO memory_summaries(
+                   session_id, conversation_id, summary, through_message_id,
+                   first_message_id, last_message_id, covered_message_count,
+                   summary_version, summary_source, parent_summary_id
+               ) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+            (
+                session_id,
+                cid,
+                encode_working_summary(summary),
+                effective_last,
+                effective_first,
+                effective_last,
+                effective_count,
+                effective_version,
+                effective_source,
+                effective_parent,
+            ),
         )
         await db.commit()
         return True
+    finally:
+        await db.close()
+
+
+async def get_latest_summary_lineage(
+    session_id: str,
+    worldline: str = "steins_gate",
+    conversation_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Read the newest working summary together with its compression lineage metadata."""
+    wl = normalize_worldline(worldline)
+    cid = await _resolve_conversation_id(session_id, wl, conversation_id)
+    db = await get_db(wl, "history")
+    try:
+        cur = await db.execute(
+            """SELECT id, summary, through_message_id, first_message_id, last_message_id,
+                      covered_message_count, summary_version, summary_source, parent_summary_id, created_at
+                 FROM memory_summaries
+                WHERE session_id=? AND conversation_id=?
+                ORDER BY id DESC LIMIT 1""",
+            (session_id, cid),
+        )
+        row = await cur.fetchone()
+        if row is None:
+            return None
+        return {
+            "id": int(row["id"]),
+            "summary": decode_working_summary(row["summary"]),
+            "through_message_id": int(row["through_message_id"]),
+            "first_message_id": int(row["first_message_id"]),
+            "last_message_id": int(row["last_message_id"]),
+            "covered_message_count": int(row["covered_message_count"]),
+            "summary_version": int(row["summary_version"]),
+            "summary_source": str(row["summary_source"]),
+            "parent_summary_id": int(row["parent_summary_id"]) if row["parent_summary_id"] is not None else None,
+            "created_at": str(row["created_at"]),
+        }
     finally:
         await db.close()
 

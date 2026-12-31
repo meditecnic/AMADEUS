@@ -267,6 +267,12 @@ CREATE TABLE IF NOT EXISTS memory_summaries (
     conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
     summary TEXT NOT NULL,
     through_message_id INTEGER NOT NULL DEFAULT 0,
+    first_message_id INTEGER NOT NULL DEFAULT 0,
+    last_message_id INTEGER NOT NULL DEFAULT 0,
+    covered_message_count INTEGER NOT NULL DEFAULT 0,
+    summary_version INTEGER NOT NULL DEFAULT 1,
+    summary_source TEXT NOT NULL DEFAULT 'compression',
+    parent_summary_id INTEGER,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 -- Kept independently of conversation deletion so stale tasks cannot reuse an epoch.
@@ -985,6 +991,12 @@ def _is_current_schema_ready(
                 and _column_exists(connection, "attachments", "offered_to")
                 and _column_exists(connection, "attachments", "cut")
                 and _column_exists(connection, "memory_summaries", "through_message_id")
+                and _column_exists(connection, "memory_summaries", "first_message_id")
+                and _column_exists(connection, "memory_summaries", "last_message_id")
+                and _column_exists(connection, "memory_summaries", "covered_message_count")
+                and _column_exists(connection, "memory_summaries", "summary_version")
+                and _column_exists(connection, "memory_summaries", "summary_source")
+                and _column_exists(connection, "memory_summaries", "parent_summary_id")
                 and _column_exists(connection, "staged_replies", "image_ids")
                 and _column_exists(connection, "staged_replies", "ending")
                 and _column_exists(connection, "messages", "ending")
@@ -1224,6 +1236,16 @@ def _initialize_sync(path: str, schema: str, kind: DatabaseKind, worldline: str 
             connection.execute("ALTER TABLE attachments ADD COLUMN cut TEXT")
         if kind == "history" and not _column_exists(connection, "memory_summaries", "through_message_id"):
             connection.execute("ALTER TABLE memory_summaries ADD COLUMN through_message_id INTEGER NOT NULL DEFAULT 0")
+        for col, ddl in (
+            ("first_message_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("last_message_id", "INTEGER NOT NULL DEFAULT 0"),
+            ("covered_message_count", "INTEGER NOT NULL DEFAULT 0"),
+            ("summary_version", "INTEGER NOT NULL DEFAULT 1"),
+            ("summary_source", "TEXT NOT NULL DEFAULT 'compression'"),
+            ("parent_summary_id", "INTEGER"),
+        ):
+            if kind == "history" and not _column_exists(connection, "memory_summaries", col):
+                connection.execute(f"ALTER TABLE memory_summaries ADD COLUMN {col} {ddl}")
         if kind == "history" and not _column_exists(connection, "staged_replies", "image_ids"):
             connection.execute("ALTER TABLE staged_replies ADD COLUMN image_ids TEXT NOT NULL DEFAULT '[]'")
         for table in ("messages", "staged_replies"):
