@@ -45,6 +45,7 @@ import {
   useConversationReconnects,
   type ConversationManagerBridge,
 } from '../workstation/useConversationManager';
+import { useEvenPace } from '../workstation/useEvenPace';
 import { useMessageTruncate } from '../workstation/useMessageTruncate';
 import {
   filterVisibleMessages,
@@ -260,6 +261,7 @@ export const Workstation: React.FC<WorkstationProps> = ({
     wsRootRef.current = el;
     setOverlayRoot(el);
   }, []);
+  useEvenPace(overlayRoot);
   // The header wordmark that arrives with the entrance is already inked; a later worldline change redraws it.
   const inkedLine = useRef<string | null>(entering ? worldline : null);
   useEffect(() => {

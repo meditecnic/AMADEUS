@@ -170,6 +170,30 @@ test.describe('look and motion in the real browser', () => {
       expect(await loginOverTime(page, app, worldline, 6000)).toBeGreaterThan(400);
     });
 
+    test('Steins;Gate: on a fast screen the clock moves sixty times a second and still tells the time', async ({ page, app }) => {
+      await app.enter('streaming', { worldline: 'steins_gate' });
+      const sweep = () => page.evaluate(() => {
+        const hand = document.querySelector('.ds-part path.sec')!.closest<HTMLElement>('.ds-part')!;
+        const { a, b } = new DOMMatrix(getComputedStyle(hand).transform);
+        const angle = (Math.atan2(b, a) * 180) / Math.PI + parseFloat(hand.style.getPropertyValue('--a0'));
+        const now = new Date();
+        const behind = (now.getSeconds() + now.getMilliseconds() / 1000) - angle / 6;
+        return { pace: String(hand.getAnimations()[0].effect!.getTiming().easing), behind: ((behind % 60) + 90) % 60 - 30 };
+      });
+      expect((await sweep()).pace).toBe('linear');
+      // The screen passes for a 300 Hz one, and the window comes back to it.
+      await page.evaluate(() => {
+        const ask = window.requestAnimationFrame.bind(window);
+        window.requestAnimationFrame = (frame) => ask((now) => frame(now / 5));
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      await expect.poll(async () => (await sweep()).pace).toBe('steps(3600)');
+      for (let i = 0; i < 3; i++) {
+        expect(Math.abs((await sweep()).behind)).toBeLessThan(1);
+        await page.waitForTimeout(700);
+      }
+    });
+
     test('β: the points on the attractor move beside the settings, stand still under Memory, and go on from there', async ({ page, app }) => {
       const head = page.locator('.ds-pair circle').first();
       const at = async () => [Number(await head.getAttribute('cx')), Number(await head.getAttribute('cy'))];

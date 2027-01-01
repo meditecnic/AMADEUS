@@ -98,3 +98,37 @@ describe('the two points on β\'s attractor', () => {
     expect(apart(drawn(container).head, before.head)).toBeLessThan(60);
   });
 });
+
+describe('Steins;Gate\'s clock', () => {
+  const sg = (props: { still?: boolean; covered?: boolean } = {}) => <DraftSheet worldline="steins_gate" {...props} />;
+  /** Hours and minutes as the two hands stand, set from the sheet's clock. */
+  const hands = (container: HTMLElement) => {
+    const angle = (hand: string) => parseFloat(([...container.querySelectorAll<HTMLElement>('.ds-part')].find((part) => part.querySelector(`path[d^="${hand}"]`)))!.style.getPropertyValue('--a0'));
+    return `${Math.floor(angle('M-7 34') / 30)}:${String(Math.round(angle('M-5 40') / 6)).padStart(2, '0')}`;
+  };
+  const caption = (container: HTMLElement) => container.querySelector('.cap.sub')!.textContent!.slice(0, 5);
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] }); vi.setSystemTime(new Date(2026, 11, 31, 10, 5)); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('stops at the time the line went down, its hands with its caption', () => {
+    const { container, rerender } = render(sg());
+    act(() => { vi.advanceTimersByTime(40 * 60_000); });
+    rerender(sg({ still: true }));
+    act(() => { vi.advanceTimersByTime(10 * 60_000); });
+    expect(caption(container)).toBe('10:45');
+    expect(hands(container)).toBe('10:45');
+  });
+
+  it('stands still once another page has come over the sheet, and shows the time again when it goes', async () => {
+    const { container, rerender } = render(sg());
+    await act(async () => rerender(sg({ covered: true })));
+    act(() => { vi.advanceTimersByTime(40 * 60_000); });
+    expect(caption(container)).toBe('10:05');
+    expect(container.querySelector('.ds-part.run, .ds-part.rock')).toBeNull();
+    await act(async () => rerender(sg()));
+    expect(caption(container)).toBe('10:45');
+    expect(hands(container)).toBe('10:45');
+    expect(container.querySelector('.ds-part.run')).not.toBeNull();
+  });
+});

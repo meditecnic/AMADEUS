@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { useReducedMotion } from '../design-system/useReducedMotion';
 import { DIVERGENCE } from './Nixie';
 import { arc, escapeWheel, f1, gearOutline, lorenzPath, polar, ticks } from './drafting';
@@ -120,17 +120,23 @@ const Parts = memo(function Parts({ parts, at, run }: { parts: Part[]; at: Date;
   );
 });
 
-/** When the sweep was set from the clock: on start, and again each time the window comes back into view. */
-function useSweepEpoch(run: boolean) {
-  const [epoch, setEpoch] = useState(() => new Date());
-  useEffect(() => {
-    if (!run) return undefined;
-    setEpoch(new Date());
-    const resync = () => { if (document.visibilityState === 'visible') setEpoch(new Date()); };
+/** When the parts were last set from the clock: as they start, and again each time the window comes back into view; as
+ *  they stop, to be held there; and once a second in place of the sweep while motion is reduced. */
+function useSetting(still: boolean, run: boolean) {
+  const [at, setAt] = useState(() => new Date());
+  useLayoutEffect(() => {
+    const set = () => setAt(new Date());
+    set();
+    if (still) return undefined;
+    if (!run) {
+      const id = window.setInterval(set, 1000);
+      return () => window.clearInterval(id);
+    }
+    const resync = () => { if (document.visibilityState === 'visible') set(); };
     document.addEventListener('visibilitychange', resync);
     return () => document.removeEventListener('visibilitychange', resync);
-  }, [run]);
-  return epoch;
+  }, [still, run]);
+  return at;
 }
 
 /** The dial and everything on the plate that does not move; the moving parts are <Parts>, under and over it. */
@@ -170,9 +176,8 @@ const Movement = memo(function Movement({ still }: { still: boolean }) {
 function ClockParts({ still, layer }: { still: boolean; layer: 'train' | 'hands' }) {
   const reduced = useReducedMotion();
   const run = !still && !reduced;
-  const now = useSecond(still || run);
-  const epoch = useSweepEpoch(run);
-  return <Parts parts={layer === 'train' ? TRAIN : HANDS} at={run ? epoch : now} run={run} />;
+  const at = useSetting(still, run);
+  return <Parts parts={layer === 'train' ? TRAIN : HANDS} at={at} run={run} />;
 }
 
 let lorenzCache: string | null = null;
@@ -295,11 +300,10 @@ function useBuried(ref: RefObject<Element | null>, covered: boolean) {
   return covered && buried;
 }
 
-function Divergence({ covered }: { covered: boolean }) {
+function Divergence({ buried }: { buried: boolean }) {
   const ref = useRef<SVGSVGElement>(null);
   const pair = useRef<ReturnType<typeof setOut>>(null);
   const shown = useShown(ref);
-  const buried = useBuried(ref, covered);
   const run = shown && !buried;
   useEffect(() => {
     if (!run || !ref.current) return undefined;
@@ -395,17 +399,20 @@ const COLS = [1, 2, 3, 4, 5, 6, 7, 8];
 
 export function DraftSheet({ worldline, still = false, covered = false }: { worldline: 'steins_gate' | 'beta'; still?: boolean; covered?: boolean }) {
   const reducedMotion = useReducedMotion();
+  const plate = useRef<SVGSVGElement>(null);
+  const buried = useBuried(plate, covered);
+  const stopped = still || buried;
   return (
     <div className={`ds-sheet ds-${worldline === 'beta' ? 'beta' : 'sg'}`} aria-hidden="true">
       <div className="ds-paper" />
       <div className="ds-grid" />
       <Trace of={worldline === 'beta' ? 'clock' : 'lorenz'} />
-      {worldline !== 'beta' && <ClockParts still={still} layer="train" />}
-      <svg className="ds-plate" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMin slice">
-        {worldline === 'beta' ? <Butterfly /> : <Movement still={still} />}
+      {worldline !== 'beta' && <ClockParts still={stopped} layer="train" />}
+      <svg ref={plate} className="ds-plate" viewBox="0 0 1920 1080" preserveAspectRatio="xMidYMin slice">
+        {worldline === 'beta' ? <Butterfly /> : <Movement still={stopped} />}
       </svg>
-      {worldline !== 'beta' && <ClockParts still={still} layer="hands" />}
-      {worldline === 'beta' && !still && !reducedMotion && <Divergence covered={covered} />}
+      {worldline !== 'beta' && <ClockParts still={stopped} layer="hands" />}
+      {worldline === 'beta' && !still && !reducedMotion && <Divergence buried={buried} />}
       {/* one soda-can ring left on the SG sheet, by the clock */}
       {worldline !== 'beta' && <img className="ds-ring" src="/assets/sheet/ring-3.webp" alt="" draggable={false} decoding="async" />}
       {worldline === 'beta' && (
