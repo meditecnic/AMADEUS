@@ -43,7 +43,7 @@ const CURRENT = '\u0000current';
 
 /** How much of a name says again what the one above it said, before and after what is its own: names in a long list
  *  are told apart by the rest. Whole words only. */
-export function saidAbove(label: string, above: string | undefined): [number, number] {
+function saidAbove(label: string, above: string | undefined): [number, number] {
   if (!above || above === label) return [0, 0];
   const joint = /[\s\-_./:·]/;
   let head = 0;

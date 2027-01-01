@@ -184,7 +184,11 @@ test.describe('look and motion in the real browser', () => {
       // The screen passes for a 300 Hz one, and the window comes back to it.
       await page.evaluate(() => {
         const ask = window.requestAnimationFrame.bind(window);
-        window.requestAnimationFrame = (frame) => ask((now) => frame(now / 5));
+        let seen = 0, refresh = 0;
+        window.requestAnimationFrame = (frame) => ask((now) => {
+          if (now !== seen) { seen = now; refresh += 1; }
+          frame((refresh * 1000) / 300);
+        });
         document.dispatchEvent(new Event('visibilitychange'));
       });
       await expect.poll(async () => (await sweep()).pace).toBe('steps(3600)');
@@ -400,6 +404,8 @@ test.describe('look and motion in the real browser', () => {
     test(`the system pages turn where the system sets the colours (${worldline})`, async ({ page, app }) => {
       await page.emulateMedia({ forcedColors: 'active', reducedMotion: 'no-preference' });
       await app.enter('streaming', { worldline });
+      // β's backdrop of digits is not text to read.
+      await expect(page.getByText(/^\/[01]{18}/)).not.toBeVisible();
       await page.getByRole('button', { name: /^系统设置/ }).click();
       await page.getByRole('navigation', { name: '系统菜单' }).getByRole('button', { name: /^数据/ }).click();
       await expect(page.getByRole('heading', { name: '数据', exact: true })).toBeVisible();
@@ -760,6 +766,8 @@ test.describe('look and motion in the real browser', () => {
     await app.session('图纸样张').click();
     await expect(page.getByRole('button', { name: '图纸 2 张' })).toBeVisible();
     const title = page.getByText('图纸样张', { exact: true });
+    // The list names it too until it has folded away.
+    await expect(title).toHaveCount(1);
     await expect(title).toBeVisible();
     expect(await title.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
   });

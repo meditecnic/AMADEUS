@@ -147,6 +147,11 @@
   font-family: var(--ws-mono); font-size: 11px; line-height: 1.6; letter-spacing: .14em; color: rgba(233, 138, 79, .085);
   mask-image: linear-gradient(180deg, transparent, #000 18%, #000 64%, transparent 96%);
 }
+/* Where the system sets the colours, the faint digits would stand as a block of text and the composer has no edge left. */
+@media (forced-colors: active) {
+  .ws2 .ws2-atmo-bin { display: none; }
+  .ws2 .ws2-console { outline: 1px solid; }
+}
 .ws2-atmo-crt { background: repeating-linear-gradient(0deg, rgba(0, 0, 0, .16) 0 1px, transparent 1px 3px), radial-gradient(420px 420px at 80% 44%, rgba(255, 150, 70, .06), transparent 70%); }
 .ws2-atmo-grain {
   opacity: .5;

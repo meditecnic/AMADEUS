@@ -154,7 +154,6 @@
 /* drafted in with the workstation's entrance, like the login sheet */
 .ws2[data-entrance] .ds-plate { animation: ds-appear 1.2s ease .16s backwards; }
 .ws2[data-entrance] :is(.ds-paper, .ds-grid, .ds-moths, .ds-frame, .ds-zones) { animation: ds-appear .9s ease backwards; }
-@keyframes ds-draw { to { stroke-dashoffset: 0; } }
 @keyframes ds-appear { from { opacity: 0; } }
 
 /* ---------- stage without the asset pack: no stand-in for her; the sheet's figure is what shows there ---------- */
