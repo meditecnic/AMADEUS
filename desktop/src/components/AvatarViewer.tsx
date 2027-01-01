@@ -79,13 +79,6 @@ const AvatarViewer: React.FC<AvatarViewerProps> = ({
   const imgBlinkRef = useRef<HTMLImageElement>(null);
   const config = EMOTION_MAP[emotion] || EMOTION_MAP.neutral;
 
-  const isSpeakingRef = useRef(isSpeaking);
-  const isBlinkingRef = useRef(isBlinking);
-  useEffect(() => {
-    isSpeakingRef.current = isSpeaking;
-    isBlinkingRef.current = isBlinking;
-  }, [isSpeaking, isBlinking]);
-
   useEffect(() => {
     let blinkTimer: number | null = null;
     let openTimer: number | null = null;
@@ -114,6 +107,7 @@ const AvatarViewer: React.FC<AvatarViewerProps> = ({
       isCurrent = false;
       if (blinkTimer !== null) window.clearTimeout(blinkTimer);
       if (openTimer !== null) window.clearTimeout(openTimer);
+      setIsBlinking(false);
     };
   }, [isSpeaking]);
 
@@ -133,36 +127,24 @@ const AvatarViewer: React.FC<AvatarViewerProps> = ({
 
   useLayoutEffect(() => {
     if (!hasMainSprite) return undefined;
-    let rafId: number | null = null;
+    const show = (layer: 1 | 2 | 3 | 'blink') => {
+      for (const [name, img] of [[1, img1Ref], [2, img2Ref], [3, img3Ref], ['blink', imgBlinkRef]] as const) {
+        if (img.current) img.current.style.opacity = name === layer ? '1' : '0';
+      }
+    };
+    if (!isSpeaking) { show(isBlinking ? 'blink' : 1); return undefined; }
     // Lips read the same envelope as the voice scope; a frame holds ≥70 ms so syllables read as shapes, not flicker.
     let mouth: 1 | 2 | 3 = 1;
     let changedAt = 0;
-    let lastShown = -1;
-    const apply = (now: number) => {
-      const speaking = isSpeakingRef.current;
-      const blinking = isBlinkingRef.current;
-      const next = speaking ? mouthFrame(voiceEnvelope.get(), mouth) : 1;
-      if (next !== mouth && ((next === 1 && !speaking) || now - changedAt >= 70)) { mouth = next; changedAt = now; }
-      const mouthLevel = mouth;
-      const showBlink = blinking && !speaking;
-      const o1 = (!showBlink && mouthLevel === 1) ? 1 : 0;
-      const o2 = (!showBlink && mouthLevel === 2) ? 1 : 0;
-      const o3 = (!showBlink && mouthLevel === 3) ? 1 : 0;
-      const oBlink = showBlink ? 1 : 0;
+    show(mouth);
+    let rafId = requestAnimationFrame(function move(now) {
+      const next = mouthFrame(voiceEnvelope.get(), mouth);
       // Written only when a frame changes: an unchanged write still costs the page a style pass every frame.
-      const shown = o1 * 1 + o2 * 2 + o3 * 3 + oBlink * 4;
-      if (shown !== lastShown) {
-        lastShown = shown;
-        if (img1Ref.current) img1Ref.current.style.opacity = String(o1);
-        if (img2Ref.current) img2Ref.current.style.opacity = String(o2);
-        if (img3Ref.current) img3Ref.current.style.opacity = String(o3);
-        if (imgBlinkRef.current) imgBlinkRef.current.style.opacity = String(oBlink);
-      }
-      rafId = requestAnimationFrame(apply);
-    };
-    rafId = requestAnimationFrame(apply);
-    return () => { if (rafId) cancelAnimationFrame(rafId); };
-  }, [hasMainSprite, packRevision]);
+      if (next !== mouth && now - changedAt >= 70) { mouth = next; changedAt = now; show(mouth); }
+      rafId = requestAnimationFrame(move);
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [hasMainSprite, packRevision, isSpeaking, isBlinking]);
 
   if (!hasMainSprite) {
     return (
